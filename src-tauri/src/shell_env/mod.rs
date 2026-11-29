@@ -22,17 +22,37 @@ pub(crate) fn merge_path(shell_output: &str, current: &OsStr) -> Option<OsString
     let login = shell_output.split(MARK).nth(1).filter(|path| !path.is_empty())?;
     let mut dirs: Vec<PathBuf> = std::env::split_paths(login).collect();
     for dir in std::env::split_paths(current) {
-        if !dirs.contains(&dir) {
+        // An empty PATH entry means the current directory on Unix, so never introduce one.
+        if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
             dirs.push(dir);
         }
     }
     std::env::join_paths(dirs).ok()
 }
 
+/// Reads until the closing marker, not EOF: an rc file can leave a daemon (ssh-agent, tmux) holding
+/// the pipe open, which would otherwise cost the whole timeout and discard a valid PATH.
+fn read_until_closing_marker(mut source: impl Read) -> String {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match source.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                bytes.extend_from_slice(&chunk[..read]);
+                if String::from_utf8_lossy(&bytes).matches(MARK).count() >= 2 {
+                    break;
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// Replaces the process `PATH` with the login shell's `PATH` merged with the inherited one.
 /// Leaves `PATH` untouched when the shell fails, prints no marker or exceeds the timeout.
 ///
-/// Must run before the app starts other threads: `set_var` is not thread-safe.
+/// Must run before the app starts other threads that read the environment: `set_var` is not thread-safe.
 pub fn import_login_shell_path() {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
     let Ok(mut child) = Command::new(shell)
@@ -51,9 +71,7 @@ pub fn import_login_shell_path() {
     };
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut output = String::new();
-        let _ = stdout.read_to_string(&mut output);
-        let _ = sender.send(output);
+        let _ = sender.send(read_until_closing_marker(stdout));
     });
     let output = receiver.recv_timeout(TIMEOUT);
     let _ = child.kill();
@@ -61,7 +79,7 @@ pub fn import_login_shell_path() {
     let Ok(output) = output else { return };
     let current = std::env::var_os("PATH").unwrap_or_default();
     if let Some(merged) = merge_path(&output, &current) {
-        // SAFETY: runs first in run(); the only other thread is the short-lived pipe reader above,
+        // SAFETY: runs first in run(). The only other thread is the short-lived pipe reader above,
         // which never touches the environment.
         unsafe { std::env::set_var("PATH", merged) };
     }
