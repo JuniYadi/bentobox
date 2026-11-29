@@ -22,9 +22,9 @@ mock.module("@tauri-apps/api/event", () => ({
   },
 }));
 // Exception: dynamic import is required after mock.module to bind the mocked Tauri modules.
-const { runnerStart, runnerStop, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, onRunnerEvent, onSessionTitle } = await import("./api");
+const { runnerStart, runnerStop, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerSetEffort, onRunnerEvent, onSessionTitle } = await import("./api");
 // Exception: session API must bind the mocked Tauri invoke implementation after mock.module.
-const { startDirectRun, sessionSetConcise, sessionSetModel } = await import("../session/api");
+const { startDirectRun, sessionSetConcise, sessionSetModel, sessionSetEffort } = await import("../session/api");
 
 describe("[ADR-0017.D3] runner api wrappers", () => {
   test("[ADR-0018.D1] direct Send proposes, approves the returned revision, and starts", async () => {
@@ -133,5 +133,15 @@ test("[ADR-0021.D2] sessionSetModel invokes session_set_model with sessionId and
   expect(invoked.slice(before)).toEqual([
     { cmd: "session_set_model", args: { sessionId: 42, modelId: "sonnet" } },
     { cmd: "session_set_model", args: { sessionId: 42, modelId: null } },
+  ]);
+});
+
+test("[ADR-0022.D1] effort wrappers send camelCase arguments", async () => {
+  invoked.length = 0;
+  await sessionSetEffort(4, "xhigh");
+  await runnerSetEffort(4, "task", null);
+  expect(invoked).toEqual([
+    { cmd: "session_set_effort", args: { sessionId: 4, effort: "xhigh" } },
+    { cmd: "runner_set_effort", args: { sessionId: 4, taskId: "task", effortId: null } },
   ]);
 });

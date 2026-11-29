@@ -13,7 +13,15 @@ export function autocompleteRoutes(query: string, harnesses: DetectedHarness[], 
     suggestions.push({ value: `@${id}`, availability: "Available" });
     const catalog = catalogs[id];
     if (catalog && typeof catalog !== "string") {
-      for (const model of catalog.models) suggestions.push({ value: `@${id}/${model.id}`, availability: catalog.status === "ready" ? "Available" : catalog.status.replace(/_/g, " ") });
+      for (const model of catalog.models) {
+        const value = `@${id}/${model.id}`;
+        const availability = catalog.status === "ready" ? "Available" : catalog.status.replace(/_/g, " ");
+        suggestions.push({ value, availability });
+        if (query.startsWith(`${value}:`) && catalog.effort) {
+          const options = catalog.effort.kind === "boolean" ? ["true", "false"] : catalog.effort.options.map((option) => option.id);
+          for (const effort of options) suggestions.push({ value: `${value}:${effort}`, availability });
+        }
+      }
     }
   }
   for (const team of teams) {

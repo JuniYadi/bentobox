@@ -8,13 +8,11 @@ test("[ADR-0012.D1] parses harness routes and removes their token", () => {
   expect(parse("@codex/vendor/model:high go").route).toEqual({ kind: "harness", harness: "codex", model: "vendor/model", effort: "high" });
 });
 
-test("[ADR-0012.D1] accepts each supported effort and rejects malformed variants", () => {
-  for (const effort of ["low", "medium", "high"] as const) {
+test("[ADR-0012.D2] accepts advertised effort tokens and rejects malformed variants", () => {
+  for (const effort of ["low", "medium", "high", "xhigh", "minimal", "HIGH"]) {
     expect(parse(`@codex/model:${effort} work`).route).toEqual({ kind: "harness", harness: "codex", model: "model", effort });
   }
-  for (const token of ["@codex/model:HIGH", "@codex/model:low:high"]) {
-    expect(parse(`${token} work`)).toEqual({ route: null, promptText: `${token} work` });
-  }
+  expect(parse("@codex/model:low:high work")).toEqual({ route: null, promptText: "@codex/model:low:high work" });
 });
 
 test("[ADR-0012.D1] does not count plain mentions as additional routes", () => {
@@ -25,8 +23,8 @@ test("[ADR-0012.D1] parses known team names", () => {
   expect(parse("@team:cheaper do it")).toEqual({ route: { kind: "team", name: "cheaper" }, promptText: "do it" });
 });
 
-test("[ADR-0012.D1] leaves unknown mentions and invalid effort alone", () => {
-  for (const text of ["@unknown/model hi", "@src/App.tsx", "@file", "@codex/model:extreme", "@team:unknown"]) {
+test("[ADR-0012.D1] leaves unknown mentions alone", () => {
+  for (const text of ["@unknown/model hi", "@src/App.tsx", "@file", "@team:unknown"]) {
     expect(parse(text)).toEqual({ route: null, promptText: text });
   }
 });

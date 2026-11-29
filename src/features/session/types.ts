@@ -11,6 +11,7 @@ export interface PlanTask {
   team: string;
   harness: string;
   model?: string | null;
+  effort?: string | null;
   pinned?: boolean;
   worktree: boolean;
   files: string[];
@@ -49,6 +50,7 @@ export interface Session {
   optInWorktree: boolean;
   conciseReplies: boolean;
   model: string | null;
+  effort: string | null;
   team: string | null;
   subAgents: SubAgentTask[];
 }

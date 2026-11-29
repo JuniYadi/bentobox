@@ -120,6 +120,50 @@
         }
       ],
       "notes": "Chat view for ADR-0018.D4, added at the user's approval. Clean elevated user bubble, borderless assistant message, collapsed Activity details, pending permission card, and composer with concise toggle."
+    },
+    {
+      "id": "composer-picker",
+      "title": "Composer picker (harness · model · effort)",
+      "file": "frames/composer-picker.html",
+      "group": "picker-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 60,
+        "y": 2120
+      },
+      "status": "approved",
+      "links": [
+        {
+          "to": "settings-harnesses",
+          "label": "Harness settings…"
+        }
+      ],
+      "notes": "Two-pane popover: harnesses on the left (Favorites first, status dot, model count), models on the right with global search. Star favorites a model + effort combo. Hovering or keyboard-highlighting a model row opens an off-canvas effort flyout, portaled outside the popover and anchored to that row's position; it re-anchors on list scroll and flips left near the window edge. Effort values and descriptions come from the agent (thought_level option); 'Default' means null. Honest states: auth_required, missing, offline, stale favorite. Example data only. Needs ADR-0022.D1 accepted plus a picker/favorites ADR."
+    },
+    {
+      "id": "settings-harnesses",
+      "title": "Settings · Harnesses (executable path)",
+      "file": "frames/settings-harnesses.html",
+      "group": "picker-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 1600,
+        "y": 3140
+      },
+      "status": "approved",
+      "links": [
+        {
+          "to": "composer-picker",
+          "label": "Back to session"
+        }
+      ],
+      "notes": "All five harnesses always listed. Executable field shows Auto/Custom tag, Browse and Reset; a path is saved only after '<path> --version' succeeds, otherwise an inline error and nothing is saved. Claude and codex get an 'Advanced: adapter launcher' (npx) field because the launcher is what actually starts the agent. Example data only; Browse and --version are simulated. Needs an executable-override ADR."
     }
   ]
 }

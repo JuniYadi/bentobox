@@ -1,6 +1,8 @@
 use tauri::Manager;
 pub mod agent;
 pub mod db;
+pub mod favorites;
+pub mod harness_paths;
 pub mod github;
 pub mod auth;
 pub mod workspace;
@@ -46,6 +48,12 @@ pub fn run() {
             greet,
             agent::list_detected_harnesses,
             agent::agent_list_models,
+            favorites::favorites_list,
+            favorites::favorite_add,
+            favorites::favorite_remove,
+            harness_paths::harness_settings_list,
+            harness_paths::harness_path_set,
+            harness_paths::harness_path_clear,
             auth::auth_status,
             auth::auth_login,
             auth::auth_logout,
@@ -78,6 +86,7 @@ pub fn run() {
             session::session_set_worktree,
             session::session_set_concise,
             session::session_set_model,
+            session::session_set_effort,
             session::session_set_team,
             runner::runner_running_count,
             teams::teams_list,
@@ -92,6 +101,7 @@ pub fn run() {
             runner::runner_send,
             runner::runner_set_mode,
             runner::runner_set_model,
+            runner::runner_set_effort,
             db::db_append_event,
             db::db_events,
             db::db_set_capability,

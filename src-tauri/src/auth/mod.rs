@@ -1,6 +1,9 @@
 // @adr ADR-0004.D1
 use crate::agent::CapabilityRegistry;
+use crate::db::Store;
+use crate::harness_paths::HarnessOverrides;
 use serde::Serialize;
+use tauri::State;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
@@ -67,11 +70,16 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Option<ProbeResult> 
     }
 }
 
-pub(crate) fn status_with_path(harness_id: &str, path: &OsStr, timeout: Duration) -> AuthStatus {
+pub(crate) fn status_with_path(
+    harness_id: &str,
+    path: &OsStr,
+    overrides: &HarnessOverrides,
+    timeout: Duration,
+) -> AuthStatus {
     let Some(adapter) = CapabilityRegistry::get(harness_id) else {
         return AuthStatus { state: AuthState::Unavailable, auth_method: None };
     };
-    let Some(harness) = adapter.detect(path) else {
+    let Some(harness) = adapter.detect(path, overrides) else {
         return AuthStatus { state: AuthState::Unavailable, auth_method: None };
     };
     if !matches!(harness_id, "claude" | "codex") {
@@ -123,11 +131,13 @@ pub(crate) fn status_with_path(harness_id: &str, path: &OsStr, timeout: Duration
 }
 
 #[tauri::command]
-pub async fn auth_status(harness_id: String) -> AuthStatus {
+pub async fn auth_status(store: State<'_, Store>, harness_id: String) -> Result<AuthStatus, String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let overrides = store.harness_overrides()?;
         let path = std::env::var_os("PATH").unwrap_or_default();
-        status_with_path(&harness_id, &path, TIMEOUT)
-    }).await.unwrap_or(AuthStatus { state: AuthState::Unknown, auth_method: None })
+        Ok(status_with_path(&harness_id, &path, &overrides, TIMEOUT))
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -168,7 +178,7 @@ fn open_terminal(executable: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
-fn start_flow(harness_id: &str, logout: bool, path: &OsStr) -> Result<(), String> {
+fn start_flow(harness_id: &str, logout: bool, path: &OsStr, overrides: &HarnessOverrides) -> Result<(), String> {
     let adapter = CapabilityRegistry::get(harness_id).ok_or("Unknown harness")?;
     let args: &[&str] = match (harness_id, logout) {
         ("claude", false) => &["auth", "login"],
@@ -177,25 +187,30 @@ fn start_flow(harness_id: &str, logout: bool, path: &OsStr) -> Result<(), String
         ("codex", true) => return Err("Native logout is not available for this harness".into()),
         _ => return Err("Native authentication flow is not available for this harness".into()),
     };
-    let harness = adapter.detect(path).ok_or("Harness executable is unavailable")?;
+    let harness = adapter.detect(path, overrides).ok_or("Harness executable is unavailable")?;
     open_terminal(&harness.executable_path, args)
 }
 
 #[tauri::command]
-pub async fn auth_login(harness_id: String) -> Result<(), String> {
+pub async fn auth_login(store: State<'_, Store>, harness_id: String) -> Result<(), String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let overrides = store.harness_overrides()?;
         let path = std::env::var_os("PATH").unwrap_or_default();
-        start_flow(&harness_id, false, &path)
-    }).await.map_err(|_| "Could not start the native authentication flow".to_string())?
+        start_flow(&harness_id, false, &path, &overrides)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn auth_logout(harness_id: String) -> Result<(), String> {
+pub async fn auth_logout(store: State<'_, Store>, harness_id: String) -> Result<(), String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let overrides = store.harness_overrides()?;
         let path = std::env::var_os("PATH").unwrap_or_default();
-        start_flow(&harness_id, true, &path)
-    }).await.map_err(|_| "Could not start the native authentication flow".to_string())?
+        start_flow(&harness_id, true, &path, &overrides)
+    }).await.map_err(|e| e.to_string())?
 }
+
 
 #[cfg(test)]
 #[path = "auth_test.rs"]

@@ -4,6 +4,7 @@
 // @adr ADR-0021.D1
 // @adr ADR-0021.D2
 // @adr ADR-0011.D1
+// @adr ADR-0022.D1
 mod events;
 
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
@@ -66,6 +67,10 @@ struct ActiveSession {
     model_config_id: Option<SessionConfigId>,
     available_models: Vec<crate::agent::ModelOption>,
     current_model: Option<String>,
+    effort: Option<agent::EffortCatalog>,
+    initial_effort: Option<String>,
+    effort_applied: bool,
+    effort_pending: bool,
 }
 
 struct TaskControl {
@@ -129,11 +134,17 @@ impl Runner {
 
     pub(crate) fn with_emitters(store: Store, emit: Emit, title_emit: Arc<dyn Fn(i64, &str) + Send + Sync>) -> Self {
         Self {
-            store,
+            store: store.clone(),
             emit,
             title_emit,
             registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), shutting_down: false })),
-            launch: Arc::new(|id| std::env::var_os("PATH").and_then(|path| agent::launch_spec(id, &path))),
+            launch: {
+                let launch_store = store.clone();
+                Arc::new(move |id| {
+                    let overrides = launch_store.harness_overrides().ok()?;
+                    std::env::var_os("PATH").and_then(|path| agent::launch_spec(id, &path, &overrides))
+                })
+            },
             handshake_timeout: HANDSHAKE_TIMEOUT,
         }
     }
@@ -346,6 +357,11 @@ impl Runner {
             SessionConfigOptionValue::from(SessionConfigValueId::new(model_id)),
         )).block_task().await.map_err(|e| e.to_string())?;
         self.store.set_session_model(session_id, Some(model_id))?;
+        if let Err(error) = refresh_effort(&control, &self.store, session_id, &resp.config_options) {
+            if let Ok(events) = control.events.lock() {
+                let _ = events.append("agent_log", json!({"text": format!("Failed to refresh effort after model change: {error}")}));
+            }
+        }
         let (previous, current_from_resp) = {
             let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
             let prev = active.as_ref().and_then(|a| a.current_model.clone());
@@ -367,6 +383,14 @@ impl Runner {
         if previous.as_deref() != Some(&final_model) {
             control.events.lock().map_err(|_| "event lock poisoned")?.append("session_model_changed", json!({"current": final_model}))?;
         }
+        Ok(())
+    }
+
+    /// @adr ADR-0022.D1
+    async fn set_effort(&self, session_id: i64, task_id: &str, effort_id: Option<&str>) -> Result<(), String> {
+        let control = self.control(session_id, task_id)?;
+        apply_effort(&control, effort_id).await?;
+        self.store.set_session_effort(session_id, effort_id)?;
         Ok(())
     }
 
@@ -453,7 +477,8 @@ impl Runner {
                 previous = Some((step, "harness is not runnable".into()));
                 continue;
             };
-            if crate::auth::auth_status(step.harness.clone()).await.state == crate::auth::AuthState::Unauthenticated {
+            let auth = crate::auth::status_with_path(&step.harness, &std::env::var_os("PATH").unwrap_or_default(), &self.store.harness_overrides().map_err(|e| format!("failed to read harness overrides: {e}"))?, std::time::Duration::from_secs(2));
+            if auth.state == crate::auth::AuthState::Unauthenticated {
                 previous = Some((step, "authentication_required".into()));
                 continue;
             }
@@ -462,6 +487,7 @@ impl Runner {
             let mut attempt = task.clone();
             attempt.harness = step.harness.clone();
             attempt.model = step.model.clone();
+            attempt.effort = step.effort.clone();
             let result = self.execute_attempt(session_id, &attempt, workspace_path, control.clone(), stop.clone(), spec, self.handshake_timeout, &mut workspace, true).await;
             let after = control.events.lock().map_err(|_| "event lock poisoned")?.output_count();
             let reason = match &result {
@@ -520,11 +546,17 @@ impl Runner {
         }
         let (incoming, mut receiver) = mpsc::unbounded_channel::<Incoming>();
         let worker_control = control.clone();
+        let worker_store = self.store.clone();
         let event_worker = tauri::async_runtime::spawn(async move {
             while let Some(message) = receiver.recv().await {
                 match message {
                     Incoming::Update(notification) => {
                         if let agent_client_protocol::v1::schema::SessionUpdate::ConfigOptionUpdate(cfg_update) = &notification.update {
+                            if let Err(error) = refresh_effort(&worker_control, &worker_store, session_id, &cfg_update.config_options) {
+                                if let Ok(events) = worker_control.events.lock() {
+                                    let _ = events.append("agent_log", json!({"text": format!("Failed to refresh effort: {error}")}));
+                                }
+                            }
                             let mut changed_model = None;
                             let mut new_models = None;
                             {
@@ -609,9 +641,19 @@ impl Runner {
         let title_notifs = title_sessions.clone();
         let title_perms = title_sessions.clone();
         let title_emitter = self.title_emit.clone();
-        let path_env = std::env::var_os("PATH");
-        let detected = path_env.map(|p| agent::CapabilityRegistry::detect(&p)).unwrap_or_default();
-        let binary_version = detected.into_iter().find(|d| d.capabilities.harness_id == harness).and_then(|d| d.capabilities.binary_version);
+        let binary_version = match self.store.harness_overrides() {
+            Ok(overrides) => {
+                let path_env = std::env::var_os("PATH");
+                let detected = path_env.map(|p| agent::CapabilityRegistry::detect(&p, &overrides)).unwrap_or_default();
+                detected.into_iter().find(|d| d.capabilities.harness_id == harness).and_then(|d| d.capabilities.binary_version)
+            }
+            Err(err) => {
+                if let Ok(events) = control.events.lock() {
+                    let _ = events.append("agent_log", json!({"text": format!("failed to read harness overrides: {err}")}));
+                }
+                None
+            }
+        };
         let harness_version = binary_version.clone();
         let connection = Client.v1()
             .on_receive_notification(async move |notification: SessionNotification, _cx| {
@@ -686,6 +728,7 @@ impl Runner {
                             let catalog = agent::ModelCatalog {
                                 models: models.clone(),
                                 current_model: current.clone(),
+                                effort: agent::parse_effort_catalog(session.config_options.as_deref()),
                                 status: "ready".into(),
                                 note: None,
                             };
@@ -694,6 +737,7 @@ impl Runner {
                             let catalog = agent::ModelCatalog {
                                 models: Vec::new(),
                                 current_model: None,
+                                effort: agent::parse_effort_catalog(session.config_options.as_deref()),
                                 status: "unadvertised".into(),
                                 note: None,
                             };
@@ -710,6 +754,7 @@ impl Runner {
                         let catalog = agent::ModelCatalog {
                             models: Vec::new(),
                             current_model: None,
+                            effort: agent::parse_effort_catalog(session.config_options.as_deref()),
                             status: "unadvertised".into(),
                             note: None,
                         };
@@ -719,6 +764,12 @@ impl Runner {
                 } else {
                     (None, Vec::new(), None)
                 };
+                let initial_effort = agent::parse_effort_catalog(session.config_options.as_deref());
+                if let Some(effort) = &initial_effort {
+                    if let Ok(events) = foreground.events.lock() {
+                        let _ = events.append("session_efforts", json!({"configId": effort.config_id, "kind": effort.kind, "available": effort.options, "current": effort.current}));
+                    }
+                }
 
                 *foreground.active_session.lock().unwrap() = Some(ActiveSession {
                     session_id: session.session_id.clone(),
@@ -728,6 +779,10 @@ impl Runner {
                     model_config_id: model_config_id.clone(),
                     available_models: available_models.clone(),
                     current_model: initial_model.clone(),
+                    initial_effort: initial_effort.as_ref().and_then(|e| e.current.clone()),
+                    effort: initial_effort,
+                    effort_applied: false,
+                    effort_pending: false,
                 });
 
                 if let Some(cfg_id) = model_config_id {
@@ -741,7 +796,8 @@ impl Runner {
                                     cfg_id,
                                     SessionConfigOptionValue::from(SessionConfigValueId::new(desired_model.clone())),
                                 );
-                                if connection.send_request(set_req).block_task().await.is_ok() {
+                                if let Ok(response) = connection.send_request(set_req).block_task().await {
+                                    let _ = refresh_effort(&foreground, &capability_store, session_id, &response.config_options);
                                     let prev = {
                                         let mut active = foreground.active_session.lock().unwrap();
                                         let prev = active.as_ref().and_then(|a| a.current_model.clone());
@@ -761,6 +817,14 @@ impl Runner {
                             }
                         } else if let Ok(events) = foreground.events.lock() {
                             let _ = events.append("agent_log", json!({ "text": format!("Desired model {desired_model} is not available in advertised models; using agent default") }));
+                        }
+                    }
+                }
+                let desired_effort = if team_route { task.effort.clone() } else { task.effort.clone().or_else(|| capability_store.session_effort(session_id).ok().flatten()) };
+                if let Some(desired) = desired_effort {
+                    if let Err(error) = apply_effort(&foreground, Some(&desired)).await {
+                        if let Ok(events) = foreground.events.lock() {
+                            let _ = events.append("agent_log", json!({"text": format!("Could not apply effort {desired}: {error}; using agent default")}));
                         }
                     }
                 }
@@ -931,6 +995,12 @@ pub async fn runner_set_mode(runner: State<'_, Runner>, session_id: i64, task_id
 pub async fn runner_set_model(runner: State<'_, Runner>, session_id: i64, task_id: String, model_id: String) -> Result<(), String> {
     runner.set_model(session_id, &task_id, &model_id).await
 }
+
+/// @adr ADR-0022.D1
+#[tauri::command]
+pub async fn runner_set_effort(runner: State<'_, Runner>, session_id: i64, task_id: String, effort_id: Option<String>) -> Result<(), String> {
+    runner.set_effort(session_id, &task_id, effort_id.as_deref()).await
+}
 /// @adr ADR-0018.D5
 
 fn clean_title(raw: &str) -> String {
@@ -956,6 +1026,70 @@ fn find_model_config(configs: &[SessionConfigOption]) -> Option<(SessionConfigId
     let model_cfg = configs.iter().find(|cfg| cfg.category == Some(SessionConfigOptionCategory::Model))?;
     let (models, current) = crate::agent::parse_model_catalog(Some(std::slice::from_ref(model_cfg)))?;
     Some((model_cfg.id.clone(), models, current))
+}
+
+fn effort_advertises(catalog: &agent::EffortCatalog, value: &str) -> bool {
+    if catalog.kind == "boolean" { matches!(value, "true" | "false") } else { catalog.options.iter().any(|option| option.id == value) }
+}
+
+fn refresh_effort(control: &TaskControl, store: &Store, session_id: i64, configs: &[SessionConfigOption]) -> Result<(), String> {
+    let catalog = agent::parse_effort_catalog(Some(configs));
+    let (changed, publish, pending) = {
+        let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
+        let Some(active) = active.as_mut() else { return Ok(()); };
+        let changed = active.effort.as_ref().and_then(|e| e.current.as_ref()) != catalog.as_ref().and_then(|e| e.current.as_ref());
+        let publish = active.effort != catalog;
+        if !active.effort_applied && !active.effort_pending {
+            active.initial_effort = catalog.as_ref().and_then(|effort| effort.current.clone());
+        }
+        active.effort = catalog.clone();
+        (changed, publish, active.effort_pending)
+    };
+    let saved = store.session_effort(session_id)?;
+    let reset = !pending && saved.as_deref().is_some_and(|value| !catalog.as_ref().is_some_and(|e| effort_advertises(e, value)));
+    if reset { store.set_session_effort(session_id, None)?; }
+    let events = control.events.lock().map_err(|_| "event lock poisoned")?;
+    if publish {
+        match &catalog {
+            Some(e) => { events.append("session_efforts", json!({"configId": e.config_id, "kind": e.kind, "available": e.options, "current": e.current}))?; }
+            None => { events.append("session_efforts", json!({"configId": null, "kind": null, "available": [], "current": null}))?; }
+        }
+    }
+    if reset { events.append("session_effort_changed", json!({"current": null}))?; }
+    else if changed && !pending { events.append("session_effort_changed", json!({"current": catalog.and_then(|e| e.current)}))?; }
+    Ok(())
+}
+
+async fn apply_effort(control: &TaskControl, requested: Option<&str>) -> Result<(), String> {
+    let (connection, session, catalog, value) = {
+        let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
+        let active = active.as_mut().ok_or("task has no active session")?;
+        if requested.is_none() && !active.effort_applied { return Ok(()); }
+        let catalog = active.effort.clone().ok_or("session has no advertised effort option")?;
+        let value = requested.map(str::to_owned).or_else(|| active.initial_effort.clone()).ok_or("agent initial effort is unavailable")?;
+        if !effort_advertises(&catalog, &value) { return Err("effort is not in advertised options".into()); }
+        if active.effort_pending { return Err("effort change already in progress".into()); }
+        active.effort_pending = true;
+        (active.connection.clone(), active.session_id.clone(), catalog, value)
+    };
+    let changed = catalog.current.as_deref() != Some(&value);
+    if changed {
+        let option_value = if catalog.kind == "boolean" { SessionConfigOptionValue::from(value == "true") } else { SessionConfigOptionValue::from(SessionConfigValueId::new(value.clone())) };
+        if let Err(error) = connection.send_request(SetSessionConfigOptionRequest::new(session, SessionConfigId::new(catalog.config_id), option_value)).block_task().await {
+            if let Ok(mut active) = control.active_session.lock() { if let Some(active) = active.as_mut() { active.effort_pending = false; } }
+            return Err(error.to_string());
+        }
+    }
+    {
+        let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
+        let active = active.as_mut().ok_or("task has no active session")?;
+        active.effort_pending = false;
+        active.effort_applied = requested.is_some();
+        let catalog = active.effort.as_mut().ok_or("session has no advertised effort option")?;
+        catalog.current = Some(value);
+    }
+    if changed { control.events.lock().map_err(|_| "event lock poisoned")?.append("session_effort_changed", json!({"current": requested}))?; }
+    Ok(())
 }
 
 #[cfg(test)]

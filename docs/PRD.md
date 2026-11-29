@@ -59,6 +59,8 @@ The table describes integration strategies, not a claim that every named agent c
 - An approved plan task starts an ACP agent in its own worktree, with live progress in the agent detail view.
 - Users can allow or deny each permission request, stop a running agent, and queue a steering message; Pause and Take over are not part of this requirement.
 - Users can start a single-task plan for a chosen harness from the composer.
+- Users can pick the harness, model and effort for a session from one composer popover, search models across harnesses, and keep favorite model and effort combinations (ADR-0024).
+- Users can set a custom executable path for any harness, validated before it is saved (ADR-0025).
 - Harnesses in scope are Oh My Pi, OpenCode, Claude Code, and Codex; Claude Code and Codex use adapters.
 
 ### 4.2 Usage and quota semantics

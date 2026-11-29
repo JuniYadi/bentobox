@@ -79,7 +79,7 @@ fn version_six_database_upgrades_to_v7_preserving_rows() {
     {
         let store = Store::open(&path).unwrap();
         let conn = store.connection().unwrap();
-        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 8);
+        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 9);
         let (title, concise, model): (String, bool, Option<String>) = conn.query_row(
             "SELECT title, concise_replies = 1, model FROM sessions WHERE id = 42",
             [],
@@ -105,9 +105,32 @@ fn version_seven_database_preserves_session() {
     {
         let store = Store::open(&path).unwrap();
         let conn = store.connection().unwrap();
-        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 8);
+        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 9);
         let row: (String, String, Option<String>) = conn.query_row("SELECT state, model, team FROM sessions WHERE id = 42", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
         assert_eq!(row, ("active".into(), "existing-model".into(), None));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// [ADR-0022.D1] Migration v9 preserves sessions and creates effort and override storage.
+#[test]
+fn version_eight_database_upgrades_preserving_session() {
+    let root = std::env::temp_dir().join(format!("bentobox-db-v9-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("db.sqlite");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE sessions (id INTEGER PRIMARY KEY, state TEXT NOT NULL); INSERT INTO sessions VALUES (42, 'active'); PRAGMA user_version = 8;").unwrap();
+    }
+    {
+        let store = Store::open(&path).unwrap();
+        let conn = store.connection().unwrap();
+        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 9);
+        let row: (String, Option<String>) = conn.query_row("SELECT state, effort FROM sessions WHERE id = 42", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(row, ("active".into(), None));
+        for table in ["favorite_models", "harness_paths"] {
+            assert!(conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", [table], |_| Ok(())).is_ok());
+        }
     }
     std::fs::remove_dir_all(root).unwrap();
 }

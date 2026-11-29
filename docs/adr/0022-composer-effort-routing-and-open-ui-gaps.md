@@ -3,13 +3,13 @@ adr: ADR-0022
 decisions:
   D1:
     title: Read effort (thought level) options by category and let the user pick one per session
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/agent/**", "src-tauri/src/runner/**", "src-tauri/src/db/**", "src-tauri/src/session/**", "src-tauri/src/lib.rs", "src/features/agent/**", "src/features/session/**", "src/features/runner/**", "src/App.tsx"]
     protected: false
     use_cases: []
   D2:
     title: Resolve inline @harness/model:effort routes in the composer against the probed catalogs
-    state: proposed
+    state: accepted
     paths: ["src/features/session/**", "src/App.tsx"]
     protected: false
     use_cases: []
@@ -29,7 +29,7 @@ The design frames show an `@harness/model:effort` route in the composer and an e
 
 ## Decision
 
-D1: **Read effort (thought level) options by category and let the user pick one per session.** Extend the on-demand probe to read the config option with category `thought_level` and return its advertised options in the same catalog as models. Codex advertises `reasoning_effort` and OpenCode advertises `effort`; this is unverified for Claude and omp. Store the selection in nullable `sessions.effort` with migration v8. Apply it using `session/set_config_option` before the first prompt and when changed. Use the same honest states as the model picker. Never hardcode option values or ids; locate the option by category. The title session ignores `sessions.effort`.
+D1: **Read effort (thought level) options by category and let the user pick one per session.** Extend the on-demand probe to read the config option with category `thought_level` and return its advertised options in the same catalog as models. Codex advertises `reasoning_effort` and OpenCode advertises `effort`; this is unverified for Claude and omp. Store the selection in nullable `sessions.effort` with migration v9 (v8 is used by teams, ADR-0011). Apply it using `session/set_config_option` before the first prompt and when changed. Use the same honest states as the model picker. Never hardcode option values or ids; locate the option by category. The title session ignores `sessions.effort`.
 
 D2: **Resolve inline `@harness/model:effort` routes in the composer against the probed catalogs.** This extends ADR-0012.D1 and depends on D1. The composer lists detected harnesses and their advertised options and shows a route chip. An unknown harness, model or effort is an error shown before sending; it is never silently dropped. `@team:` routes remain out of scope until ADR-0011 has code.
 
@@ -45,7 +45,7 @@ D3: **Read mode options from mode-category config options when the agent adverti
 - Effort and routing choices come only from detected harnesses and advertised options; unavailable or unknown routes are visible errors rather than silently changed prompts.
 - **Unverified.** Effort option ids and values for Claude and omp, and the reported OpenCode mode config option, require manual confirmation against real harnesses.
 - **Tests must prove:**
-  - D1 tests with the fake ACP agent locate thought-level options by category, preserve advertised values, persist nullable effort through migration v8, apply it before the first prompt and on change, render honest statuses, and keep it out of the title session
+  - D1 tests with the fake ACP agent locate thought-level options by category, preserve advertised values, persist nullable effort through migration v9, apply it before the first prompt and on change, render honest statuses, and keep it out of the title session
   - D2 tests with the fake ACP agent list detected harnesses and advertised model/effort choices, render the route chip, show unknown harness/model/effort errors before sending, never silently drop a route, and leave `@team:` routing out of scope
   - D3 tests with the fake ACP agent read mode-category options only when session modes are absent and never select `bypassPermissions` automatically
 

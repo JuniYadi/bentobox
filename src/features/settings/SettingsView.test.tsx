@@ -15,8 +15,7 @@ describe("[ADR-0016.D5] settings view", () => {
     expect(nav).toMatch(/>Updates<\/button>/);
     expect(nav).toMatch(/>GitHub<\/button>/);
     expect(html).not.toContain("Worktree isolation");
-    expect(html).toContain("Installed harnesses");
-    expect(html).toContain("Loading harnesses…");
+    expect(html).toContain("Agent CLIs BentoBox can start.");
     expect(html).toContain("Back to session");
   });
 

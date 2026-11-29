@@ -30,7 +30,8 @@ fn claude_auth_status_reads_only_boolean_and_method() {
     // [ADR-0004.D1]
     let dir = TestDir::new();
     dir.executable("claude", "printf '%s' '{\"loggedIn\":true,\"authMethod\":\"oauth_token\",\"email\":\"secret@example.test\"}'");
-    let result = status_with_path("claude", dir.path().as_os_str(), TIMEOUT);
+    let empty = HarnessOverrides::default();
+    let result = status_with_path("claude", dir.path().as_os_str(), &empty, TIMEOUT);
     assert_eq!(result.state, AuthState::Authenticated);
     assert_eq!(result.auth_method.as_deref(), Some("oauth_token"));
     let serialized = serde_json::to_string(&result).unwrap();
@@ -43,7 +44,8 @@ fn claude_auth_status_reports_unauthenticated() {
     // [ADR-0004.D1]
     let dir = TestDir::new();
     dir.executable("claude", "printf '%s' '{\"loggedIn\":false,\"authMethod\":\"none\"}'; exit 1");
-    assert_eq!(status_with_path("claude", dir.path().as_os_str(), TIMEOUT).state, AuthState::Unauthenticated);
+    let empty = HarnessOverrides::default();
+    assert_eq!(status_with_path("claude", dir.path().as_os_str(), &empty, TIMEOUT).state, AuthState::Unauthenticated);
 }
 
 #[cfg(unix)]
@@ -52,7 +54,8 @@ fn codex_token_output_is_not_returned() {
     // [ADR-0004.D1]
     let dir = TestDir::new();
     dir.executable("codex", "echo 'API key configured - sk-abc***xyz' >&2");
-    let result = status_with_path("codex", dir.path().as_os_str(), TIMEOUT);
+    let empty = HarnessOverrides::default();
+    let result = status_with_path("codex", dir.path().as_os_str(), &empty, TIMEOUT);
     assert_eq!(result.state, AuthState::Authenticated);
     assert_eq!(result.auth_method.as_deref(), Some("API key"));
     let serialized = serde_json::to_string(&result).unwrap();
@@ -64,7 +67,8 @@ fn codex_token_output_is_not_returned() {
 fn missing_executable_is_unavailable() {
     // [ADR-0004.D1]
     let dir = TestDir::new();
-    assert_eq!(status_with_path("claude", dir.path().as_os_str(), TIMEOUT).state, AuthState::Unavailable);
+    let empty = HarnessOverrides::default();
+    assert_eq!(status_with_path("claude", dir.path().as_os_str(), &empty, TIMEOUT).state, AuthState::Unavailable);
 }
 
 #[cfg(unix)]
@@ -73,7 +77,8 @@ fn hanging_status_times_out_as_unknown() {
     // [ADR-0004.D1]
     let dir = TestDir::new();
     dir.executable("claude", "sleep 5");
-    let result = status_with_path("claude", dir.path().as_os_str(), Duration::from_millis(100));
+    let empty = HarnessOverrides::default();
+    let result = status_with_path("claude", dir.path().as_os_str(), &empty, Duration::from_millis(100));
     assert_eq!(result.state, AuthState::Unknown);
 }
 
@@ -83,7 +88,8 @@ fn codex_nonzero_without_explicit_logged_out_text_is_unknown() {
     // [ADR-0004.D1]
     let dir = TestDir::new();
     dir.executable("codex", "echo 'unexpected error' >&2; exit 2");
-    assert_eq!(status_with_path("codex", dir.path().as_os_str(), TIMEOUT).state, AuthState::Unknown);
+    let empty = HarnessOverrides::default();
+    assert_eq!(status_with_path("codex", dir.path().as_os_str(), &empty, TIMEOUT).state, AuthState::Unknown);
 }
 
 #[cfg(unix)]
@@ -92,11 +98,25 @@ fn codex_logged_out_on_stderr_is_unauthenticated() {
     // [ADR-0004.D1]
     let dir = TestDir::new();
     dir.executable("codex", "echo 'Not logged in' >&2; exit 1");
-    let result = status_with_path("codex", dir.path().as_os_str(), TIMEOUT);
+    let empty = HarnessOverrides::default();
+    let result = status_with_path("codex", dir.path().as_os_str(), &empty, TIMEOUT);
     assert_eq!(result.state, AuthState::Unauthenticated);
     assert_eq!(result.auth_method, None);
 }
-
+#[cfg(unix)]
+#[test]
+fn override_installed_harness_reports_auth_state_not_unavailable() {
+    // [ADR-0025.D1]
+    let dir = TestDir::new();
+    let custom_claude = dir.executable("custom_claude", "printf '%s' '{\"loggedIn\":true,\"authMethod\":\"oauth_token\"}'");
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    store.harness_path_set("claude", crate::harness_paths::PathKind::Executable, &custom_claude).unwrap();
+    let overrides = store.harness_overrides().unwrap();
+    let path_empty = OsStr::new("");
+    let result = status_with_path("claude", path_empty, &overrides, TIMEOUT);
+    assert_eq!(result.state, AuthState::Authenticated);
+    assert_eq!(result.auth_method.as_deref(), Some("oauth_token"));
+}
 #[cfg(unix)]
 #[test]
 fn status_drains_both_streams_beyond_capture_limit() {

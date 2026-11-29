@@ -43,12 +43,24 @@ export function listDetectedHarnesses(): Promise<DetectedHarness[]> {
 /** @adr ADR-0021.D1 */
 export interface ModelOption { id: string; name: string }
 
+/** @adr ADR-0022.D1 */
+export interface EffortOption { id: string; name: string; description: string | null }
+
+/** @adr ADR-0022.D1 */
+export interface EffortCatalog {
+  configId: string;
+  kind: "select" | "boolean";
+  options: EffortOption[];
+  current: string | null;
+}
+
 /** @adr ADR-0021.D1 */
 export interface ModelCatalog {
   models: ModelOption[];
   currentModel: string | null;
   status: "ready" | "unadvertised" | "auth_required" | "unavailable" | "timeout";
   note: string | null;
+  effort: EffortCatalog | null;
 }
 
 /** @adr ADR-0021.D1 */

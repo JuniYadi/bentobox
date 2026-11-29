@@ -41,6 +41,8 @@ dist-ssr
 !.design/frames/project-tree-plan-approve.html
 !.design/frames/agent-detail.html
 !.design/frames/settings-teams.html
+!.design/frames/composer-picker.html
+!.design/frames/settings-harnesses.html
 !.design/frames/chat.html
 screenshoots/
 .worktrees/

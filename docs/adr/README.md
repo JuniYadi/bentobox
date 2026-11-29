@@ -25,5 +25,7 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0019](./0019-native-folder-picker-and-non-git-projects.md) | Native Folder Picker for Adding a Project, and Non-Git Projects | Accepted |
 | [0020](./0020-plain-chat-prompt-and-concise-replies.md) | Plain Chat Prompt and Concise Replies | Accepted |
 | [0021](./0021-per-session-model-selection.md) | Per-Session Model Selection | Accepted |
-| [0022](./0022-composer-effort-routing-and-open-ui-gaps.md) | Composer Effort Routing and Open UI Gaps | Proposed |
+| [0022](./0022-composer-effort-routing-and-open-ui-gaps.md) | Composer Effort Routing and Open UI Gaps | Partially accepted (D1, D2; D3 proposed) |
 | [0023](./0023-login-shell-path-for-gui-launch.md) | Login Shell PATH for GUI Launches | Accepted |
+| [0024](./0024-two-pane-composer-picker-with-effort-and-favorites.md) | Two-Pane Composer Picker with Effort and Favorites | Accepted |
+| [0025](./0025-harness-executable-overrides.md) | Harness Executable Overrides | Accepted |
