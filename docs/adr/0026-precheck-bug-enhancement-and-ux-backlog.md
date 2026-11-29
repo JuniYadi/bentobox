@@ -3,13 +3,13 @@ adr: ADR-0026
 decisions:
   D1:
     title: Fix the ten precheck bugs and the four must-fix UX items before new features, then take enhancements and UX items from this backlog
-    state: proposed
+    state: accepted
     paths: []
     protected: false
     use_cases: []
   D2:
-    title: Every UI item in this backlog has a draft design frame in .design/frames, and implementation follows the frame once it is approved
-    state: proposed
+    title: Every UI item in this backlog has an approved design frame in .design/frames, and implementation follows that frame
+    state: accepted
     paths: []
     protected: false
     use_cases: []
@@ -31,7 +31,7 @@ D2: **Every UI item in this backlog links to a draft design frame in `.design/fr
 
 ### Design frames
 
-Preview with `python3 -m http.server 4173 -d .design` and open `http://localhost:4173`. All five frames are `draft`. Each frame labels its callouts with the item ids below.
+Preview with `python3 -m http.server 4173 -d .design` and open `http://localhost:4173`. All five frames are `approved` (2026-11-30). Each frame labels its callouts with the item ids below.
 
 | Frame | File | Covers |
 |:--|:--|:--|
@@ -115,4 +115,4 @@ Also seen, at lower priority:
 - U-M1 adds a Markdown renderer dependency. It must not render raw HTML from agent output, and links must open in the system browser, never inside the webview.
 - U-M2 changes what ADR-0018.D4 shows in the chat, and U-M3 replaces the tab layout from ADR-0016.D4. Their tests must be updated, not re-pinned: the chat shows no raw event kinds, and the agent panel shows plan progress when the agent publishes a plan.
 - U-M3 needs the runner to record ACP `Plan` updates. U-M4 needs new `gh issue view` / `gh pr view` commands with the B3 timeout.
-- The five frames are `draft` and use example data. Data that no decision supports yet is marked in each frame's callouts and is not built until a decision covers it (ADR-0016.D1).
+- The five frames are `approved` and use example data. Data that no decision supports yet is marked in each frame's callouts and is not built until a decision covers it (ADR-0016.D1).

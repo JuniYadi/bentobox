@@ -177,7 +177,7 @@
         "x": 60,
         "y": 4160
       },
-      "status": "draft",
+      "status": "approved",
       "links": [
         {
           "to": "agent-progress",
@@ -199,7 +199,7 @@
         "x": 1600,
         "y": 4160
       },
-      "status": "draft",
+      "status": "approved",
       "links": [
         {
           "to": "chat-v2",
@@ -221,7 +221,7 @@
         "x": 60,
         "y": 5180
       },
-      "status": "draft",
+      "status": "approved",
       "links": [
         {
           "to": "chat-v2",
@@ -243,7 +243,7 @@
         "x": 1600,
         "y": 5180
       },
-      "status": "draft",
+      "status": "approved",
       "links": [],
       "notes": "U1, U2, U3, U8, U10, E2, E6, E7 (ADR-0026). First-run, confirm dialogs, skeletons, shortcuts sheet, a11y notes, command palette, notification, context menus."
     },
@@ -260,7 +260,7 @@
         "x": 60,
         "y": 6200
       },
-      "status": "draft",
+      "status": "approved",
       "links": [
         {
           "to": "agent-progress",
