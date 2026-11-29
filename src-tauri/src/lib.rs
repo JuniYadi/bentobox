@@ -10,6 +10,8 @@ pub mod session;
 pub mod settings;
 pub mod runner;
 pub mod teams;
+#[cfg(unix)]
+pub mod shell_env;
 
 pub mod project;
 #[tauri::command]
@@ -19,6 +21,8 @@ fn greet(name: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(unix)]
+    shell_env::import_login_shell_path();
     tauri::Builder::default()
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
