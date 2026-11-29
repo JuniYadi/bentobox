@@ -29,4 +29,4 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0023](./0023-login-shell-path-for-gui-launch.md) | Login Shell PATH for GUI Launches | Accepted |
 | [0024](./0024-two-pane-composer-picker-with-effort-and-favorites.md) | Two-Pane Composer Picker with Effort and Favorites | Accepted |
 | [0025](./0025-harness-executable-overrides.md) | Harness Executable Overrides | Accepted |
-| [0026](./0026-precheck-bug-enhancement-and-ux-backlog.md) | Precheck Backlog: Bugs, Enhancements and UX | Proposed |
+| [0026](./0026-precheck-bug-enhancement-and-ux-backlog.md) | Precheck Backlog: Bugs, Enhancements, UX and Design Frames | Proposed |

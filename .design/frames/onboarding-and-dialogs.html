@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BentoBox — Onboarding and dialogs</title>
+<link rel="stylesheet" href="../tokens.css">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--color-bg); color: var(--color-fg); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; height: 100vh; min-width: 1200px; display: flex; flex-direction: column; overflow: hidden; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .muted { color: var(--color-fg-muted); }
+  .app { flex: 1; display: flex; min-height: 0; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--radius-md); font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .btn-sm { height: 28px; padding: 0 10px; }
+  .btn-default { background: var(--color-accent); color: var(--color-accent-fg); }
+  .btn-outline { border: 1px solid var(--color-border); }
+  .danger { color: var(--color-danger); }
+  .sidebar { width: 256px; flex: none; background: var(--color-surface); border-right: 1px solid var(--color-border); display: flex; flex-direction: column; }
+  .sb-header { padding: 12px 12px 8px; display: flex; flex-direction: column; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 4px; font-weight: 600; }
+  .logo { width: 24px; height: 24px; border-radius: var(--radius-md); background: var(--color-accent); color: var(--color-accent-fg); display: grid; place-items: center; }
+  .search { display: flex; align-items: center; height: 32px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); color: var(--color-fg-muted); font-size: 12px; }
+  .sb-content { flex: 1; padding: 4px 8px 8px; }
+  .group-label { height: 32px; padding: 7px 8px; font-size: 12px; color: var(--color-fg-muted); }
+  .proj-btn, .foot-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; text-align: left; font-size: 12px; }
+  .sb-footer { padding: 8px; border-top: 1px solid var(--color-border); color: var(--color-fg-muted); }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .topbar { height: 48px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--color-border); }
+  .statusbar { height: 28px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid var(--color-border); font-size: 11px; color: var(--color-fg-muted); }
+  .sheet { flex: 1; min-height: 0; padding: 12px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(300px, 1fr) minmax(350px, 1.08fr); gap: 8px; overflow: auto; }
+  .sample { min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); padding: 8px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .wide { grid-column: span 2; }
+  .callout { border: 1px dashed var(--color-border); border-radius: var(--radius-sm); padding: 4px 8px; color: var(--color-fg-muted); font-size: 11px; line-height: 1.35; }
+  .callout strong { color: var(--color-fg); font-weight: 500; }
+  .empty { flex: 1; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 12px; padding: 12px; }
+  .empty-icon { width: 40px; height: 40px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); display: grid; place-items: center; color: var(--color-fg-muted); }
+  h2 { font-size: 14px; line-height: 1.3; font-weight: 600; }
+  .small { font-size: 12px; color: var(--color-fg-muted); }
+  .steps, .chips { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+  .steps span { white-space: nowrap; }
+  .chip { border: 1px solid var(--color-border); border-radius: var(--radius-pill); padding: 3px 8px; font-size: 11px; white-space: nowrap; }
+  .check { color: var(--color-success); }
+  .chip button { text-decoration: underline; text-underline-offset: 2px; }
+  .dialog { border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg); padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .dialog p { margin-top: 6px; font-size: 12px; color: var(--color-fg-muted); }
+  .actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 8px; }
+  .variant-label { color: var(--color-fg-muted); font-size: 11px; }
+  .skeleton-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 27% 1fr 28%; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; background: var(--color-bg); }
+  .sk-col { min-width: 0; padding: 8px 6px; border-right: 1px solid var(--color-border); }
+  .sk-col:last-child { border: 0; }
+  .sk-title { color: var(--color-fg-muted); font-size: 11px; margin-bottom: 12px; white-space: nowrap; }
+  .bar { height: 7px; border-radius: var(--radius-pill); background: var(--color-surface-elevated); margin: 0 0 8px; }
+  .bar.short { width: 55%; } .bar.mid { width: 75%; } .bar.tiny { width: 35%; }
+  .sk-block { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 8px; margin: 12px 0; }
+  .shortcuts { flex: 1; }
+  .dialog-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .shortcut { display: flex; justify-content: space-between; gap: 8px; align-items: center; min-height: 30px; border-top: 1px solid var(--color-border); font-size: 12px; }
+  kbd { font: inherit; font-size: 11px; color: var(--color-fg-muted); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 1px 5px; white-space: nowrap; }
+  .access-example { border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); padding: 12px; }
+  .access-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  .icon-btn { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+  .tooltip { border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-elevated); padding: 4px 8px; font-size: 11px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .aria { color: var(--color-fg-muted); font-size: 11px; overflow-wrap: anywhere; }
+  .palette { flex: 1; min-height: 0; padding: 0; overflow: hidden; }
+  .palette-search { display: flex; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--color-border); font-size: 12px; }
+  .palette-search kbd { margin-left: auto; }
+  .menu-label { font-size: 11px; color: var(--color-fg-muted); padding: 6px 10px 2px; }
+  .result { display: block; width: 100%; padding: 4px 10px; text-align: left; font-size: 12px; }
+  .result.selected { background: var(--color-surface-elevated); }
+  .result small { display: block; color: var(--color-fg-muted); font-size: 11px; }
+  mark { background: var(--color-surface-elevated); color: var(--color-fg); font-weight: 600; }
+  .notification { border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface-elevated); padding: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.4); font-size: 12px; }
+  .notification-head { display: flex; justify-content: space-between; color: var(--color-fg-muted); font-size: 11px; }
+  .notification p { margin: 4px 0; }
+  .notification .actions { margin-top: 4px; }
+  .context-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-width: 0; }
+  .context-row { font-size: 11px; color: var(--color-fg-muted); padding: 2px 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .context-menu { border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .context-menu button { display: block; width: 100%; text-align: left; padding: 4px; font-size: 11px; line-height: 1.3; }
+  .path { font-family: var(--font-mono); font-size: 11px; }
+</style>
+</head>
+<body id="onboarding-and-dialogs">
+<div class="app">
+  <aside class="sidebar">
+    <div class="sb-header"><div class="brand"><span class="logo">▦</span>bentobox</div><div class="search">Search sessions <span style="margin-left:auto">⌘K</span></div></div>
+    <div class="sb-content"><div class="group-label">Projects</div><button class="proj-btn" data-goto="project-tree-shadcn">⌄ &nbsp; bentobox</button><div class="group-label">Session states</div><button class="proj-btn" data-goto="chat">Chat session</button></div>
+    <div class="sb-footer"><button class="foot-item" data-goto="settings-teams">Settings</button><button class="foot-item">Collapse sidebar</button></div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><span class="muted">BentoBox</span><span class="muted">›</span><span>Onboarding &amp; dialogs</span><span class="muted" style="margin-left:auto;font-size:11px">Interaction states · design sheet</span></header>
+    <div class="sheet">
+      <section class="sample wide" aria-labelledby="u3-label">
+        <div class="callout" id="u3-label"><strong>01 · U3</strong> — First run · no projects</div>
+        <div class="empty">
+          <div class="empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/></svg></div>
+          <div><h2>Add your first project</h2><p class="small">Choose a folder to start working with an agent.</p></div>
+          <button class="btn btn-default">Add project</button>
+          <div class="small">Opens the native folder picker</div>
+          <div class="steps"><span>1 &nbsp;Add project</span><span class="muted">→</span><span>2 &nbsp;Pick harness</span><span class="muted">→</span><span>3 &nbsp;Send a goal</span></div>
+          <div><div class="small" style="margin-bottom:6px">Detected harnesses</div><div class="chips"><span class="chip">Claude Code <span class="check">✓</span></span><span class="chip">Codex <span class="check">✓</span></span><span class="chip">omp not found → <button data-goto="settings-teams">Settings</button></span></div></div>
+        </div>
+      </section>
+      <section class="sample" aria-labelledby="u1-label">
+        <div class="callout" id="u1-label"><strong>02 · U1</strong> — Confirm destructive actions</div>
+        <div class="variant-label">Delete team</div>
+        <div class="dialog" role="dialog" aria-labelledby="delete-title"><h2 id="delete-title">Delete team 'reviewers'?</h2><p>This removes the team and its configuration. Existing sessions are not deleted.</p><div class="actions"><button class="btn btn-outline btn-sm">Cancel</button><button class="btn btn-sm danger">Delete</button></div></div>
+        <div class="variant-label">Stop agent</div>
+        <div class="dialog" role="dialog" aria-labelledby="stop-title"><h2 id="stop-title">Stop this agent?</h2><p>The current run will stop. Work already completed remains available.</p><div class="actions"><button class="btn btn-outline btn-sm">Cancel</button><button class="btn btn-sm danger">Stop agent</button></div></div>
+      </section>
+      <section class="sample" aria-labelledby="u8-label">
+        <div class="callout" id="u8-label"><strong>03 · U8</strong> — Loading skeletons</div>
+        <div class="skeleton-layout" aria-label="Loading project tree, chat, and agent panel" aria-busy="true">
+          <div class="sk-col"><div class="sk-title">Project tree</div><div class="bar mid"></div><div class="bar"></div><div class="bar mid"></div><div class="bar short"></div><div class="bar"></div></div>
+          <div class="sk-col"><div class="sk-title">Chat</div><div class="sk-block"><div class="bar mid"></div><div class="bar short"></div></div><div class="bar tiny"></div><div class="bar"></div><div class="bar"></div><div class="bar mid"></div><div class="sk-block"><div class="bar"></div><div class="bar short"></div></div></div>
+          <div class="sk-col"><div class="sk-title">Agent panel</div><div class="bar short"></div><div class="bar"></div><div class="bar mid"></div><div class="sk-block"><div class="bar"></div><div class="bar short"></div></div></div>
+        </div>
+      </section>
+      <section class="sample" aria-labelledby="u2-label">
+        <div class="callout" id="u2-label"><strong>04 · U2</strong> — Keyboard shortcuts · ⌘/</div>
+        <div class="dialog shortcuts" role="dialog" aria-labelledby="shortcut-title"><div class="dialog-title"><h2 id="shortcut-title">Keyboard shortcuts</h2><button aria-label="Close shortcuts">×</button></div>
+          <div class="shortcut"><span>Search</span><kbd>⌘K</kbd></div><div class="shortcut"><span>New session</span><kbd>⌘N</kbd></div><div class="shortcut"><span>Toggle sidebar</span><kbd>⌘B</kbd></div><div class="shortcut"><span>Toggle agent panel</span><kbd>⌥⌘B</kbd></div><div class="shortcut"><span>Settings</span><kbd>⌘,</kbd></div><div class="shortcut"><span>Send message</span><kbd>Enter</kbd></div><div class="shortcut"><span>New line</span><kbd>Shift+Enter</kbd></div><div class="shortcut"><span>Keyboard shortcuts</span><kbd>⌘/</kbd></div>
+        </div>
+      </section>
+      <section class="sample" aria-labelledby="u10-label">
+        <div class="callout" id="u10-label"><strong>05 · U10</strong> — Accessible icon controls</div>
+        <div class="access-example"><div class="small">Collapsed sidebar</div><div class="access-row"><button class="icon-btn" aria-label="Expand sidebar ⌘B"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M13 9l3 3-3 3"/></svg></button><span class="tooltip" role="tooltip">Expand sidebar ⌘B</span></div><div class="aria">aria-label="Expand sidebar ⌘B"</div></div>
+        <div class="access-example"><div class="small">Model favorite</div><div class="access-row"><span>Claude Opus</span><button class="icon-btn" aria-label="Add Claude Opus to favorites"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg></button></div><div class="aria">aria-label="Add Claude Opus to favorites"</div></div>
+      </section>
+      <section class="sample" aria-labelledby="e2-label">
+        <div class="callout" id="e2-label"><strong>06 · E2</strong> — ⌘K command palette</div>
+        <div class="dialog palette" role="dialog" aria-label="Search BentoBox"><div class="palette-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>permission</span><kbd>esc</kbd></div>
+          <div class="menu-label">Sessions</div><button class="result selected">Permission handling<small>bentobox · Today</small></button>
+          <div class="menu-label">Messages</div><button class="result">Chat session<small>…request <mark>permission</mark> before writing files.</small></button><button class="result">Agent review<small>Check the <mark>permission</mark> prompt…</small></button>
+          <div class="menu-label">Projects</div><button class="result">bentobox<small>Project · permission handling</small></button>
+        </div>
+      </section>
+      <section class="sample" aria-label="Notification and context menus">
+        <div class="callout"><strong>07 · E6</strong> — macOS permission notification</div>
+        <div class="notification"><div class="notification-head"><span>▦ &nbsp;BentoBox</span><span>now</span></div><p><strong>omp needs permission:</strong><br>Write <span class="path">src/App.tsx</span></p><div class="actions"><button class="btn btn-outline btn-sm">Allow</button><button class="btn btn-outline btn-sm" data-goto="chat">Open</button></div></div>
+        <div class="callout"><strong>08 · E7</strong> — Right-click row menus</div>
+        <div class="context-grid"><div><div class="context-row">Session · Chat session</div><div class="context-menu"><button>Rename</button><button>Archive</button><button class="danger">Delete…</button></div></div><div><div class="context-row">Project · bentobox</div><div class="context-menu"><button>Remove from BentoBox…</button></div></div></div>
+      </section>
+    </div>
+  </main>
+</div>
+<footer class="statusbar"><span>● Claude Code</span><span>● Codex</span><span>○ omp</span></footer>
+</body>
+</html>
