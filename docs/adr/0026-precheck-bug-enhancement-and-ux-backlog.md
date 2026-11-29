@@ -4,13 +4,13 @@ decisions:
   D1:
     title: Fix the ten precheck bugs and the four must-fix UX items before new features, then take enhancements and UX items from this backlog
     state: accepted
-    paths: []
+    paths: ["src-tauri/src/runner/**", "src-tauri/src/github/**", "src-tauri/src/teams/**", "src-tauri/src/workspace/**", "src-tauri/src/session/**", "src/features/github/**", "src/features/agent-detail/**", "src/features/settings/**", "src/App.tsx"]
     protected: false
     use_cases: []
   D2:
     title: Every UI item in this backlog has an approved design frame in .design/frames, and implementation follows that frame
     state: accepted
-    paths: []
+    paths: ["src/features/**", "src/components/**", "src/App.tsx", ".design/frames/**"]
     protected: false
     use_cases: []
 ---
