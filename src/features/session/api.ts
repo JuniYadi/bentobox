@@ -58,6 +58,7 @@ export interface SessionSummary {
   optInWorktree: boolean;
   conciseReplies: boolean;
   model: string | null;
+  effort: string | null;
   team: string | null;
   createdAt: string;
 }
@@ -85,6 +86,11 @@ export function sessionSetConcise(sessionId: number, enabled: boolean): Promise<
 /** @adr ADR-0021.D2 */
 export function sessionSetModel(sessionId: number, modelId: string | null): Promise<void> {
   return invoke("session_set_model", { sessionId, modelId });
+}
+
+/** @adr ADR-0022.D1 */
+export function sessionSetEffort(sessionId: number, effort: string | null): Promise<void> {
+  return invoke("session_set_effort", { sessionId, effort });
 }
 
 /** @adr ADR-0012.D1 */

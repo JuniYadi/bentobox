@@ -75,13 +75,14 @@ fn detection_uses_injected_path_and_executable_permissions() {
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir(first.0.join("claude")).unwrap();
     let path = std::env::join_paths([&first.0, &second.0, &second.0]).unwrap();
-    let found = CapabilityRegistry::detect(&path);
+    let overrides = crate::harness_paths::HarnessOverrides::default();
+    let found = CapabilityRegistry::detect(&path, &overrides);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].capabilities.harness_id, "codex");
     assert_eq!(found[0].executable_path, executable);
     assert!(!found[0].runnable);
     assert!(found[0].launch_note.is_some());
-    assert!(CapabilityRegistry::detect(first.0.as_os_str()).is_empty());
+    assert!(CapabilityRegistry::detect(first.0.as_os_str(), &overrides).is_empty());
 }
 
 #[cfg(unix)]
@@ -95,16 +96,17 @@ fn launch_specs_require_installed_executables_and_adapter_runtime() {
         std::fs::write(&file, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    let overrides = crate::harness_paths::HarnessOverrides::default();
     let path = dir.0.as_os_str();
-    assert_eq!(launch_spec("omp", path).unwrap().args, ["acp"]);
-    assert_eq!(launch_spec("opencode", path).unwrap().args, ["acp"]);
-    assert!(launch_spec("pi", path).is_none());
-    assert!(launch_spec("codex", path).is_none());
+    assert_eq!(launch_spec("omp", path, &overrides).unwrap().args, ["acp"]);
+    assert_eq!(launch_spec("opencode", path, &overrides).unwrap().args, ["acp"]);
+    assert!(launch_spec("pi", path, &overrides).is_none());
+    assert!(launch_spec("codex", path, &overrides).is_none());
     let npx = dir.0.join("npx");
     std::fs::write(&npx, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
     for (id, package) in [("claude", "@agentclientprotocol/claude-agent-acp"), ("codex", "@agentclientprotocol/codex-acp")] {
-        let spec = launch_spec(id, path).unwrap();
+        let spec = launch_spec(id, path, &overrides).unwrap();
         assert_eq!(spec.program, npx);
         assert_eq!(spec.args, ["-y", package]);
     }
@@ -123,7 +125,8 @@ fn detection_reads_version_and_ignores_failed_probe() {
         std::fs::write(&file, script).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let found = CapabilityRegistry::detect(dir.0.as_os_str());
+    let overrides = crate::harness_paths::HarnessOverrides::default();
+    let found = CapabilityRegistry::detect(dir.0.as_os_str(), &overrides);
     let version = |id: &str| {
         found
             .iter()
@@ -182,7 +185,8 @@ fn detection_deadline_survives_inherited_stdout() {
     .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     let start = Instant::now();
-    let found = CapabilityRegistry::detect(dir.0.as_os_str());
+    let overrides = crate::harness_paths::HarnessOverrides::default();
+    let found = CapabilityRegistry::detect(dir.0.as_os_str(), &overrides);
     let elapsed = start.elapsed();
     let pid = std::fs::read_to_string(pid_file).unwrap();
     let _ = Command::new("kill").arg(pid.trim()).status();
@@ -206,7 +210,8 @@ fn detection_probes_adapters_in_parallel_and_preserves_order() {
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let start = Instant::now();
-    let found = CapabilityRegistry::detect(dir.0.as_os_str());
+    let overrides = crate::harness_paths::HarnessOverrides::default();
+    let found = CapabilityRegistry::detect(dir.0.as_os_str(), &overrides);
     assert!(
         start.elapsed() < Duration::from_secs(3),
         "adapter probes ran too slowly"
@@ -292,6 +297,27 @@ fn adr0021_parse_model_catalog_handles_ungrouped_and_grouped() {
     assert_eq!(parse_model_catalog(Some(&no_model)), None);
 }
 
+// [ADR-0022.D1] Thought-level catalogs preserve grouped and ungrouped options and boolean values.
+#[test]
+fn effort_catalog_parses_advertised_values() {
+    use agent_client_protocol::v1::schema::{SessionConfigId, SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelect, SessionConfigSelectGroup, SessionConfigSelectOption, SessionConfigSelectOptions, SessionConfigValueId};
+    let option = |id: &str| SessionConfigSelectOption::new(SessionConfigValueId::new(id), id).description(Some(format!("description {id}")));
+    let config = |options| SessionConfigOption::new(SessionConfigId::new("reasoning"), "Effort", SessionConfigKind::Select(SessionConfigSelect::new(SessionConfigValueId::new("xhigh"), options))).category(Some(SessionConfigOptionCategory::ThoughtLevel));
+    let ungrouped = config(SessionConfigSelectOptions::Ungrouped(vec![option("minimal"), option("xhigh")]));
+    let catalog = parse_effort_catalog(Some(&[ungrouped])).unwrap();
+    assert_eq!(catalog.config_id, "reasoning");
+    assert_eq!(catalog.options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), vec!["minimal", "xhigh"]);
+    assert_eq!(catalog.options[0].description.as_deref(), Some("description minimal"));
+    let grouped = config(SessionConfigSelectOptions::Grouped(vec![SessionConfigSelectGroup::new("a", "A", vec![option("minimal")]), SessionConfigSelectGroup::new("b", "B", vec![option("xhigh")])]));
+    assert_eq!(parse_effort_catalog(Some(&[grouped])).unwrap().options, catalog.options);
+    let boolean = SessionConfigOption::boolean("thinking", "Thinking", true).category(Some(SessionConfigOptionCategory::ThoughtLevel));
+    let boolean = parse_effort_catalog(Some(&[boolean])).unwrap();
+    assert_eq!((boolean.kind.as_str(), boolean.current.as_deref(), boolean.options.len()), ("boolean", Some("true"), 0));
+    assert!(parse_effort_catalog(Some(&[])).is_none());
+    let legacy: ModelCatalog = serde_json::from_str(r#"{"models":[],"currentModel":null,"status":"unadvertised","note":null}"#).unwrap();
+    assert!(legacy.effort.is_none());
+}
+
 // [ADR-0021.D1] Cached model catalog roundtrips and only ready/unadvertised catalogs are stored.
 #[test]
 fn adr0021_model_catalog_cache_storage_and_refresh() {
@@ -299,6 +325,7 @@ fn adr0021_model_catalog_cache_storage_and_refresh() {
     let catalog = ModelCatalog {
         models: vec![ModelOption { id: "m1".into(), name: "Model 1".into() }],
         current_model: Some("m1".into()),
+        effort: None,
         status: "ready".into(),
         note: None,
     };
@@ -311,6 +338,7 @@ fn adr0021_model_catalog_cache_storage_and_refresh() {
     let err_catalog = ModelCatalog {
         models: vec![],
         current_model: None,
+        effort: None,
         status: "auth_required".into(),
         note: Some("needs login".into()),
     };

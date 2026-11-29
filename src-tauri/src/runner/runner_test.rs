@@ -29,6 +29,7 @@ client_caps = {}
 session_counter = 0
 selected_mode = None
 selected_model = None
+effort_by_session = {}
 call_order = []
 session_prompts = {}
 permission_sessions = {}
@@ -96,6 +97,10 @@ for line in sys.stdin:
                     {'value': 'gpt-4o', 'name': 'Standard Model'}
                 ]
             }]
+        if scenario in ('effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default', 'effort_title') and (session_counter == 1 or scenario == 'effort_title'):
+            res['configOptions'] = [{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'minimal','options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}]
+            if scenario in ('effort_model', 'effort_model_remove', 'effort_model_default'):
+                res['configOptions'].append({'id':'model-select','name':'Model','category':'model','type':'select','currentValue':'old','options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]})
         reply(msg['id'], res)
     elif method == 'session/set_mode':
         selected_mode = msg.get('params', {}).get('modeId')
@@ -106,7 +111,19 @@ for line in sys.stdin:
         if isinstance(val, dict):
             val = val.get('value', val)
         selected_model = val
-        reply(msg['id'], {'configOptions': []})
+        if msg.get('params', {}).get('configId') == 'reasoning': effort_by_session[msg['params']['sessionId']] = val
+        if scenario in ('effort_inspect', 'effort_title', 'effort_model_default') and msg.get('params', {}).get('configId') == 'reasoning':
+            opts = [{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':val,'options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}]
+            update(msg['params']['sessionId'], {'sessionUpdate':'config_option_update','configOptions':opts})
+            reply(msg['id'], {'configOptions':opts})
+        elif scenario == 'effort_model' and msg.get('params', {}).get('configId') == 'model-select':
+            reply(msg['id'], {'configOptions':[{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'minimal','options':[{'value':'minimal','name':'Minimal'}]}, {'id':'model-select','name':'Model','category':'model','type':'select','currentValue':val,'options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]}]})
+        elif scenario == 'effort_model_remove' and msg.get('params', {}).get('configId') == 'model-select':
+            reply(msg['id'], {'configOptions':[{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':val,'options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]}]})
+        elif scenario == 'effort_model_default' and msg.get('params', {}).get('configId') == 'model-select':
+            reply(msg['id'], {'configOptions':[{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'xhigh','options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}, {'id':'model-select','name':'Model','category':'model','type':'select','currentValue':val,'options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]}]})
+        else:
+            reply(msg['id'], {'configOptions': []})
         if scenario == 'model_update':
             update(sess_id, {
                 'sessionUpdate': 'config_option_update',
@@ -128,6 +145,10 @@ for line in sys.stdin:
         prompt_session = msg.get('params', {}).get('sessionId', 'session-1')
         session_prompts[prompt_session] = prompt_id
         prompt_text = msg['params']['prompt'][0]['text']
+        if scenario == 'effort_title' and 'Generate a short plain-text title' in prompt_text:
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Title effort '+str(effort_by_session.get(prompt_session, 'default'))}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
         if 'Generate a short plain-text title' in prompt_text:
             if scenario == 'title_fail':
                 send({'jsonrpc':'2.0','id':prompt_id,'error':{'code':-32000,'message':'Title generation failed'}})
@@ -151,7 +172,7 @@ for line in sys.stdin:
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':json.dumps({'cwd':cwd,'prompt':prompt_text,'turn':turn})}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
-        if scenario == 'model_inspect':
+        if scenario in ('model_inspect', 'effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default'):
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':json.dumps({'selected_model': selected_model, 'call_order': call_order})}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
@@ -215,7 +236,7 @@ fn setup() -> (Runner, i64, Arc<TaskControl>, watch::Receiver<bool>, PlanTask) {
         stop,
     });
     runner.registry.lock().unwrap().running.insert((session, "task".into()), control.clone());
-    let task = PlanTask { id: "task".into(), title: "Do the task".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "running".into() };
+    let task = PlanTask { id: "task".into(), title: "Do the task".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "running".into() };
     (runner, session, control, receiver, task)
 }
 
@@ -390,7 +411,7 @@ fn real_agent_omp_smoke() {
         let session_id = store.create_session("active").unwrap();
         store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), session_id]).unwrap();
         let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
-        let task = PlanTask { id: "task-1".into(), title: "Reply with OK without making changes".into(), team: "".into(), pinned: false, harness: "omp".into(), model: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task-1".into(), title: "Reply with OK without making changes".into(), team: "".into(), pinned: false, harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         let plan = session::propose(&store, session_id, vec![task]).unwrap();
         session::approve(&store, session_id, plan.revision).unwrap();
         assert_eq!(runner.start(session_id).unwrap(), ["task-1"]);
@@ -989,7 +1010,7 @@ fn title_model_selection_per_harness_with_fallback() {
                 *cap.lock().unwrap() = Some(title.to_string());
             }));
             runner.launch = Arc::new(|_| Some(launch("models")));
-            let task = PlanTask { id: "task".into(), title: "Write an algorithm".into(), team: "".into(), pinned: false, harness: harness.into(), model: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+            let task = PlanTask { id: "task".into(), title: "Write an algorithm".into(), team: "".into(), pinned: false, harness: harness.into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
             session::propose(&runner.store, session_id, vec![task]).unwrap();
             session::approve(&runner.store, session_id, 1).unwrap();
             runner.start(session_id).unwrap();
@@ -1041,7 +1062,7 @@ fn typed_title_not_overwritten_by_generated_title() {
         let session = store.create_named_session("User Typed Title", proj.id, &root, false).unwrap();
         let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
         runner.launch = Arc::new(|_| Some(launch("models")));
-        let task = PlanTask { id: "task".into(), title: "Do work".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task".into(), title: "Do work".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         session::propose(&runner.store, session.id, vec![task]).unwrap();
         session::approve(&runner.store, session.id, 1).unwrap();
         runner.start(session.id).unwrap();
@@ -1067,7 +1088,7 @@ fn failed_or_timed_out_title_keeps_truncated_first_message() {
         let session = store.create_named_session("New session", proj.id, &root, false).unwrap();
         let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
         runner.launch = Arc::new(|_| Some(launch("title_fail")));
-        let task = PlanTask { id: "task".into(), title: "Investigate and solve the issue with concurrency in runner".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task".into(), title: "Investigate and solve the issue with concurrency in runner".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         session::propose(&runner.store, session.id, vec![task]).unwrap();
         session::approve(&runner.store, session.id, 1).unwrap();
         runner.start(session.id).unwrap();
@@ -1155,7 +1176,7 @@ fn recover_marks_orphaned_review_tasks_interrupted() {
     let store = Store::open(":memory:").unwrap();
     let session_id = store.create_session("active").unwrap();
     let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
-    let task = PlanTask { id: "task-r".into(), title: "Review task".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+    let task = PlanTask { id: "task-r".into(), title: "Review task".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
     session::propose(&store, session_id, vec![task]).unwrap();
     session::approve(&store, session_id, 1).unwrap();
     session::transition(&store, session_id, "task-r", "running").unwrap();
@@ -1214,7 +1235,7 @@ fn session_transition_allows_review_to_running() {
     // [ADR-0018.D2] Task transition must allow review -> running for a subsequent turn
     let store = Store::open(":memory:").unwrap();
     let session = store.create_session("active").unwrap();
-    let task = PlanTask { id: "task-1".into(), title: "Work".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+    let task = PlanTask { id: "task-1".into(), title: "Work".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
     session::propose(&store, session, vec![task]).unwrap();
     session::approve(&store, session, 1).unwrap();
     session::transition(&store, session, "task-1", "running").unwrap();
@@ -1252,7 +1273,7 @@ fn adr0020_multi_task_and_task_with_files_keep_wrapper() {
         // Case 1: Multi-task plan (2 tasks) without files still uses wrapper
         {
             let (runner, session_id, control, stop, task1) = setup();
-            let task2 = PlanTask { id: "task2".into(), title: "Second".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+            let task2 = PlanTask { id: "task2".into(), title: "Second".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
             session::propose(&runner.store, session_id, vec![task1.clone(), task2]).unwrap();
             session::approve(&runner.store, session_id, 1).unwrap();
             let worker = runner.clone();
@@ -1388,6 +1409,187 @@ fn adr0020_concise_replies_prepends_instruction_and_toggling_applies_dynamically
     });
 }
 
+// [ADR-0022.D1] Routed effort is applied before prompting only when advertised.
+#[test]
+fn routed_effort_applies_or_logs_unavailable() {
+    tauri::async_runtime::block_on(async {
+        for (desired, expected) in [("xhigh", true), ("unknown", false)] {
+            let (runner, session_id, control, stop, mut task) = setup();
+            task.effort = Some(desired.into());
+            let worker = runner.clone();
+            let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+            let handle = tauri::async_runtime::spawn(async move {
+                worker.execute(session_id, &task, &cwd, control, stop, launch("effort_inspect"), Duration::from_secs(5)).await
+            });
+            let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+            let msg = events.iter().find(|e| e.kind == "agent_message").unwrap();
+            let parsed: serde_json::Value = serde_json::from_str(msg.payload["text"].as_str().unwrap()).unwrap();
+            if expected {
+                assert_eq!(parsed["selected_model"], desired);
+                assert_eq!(parsed["call_order"], json!(["set_config_option", "prompt"]));
+            } else {
+                assert!(parsed["selected_model"].is_null());
+                assert!(events.iter().any(|event| event.kind == "agent_log" && event.payload["text"].as_str().unwrap().contains("unknown")));
+            }
+            runner.stop(session_id, "task").unwrap();
+            assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+        }
+    });
+}
+
+// [ADR-0022.D1] Live changes reject unknown values, suppress echoes and restore the initial default.
+#[test]
+fn live_effort_validates_and_restores_default() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_inspect"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        assert!(runner.set_effort(session_id, "task", Some("unknown")).await.is_err());
+        runner.set_effort(session_id, "task", Some("xhigh")).await.unwrap();
+        runner.set_effort(session_id, "task", None).await.unwrap();
+        let events = wait_for(&runner.store, session_id, "session_effort_changed", 2).await;
+        let changes: Vec<_> = events.iter().filter(|e| e.kind == "session_effort_changed").collect();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].payload["current"], "xhigh");
+        assert!(changes[1].payload["current"].is_null());
+        assert_eq!(runner.store.session_effort(session_id).unwrap(), None);
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D1] Changing model resets a persisted effort that the new model no longer advertises.
+#[test]
+fn model_change_resets_unadvertised_saved_effort() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_model"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.store.set_session_effort(session_id, Some("xhigh")).unwrap();
+        runner.set_model(session_id, "task", "new").await.unwrap();
+        assert_eq!(runner.store.session_effort(session_id).unwrap(), None);
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        assert!(events.iter().any(|e| e.kind == "session_effort_changed" && e.payload["current"].is_null()));
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D1] A model change that removes thought level publishes one removal and resets saved effort once.
+#[test]
+fn model_change_removes_effort_catalog_and_resets_saved_effort() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_model_remove"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.store.set_session_effort(session_id, Some("xhigh")).unwrap();
+        runner.set_model(session_id, "task", "new").await.unwrap();
+        assert_eq!(runner.store.session_effort(session_id).unwrap(), None);
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let removals: Vec<_> = events.iter().filter(|e| e.kind == "session_efforts" && e.payload["configId"].is_null()).collect();
+        assert_eq!(removals.len(), 1);
+        assert_eq!(removals[0].payload, json!({"plan_task_id": "task", "configId": null, "kind": null, "available": [], "current": null}));
+        let changes: Vec<_> = events.iter().filter(|e| e.kind == "session_effort_changed").collect();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].payload["current"], serde_json::Value::Null);
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D1] After a model change that changes the agent's default effort, clearing a live effort restores the new default or no-ops when none applied.
+#[test]
+fn model_change_updates_default_effort_restored_on_clear() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let worker_control = control.clone();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, worker_control, stop, launch("effort_model_default"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+
+        // When no live effort was applied, clearing is a no-op
+        assert!(runner.set_effort(session_id, "task", None).await.is_ok());
+        let events_before = runner.store.events(session_id, 0, 1000).unwrap();
+        assert!(!events_before.iter().any(|e| e.kind == "session_effort_changed"));
+
+        // Switch to model "new", which advertises "xhigh" as the new default
+        runner.set_model(session_id, "task", "new").await.unwrap();
+        {
+            let active = control.active_session.lock().unwrap();
+            let session = active.as_ref().unwrap();
+            assert_eq!(session.initial_effort.as_deref(), Some("xhigh"));
+        }
+
+        // Apply live effort "minimal"
+        runner.set_effort(session_id, "task", Some("minimal")).await.unwrap();
+
+        // Clear live effort: restores the new default "xhigh"
+        runner.set_effort(session_id, "task", None).await.unwrap();
+        assert_eq!(runner.store.session_effort(session_id).unwrap(), None);
+        {
+            let active = control.active_session.lock().unwrap();
+            let session = active.as_ref().unwrap();
+            assert_eq!(session.initial_effort.as_deref(), Some("xhigh"));
+            assert_eq!(session.effort.as_ref().and_then(|e| e.current.as_deref()), Some("xhigh"));
+            assert!(!session.effort_applied);
+        }
+
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let changes: Vec<_> = events.iter().filter(|e| e.kind == "session_effort_changed").collect();
+        assert_eq!(changes.len(), 3);
+        assert_eq!(changes[0].payload["current"], "xhigh");
+        assert_eq!(changes[1].payload["current"], "minimal");
+        assert!(changes[2].payload["current"].is_null());
+
+        // Clearing again when none is applied is a no-op
+        assert!(runner.set_effort(session_id, "task", None).await.is_ok());
+        let events_after = runner.store.events(session_id, 0, 1000).unwrap();
+        assert_eq!(events_after.iter().filter(|e| e.kind == "session_effort_changed").count(), 3);
+
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D1] The title session ignores the foreground session's stored effort.
+#[test]
+fn title_session_ignores_session_effort() {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, control, stop, task) = setup();
+        runner.store.set_session_effort(session_id, Some("xhigh")).unwrap();
+        let title = Arc::new(Mutex::new(None));
+        let captured = title.clone();
+        runner.title_emit = Arc::new(move |_, value| { *captured.lock().unwrap() = Some(value.to_string()); });
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_title"), Duration::from_secs(5)).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async { loop {
+            if title.lock().unwrap().is_some() { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }}).await.unwrap();
+        assert_eq!(title.lock().unwrap().as_deref(), Some("Title effort default"));
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
 // [ADR-0021.D2] Selected model is applied with set_config_option before the first prompt.
 #[test]
 fn adr0021_model_applied_before_first_prompt() {
@@ -1502,6 +1704,7 @@ fn adr0021_title_session_unaffected_by_sessions_model() {
             pinned: false,
             harness: "claude-code".into(),
             model: Some("gpt-4o".into()),
+            effort: None,
             worktree: false,
             files: vec![],
             dependencies: vec![],

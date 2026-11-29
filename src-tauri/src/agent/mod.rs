@@ -1,5 +1,6 @@
 // @adr ADR-0001.D1
 // @adr ADR-0021.D1
+// @adr ADR-0022.D1
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, schema::ProtocolVersion};
 use agent_client_protocol::v1::schema::{
     ClientCapabilities, Implementation, InitializeRequest, NewSessionRequest,
@@ -79,12 +80,32 @@ pub struct ModelOption {
     pub name: String,
 }
 
+/// @adr ADR-0022.D1
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EffortOption {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+}
+
+/// @adr ADR-0022.D1
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EffortCatalog {
+    pub config_id: String,
+    pub kind: String,
+    pub options: Vec<EffortOption>,
+    pub current: Option<String>,
+}
+
 /// @adr ADR-0021.D1
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCatalog {
     pub models: Vec<ModelOption>,
     pub current_model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<EffortCatalog>,
     pub status: String,
     pub note: Option<String>,
 }
@@ -142,10 +163,28 @@ pub(crate) fn parse_model_catalog(configs: Option<&[SessionConfigOption]>) -> Op
     Some((models, current_model))
 }
 
+/// @adr ADR-0022.D1
+pub(crate) fn parse_effort_catalog(configs: Option<&[SessionConfigOption]>) -> Option<EffortCatalog> {
+    let config = configs?.iter().find(|cfg| cfg.category == Some(SessionConfigOptionCategory::ThoughtLevel))?;
+    let (kind, options, current) = match &config.kind {
+        SessionConfigKind::Select(select) => {
+            let opts: Vec<_> = match &select.options {
+                SessionConfigSelectOptions::Ungrouped(opts) => opts.iter().collect(),
+                SessionConfigSelectOptions::Grouped(groups) => groups.iter().flat_map(|group| group.options.iter()).collect(),
+                _ => Vec::new(),
+            };
+            ("select", opts.into_iter().map(|opt| EffortOption { id: opt.value.0.to_string(), name: opt.name.clone(), description: opt.description.clone() }).collect(), Some(select.current_value.0.to_string()))
+        }
+        SessionConfigKind::Boolean(boolean) => ("boolean", Vec::new(), Some(boolean.current_value.to_string())),
+        _ => return None,
+    };
+    Some(EffortCatalog { config_id: config.id.0.to_string(), kind: kind.into(), options, current })
+}
+
 /// @adr ADR-0021.D1
 pub(crate) fn model_cache_key(harness: &str, binary_version: Option<&str>) -> String {
     let version = binary_version.unwrap_or("unknown");
-    format!("acp_models:{harness}:{version}")
+    format!("acp_models_v2:{harness}:{version}")
 }
 
 /// @adr ADR-0021.D1
@@ -184,10 +223,12 @@ pub async fn list_models_with(
     probe_timeout: Duration,
     path_os: Option<OsString>,
 ) -> Result<ModelCatalog, String> {
+    let overrides = store.harness_overrides()?;
     let path_val = path_os.or_else(|| std::env::var_os("PATH")).unwrap_or_default();
     let path_detect = path_val.clone();
+    let overrides_detect = overrides.clone();
     let detected = tauri::async_runtime::spawn_blocking(move || {
-        CapabilityRegistry::detect(&path_detect)
+        CapabilityRegistry::detect(&path_detect, &overrides_detect)
     }).await.map_err(|e| e.to_string())?;
     let harness_info = detected.into_iter().find(|d| d.capabilities.harness_id == harness);
 
@@ -195,6 +236,7 @@ pub async fn list_models_with(
         return Ok(ModelCatalog {
             models: Vec::new(),
             current_model: None,
+            effort: None,
             status: "unavailable".into(),
             note: Some("harness unknown or not detected".into()),
         });
@@ -204,6 +246,7 @@ pub async fn list_models_with(
         return Ok(ModelCatalog {
             models: Vec::new(),
             current_model: None,
+            effort: None,
             status: "unavailable".into(),
             note: Some(detected_harness.launch_note.unwrap_or_else(|| "harness is not runnable via ACP".into())),
         });
@@ -236,7 +279,7 @@ pub async fn list_models_with(
         };
     }
 
-    let probe_res = probe_harness_catalog(&harness, &path_val, probe_timeout).await;
+    let probe_res = probe_harness_catalog(&harness, &path_val, &overrides, probe_timeout).await;
     drop(_leader_guard);
 
     match &probe_res {
@@ -252,13 +295,14 @@ pub async fn list_models_with(
     }
 }
 
-async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -> Result<ModelCatalog, String> {
-    let spec = match launch_spec(harness, path) {
+async fn probe_harness_catalog(harness: &str, path: &OsStr, overrides: &crate::harness_paths::HarnessOverrides, timeout: Duration) -> Result<ModelCatalog, String> {
+    let spec = match launch_spec(harness, path, overrides) {
         Some(s) => s,
         None => {
             return Ok(ModelCatalog {
                 models: Vec::new(),
                 current_model: None,
+                effort: None,
                 status: "unavailable".into(),
                 note: Some("launch spec not available".into()),
             });
@@ -286,6 +330,7 @@ async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -
                     *out_ref.lock().unwrap() = Some(ModelCatalog {
                         models: Vec::new(),
                         current_model: None,
+                        effort: None,
                         status: "unavailable".into(),
                         note: Some(err.to_string()),
                     });
@@ -296,11 +341,13 @@ async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -
             let session_res = conn.send_request(NewSessionRequest::new(cwd)).block_task().await;
             match session_res {
                 Ok(session) => {
+                    let effort = parse_effort_catalog(session.config_options.as_deref());
                     if let Some((models, current_model)) = parse_model_catalog(session.config_options.as_deref()) {
                         if models.is_empty() {
                             *out_ref.lock().unwrap() = Some(ModelCatalog {
                                 models: Vec::new(),
                                 current_model: None,
+                                effort: effort.clone(),
                                 status: "unadvertised".into(),
                                 note: None,
                             });
@@ -308,6 +355,7 @@ async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -
                             *out_ref.lock().unwrap() = Some(ModelCatalog {
                                 models,
                                 current_model,
+                                effort: effort.clone(),
                                 status: "ready".into(),
                                 note: None,
                             });
@@ -316,6 +364,7 @@ async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -
                         *out_ref.lock().unwrap() = Some(ModelCatalog {
                             models: Vec::new(),
                             current_model: None,
+                            effort,
                             status: "unadvertised".into(),
                             note: None,
                         });
@@ -326,6 +375,7 @@ async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -
                         *out_ref.lock().unwrap() = Some(ModelCatalog {
                             models: Vec::new(),
                             current_model: None,
+                            effort: None,
                             status: "auth_required".into(),
                             note: Some(err.message.to_string()),
                         });
@@ -333,6 +383,7 @@ async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -
                         *out_ref.lock().unwrap() = Some(ModelCatalog {
                             models: Vec::new(),
                             current_model: None,
+                            effort: None,
                             status: "unavailable".into(),
                             note: Some(err.to_string()),
                         });
@@ -346,6 +397,7 @@ async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -
         let res = outcome_cell.lock().unwrap().take().unwrap_or_else(|| ModelCatalog {
             models: Vec::new(),
             current_model: None,
+            effort: None,
             status: "unavailable".into(),
             note: Some("probe connection closed prematurely".into()),
         });
@@ -357,6 +409,7 @@ async fn probe_harness_catalog(harness: &str, path: &OsStr, timeout: Duration) -
         Err(_) => Ok(ModelCatalog {
             models: Vec::new(),
             current_model: None,
+            effort: None,
             status: "timeout".into(),
             note: Some("model probe timed out".into()),
         }),
@@ -377,20 +430,20 @@ pub async fn agent_list_models(
 pub trait AgentAdapter {
     fn capabilities(&self) -> CapabilityDescriptor;
 
-    fn detect(&self, path: &OsStr) -> Option<DetectedHarness> {
+    fn detect(&self, path: &OsStr, overrides: &crate::harness_paths::HarnessOverrides) -> Option<DetectedHarness> {
         let mut capabilities = self.capabilities();
-        find_executable(&capabilities.executable, path).map(|executable_path| {
-            capabilities.binary_version = probe_version(&executable_path);
-            let adapter = matches!(capabilities.harness_id.as_str(), "claude" | "codex");
-            let runnable = capabilities.transport == TransportKind::Acp
-                && (!adapter || find_executable("npx", path).is_some());
-            let launch_note = adapter.then(|| "Downloads the adapter with npx on first use".to_string());
-            DetectedHarness {
-                capabilities,
-                executable_path,
-                runnable,
-                launch_note,
-            }
+        let id = &capabilities.harness_id;
+        let executable_path = resolve_path(id, crate::harness_paths::PathKind::Executable, &capabilities.executable, path, overrides)?;
+        capabilities.binary_version = probe_version(&executable_path);
+        let adapter = matches!(id.as_str(), "claude" | "codex");
+        let launcher_available = !adapter || resolve_path(id, crate::harness_paths::PathKind::Launcher, "npx", path, overrides).is_some();
+        let runnable = capabilities.transport == TransportKind::Acp && launcher_available;
+        let launch_note = adapter.then(|| "Downloads the adapter with npx on first use".to_string());
+        Some(DetectedHarness {
+            capabilities,
+            executable_path,
+            runnable,
+            launch_note,
         })
     }
 }
@@ -467,6 +520,10 @@ static ADAPTERS: &[DeclaredAdapter] = &[
 pub struct CapabilityRegistry;
 
 impl CapabilityRegistry {
+    pub fn all() -> Vec<&'static dyn AgentAdapter> {
+        ADAPTERS.iter().map(|a| a as &dyn AgentAdapter).collect()
+    }
+
     pub fn get(harness_id: &str) -> Option<&'static dyn AgentAdapter> {
         ADAPTERS
             .iter()
@@ -474,11 +531,11 @@ impl CapabilityRegistry {
             .map(|adapter| adapter as &dyn AgentAdapter)
     }
 
-    pub fn detect(path: &OsStr) -> Vec<DetectedHarness> {
+    pub fn detect(path: &OsStr, overrides: &crate::harness_paths::HarnessOverrides) -> Vec<DetectedHarness> {
         std::thread::scope(|scope| {
             let probes: Vec<_> = ADAPTERS
                 .iter()
-                .map(|adapter| scope.spawn(move || adapter.detect(path)))
+                .map(|adapter| scope.spawn(move || adapter.detect(path, overrides)))
                 .collect();
             probes
                 .into_iter()
@@ -496,12 +553,12 @@ pub struct LaunchSpec {
 }
 
 /// @adr ADR-0001.D1
-pub fn launch_spec(harness_id: &str, path: &OsStr) -> Option<LaunchSpec> {
+pub fn launch_spec(harness_id: &str, path: &OsStr, overrides: &crate::harness_paths::HarnessOverrides) -> Option<LaunchSpec> {
     let adapter = ADAPTERS.iter().find(|adapter| adapter.id == harness_id)?;
     if adapter.transport != TransportKind::Acp { return None; }
-    let executable = find_executable(adapter.executable, path)?;
+    let executable = resolve_path(harness_id, crate::harness_paths::PathKind::Executable, adapter.executable, path, overrides)?;
     let program = if matches!(harness_id, "claude" | "codex") {
-        find_executable("npx", path)?
+        resolve_path(harness_id, crate::harness_paths::PathKind::Launcher, "npx", path, overrides)?
     } else {
         executable
     };
@@ -511,7 +568,23 @@ pub fn launch_spec(harness_id: &str, path: &OsStr) -> Option<LaunchSpec> {
     })
 }
 
-fn find_executable(name: &str, path: &OsStr) -> Option<PathBuf> {
+pub fn resolve_path(
+    harness_id: &str,
+    kind: crate::harness_paths::PathKind,
+    default_name: &str,
+    path: &OsStr,
+    overrides: &crate::harness_paths::HarnessOverrides,
+) -> Option<PathBuf> {
+    if let Some(custom) = overrides.get(harness_id, kind) {
+        if is_executable(custom) {
+            return Some(custom.to_path_buf());
+        }
+        return None;
+    }
+    find_executable(default_name, path)
+}
+
+pub fn find_executable(name: &str, path: &OsStr) -> Option<PathBuf> {
     let pathext =
         std::env::var_os("PATHEXT").unwrap_or_else(|| OsString::from(".COM;.EXE;.BAT;.CMD"));
     let names = executable_names(name, cfg!(windows), &pathext);
@@ -547,7 +620,7 @@ fn executable_names(name: &str, is_windows: bool, pathext: &OsStr) -> Vec<OsStri
         .collect()
 }
 
-fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
     };
@@ -565,15 +638,19 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-fn probe_version(executable: &Path) -> Option<String> {
+pub fn probe_version(executable: &Path) -> Option<String> {
+    probe_version_result(executable).ok().flatten()
+}
+
+pub fn probe_version_result(executable: &Path) -> Result<Option<String>, String> {
     let mut child = Command::new(executable)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
+        .map_err(|e| e.to_string())?;
+    let stdout = child.stdout.take().ok_or_else(|| "failed to capture stdout".to_string())?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -586,32 +663,34 @@ fn probe_version(executable: &Path) -> Option<String> {
             Ok(Some(status)) if status.success() => {
                 let bytes = receiver
                     .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .ok()?
-                    .ok()?;
-                let version = String::from_utf8(bytes).ok()?;
+                    .map_err(|_| "timed out reading stdout".to_string())?
+                    .map_err(|e| e.to_string())?;
+                let version = String::from_utf8(bytes).map_err(|e| e.to_string())?;
                 let version = version.trim();
-                return (!version.is_empty()).then(|| version.to_owned());
+                return Ok((!version.is_empty()).then(|| version.to_owned()));
             }
-            Ok(Some(_)) => return None,
+            Ok(Some(status)) => return Err(format!("exit status {status}")),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Err("timed out waiting for --version".into());
             }
         }
     }
 }
 
 #[tauri::command]
-pub async fn list_detected_harnesses() -> Vec<DetectedHarness> {
-    tauri::async_runtime::spawn_blocking(|| {
-        std::env::var_os("PATH")
-            .map(|path| CapabilityRegistry::detect(&path))
-            .unwrap_or_default()
+pub async fn list_detected_harnesses(store: State<'_, Store>) -> Result<Vec<DetectedHarness>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let overrides = store.harness_overrides()?;
+        Ok(std::env::var_os("PATH")
+            .map(|path| CapabilityRegistry::detect(&path, &overrides))
+            .unwrap_or_default())
     })
     .await
-    .expect("harness detection task panicked")
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

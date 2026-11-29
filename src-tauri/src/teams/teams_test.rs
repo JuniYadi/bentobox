@@ -1,13 +1,17 @@
 use super::*;
 use crate::agent::{write_cached_model_catalog, Features, ModelCatalog, ModelOption};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn test_store() -> (Store, PathBuf) {
+    let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("bentobox-teams-test-{}-{unique}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("bentobox-teams-test-{}-{unique}-{id}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let path = root.join("db.sqlite");
     let store = Store::open(&path).unwrap();
@@ -505,6 +509,7 @@ fn adr0011_generator_uses_cached_catalog_models() {
             },
         ],
         current_model: Some("claude-3-7-sonnet".to_string()),
+        effort: None,
         status: "ready".to_string(),
         note: None,
     };

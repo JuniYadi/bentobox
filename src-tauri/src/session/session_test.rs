@@ -12,9 +12,42 @@ fn store() -> (Store, std::path::PathBuf) {
     (store, root)
 }
 fn task(id: &str, dependencies: &[&str]) -> PlanTask {
-    PlanTask { id: id.into(), title: id.into(), team: "team".into(), harness: "harness".into(), model: None, worktree: true, files: vec![], dependencies: dependencies.iter().map(|s| (*s).into()).collect(), estimated_tokens: Some(100), status: String::new(), pinned: false }
+    PlanTask { id: id.into(), title: id.into(), team: "team".into(), harness: "harness".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: dependencies.iter().map(|s| (*s).into()).collect(), estimated_tokens: Some(100), status: String::new(), pinned: false }
 }
 fn cleanup(root: &std::path::Path) { std::fs::remove_dir_all(root).unwrap(); }
+
+// [ADR-0022.D1] Session effort persists across reopen and unknown sessions are rejected.
+#[test]
+fn session_effort_persists() {
+    let (store, root) = store();
+    let id = store.create_session("active").unwrap();
+    store.set_session_effort(id, Some("extra")).unwrap();
+    assert!(store.set_session_effort(id + 1, None).is_err());
+    drop(store);
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    assert_eq!(store.session_effort(id).unwrap().as_deref(), Some("extra"));
+    store.set_session_effort(id, None).unwrap();
+    assert_eq!(store.session_effort(id).unwrap(), None);
+    drop(store);
+    cleanup(&root);
+}
+
+// [ADR-0022.D1] Routed task effort survives plan persistence and approval.
+#[test]
+fn routed_effort_survives_plan_reopen() {
+    let (store, root) = store();
+    let id = store.create_session("active").unwrap();
+    let mut routed = task("routed", &[]);
+    routed.effort = Some("xhigh".into());
+    let plan = propose(&store, id, vec![routed]).unwrap();
+    approve(&store, id, plan.revision).unwrap();
+    drop(store);
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let plan: Plan = serde_json::from_str(&store.load_plan(id).unwrap().unwrap()).unwrap();
+    assert_eq!(plan.tasks[0].effort.as_deref(), Some("xhigh"));
+    drop(store);
+    cleanup(&root);
+}
 
 #[test]
 fn legacy_plan_without_files_deserializes() {

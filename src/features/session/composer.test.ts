@@ -6,7 +6,6 @@ import {
   buildOneTaskPlan,
   getComposerHarnessOptions,
   getModelDisplayName,
-  harnessMonogram,
   modelPickerState,
   phaseStepState,
   resolveSendRoute,
@@ -14,6 +13,7 @@ import {
   toggleSessionConcise,
   unavailableRouteDecision,
   inlineRouteActiveTaskError,
+  validateHarnessRoute,
 } from "./composer";
 
 const sampleHarnesses: DetectedHarness[] = [
@@ -376,19 +376,19 @@ describe("[ADR-0021.D2] modelPickerState mapping", () => {
   });
 
   test("maps auth_required with note", () => {
-    const state = modelPickerState({ status: "auth_required", models: [], currentModel: null, note: "Login with claude login" });
+    const state = modelPickerState({ status: "auth_required", models: [], currentModel: null, note: "Login with claude login", effort: null });
     expect(state).toEqual({ status: "auth_required", message: "Sign in to list models", models: [], retry: false, note: "Login with claude login" });
   });
 
   test("maps timeout and unavailable to retryable states with note", () => {
-    expect(modelPickerState({ status: "timeout", models: [], currentModel: null, note: "Process timed out" })).toEqual({
+    expect(modelPickerState({ status: "timeout", models: [], currentModel: null, note: "Process timed out", effort: null })).toEqual({
       status: "timeout",
       message: "Could not load models",
       models: [],
       retry: true,
       note: "Process timed out",
     });
-    expect(modelPickerState({ status: "unavailable", models: [], currentModel: null, note: "Harness not runnable" })).toEqual({
+    expect(modelPickerState({ status: "unavailable", models: [], currentModel: null, note: "Harness not runnable", effort: null })).toEqual({
       status: "unavailable",
       message: "Could not load models",
       models: [],
@@ -398,14 +398,14 @@ describe("[ADR-0021.D2] modelPickerState mapping", () => {
   });
 
   test("maps unadvertised and empty models list without inventing names", () => {
-    expect(modelPickerState({ status: "unadvertised", models: [], currentModel: null, note: null })).toEqual({
+    expect(modelPickerState({ status: "unadvertised", models: [], currentModel: null, note: null, effort: null })).toEqual({
       status: "unadvertised",
       message: "Model selection not advertised by this agent",
       models: [],
       retry: false,
       note: null,
     });
-    expect(modelPickerState({ status: "ready", models: [], currentModel: null, note: null })).toEqual({
+    expect(modelPickerState({ status: "ready", models: [], currentModel: null, note: null, effort: null })).toEqual({
       status: "unadvertised",
       message: "Model selection not advertised by this agent",
       models: [],
@@ -420,6 +420,7 @@ describe("[ADR-0021.D2] modelPickerState mapping", () => {
       models: [{ id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" }],
       currentModel: "sonnet",
       note: null,
+      effort: null,
     });
     expect(state.status).toBe("ready");
     expect(state.message).toBeNull();
@@ -428,16 +429,7 @@ describe("[ADR-0021.D2] modelPickerState mapping", () => {
   });
 });
 
-describe("[ADR-0021.D2] harnessMonogram and getModelDisplayName", () => {
-  test("harnessMonogram returns correct 2-letter badges", () => {
-    expect(harnessMonogram("claude")).toBe("Cl");
-    expect(harnessMonogram("codex")).toBe("Cx");
-    expect(harnessMonogram("omp")).toBe("om");
-    expect(harnessMonogram("pi")).toBe("pi");
-    expect(harnessMonogram("opencode")).toBe("Op");
-    expect(harnessMonogram("custom")).toBe("cu");
-  });
-
+describe("[ADR-0021.D2] getModelDisplayName", () => {
   test("getModelDisplayName returns Default model or advertised name without inventing models", () => {
     const models = [{ id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" }];
     expect(getModelDisplayName(null, models)).toBe("Default model");
@@ -445,4 +437,13 @@ describe("[ADR-0021.D2] harnessMonogram and getModelDisplayName", () => {
     expect(getModelDisplayName("sonnet", models)).toBe("Sonnet");
     expect(getModelDisplayName("raw-id", models)).toBe("raw-id");
   });
+});
+
+test("[ADR-0022.D2] validates routed model and effort and includes effort on the task", () => {
+  const catalog = { status: "ready" as const, models: [{ id: "model", name: "Model" }], currentModel: null, note: null, effort: { configId: "thought", kind: "select" as const, current: null, options: [{ id: "xhigh", name: "Extra high", description: null }] } };
+  const route = { kind: "harness" as const, harness: "codex", model: "model", effort: "xhigh" };
+  expect(validateHarnessRoute(route, catalog)).toBeNull();
+  expect(validateHarnessRoute({ ...route, effort: "unknown" }, catalog)).toContain("not advertised");
+  expect(validateHarnessRoute({ ...route, model: "unknown" }, catalog)).toContain("not advertised");
+  expect(buildOneTaskPlan("work", route.harness, false, "1", route.model, { pinned: true, effort: route.effort })[0].effort).toBe("xhigh");
 });

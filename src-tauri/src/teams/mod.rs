@@ -644,11 +644,13 @@ pub async fn teams_generate_preview(
 ) -> Result<Vec<GeneratedTeamDiff>, String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let overrides = store.harness_overrides()?;
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let detect = || CapabilityRegistry::detect(&path);
-        let auth = |harness_id: &str| {
+        let detect = || CapabilityRegistry::detect(&path, &overrides);
+        let auth_overrides = overrides.clone();
+        let auth = move |harness_id: &str| {
             let path_os = std::env::var_os("PATH").unwrap_or_default();
-            crate::auth::status_with_path(harness_id, &path_os, std::time::Duration::from_secs(2)).state
+            crate::auth::status_with_path(harness_id, &path_os, &auth_overrides, std::time::Duration::from_secs(2)).state
         };
         generate_preview_with(&store, &rules, detect, auth)
     })

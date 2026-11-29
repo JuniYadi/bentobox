@@ -13,13 +13,13 @@ import { ProjectTree } from "./components/layout/ProjectTree";
 import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
-import { approvePlan, createSession, getPlan, listSessions, sessionSetConcise, sessionSetModel, sessionSetTeam, setSessionWorktree, startDirectRun } from "./features/session/api";
+import { approvePlan, createSession, getPlan, listSessions, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, setSessionWorktree, startDirectRun } from "./features/session/api";
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./features/session/PlanCard";
-import { buildOneTaskPlan, getComposerHarnessOptions, getModelDisplayName, harnessMonogram, modelPickerState, phaseStepState, resolveSendRoute, sendState, toggleSessionConcise } from "./features/session/composer";
+import { buildOneTaskPlan, getComposerHarnessOptions, modelPickerState, phaseStepState, resolveSendRoute, sendState, toggleSessionConcise, validateHarnessRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel, SubAgentCard } from "./features/agent-detail";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents, partitionChatTimeline } from "./features/agent-detail/timeline";
-import { agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog, type ModelOption } from "./features/agent/api";
-import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerStart, runnerStop } from "./features/runner/api";
+import { agentListModels, listDetectedHarnesses, type DetectedHarness, type EffortCatalog, type ModelCatalog, type ModelOption } from "./features/agent/api";
+import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
 import type { DbEvent, JsonValue } from "../src-tauri/src/db/api";
 import { SettingsView } from "./features/settings/SettingsView";
 import type { Plan, Session } from "./features/session/types";
@@ -27,6 +27,8 @@ import { teamsList, type Team } from "./features/teams/api";
 import { settingsGet } from "./features/settings/api";
 import { parseInlineRoute } from "./features/routing/parser";
 import { autocompleteRoutes } from "./features/routing/suggest";
+import { ComposerPicker } from "./features/picker/ComposerPicker";
+import { applyPickerSelection } from "./features/picker/selection";
 import packageJson from "../package.json";
 
 const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
@@ -83,6 +85,7 @@ export default function App() {
   const sendingRef = useRef(false);
   const [detectedHarnesses, setDetectedHarnesses] = useState<DetectedHarness[]>([]);
   const [selectedHarness, setSelectedHarness] = useState<string | null>(null);
+  const catalogGeneration = useRef(0);
   const [modelCatalogs, setModelCatalogs] = useState<Record<string, ModelCatalog | "loading" | "error">>({});
   const [teams, setTeams] = useState<Team[]>([]);
   const [routeError, setRouteError] = useState<string | null>(null);
@@ -156,12 +159,13 @@ export default function App() {
     return () => { cancelled = true; };
   }, [view.kind]);
   const fetchCatalog = useCallback(async (harnessId: string, refresh = false) => {
+    const generation = catalogGeneration.current;
     setModelCatalogs((prev) => ({ ...prev, [harnessId]: "loading" }));
     try {
       const catalog = await agentListModels(harnessId, refresh);
-      setModelCatalogs((prev) => ({ ...prev, [harnessId]: catalog }));
+      if (generation === catalogGeneration.current) setModelCatalogs((prev) => ({ ...prev, [harnessId]: catalog }));
     } catch {
-      setModelCatalogs((prev) => ({ ...prev, [harnessId]: "error" }));
+      if (generation === catalogGeneration.current) setModelCatalogs((prev) => ({ ...prev, [harnessId]: "error" }));
     }
   }, []);
 
@@ -240,6 +244,12 @@ export default function App() {
           const current = eventsRef.current ?? [];
           const result = await fetchIncrementalEvents(sessionId, current);
           if (isSubscribed && eventsGeneration.current === generation) {
+            if (result.events.some((event) => event.kind === "session_effort_changed" && !current.some((existing) => existing.id === event.id))) {
+              void listSessions().then((items) => {
+                const updated = items.find((item) => item.id === sessionId);
+                if (updated && isSubscribed && eventsGeneration.current === generation) setConversation((state) => ({ ...state, sessions: state.sessions.map((item) => item.id === sessionId ? { ...item, effort: updated.effort } : item) }));
+              }).catch(() => {});
+            }
             if (result.events.some((event) => event.kind === "user_message" && !current.some((existing) => existing.id === event.id))) void reloadProjects().catch(() => {});
             setEvents((latest) => mergeEvents(latest ?? [], result.events).events);
             setEventsTruncated(result.truncated);
@@ -383,44 +393,31 @@ export default function App() {
     catch (reason) { setError(`Could not stop task: ${String(reason)}`); }
     finally { setStoppingTaskId(null); }
   }
-  async function handleSelectHarness(harnessId: string) {
-    setSelectedHarness(harnessId);
-    if (activeSession && activeSession.model !== null) {
-      const prevModel = activeSession.model;
-      setConversation((current) => ({
-        ...current,
-        sessions: current.sessions.map((s) => s.id === activeSession.id ? { ...s, model: null } : s),
-      }));
-      try {
-        await sessionSetModel(activeSession.id, null);
-      } catch (reason) {
-        setConversation((current) => ({
-          ...current,
-          sessions: current.sessions.map((s) => s.id === activeSession.id ? { ...s, model: prevModel } : s),
-        }));
-        setError(`Could not clear session model: ${String(reason)}`);
-      }
-    }
-  }
-  async function handleSelectModel(modelId: string | null) {
+  async function handlePickerSelection(harnessId: string, modelId: string | null, effort: string | null) {
     if (!activeSession) return;
-    const prevModel = activeSession.model;
-    setConversation((current) => ({
-      ...current,
-      sessions: current.sessions.map((s) => s.id === activeSession.id ? { ...s, model: modelId } : s),
-    }));
     try {
-      await sessionSetModel(activeSession.id, modelId);
-      const currentTask = activePlan?.tasks.length === 1 ? activePlan.tasks[0] : null;
-      if (currentTask && (currentTask.status === "running" || currentTask.status === "review") && modelId !== null) {
-        await runnerSetModel(activeSession.id, currentTask.id, modelId);
-      }
+      const task = activePlan?.tasks.length === 1 ? activePlan.tasks[0] : null;
+      const live = task && (task.status === "running" || task.status === "review") && harnessId === selectedHarness;
+      await applyPickerSelection(
+        { harness: selectedHarness, model: activeSession.model, effort: activeSession.effort },
+        { harness: harnessId, model: modelId, effort },
+        !!live,
+        {
+          setModel: (value) => sessionSetModel(activeSession.id, value),
+          setEffort: (value) => sessionSetEffort(activeSession.id, value),
+          setLiveModel: (value) => runnerSetModel(activeSession.id, task!.id, value),
+          setLiveEffort: (value) => runnerSetEffort(activeSession.id, task!.id, value),
+        },
+      );
+      setSelectedHarness(harnessId);
+      setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === activeSession.id ? { ...item, model: modelId, effort } : item) }));
+      setError(null);
     } catch (reason) {
-      setConversation((current) => ({
-        ...current,
-        sessions: current.sessions.map((s) => s.id === activeSession.id ? { ...s, model: prevModel } : s),
-      }));
-      setError(`Could not set model: ${String(reason)}`);
+      setError(`Could not change picker selection: ${String(reason)}`);
+      void listSessions().then((items) => {
+        const updated = items.find((item) => item.id === activeSession.id);
+        if (updated) setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === updated.id ? { ...item, model: updated.model, effort: updated.effort } : item) }));
+      }).catch(() => {});
     }
   }
   async function handleSelectTeam(teamId: string | null) {
@@ -448,13 +445,25 @@ export default function App() {
       }
       const decision = resolveSendRoute({ route: parsed.route, taskStatus: task?.status, selectedHarness, sessionTeam: activeSession.team, sessionModel: activeSession.model, teams, runnableHarnesses, unavailableAction });
       if (decision.error !== null) { setRouteError(decision.error); return; }
+      if (parsed.route?.kind === "harness" && decision.pinned) {
+        let catalog = modelCatalogs[parsed.route.harness];
+        if (!catalog) {
+          const catalogVersion = catalogGeneration.current;
+          catalog = await agentListModels(parsed.route.harness);
+          if (catalogVersion !== catalogGeneration.current) { setRouteError("Harness settings changed while loading models. Please send again."); return; }
+          const harness = parsed.route.harness;
+          setModelCatalogs((current) => ({ ...current, [harness]: catalog as ModelCatalog }));
+        }
+        const validation = validateHarnessRoute(parsed.route, catalog);
+        if (validation) { setRouteError(validation); return; }
+      }
       const state = sendState({ text: parsed.promptText, harness: decision.harness, plan: activePlan });
       if (!state.enabled) { setRouteError(state.reason); return; }
       if (task && (task.status === "running" || task.status === "review")) {
         await runnerSend(activeSession.id, task.id, parsed.promptText.trim());
       } else {
         const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        const tasks = buildOneTaskPlan(parsed.promptText, decision.harness, activeProject?.isGit !== false && activeSession.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned });
+        const tasks = buildOneTaskPlan(parsed.promptText, decision.harness, activeProject?.isGit !== false && activeSession.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(parsed.route?.kind === "harness" && decision.pinned ? { effort: parsed.route.effort } : {}) });
         await startDirectRun(activeSession.id, tasks);
         const updated = await getPlan(activeSession.id);
         if (planGeneration.current === generation) setPlan(updated);
@@ -481,7 +490,7 @@ export default function App() {
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, onSelectTeam: (id) => void handleSelectTeam(id) }}>
-          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{view.kind === "settings" ? <SettingsView onClose={() => setView({ kind: "main" })} /> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /> : <><TopBar session={activeSession} plan={activePlan} project={activeProject} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} /><Chat session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} onSelectHarness={(harnessId) => void handleSelectHarness(harnessId)} onSelectModel={(modelId) => void handleSelectModel(modelId)} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onRetryModels={() => { if (selectedHarness) void fetchCatalog(selectedHarness, true); }} onOpenModelMenu={() => { if (selectedHarness && !modelCatalogs[selectedHarness]) void fetchCatalog(selectedHarness); }} onSend={() => void handleSend()} onPermission={(taskId, requestId, decision) => { if (activeSession) void runnerRespondPermission(activeSession.id, taskId, requestId, decision).catch((reason) => setError(`Could not respond to permission: ${String(reason)}`)); }} onMode={(taskId, modeId) => { if (activeSession) void runnerSetMode(activeSession.id, taskId, modeId).catch((reason) => setError(`Could not change mode: ${String(reason)}`)); }} /></>}</main>
+          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{view.kind === "settings" ? <SettingsView onClose={() => setView({ kind: "main" })} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} /> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /> : <><TopBar session={activeSession} plan={activePlan} project={activeProject} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} /><Chat session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={() => setView({ kind: "settings" })} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPermission={(taskId, requestId, decision) => { if (activeSession) void runnerRespondPermission(activeSession.id, taskId, requestId, decision).catch((reason) => setError(`Could not respond to permission: ${String(reason)}`)); }} onMode={(taskId, modeId) => { if (activeSession) void runnerSetMode(activeSession.id, taskId, modeId).catch((reason) => setError(`Could not change mode: ${String(reason)}`)); }} /></>}</main>
           </RoutingContext.Provider>
           {view.kind !== "settings" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} /> : <RightPanel onUseAsPrompt={setPrompt} />}</div></>}
@@ -575,11 +584,11 @@ export interface ChatProps {
   loading: boolean;
   harnesses?: DetectedHarness[];
   selectedHarness?: string | null;
-  onSelectHarness?: (harnessId: string) => void;
-  onSelectModel?: (modelId: string | null) => void;
+  onSelectPicker?: (harnessId: string, modelId: string | null, effort: string | null) => void;
+  onProbePicker?: (harnessId: string, refresh?: boolean) => void;
+  onPickerSettings?: () => void;
+  pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
   modelCatalog?: ModelCatalog | "loading" | "error";
-  onRetryModels?: () => void;
-  onOpenModelMenu?: () => void;
   onSend?: () => void;
   events?: DbEvent[] | null;
   eventsError?: string | null;
@@ -600,7 +609,6 @@ function RouteInput({ prompt, onPromptChange, harnesses, plan }: { prompt: strin
   const prefix = caret === null ? null : /(?:^|\s)(@\S*)$/.exec(prompt.slice(0, caret));
   const tokenStart = prefix && caret !== null ? caret - prefix[1].length : null;
   const suggestions = prefix ? autocompleteRoutes(prefix[1], harnesses, routing.catalogs, routing.teams) : [];
-  const parsedPrompt = parseInlineRoute(prompt, harnesses.map((h) => h.capabilities.harness_id), routing.teams.map((team) => team.name));
   function selectSuggestion(value: string) {
     if (tokenStart === null || caret === null) return;
     const end = caret + (prompt.slice(caret).match(/^\S*/)?.[0].length ?? 0);
@@ -625,7 +633,6 @@ function RouteInput({ prompt, onPromptChange, harnesses, plan }: { prompt: strin
           }} placeholder={showsPlanCard(plan) ? PLAN_COMPOSER_PLACEHOLDER : "Describe the goal…"} className="min-h-16 resize-none border-0 shadow-none focus-visible:ring-0" />
         </div>
         {routing.error && <p role="alert" className="px-3 text-xs text-destructive">{routing.error}</p>}
-        {parsedPrompt.route?.kind === "harness" && parsedPrompt.route.effort && <p role="status" className="px-3 text-xs text-muted-foreground">effort is not applied yet</p>}
   </>;
 }
 
@@ -658,11 +665,11 @@ export function Chat({
   loading,
   harnesses = [],
   selectedHarness = null,
-  onSelectHarness,
-  onSelectModel,
   modelCatalog,
-  onRetryModels,
-  onOpenModelMenu,
+  onSelectPicker,
+  onProbePicker,
+  onPickerSettings,
+  pickerCatalogs,
   onSend,
   events = null,
   eventsError,
@@ -674,8 +681,6 @@ export function Chat({
   stoppingTaskId = null,
   onStop,
 }: ChatProps) {
-  const harnessOptions = getComposerHarnessOptions(harnesses);
-  const chosenOption = harnessOptions.find((opt) => opt.harnessId === selectedHarness);
 
   const currentSendState = sendState({
     text: prompt,
@@ -693,6 +698,7 @@ export function Chat({
   let currentMode: string | null = null;
   let liveModels: ModelOption[] = [];
   let liveModelId: string | null = null;
+  let liveEffort: EffortCatalog | null | undefined;
   for (const event of events ?? []) {
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
     if (!task || payload.plan_task_id !== task.id) continue;
@@ -706,14 +712,19 @@ export function Chat({
       liveModelId = typeof payload.current === "string" ? payload.current : null;
     } else if (event.kind === "session_model_changed") {
       liveModelId = typeof payload.current === "string" ? payload.current : null;
+    } else if (event.kind === "session_efforts" && payload.configId === null) {
+      liveEffort = null;
+    } else if (event.kind === "session_efforts" && Array.isArray(payload.available) && typeof payload.configId === "string" && (payload.kind === "select" || payload.kind === "boolean")) {
+      liveEffort = { configId: payload.configId, kind: payload.kind, options: payload.available.flatMap((value) => value && typeof value === "object" && !Array.isArray(value) && typeof value.id === "string" && typeof value.name === "string" ? [{ id: value.id, name: value.name, description: typeof value.description === "string" ? value.description : null }] : []), current: typeof payload.current === "string" ? payload.current : null };
+    } else if (event.kind === "session_effort_changed" && liveEffort) {
+      liveEffort = { ...liveEffort, current: typeof payload.current === "string" ? payload.current : null };
     }
   }
 
   const pickerState = modelPickerState(modelCatalog);
   const isRunActive = Boolean(task && (task.status === "running" || task.status === "review"));
   const activeModelId = isRunActive && liveModelId !== null ? liveModelId : (session?.model ?? null);
-  const availableModels = isRunActive && liveModels.length > 0 ? liveModels : pickerState.models;
-  const displayModelName = getModelDisplayName(activeModelId, availableModels);
+  const availableModels = isRunActive ? liveModels : pickerState.models;
 
   return <>
     <section ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
@@ -825,126 +836,7 @@ export function Chat({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <DropdownMenu
-            onOpenChange={(open) => {
-              if (open && onOpenModelMenu) {
-                onOpenModelMenu();
-              }
-            }}
-          >
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
-                {chosenOption ? (
-                  <>
-                    <span className="inline-flex size-4 items-center justify-center rounded bg-surface-elevated text-[9px] font-bold text-foreground">
-                      {harnessMonogram(chosenOption.harnessId)}
-                    </span>
-                    <span>{chosenOption.displayName} · {displayModelName}</span>
-                  </>
-                ) : (
-                  <span>Select harness</span>
-                )}
-                <ChevronDown className="ml-1 size-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72 p-1">
-              <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Harness
-              </div>
-              {harnessOptions.length === 0 ? (
-                <div className="p-2 text-xs text-muted-foreground">No harnesses detected</div>
-              ) : (
-                harnessOptions.map((opt) => (
-                  <DropdownMenuItem
-                    key={opt.harnessId}
-                    disabled={!opt.runnable}
-                    onClick={() => {
-                      if (opt.runnable && onSelectHarness) onSelectHarness(opt.harnessId);
-                    }}
-                    className="flex flex-col items-start gap-0.5 p-2 text-xs cursor-pointer"
-                  >
-                    <div className="flex w-full items-center justify-between font-medium">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex size-4 items-center justify-center rounded bg-surface-elevated text-[9px] font-bold text-foreground">
-                          {harnessMonogram(opt.harnessId)}
-                        </span>
-                        <span>{opt.displayName}</span>
-                      </div>
-                      {opt.harnessId === selectedHarness && <span className="text-xs text-primary">✓</span>}
-                    </div>
-                    {opt.launchNote && (
-                      <span className="text-xs text-muted-foreground">{opt.launchNote}</span>
-                    )}
-                    {!opt.runnable && opt.disabledReason && !opt.launchNote && (
-                      <span className="text-xs text-muted-foreground">{opt.disabledReason}</span>
-                    )}
-                  </DropdownMenuItem>
-                ))
-              )}
-              <div className="my-1 h-px bg-border" />
-              <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Model
-              </div>
-              {!chosenOption ? (
-                <div className="p-2 text-xs text-muted-foreground">Select a harness to view models</div>
-              ) : !chosenOption.runnable ? (
-                <div className="p-2 text-xs text-muted-foreground">{chosenOption.disabledReason || "Harness offline"}</div>
-              ) : pickerState.status === "loading" ? (
-                <div className="flex flex-col gap-1 p-2 text-xs text-muted-foreground">
-                  <span>Loading models…</span>
-                  {chosenOption.launchNote && (
-                    <span className="text-[11px]">{chosenOption.launchNote}</span>
-                  )}
-                </div>
-              ) : pickerState.status === "auth_required" ? (
-                <div className="flex flex-col gap-1 p-2 text-xs text-muted-foreground">
-                  <span>Sign in to list models</span>
-                  {pickerState.note && <span className="text-[11px]">{pickerState.note}</span>}
-                </div>
-              ) : pickerState.status === "unadvertised" ? (
-                <div className="flex flex-col gap-1 p-2 text-xs text-muted-foreground">
-                  <span>Model selection not advertised by this agent</span>
-                  {pickerState.note && <span className="text-[11px]">{pickerState.note}</span>}
-                </div>
-              ) : pickerState.status === "timeout" || pickerState.status === "unavailable" || pickerState.status === "error" ? (
-                <div className="flex flex-col gap-1.5 p-2">
-                  <span className="text-xs text-muted-foreground">Could not load models</span>
-                  {pickerState.note && <span className="text-[11px] text-muted-foreground">{pickerState.note}</span>}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-6 w-fit px-2 text-xs"
-                    onClick={() => {
-                      if (onRetryModels) onRetryModels();
-                    }}
-                  >
-                    Retry
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  <DropdownMenuItem
-                    onClick={() => onSelectModel?.(null)}
-                    className="flex w-full items-center justify-between p-2 text-xs cursor-pointer"
-                  >
-                    <span>Default model</span>
-                    {activeModelId === null && <span className="text-xs text-primary">✓</span>}
-                  </DropdownMenuItem>
-                  {pickerState.models.map((model) => (
-                    <DropdownMenuItem
-                      key={model.id}
-                      onClick={() => onSelectModel?.(model.id)}
-                      className="flex w-full items-center justify-between p-2 text-xs cursor-pointer"
-                    >
-                      <span>{model.name}</span>
-                      {activeModelId === model.id && <span className="text-xs text-primary">✓</span>}
-                    </DropdownMenuItem>
-                  ))}
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <ComposerPicker harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && modelCatalog ? { [selectedHarness]: typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
           <label className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={session?.conciseReplies ?? false} onCheckedChange={onToggleConcise} disabled={!session} />Concise</label>
           <label title={nonGit ? "Not a git repository: worktree isolation is unavailable" : undefined} className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={!nonGit && (session?.optInWorktree ?? false)} onCheckedChange={onToggleWorktree} disabled={!session || nonGit} />Worktree{nonGit && <span>Not a git repository: worktree isolation is unavailable</span>}</label>
           <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>

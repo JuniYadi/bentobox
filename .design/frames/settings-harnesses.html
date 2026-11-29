@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>BentoBox — Settings · Harnesses (executable path)</title>
+<link rel="stylesheet" href="../tokens.css">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--color-bg); color: var(--color-fg); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; height: 100vh; display: flex; flex-direction: column; overflow: hidden; -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; }
+  button { background: none; border: 0; cursor: pointer; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--color-fg-muted); }
+  .topbar { height: 48px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-bottom: 1px solid var(--color-border); }
+  .layout { flex: 1; display: flex; min-height: 0; }
+  nav { width: 200px; flex: none; border-right: 1px solid var(--color-border); padding: 16px; display: flex; flex-direction: column; gap: 2px; }
+  nav h2 { font-size: 13px; font-weight: 400; color: var(--color-fg-muted); margin-bottom: 8px; }
+  nav button { height: 32px; padding: 0 12px; border-radius: var(--radius-md); text-align: left; font-size: 13px; color: var(--color-fg-muted); }
+  nav button:hover { background: var(--color-surface-elevated); color: var(--color-fg); }
+  nav button.active { background: var(--color-surface-elevated); color: var(--color-fg); font-weight: 500; }
+  main { flex: 1; min-width: 0; overflow-y: auto; padding: 28px 36px 48px; }
+  .inner { max-width: 880px; margin: 0 auto; }
+  .heading { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+  .heading h1 { font-size: 22px; line-height: 1.25; letter-spacing: -.02em; font-weight: 600; }
+  .heading p { font-size: 12px; color: var(--color-fg-muted); margin-top: 4px; }
+  .heading .btn { margin-left: auto; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .btn:hover:not(:disabled) { background: var(--color-surface-elevated); }
+  .btn:disabled { color: var(--color-fg-muted); cursor: default; opacity: .6; }
+  .btn.ghost { border-style: dashed; color: var(--color-fg-muted); }
+  .note { font-size: 12px; color: var(--color-fg-muted); margin-bottom: 16px; }
+  .card { border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); margin-bottom: 12px; }
+  .top { display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px; }
+  .hx { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: var(--color-surface-elevated); font-size: 10px; font-weight: 700; flex: none; }
+  .top strong { font-weight: 500; }
+  .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: 1px solid var(--color-border); border-radius: var(--radius-md); font-size: 11px; color: var(--color-fg-muted); }
+  .st { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-fg-muted); }
+  .st i { width: 6px; height: 6px; border-radius: 50%; background: var(--color-fg-muted); }
+  .st.ok i { background: var(--color-success); } .st.warn i { background: var(--color-warning); } .st.bad i { background: var(--color-danger); }
+  .body { padding: 6px 16px 14px; display: grid; gap: 12px; }
+  .field { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: start; }
+  .field > label, .field > .fl { font-size: 12px; color: var(--color-fg-muted); padding-top: 6px; }
+  .ctrl { display: flex; align-items: center; gap: 6px; }
+  .pathbox { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); }
+  .pathbox:focus-within { border-color: var(--color-ring); }
+  .pathbox.invalid { border-color: var(--color-danger); }
+  .pathbox input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; font-family: var(--font-mono); font-size: 12px; }
+  .tag { font-size: 10px; border-radius: var(--radius-sm); padding: 0 5px; line-height: 16px; border: 1px solid var(--color-border); color: var(--color-fg-muted); flex: none; }
+  .tag.custom { border-color: var(--color-ring); color: var(--color-fg); }
+  .msg { font-size: 11px; margin-top: 5px; min-height: 16px; color: var(--color-fg-muted); }
+  .msg.ok { color: var(--color-success); } .msg.err { color: var(--color-danger); } .msg.busy { color: var(--color-fg-muted); }
+  .adv { border-top: 1px solid var(--color-border); padding-top: 10px; }
+  .adv summary { cursor: pointer; font-size: 12px; color: var(--color-fg-muted); list-style: none; }
+  .adv summary::before { content: "›"; display: inline-block; width: 12px; transition: transform var(--motion-fast); }
+  .adv[open] summary::before { transform: rotate(90deg); }
+  .adv .field { margin-top: 10px; }
+  .help { font-size: 11px; color: var(--color-fg-muted); margin-top: 5px; }
+  .foot { padding: 10px 16px; border-top: 1px solid var(--color-border); font-size: 12px; color: var(--color-fg-muted); }
+  .picker-note { margin-top: 20px; font-size: 12px; color: var(--color-fg-muted); }
+  .picker-note button { color: var(--color-fg); text-decoration: underline; text-underline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 1px; }
+</style>
+</head>
+<body>
+<header class="topbar"><div><span class="muted">Settings</span> › Harnesses</div><button class="btn" data-goto="composer-picker">Back to session</button></header>
+<div class="layout">
+  <nav aria-label="Settings sections"><h2>Settings</h2>
+    <button class="active" aria-current="page">Harnesses</button><button>Teams</button><button>Updates</button><button>GitHub</button>
+  </nav>
+  <main><div class="inner">
+    <div class="heading"><div><h1>Harnesses</h1><p>Agent CLIs BentoBox can start. Detection runs on the login-shell PATH; set a path when a binary lives elsewhere.</p></div></div>
+    <p class="note">Authentication is managed by each agent's own login. A custom path is saved only after <span class="mono">&lt;path&gt; --version</span> succeeds. Example data.</p>
+    <div id="cards"></div>
+    <p class="picker-note">Models and effort levels come from each harness once it is detected. Pick them in the <button data-goto="composer-picker">composer picker</button>.</p>
+  </div></main>
+</div>
+
+<script>
+const H = [
+  { id: 'claude', name: 'Claude Code', mono: 'Cl', transport: 'ACP', auto: '/opt/homebrew/bin/claude', value: '/opt/homebrew/bin/claude', custom: false, ver: '2.1.4', state: 'ok', via: 'found on login-shell PATH', launcher: { auto: '/opt/homebrew/bin/npx', value: '/opt/homebrew/bin/npx', custom: false, hint: 'Runs @agentclientprotocol/claude-agent-acp. Downloads the adapter on first use.' } },
+  { id: 'codex', name: 'OpenAI Codex', mono: 'Cx', transport: 'ACP', auto: '/opt/homebrew/bin/codex', value: '/opt/homebrew/bin/codex', custom: false, ver: '0.9.2', state: 'ok', via: 'found on login-shell PATH', launcher: { auto: '/opt/homebrew/bin/npx', value: '/opt/homebrew/bin/npx', custom: false, hint: 'Runs @agentclientprotocol/codex-acp. Downloads the adapter on first use.' } },
+  { id: 'omp', name: 'Oh My Pi', mono: 'om', transport: 'ACP', auto: null, value: '/Users/me/.bun/bin/omp', custom: true, ver: '14.2.0', state: 'ok', via: 'custom path' },
+  { id: 'opencode', name: 'OpenCode', mono: 'Op', transport: 'ACP', auto: null, value: '', custom: false, ver: null, state: 'bad', via: null },
+  { id: 'pi', name: 'pi', mono: 'pi', transport: 'Native process', auto: '/Users/me/.local/bin/pi', value: '/Users/me/.local/bin/pi', custom: false, ver: '0.4.0', state: 'warn', via: 'found on login-shell PATH', offline: true }
+];
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const stText = { ok: 'Detected', warn: 'Detected · not runnable', bad: 'Not found' };
+
+function pathField(h, id, label, f, ph) {
+  const empty = !f.value;
+  return `<div class="field"><label for="${id}">${label}</label><div><div class="ctrl">`
+    + `<div class="pathbox" id="${id}-box"><input id="${id}" value="${esc(f.value)}" placeholder="${ph}" spellcheck="false" autocomplete="off" data-h="${h.id}" data-f="${id}"><span class="tag${f.custom ? ' custom' : ''}">${empty ? 'None' : f.custom ? 'Custom' : 'Auto'}</span></div>`
+    + `<button class="btn" data-act="browse" data-f="${id}">Browse…</button>`
+    + `<button class="btn ghost" data-act="reset" data-f="${id}" ${f.custom ? '' : 'disabled'}>Reset</button></div>`
+    + `<div class="msg" id="${id}-msg" aria-live="polite"></div></div></div>`;
+}
+function render() {
+  $('#cards').innerHTML = H.map(h => {
+    const verLine = h.ver ? `v${h.ver} · ${h.via}` : 'Nothing named “' + h.id + '” on the login-shell PATH';
+    return `<section class="card" aria-label="${h.name}"><div class="top"><span class="hx">${h.mono}</span><strong>${h.name}</strong><span class="badge">${h.transport}</span><span class="st ${h.state}"><i></i>${stText[h.state]}</span></div>`
+      + `<div class="body">${pathField(h, h.id + '-exe', 'Executable', h, '/path/to/' + h.id)}`
+      + (h.launcher ? `<details class="adv"><summary>Advanced · adapter launcher</summary>${pathField(h, h.id + '-npx', 'Launcher', h.launcher, '/path/to/npx')}<p class="help" style="margin-left:108px">${h.launcher.hint} The ${h.name} binary above is only used for detection and version; the launcher is what starts the agent.</p></details>` : '')
+      + `</div><div class="foot">${verLine}${h.offline ? ' · pi uses a native process transport, which BentoBox cannot run yet' : ''}</div></section>`;
+  }).join('');
+  H.forEach(h => { setMsg(h.id + '-exe', h.ver ? (h.custom ? 'ok' : '') : 'err', h.ver ? (h.custom ? `✓ ${h.id} ${h.ver} · path verified` : '') : 'Not found. Enter the path to the executable.'); });
+}
+function setMsg(id, kind, text) { const m = document.getElementById(id + '-msg'); if (m) { m.className = 'msg ' + kind; m.textContent = text; } const b = document.getElementById(id + '-box'); if (b) b.classList.toggle('invalid', kind === 'err'); }
+function target(el) { const h = H.find(x => x.id === el.dataset.h); return { h, f: el.dataset.f.endsWith('-npx') ? h.launcher : h, id: el.dataset.f }; }
+
+/* simulated --version check: only a file named after the harness (or npx) passes */
+function verify(h, f, id, p) {
+  setMsg(id, 'busy', 'Checking ' + p + ' --version …');
+  setTimeout(() => {
+    const base = p.split('/').pop(), want = id.endsWith('-npx') ? 'npx' : h.id;
+    if (!p) { setMsg(id, 'err', 'Enter a path, or Reset to use auto-detection.'); return; }
+    if (base !== want) { setMsg(id, 'err', '✕ Not an executable file, or --version failed. Nothing was saved.'); return; }
+    f.value = p; f.custom = p !== f.auto;
+    if (!id.endsWith('-npx')) { h.ver = h.ver || '1.4.2'; h.state = h.offline ? 'warn' : 'ok'; h.via = f.custom ? 'custom path' : 'found on login-shell PATH'; }
+    render(); setMsg(id, 'ok', `✓ ${want} ${id.endsWith('-npx') ? '10.8.2' : h.ver} · path verified and saved`);
+    const det = document.getElementById(id)?.closest('details'); if (det) det.open = true;
+  }, 450);
+}
+$('#cards').addEventListener('change', e => { if (e.target.matches('input')) { const t = target(e.target); verify(t.h, t.f, t.id, e.target.value.trim()); } });
+$('#cards').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const h = H.find(x => b.closest('section').getAttribute('aria-label') === x.name), id = b.dataset.f, isNpx = id.endsWith('-npx'), f = isNpx ? h.launcher : h;
+  if (b.dataset.act === 'reset') {
+    f.value = f.auto || ''; f.custom = false;
+    if (!isNpx) { if (!f.auto) { h.ver = null; h.state = 'bad'; h.via = null; } else h.via = 'found on login-shell PATH'; }
+    const open = b.closest('details')?.open; render(); if (open) document.getElementById(id).closest('details').open = true;
+    setMsg(id, '', f.auto ? 'Using auto-detection.' : ''); if (!f.auto) setMsg(id, 'err', 'Not found. Enter the path to the executable.');
+  } else if (b.dataset.act === 'browse') {
+    verify(h, f, id, '/Users/me/dev/bin/' + (isNpx ? 'npx' : h.id));   /* stands in for the native file picker */
+  }
+});
+render();
+</script>
+</body>
+</html>

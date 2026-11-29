@@ -1,6 +1,6 @@
-/** @adr ADR-0012.D1 */
+/** @adr ADR-0012.D1, ADR-0012.D2 */
 export type InlineRoute =
-  | { kind: "harness"; harness: string; model: string; effort: "low" | "medium" | "high" | null }
+  | { kind: "harness"; harness: string; model: string; effort: string | null }
   | { kind: "team"; name: string };
 
 /** @adr ADR-0012.D1 */
@@ -10,7 +10,7 @@ export interface ParsedMessage {
   error?: string;
 }
 
-/** @adr ADR-0012.D1 */
+/** @adr ADR-0012.D1, ADR-0012.D2 */
 export function parseInlineRoute(text: string, knownHarnesses: string[], knownTeams: string[]): ParsedMessage {
   let found: { route: InlineRoute; start: number; end: number } | null = null;
   let fenced = false;
@@ -24,9 +24,9 @@ export function parseInlineRoute(text: string, knownHarnesses: string[], knownTe
       const name = token.slice(6);
       if (knownTeams.includes(name)) route = { kind: "team", name };
     } else {
-      const parsed = /^@([^/\s:]+)\/([^\s:]+)(?::(low|medium|high))?$/.exec(token);
+      const parsed = /^@([^/\s:]+)\/([^\s:]+)(?::([^\s:]+))?$/.exec(token);
       if (parsed && knownHarnesses.includes(parsed[1])) {
-        route = { kind: "harness", harness: parsed[1], model: parsed[2], effort: (parsed[3] as "low" | "medium" | "high" | undefined) ?? null };
+        route = { kind: "harness", harness: parsed[1], model: parsed[2], effort: parsed[3] ?? null };
       }
     }
     if (!route) continue;

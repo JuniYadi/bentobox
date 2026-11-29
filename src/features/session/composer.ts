@@ -27,7 +27,7 @@ export interface ComposerHarnessOption {
 }
 
 /** @adr ADR-0017.D4 */
-export function buildOneTaskPlan(text: string, harnessId: string, worktree: boolean, uniqueSuffix: string, model?: string | null, options?: { team?: string; pinned?: boolean }): PlanTask[] {
+export function buildOneTaskPlan(text: string, harnessId: string, worktree: boolean, uniqueSuffix: string, model?: string | null, options?: { team?: string; pinned?: boolean; effort?: string | null }): PlanTask[] {
   return [
     {
       id: `task-${uniqueSuffix}`,
@@ -36,6 +36,7 @@ export function buildOneTaskPlan(text: string, harnessId: string, worktree: bool
       ...(options?.pinned ? { pinned: true } : {}),
       harness: harnessId,
       ...(model !== undefined ? { model } : {}),
+      ...(options?.effort !== undefined ? { effort: options.effort } : {}),
       worktree,
       files: [],
       dependencies: [],
@@ -57,6 +58,15 @@ export function inlineRouteActiveTaskError(hasRoute: boolean, status: PlanTask["
   return hasRoute && (status === "running" || status === "review")
     ? "Inline routes cannot change an active agent. Stop the task first before routing a new message."
     : null;
+}
+
+/** @adr ADR-0022.D2 */
+export function validateHarnessRoute(route: Extract<InlineRoute, { kind: "harness" }>, catalog: ModelCatalog | "loading" | "error" | undefined): string | null {
+  if (!catalog || catalog === "loading") return `Model catalog for ${route.harness} is still loading.`;
+  if (catalog === "error" || catalog.status !== "ready") return `Model catalog for ${route.harness} is unavailable.`;
+  if (!catalog.models.some((model) => model.id === route.model)) return `Model ${route.model} is not advertised by ${route.harness}.`;
+  if (route.effort !== null && (!catalog.effort || (catalog.effort.kind === "boolean" ? route.effort !== "true" && route.effort !== "false" : !catalog.effort.options.some((option) => option.id === route.effort)))) return `Effort ${route.effort} is not advertised by ${route.harness}.`;
+  return null;
 }
 
 /** @adr ADR-0012.D1 */
@@ -160,16 +170,6 @@ export function modelPickerState(
   return { status: "ready", message: null, models: value.models, retry: false, note: value.note ?? null };
 }
 
-/** @adr ADR-0021.D2 */
-export function harnessMonogram(harnessId: string): string {
-  const normalized = harnessId.toLowerCase();
-  if (normalized.includes("claude")) return "Cl";
-  if (normalized.includes("codex")) return "Cx";
-  if (normalized.includes("omp")) return "om";
-  if (normalized.includes("pi")) return "pi";
-  if (normalized.includes("opencode")) return "Op";
-  return harnessId.slice(0, 2);
-}
 
 /** @adr ADR-0021.D2 */
 export function getModelDisplayName(modelId: string | null | undefined, models: ModelOption[]): string {

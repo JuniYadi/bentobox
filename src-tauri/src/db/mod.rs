@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 8;
+const LATEST_SCHEMA_VERSION: i64 = 9;
 
 #[derive(Clone)]
 pub struct Store(std::sync::Arc<Mutex<Connection>>);
@@ -107,6 +107,14 @@ impl Store {
                  CREATE TABLE team_steps (team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE, position INTEGER NOT NULL, harness TEXT NOT NULL, model TEXT, effort TEXT CHECK(effort IN ('low','medium','high') OR effort IS NULL), PRIMARY KEY(team_id, position));
                  ALTER TABLE sessions ADD COLUMN team TEXT;
                  PRAGMA user_version = 8;"
+            ).map_err(|e| e.to_string())?;
+        }
+        if version < 9 {
+            tx.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN effort TEXT;
+                 CREATE TABLE favorite_models (id INTEGER PRIMARY KEY AUTOINCREMENT, harness TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), UNIQUE(harness, model, effort));
+                 CREATE TABLE harness_paths (harness_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('executable','launcher')), path TEXT NOT NULL, PRIMARY KEY(harness_id, kind));
+                 PRAGMA user_version = 9;"
             ).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
