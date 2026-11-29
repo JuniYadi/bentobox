@@ -50,3 +50,4 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0022.D1 | Read effort (thought level) options by category and let the user pick one per session | proposed | - | - | - |
 | ADR-0022.D2 | Resolve inline @harness/model:effort routes in the composer against the probed catalogs | proposed | - | - | - |
 | ADR-0022.D3 | Read mode options from mode-category config options when the agent advertises no session modes | proposed | - | - | - |
+| ADR-0023.D1 | Import the login shell PATH at startup so harnesses installed outside the system PATH are detected when the app is launched from the GUI | accepted, code and test present | - | `src-tauri/src/shell_env/mod.rs` | `src-tauri/src/shell_env/shell_env_test.rs` |

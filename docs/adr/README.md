@@ -26,3 +26,4 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0020](./0020-plain-chat-prompt-and-concise-replies.md) | Plain Chat Prompt and Concise Replies | Accepted |
 | [0021](./0021-per-session-model-selection.md) | Per-Session Model Selection | Accepted |
 | [0022](./0022-composer-effort-routing-and-open-ui-gaps.md) | Composer Effort Routing and Open UI Gaps | Proposed |
+| [0023](./0023-login-shell-path-for-gui-launch.md) | Login Shell PATH for GUI Launches | Accepted |
