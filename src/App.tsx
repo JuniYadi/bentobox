@@ -814,6 +814,7 @@ export function TopBar({
         {/* Top-bar worktree popover (WT-2) */}
         <WorktreePopover
           repoPath={project?.rootPath ?? session?.workspacePath}
+          worktreeEnabled={session?.optInWorktree}
           tasks={plan?.tasks}
           activeBranch={session?.worktreeBranch}
           isOpen={worktreeOpen}

@@ -32,6 +32,7 @@ export interface WorktreePopoverProps {
   baseBranch?: string;
   tasks?: PlanTask[];
   activeBranch?: string | null;
+  worktreeEnabled?: boolean;
   onViewDiff?: (taskId: string) => void;
   onNotice?: (message: string) => void;
   isOpen: boolean;
@@ -61,6 +62,7 @@ export function WorktreePopover({
   baseBranch,
   tasks = [],
   activeBranch,
+  worktreeEnabled,
   onViewDiff,
   onNotice,
   isOpen,
@@ -160,7 +162,7 @@ export function WorktreePopover({
     const matchingTask = tasks.find((t) => t.id === taskId);
     const taskTitle = matchingTask ? matchingTask.title : taskId;
     const taskStatus = matchingTask ? matchingTask.status : "ready";
-    const isRunning = matchingTask ? matchingTask.status === "running" : false;
+    const isRunning = matchingTask?.status === "running" || matchingTask?.status === "review";
     const nowSecs = Math.floor(Date.now() / 1000);
     const isStale = wt.updatedAtSecs ? nowSecs - wt.updatedAtSecs > 7 * 86400 : false;
     return {
@@ -214,7 +216,6 @@ export function WorktreePopover({
     }
   };
 
-  const branchName = activeBranch ?? (worktrees[0]?.branch ?? null);
 
   return (
     <div className="relative" ref={popoverRef}>
@@ -229,11 +230,7 @@ export function WorktreePopover({
         className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium"
       >
         <GitBranch className="size-3.5" />
-        {branchName ? (
-          <span className="font-mono">{branchName} ⌄</span>
-        ) : (
-          <span>Worktree on ⌄</span>
-        )}
+        <span>{worktreeEnabled === false ? "Worktrees off" : activeBranch ? <>Worktree · <span className="font-mono">{activeBranch}</span></> : "Worktree"} ⌄</span>
       </Button>
 
       {isOpen && (

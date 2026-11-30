@@ -110,6 +110,17 @@ const sampleTasks: PlanTask[] = [
   },
 ];
 
+test("[ADR-0038.D2] review tasks cannot merge or discard and the trigger reflects worktree state", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const tasks: PlanTask[] = [{ ...sampleTasks[0], status: "review" }, sampleTasks[1]];
+  await act(async () => root!.render(<WorktreePopover repoPath="/path/to/repo" isOpen onClose={() => {}} onToggle={() => {}} tasks={tasks} worktreeEnabled={false} />));
+  expect(container.querySelector("#worktree-button")?.textContent).toContain("Worktrees off");
+  expect(container.querySelector<HTMLButtonElement>('button[data-feature="WT-4"]')?.disabled).toBe(true);
+  expect(container.querySelector<HTMLButtonElement>('button[data-feature="WT-6"]')?.disabled).toBe(true);
+  await act(async () => root!.render(<WorktreePopover repoPath="/path/to/repo" isOpen onClose={() => {}} onToggle={() => {}} tasks={tasks} worktreeEnabled activeBranch="feature/test" />));
+  expect(container.querySelector("#worktree-button")?.textContent).toContain("Worktree · feature/test");
+});
+
 test("[ADR-0038.D2] WorktreePopover renders rows, disables discard on running tasks, and expands inline diff", async () => {
   container = document.createElement("div");
   document.body.append(container);
