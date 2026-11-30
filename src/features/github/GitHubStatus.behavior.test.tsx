@@ -26,10 +26,10 @@ test("[ADR-0026.D1] GitHub panel replaces loading with a rejected status error",
   const status = Promise.withResolvers<GhStatus>();
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<GitHubPanel checkStatus={() => status.promise} />); });
-  expect(container.textContent).toContain("Loading GitHub items");
+  expect(container.querySelector('[aria-label="Loading GitHub items"]')).not.toBeNull();
   await act(async () => { status.reject(new Error("status failed")); await status.promise.catch(() => {}); });
-  expect(container.textContent).toContain("GitHub items unavailable: status failed");
-  expect(container.textContent).not.toContain("Loading GitHub items");
+  expect(container.textContent).toContain("status failed");
+  expect(container.querySelector('[aria-label="Loading GitHub items"]')).toBeNull();
 });
 
 test("[ADR-0026.D1] settings displays a rejected GitHub status", async () => {

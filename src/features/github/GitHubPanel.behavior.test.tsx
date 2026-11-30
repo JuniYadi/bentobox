@@ -1,6 +1,5 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 
@@ -22,8 +21,16 @@ let removalArgs: unknown;
 let actionRequest: () => Promise<unknown> = async () => undefined;
 let dirty = false;
 let statusProbes = 0;
+let handler: ((command: string, args?: Record<string, unknown>) => unknown) | null = null;
+// Other test files replace @tauri-apps/api/core process-wide, so route IPC through the same mechanism.
+mock.module("@tauri-apps/api/core", () => ({
+  invoke: async (command: string, args?: Record<string, unknown>) => {
+    if (!handler) throw new Error(`unexpected IPC ${command}`);
+    return handler(command, args);
+  },
+}));
 function installIpc() {
-  mockIPC((command, args) => {
+  handler = (command, args) => {
     if (command === "gh_check_status") { statusProbes++; return { installed: true, authenticated: true, username: "juni" }; }
     if (command === "gh_list_issues" || command === "gh_list_prs") return list();
     if (command === "gh_get_detail") { detailArgs = args; return detailRequest(); }
@@ -33,7 +40,7 @@ function installIpc() {
     if (command === "gh_item_action") return actionRequest();
     if (command === "plugin:opener|open_url" && args && "url" in args && typeof args.url === "string") opened.push(args.url);
     return undefined;
-  });
+  };
 }
 let container: HTMLDivElement;
 let root: Root;
@@ -42,7 +49,7 @@ async function render() { await act(async () => { root.render(<GitHubPanel proje
 async function click(element: Element) { await act(async () => { (element as HTMLElement).click(); await flush(); }); }
 function button(text: string) { const result = Array.from(container.querySelectorAll("button")).find((entry) => entry.textContent?.includes(text)); if (!result) throw new Error(`Button not found: ${text}`); return result; }
 beforeEach(() => { localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); clearMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); handler = null; });
 afterAll(() => { GlobalRegistrator.unregister(); });
 
 describe("GitHub panel behavior", () => {

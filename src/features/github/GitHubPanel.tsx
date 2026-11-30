@@ -35,6 +35,7 @@ export interface GitHubPanelProps {
   promptDisabled?: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
   onBranchCheckout?: () => Promise<void> | void;
+  checkStatus?: () => Promise<GhStatus>;
 }
 
 function getCommentCount(item: GitHubItem): number {
@@ -88,6 +89,7 @@ export function GitHubPanel({
   promptDisabled = false,
   onStartSession,
   onBranchCheckout,
+  checkStatus = checkGitHubStatus,
 }: GitHubPanelProps) {
   const storageKey = `bentobox:github:${projectPath ?? "default"}`;
   
@@ -161,7 +163,7 @@ export function GitHubPanel({
     setLoading(true);
     setError(null);
     try {
-      const statusRequest = statusRequestRef.current ?? checkGitHubStatus();
+      const statusRequest = statusRequestRef.current ?? checkStatus();
       statusRequestRef.current = statusRequest;
       const st = await statusRequest.catch((err) => {
         if (statusRequestRef.current === statusRequest) statusRequestRef.current = null;
@@ -785,7 +787,7 @@ export function GitHubPanel({
 
             <div className="min-h-0 flex-1 overflow-y-auto">
               {loading ? (
-                <div className="space-y-1 p-2">
+                <div className="space-y-1 p-2" role="status" aria-busy="true" aria-label="Loading GitHub items">
                   {[...Array(5)].map((_, i) => (
                     <div key={i} className="flex h-8 items-center gap-2 px-2.5">
                       <span className="size-2 shrink-0 rounded-full bg-muted" />

@@ -47,18 +47,18 @@ describe("[ADR-0036.D3] Agent prompt generation and actions", () => {
   test("formats agent prompt with body, labels, and relevant files", () => {
     const prompt = buildAgentPrompt(
       "pr",
-      { number: 124, title: "Show agent progress", url: "https://github.com/org/repo/pull/124" },
+      { number: 7, title: "Show agent progress", url: "https://github.com/org/repo/pull/7" },
       {
-        number: 124,
+        number: 7,
         title: "Show agent progress",
         state: "open",
-        url: "https://github.com/org/repo/pull/124",
+        url: "https://github.com/org/repo/pull/7",
         body: "Summary text for progress",
         labels: [{ name: "enhancement" }, { name: "agent" }],
         files: [{ path: "src/Agent.tsx", additions: 10, deletions: 2 }],
       }
     );
-    expect(prompt).toContain("# Target: GitHub Pull Request #124");
+    expect(prompt).toContain("# Target: GitHub Pull Request #7");
     expect(prompt).toContain("Show agent progress");
     expect(prompt).toContain("Summary text for progress");
     expect(prompt).toContain("**Labels:** enhancement, agent");
