@@ -34,6 +34,9 @@ pub struct PlanTask {
     /// Branch the task worktree starts from instead of HEAD, set by a dispatched handoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
+    /// Backend-recorded commit at the task's first start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_commit: Option<String>,
     pub status: String,
 }
 
@@ -154,8 +157,19 @@ pub fn propose_with(store: &Store, session_id: i64, tasks: Vec<PlanTask>, guard:
         let goal = match guard { ProposeGuard::Revision(_) => goal.or_else(|| previous.as_ref().and_then(|plan| plan.goal.clone())), _ => goal };
         let revision = previous.map(|plan| plan.revision.checked_add(1).ok_or_else(|| "plan revision overflow".to_string())).transpose()?.unwrap_or(1);
         let estimated_tokens = tasks.iter().try_fold(0u64, |sum, task| sum.checked_add(task.estimated_tokens?)).filter(|total| *total > 0);
-        let plan = Plan { session_id, revision, phase: "Plan".into(), approved: false, estimated_tokens, tasks_started: false, tasks: tasks.into_iter().map(|mut task| { task.status = "queued".into(); task }).collect(), goal };
+        let plan = Plan { session_id, revision, phase: "Plan".into(), approved: false, estimated_tokens, tasks_started: false, tasks: tasks.into_iter().map(|mut task| { task.status = "queued".into(); task.start_commit = None; task }).collect(), goal };
         Ok((serde_json::to_string(&plan).map_err(|e| e.to_string())?, plan))
+    })
+}
+/// Record the first baseline only for the running task in the expected plan revision.
+/// @adr ADR-0010.D1
+pub(crate) fn record_start_commit(store: &Store, session_id: i64, task_id: &str, revision: u64, commit: &str) -> Result<Plan, String> {
+    mutate_plan(store, session_id, |plan| {
+        if plan.revision != revision { return Err("plan revision mismatch".into()); }
+        let task = plan.tasks.iter_mut().find(|task| task.id == task_id).ok_or("unknown task")?;
+        if !matches!(task.status.as_str(), "running" | "queued") { return Err("task is not active".into()); }
+        if task.start_commit.is_none() { task.start_commit = Some(commit.to_owned()); }
+        Ok(())
     })
 }
 

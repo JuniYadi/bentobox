@@ -15,8 +15,9 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
   Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
     transformCallback: () => 1,
-    invoke: async (command: string) => {
+    invoke: async (command: string, args?: { key?: string }) => {
       switch (command) {
+        case "settings_get": return args?.key === "keyboard.bindings" ? JSON.stringify({ search: "Ctrl+Shift+KeyF" }) : null;
         case "project_tree": return [{ project, sessions: [{ id: 7, title: "Session", phase: null, lastActivityAt: "", state: "active", taskStatuses: [] }] }];
         case "session_list": return [session];
         case "project_settings_get": return { worktree: false, model: null, effort: null, team: null, harness: null };
@@ -35,18 +36,21 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   await act(async () => root.render(<App />));
+  expect(container.textContent).toContain("Search sessions Ctrl+Shift+F");
+  await act(async () => window.dispatchEvent(new CustomEvent("bentobox-shortcuts", { detail: {} })));
   const prompt = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
   await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", metaKey: true, ctrlKey: true, bubbles: true })));
-  expect(container.querySelector('button[aria-label="Expand sidebar ⌘B"]')).not.toBeNull();
+  expect(window.localStorage.getItem("bentobox.leftCollapsed")).toBe("true");
+  expect(container.querySelector('button[aria-label="Expand sidebar Ctrl+B"]')).not.toBeNull();
   await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", ctrlKey: true, bubbles: true })));
-  expect(container.querySelector('button[aria-label="Collapse sidebar ⌘B"]')).not.toBeNull();
+  expect(container.querySelector('button[aria-label="Collapse sidebar Ctrl+B"]')).not.toBeNull();
   await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", ctrlKey: true, bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", metaKey: true, ctrlKey: true, bubbles: true })));
   expect(document.body.textContent).toContain("Keyboard shortcuts");
   expect(document.body.textContent).toContain("Ctrl+Alt+B");
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", ctrlKey: true, bubbles: true })));
-  expect(container.querySelector('button[aria-label="Collapse sidebar ⌘B"]')).not.toBeNull();
+  expect(container.querySelector('button[aria-label="Collapse sidebar Ctrl+B"]')).not.toBeNull();
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", ctrlKey: true, bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", ctrlKey: true, bubbles: true })));
@@ -69,6 +73,19 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')!.click());
   await act(async () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyN", key: "n", ctrlKey: true, bubbles: true })));
   expect(created).toBe(1);
+  await act(async () => window.dispatchEvent(new CustomEvent("bentobox-shortcuts", { detail: { left: "Ctrl+Shift+KeyJ", right: "Alt+KeyR", search: "Ctrl+KeyF", settings: "Ctrl+Period", shortcuts: "Ctrl+Shift+Slash" } })));
+  expect(container.querySelector('button[aria-label="Collapse sidebar Ctrl+Shift+J"]')).not.toBeNull();
+  expect(container.querySelector('button[aria-label="Toggle right panel Alt+R"]')).not.toBeNull();
+  expect(container.textContent).toContain("Search sessions Ctrl+F");
+  expect(container.textContent).toContain("Settings Ctrl+.");
+  expect(container.textContent).toContain("Ctrl+Shift+/ shortcuts");
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "?", ctrlKey: true, shiftKey: true, bubbles: true })));
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("Ctrl+Shift+J");
+  expect(dialog.textContent).toContain("Alt+R");
+  expect(dialog.textContent).toContain("Ctrl+Shift+/");
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true })));
+  await act(async () => window.dispatchEvent(new CustomEvent("bentobox-shortcuts", { detail: {} })));
   Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", metaKey: true, bubbles: true })));
   expect(document.body.textContent).toContain("⌥⌘B");

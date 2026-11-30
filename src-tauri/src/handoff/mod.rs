@@ -46,6 +46,10 @@ fn required_list(items: &[String], name: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn unsafe_pointer_character(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 fn relative_path(path: &str) -> Result<&Path, String> {
     let path = Path::new(path);
     if path.as_os_str().is_empty() || path.components().any(|part| matches!(part, Component::ParentDir | Component::RootDir | Component::Prefix(_))) {
@@ -115,9 +119,11 @@ impl Handoff {
         if !worktree.is_dir() { return Err("worktree must be a directory".into()); }
         let mut pointers = Vec::with_capacity(self.files.len());
         for file in &self.files {
+            if file.path.chars().any(unsafe_pointer_character) { return Err("file reference must not contain control characters or unsafe Unicode formatting characters".into()); }
             let resolved = canonical_child(&worktree, &file.path)?;
             if !resolved.is_file() { return Err("file reference must be a file".into()); }
             let mut pointer = resolved.strip_prefix(&worktree).map_err(|_| "file reference escapes worktree".to_string())?.to_string_lossy().into_owned();
+            if pointer.chars().any(unsafe_pointer_character) { return Err("resolved file reference must not contain control characters or unsafe Unicode formatting characters".into()); }
             if let Some(lines) = &file.lines {
                 if lines.start == 0 || lines.end < lines.start { return Err("invalid line range".into()); }
                 let bytes = std::fs::read(&resolved).map_err(|_| "file reference cannot be read".to_string())?;

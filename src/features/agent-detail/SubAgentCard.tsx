@@ -26,8 +26,9 @@ export interface SubAgentCardProps {
 /** @adr ADR-0035.D1 */
 /** @adr ADR-0038.D1 */
 export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff, sourceSessionId, sessions, harnesses, catalogs, onProbe }: SubAgentCardProps) {
-  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffSource, setHandoffSource] = useState<{ sessionId: number | undefined; taskId: string; status: PlanTask["status"] } | null>(null);
   const [, setTick] = useState(0);
+  useEffect(() => { setHandoffSource(null); }, [sourceSessionId, task.id, task.status]);
   useEffect(() => {
     if (task.status !== "running") return;
     const interval = setInterval(() => setTick((value) => value + 1), 1000);
@@ -38,17 +39,19 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
   const elapsed = progressElapsed(allEvents, task, Date.now());
 
   let planSummary: string | null = null;
+  let seenPlan = false;
   let nowWork: string | null = null;
   const seenTools = new Set<string>();
 
   for (let i = relevant.length - 1; i >= 0; i--) {
     const e = relevant[i];
-    if (!planSummary && e.kind === "plan_update") {
+    if (!seenPlan && e.kind === "plan_update") {
       const p = e.payload as Record<string, unknown> | null;
       if (p && Array.isArray(p.entries)) {
+        seenPlan = true;
         const total = p.entries.length;
         const done = p.entries.filter((entry: { status?: string }) => entry.status === "completed").length;
-        planSummary = `${done} of ${total}`;
+        if (total > 0) planSummary = `${done} of ${total}`;
       }
     }
     if (!nowWork && task.status === "running" && e.kind === "tool_call") {
@@ -108,8 +111,8 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
 
       <div className="flex items-center justify-end gap-2 pt-1 text-xs">
         <div className="flex items-center gap-1.5">
-          {task.status === "completed" && (
-            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" data-feature="WT-11" onClick={() => { setHandoffOpen(true); onHandoff?.(task); }}>
+          {(task.status === "review" || task.status === "completed") && (
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" data-feature="WT-11" onClick={() => { setHandoffSource({ sessionId: sourceSessionId, taskId: task.id, status: task.status }); onHandoff?.(task); }}>
               Hand off…
             </Button>
           )}
@@ -118,17 +121,17 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
           </Button>
         </div>
       </div>
-      <HandoffModal
+      {handoffSource && handoffSource.sessionId === sourceSessionId && handoffSource.taskId === task.id && handoffSource.status === task.status && <HandoffModal
         task={task}
-        isOpen={handoffOpen}
-        onClose={() => setHandoffOpen(false)}
+        isOpen
+        onClose={() => setHandoffSource(null)}
         sourceSessionId={sourceSessionId}
         sessions={sessions}
         harnesses={harnesses}
         catalogs={catalogs}
         onProbe={onProbe}
         onSubmit={onSubmitHandoff}
-      />
+      />}
     </Card>
   );
 }

@@ -8,7 +8,7 @@ import type { Root } from "react-dom/client";
 import type { AgentRightPanel as AgentRightPanelType } from "./AgentRightPanel";
 import type { SubAgentCard as SubAgentCardType } from "./SubAgentCard";
 import type { createRoot as CreateRootFn } from "react-dom/client";
-import type { DbEvent } from "../../../src-tauri/src/db/api";
+import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
 import type { Plan, PlanTask, Session } from "../session/types";
 import type { SessionUsage } from "../usage/api";
 import { deriveDiffStats } from "./timeline";
@@ -168,9 +168,101 @@ describe("[ADR-0035.D1] Agent progress panel and card identity and plan", () => 
     await act(async () => { root.unmount(); });
     container.remove();
   });
+  test("[ADR-0035.D1] an empty latest plan does not show zero progress or revive an older plan on the card", async () => {
+    const events: DbEvent[] = [
+      { id: 1, session_id: 1, task_id: null, kind: "plan_update", payload: { plan_task_id: sampleTask.id, entries: [{ content: "Old plan", status: "completed" }] }, created_at: "2026-11-30T10:00:00Z" },
+      { id: 2, session_id: 1, task_id: null, kind: "plan_update", payload: { plan_task_id: sampleTask.id, entries: [] }, created_at: "2026-11-30T10:00:01Z" },
+    ];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<SubAgentCard task={sampleTask} events={events} onOpen={() => {}} />); });
+    expect(container.textContent).not.toContain("Plan progress");
+    expect(container.textContent).not.toContain("0 of 0");
+    expect(container.textContent).not.toContain("1 of 1");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
 });
 
 describe("[ADR-0035.D2] Grouped steps and per-file unified diffs", () => {
+  test("[ADR-0035.D2] pending tool values are not unavailable until the call finishes", async () => {
+    const event = (id: number, status: string): DbEvent => ({ id, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: sampleTask.id, tool_call_id: "one", tool: "Read", status }, created_at: "2026-11-30T10:00:00Z" });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={[event(1, "in_progress")]} usage={null} />); });
+    let step = container.querySelector('[aria-label="Tool steps"] details')!;
+    expect(step.textContent).not.toContain("Duration unavailable");
+    expect(step.textContent).not.toContain("Output unavailable");
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={[event(1, "in_progress"), event(2, "completed")]} usage={null} />); });
+    step = container.querySelector('[aria-label="Tool steps"] details')!;
+    expect(step.textContent).toContain("Duration unavailable");
+    expect(step.textContent).toContain("Output unavailable");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+  test("[ADR-0035.D2] distinguishes unavailable tool data from reported zero duration and partial grouped output", async () => {
+    const payloads: Record<string, JsonValue>[] = [
+      { tool_call_id: "one", tool: "Read", status: "completed", started_at_ms: 0, finished_at_ms: 1000, output: "First output" },
+      { tool_call_id: "two", tool: "Read", status: "completed", started_at_ms: 1000, finished_at_ms: 3000 },
+      { tool_call_id: "three", tool: "Edit", status: "failed" },
+      { tool_call_id: "four", tool: "Test", status: "completed", started_at_ms: 0, finished_at_ms: 0, output: "" },
+    ];
+    const events: DbEvent[] = payloads.map((payload, index) => ({ id: index + 1, session_id: 1, task_id: null, kind: "tool_call", payload: { ...payload, plan_task_id: sampleTask.id }, created_at: "2026-11-30T10:00:00Z" }));
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} usage={null} />); });
+    const steps = [...container.querySelectorAll('[aria-label="Tool steps"] details')];
+    expect(steps).toHaveLength(3);
+    expect(steps[0].querySelector("summary")!.textContent).toContain("00:03");
+    expect(steps[0].textContent).toContain("First output");
+    expect(steps[0].textContent).toContain("Output unavailable");
+    expect(steps[1].textContent).toContain("Duration unavailable");
+    expect(steps[1].textContent).toContain("Output unavailable");
+    expect(steps[2].querySelector("summary")!.textContent).toContain("00:00");
+    expect(steps[2].textContent).not.toContain("Output unavailable");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+  test("[ADR-0035.D2] a grouped step does not invent duration when one call lacks timing", async () => {
+    const events: DbEvent[] = [
+      { id: 1, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: sampleTask.id, tool_call_id: "one", tool: "Read", status: "completed", started_at_ms: 1000, finished_at_ms: 3000, output: "First" }, created_at: "2026-11-30T10:00:00Z" },
+      { id: 2, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: sampleTask.id, tool_call_id: "two", tool: "Read", status: "completed", output: "Second" }, created_at: "2026-11-30T10:00:01Z" },
+    ];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} usage={null} />); });
+    const step = container.querySelector('[aria-label="Tool steps"] details')!;
+    expect(step.querySelector("summary")!.textContent).toContain("Duration unavailable");
+    expect(step.textContent).toContain("First");
+    expect(step.textContent).toContain("Second");
+    expect(step.textContent).not.toContain("Output unavailable");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+  test("[ADR-0035.D2] distinguishes missing diffs while retaining available file changes", async () => {
+    const events: DbEvent[] = [
+      { id: 1, session_id: 1, task_id: null, kind: "file_changed", payload: { plan_task_id: sampleTask.id, path: "partial.ts", diff: "@@ -1 +1 @@\n-old\n+new", additions: 1, deletions: 1 }, created_at: "2026-11-30T10:00:00Z" },
+      { id: 2, session_id: 1, task_id: null, kind: "file_changed", payload: { plan_task_id: sampleTask.id, path: "partial.ts" }, created_at: "2026-11-30T10:00:01Z" },
+      { id: 3, session_id: 1, task_id: null, kind: "file_changed", payload: { plan_task_id: sampleTask.id, path: "empty.ts", diff: "", additions: 0, deletions: 0 }, created_at: "2026-11-30T10:00:02Z" },
+    ];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} usage={null} />); });
+    await openAll(container);
+    const files = [...container.querySelectorAll('[aria-label="Changed files"] details')];
+    expect(files[0].textContent).toContain("Diff unavailable");
+    expect(files[0].textContent).toContain("+new");
+    expect(files[0].textContent).toContain("Counts unavailable");
+    expect(files[1].textContent).toContain("No diff content");
+    expect(files[1].textContent).not.toContain("Diff unavailable");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
   test("[ADR-0035.D2] expands tool output and renders unified diffs with line counts", async () => {
     const events: DbEvent[] = [
       {

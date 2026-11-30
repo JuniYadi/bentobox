@@ -13,7 +13,8 @@ use tauri::State;
 mod tests;
 
 /// Where a handoff reads from: the source task's directory and the branch a receiving task starts from.
-pub(crate) struct Source { pub dir: PathBuf, pub base_branch: Option<String>, pub session: session::SessionSummary }
+#[derive(Debug)]
+pub(crate) struct Source { pub dir: PathBuf, pub base_branch: Option<String>, pub session: session::SessionSummary, start_commit: Option<String>, tip: Option<String> }
 
 fn load_plan(store: &Store, session_id: i64) -> Result<Plan, String> {
     serde_json::from_str(&store.load_plan(session_id)?.ok_or("source session has no plan")?).map_err(|e| e.to_string())
@@ -27,17 +28,20 @@ pub(crate) fn resolve_source(store: &Store, session_id: i64, task_id: &str) -> R
     if !matches!(task.status.as_str(), "completed" | "review") { return Err("only a completed or review task can be handed off".into()); }
     let root = PathBuf::from(&session.workspace_path).canonicalize().map_err(|e| format!("source workspace cannot be resolved: {e}"))?;
     let git = crate::project::is_git_repo(&root);
-    let (dir, base_branch) = if task.worktree && git {
+    let (dir, worktree) = if task.worktree && git {
         let dir = workspace::task_worktree(&root, task_id)?.ok_or("the source task's worktree no longer exists")?;
-        (dir.canonicalize().map_err(|e| e.to_string())?, Some(format!("bentobox/{task_id}")))
-    } else { (root, None) };
+        (dir.canonicalize().map_err(|e| e.to_string())?, true)
+    } else { (root, false) };
     if git && workspace::uncommitted(&dir)? { return Err("The source task has uncommitted changes; commit source changes first".into()); }
-    Ok(Source { dir, base_branch, session })
+    let tip = if git { Some(workspace::resolve_commit(&dir, "HEAD")?) } else { None };
+    let base_branch = if worktree { tip.clone() } else { None };
+    Ok(Source { dir, base_branch, session, start_commit: task.start_commit, tip })
 }
 
-fn changed_files(source: &Source, task_id: &str) -> Result<Vec<String>, String> {
-    if source.base_branch.is_none() { return Ok(Vec::new()); }
-    workspace::branch_changed_files(&PathBuf::from(&source.session.workspace_path), task_id)
+fn changed_files(source: &Source, _task_id: &str) -> Result<Vec<String>, String> {
+    let Some(tip) = source.tip.as_deref() else { return Ok(Vec::new()); };
+    let start = source.start_commit.as_deref().ok_or("this task has no recorded starting commit; changed files cannot be determined safely, including for reused worktree branches")?;
+    workspace::changed_since(&source.dir, start, tip)
 }
 
 /// Renders only files that the backend resolved as changed by the source task.
@@ -106,7 +110,7 @@ pub(crate) fn dispatch(store: &Store, runner: &crate::runner::Runner, source_ses
         let task = PlanTask {
             id: format!("handoff-{task_id}-{stamp}"), title: goal, team: String::new(), harness: harness.to_owned(), model, effort: None,
             worktree: source.base_branch.is_some(), files: Vec::new(), dependencies: Vec::new(), estimated_tokens: None, pinned: true,
-            prompt: Some(envelope), base_branch: source.base_branch, status: "queued".into(),
+            prompt: Some(envelope), base_branch: source.base_branch, start_commit: None, status: "queued".into(),
         };
         let task_id = task.id.clone();
         let plan = session::propose_with(store, target, vec![task], ProposeGuard::Fresh, None)?;

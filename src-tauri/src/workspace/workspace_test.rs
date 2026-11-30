@@ -29,15 +29,63 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 // [ADR-0003.D1] Changed paths retain non-ASCII characters and embedded newlines.
 #[test]
-fn branch_changed_files_preserves_git_paths() {
+fn changed_since_preserves_git_paths() {
     let repo = Repo::new();
-    let created = create(&repo.0, "changed-paths", "main", true).unwrap().unwrap();
+    let base = resolve_commit(&repo.0, "main").unwrap();
+    let created = create(&repo.0, "changed-paths", &base, true).unwrap().unwrap();
     let worktree = Path::new(&created.worktree.path);
-    assert!(branch_changed_files(&repo.0, "changed-paths").unwrap().is_empty());
+    assert!(changed_since(&repo.0, &base, "bentobox/changed-paths").unwrap().is_empty());
     for name in ["café.txt", "line\nbreak.txt"] { fs::write(worktree.join(name), "content").unwrap(); }
     run(worktree, &["add", "--all"]);
     run(worktree, &["commit", "-m", "changed paths"]);
-    assert_eq!(branch_changed_files(&repo.0, "changed-paths").unwrap(), ["café.txt", "line\nbreak.txt"]);
+    assert_eq!(changed_since(&repo.0, &base, "bentobox/changed-paths").unwrap(), ["café.txt", "line\nbreak.txt"]);
+}
+
+// [ADR-0003.D1] Paths are relative to the selected workspace and cannot escape it.
+#[test]
+fn changed_since_respects_workspace_subdirectory() {
+    let repo = Repo::new();
+    let subdir = repo.0.join("nested");
+    fs::create_dir(&subdir).unwrap();
+    fs::write(subdir.join("base.txt"), "base").unwrap();
+    run(&repo.0, &["add", "--all"]);
+    run(&repo.0, &["commit", "-m", "add workspace"]);
+    let base = resolve_commit(&repo.0, "HEAD").unwrap();
+    fs::write(subdir.join("changed.txt"), "changed").unwrap();
+    run(&repo.0, &["add", "--all"]);
+    run(&repo.0, &["commit", "-m", "workspace change"]);
+    assert_eq!(changed_since(&subdir, &base, "HEAD").unwrap(), ["changed.txt"]);
+
+    fs::write(repo.0.join("outside.txt"), "outside").unwrap();
+    run(&repo.0, &["add", "--all"]);
+    run(&repo.0, &["commit", "-m", "outside change"]);
+    let error = changed_since(&subdir, &base, "HEAD").unwrap_err();
+    assert!(error.contains("outside the session workspace"), "{error}");
+}
+
+// [ADR-0003.D1] Changed files ignores moved repository HEAD and non-ancestor histories are rejected.
+#[test]
+fn changed_since_ignores_moved_head_and_rejects_non_ancestor() {
+    let repo = Repo::new();
+    let base = resolve_commit(&repo.0, "main").unwrap();
+    let created = create(&repo.0, "moved-head", &base, true).unwrap().unwrap();
+    let worktree = Path::new(&created.worktree.path);
+    fs::write(worktree.join("task-only.txt"), "task content").unwrap();
+    run(worktree, &["add", "task-only.txt"]);
+    run(worktree, &["commit", "-m", "task commit"]);
+
+    // Advance repo HEAD on main after the task branched.
+    fs::write(repo.0.join("main-only.txt"), "main content").unwrap();
+    run(&repo.0, &["add", "main-only.txt"]);
+    run(&repo.0, &["commit", "-m", "main moved"]);
+
+    let changed = changed_since(&repo.0, &base, "bentobox/moved-head").unwrap();
+    assert_eq!(changed, ["task-only.txt"]);
+
+    // If start is ahead of tip or on a non-ancestor branch, refuse it.
+    let main_head = resolve_commit(&repo.0, "main").unwrap();
+    let error = changed_since(&repo.0, &main_head, "bentobox/moved-head").unwrap_err();
+    assert!(error.contains("not an ancestor"), "{error}");
 }
 
 #[test]

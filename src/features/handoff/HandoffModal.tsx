@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,6 +7,7 @@ import { handoffChangedFiles, type Handoff } from "./api";
 import { handoffPreview } from "@/features/session/api";
 import type { PlanTask } from "@/features/session/types";
 import type { DetectedHarness, ModelCatalog } from "@/features/agent/api";
+import { useModalTrap } from "../agent-detail/useModalTrap";
 
 /** @adr ADR-0038.D5 */
 export interface HandoffSelection {
@@ -30,7 +31,13 @@ export interface HandoffModalProps {
 }
 
 /** @adr ADR-0038.D5 */
-export function HandoffModal({ task, sourceSessionId, isOpen, onClose, sessions = [], harnesses = [], catalogs = {}, onProbe, onSubmit }: HandoffModalProps) {
+export function HandoffModal(props: HandoffModalProps) {
+  return props.isOpen ? <HandoffModalContent {...props} /> : null;
+}
+
+function HandoffModalContent({ task, sourceSessionId, isOpen, onClose, sessions = [], harnesses = [], catalogs = {}, onProbe, onSubmit }: HandoffModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const mounted = useRef(false);
   const [availableFiles, setAvailableFiles] = useState<string[]>([]);
   const [includedFiles, setIncludedFiles] = useState<string[]>([]);
   const [filesLoading, setFilesLoading] = useState(true);
@@ -44,6 +51,15 @@ export function HandoffModal({ task, sourceSessionId, isOpen, onClose, sessions 
   const [previewText, setPreviewText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => { if (previousFocus?.isConnected) previousFocus.focus(); };
+  }, []);
+  useModalTrap(dialogRef, true, () => { if (!submitting) onClose(); });
   const handoff: Handoff = {
     goal: `Continue from completed task: ${task.title}`,
     non_goals: nonGoals.split("\n").map((s) => s.trim()).filter(Boolean),
@@ -78,12 +94,6 @@ export function HandoffModal({ task, sourceSessionId, isOpen, onClose, sessions 
     handoffPreview(sourceSessionId, task.id, input).then((text) => { if (active) setPreviewText(text); }).catch((reason) => { if (active) setPreviewText(`Could not render handoff: ${String(reason)}`); });
     return () => { active = false; };
   }, [isOpen, sourceSessionId, task.id, task.title, includedFiles, nonGoals, constraints, acceptance]);
-  useEffect(() => {
-    if (!isOpen) return;
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !submitting) onClose(); };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [isOpen, onClose, submitting]);
   useEffect(() => { if (isOpen && harness) onProbe?.(harness); }, [isOpen, harness]);
   if (!isOpen) return null;
   const catalog = catalogs[harness];
@@ -91,11 +101,11 @@ export function HandoffModal({ task, sourceSessionId, isOpen, onClose, sessions 
   const submit = async () => {
     if (!onSubmit || submitting || filesLoading || filesError || includedFiles.length === 0) return;
     setSubmitting(true); setError(null);
-    try { await onSubmit({ targetSessionId: target ? Number(target) : null, harness, model: model || null, handoff }); onClose(); }
-    catch (reason) { setError(String(reason)); }
-    finally { setSubmitting(false); }
+    try { await onSubmit({ targetSessionId: target ? Number(target) : null, harness, model: model || null, handoff }); if (mounted.current) onClose(); }
+    catch (reason) { if (mounted.current) setError(String(reason)); }
+    finally { if (mounted.current) setSubmitting(false); }
   };
-  return <div role="dialog" aria-modal="true" aria-labelledby="handoff-title" id="handoff-dialog" data-feature="WT-11" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+  return <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="handoff-title" tabIndex={-1} data-state="open" id="handoff-dialog" data-feature="WT-11" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
     <div className="flex max-h-[90vh] w-[620px] max-w-full flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg">
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3.5"><div><h2 className="text-sm font-semibold" id="handoff-title">Hand off completed task</h2><p className="text-xs text-muted-foreground">{task.title}</p></div><Button variant="ghost" size="icon" aria-label="Close handoff" disabled={submitting} onClick={onClose}><X className="size-4" /></Button></div>
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">

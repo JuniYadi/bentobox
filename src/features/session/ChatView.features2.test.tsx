@@ -204,3 +204,33 @@ test("[ADR-0034.D4] the route chip warns about an unknown harness, model, effort
   expect(await show("@team:ghost do it")).toContain("Unknown team: ghost");
   expect(await show("@team:core do it")).not.toContain("Unknown");
 });
+
+test("[ADR-0034.D4] typing @harness to nonselected harness initiates deduplicated catalog fetch and allows retry", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const harness = { capabilities: { harness_id: "codex", display_name: "Codex", executable: "codex", transport: "acp" as const, transport_args: [], binary_version: "1", models: null, effort_levels: null, features: { session_lifecycle: true, events: true, tool_permissions: true, cancellation: true, resume_history: null, usage_context: true }, known_limitations: [] }, executable_path: "/bin/codex", runnable: true, launch_note: null };
+  const ensureCalls: string[] = [];
+  const ensureCatalog = (id: string) => { ensureCalls.push(id); };
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+
+  await act(async () => root!.render(
+    <TooltipProvider>
+      <RoutingContext.Provider value={{ teams: [], catalogs: {}, error: null, ensureCatalog }}>
+        <Chat session={session} plan={null} harnesses={[harness]} selectedHarness="other" busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="@codex/model-x" onPromptChange={() => {}} error={null} loading={false} />
+      </RoutingContext.Provider>
+    </TooltipProvider>
+  ));
+  expect(ensureCalls).toEqual(["codex"]);
+
+  // When catalog is in error state, retry button is present and invokes ensureCatalog
+  await act(async () => root!.render(
+    <TooltipProvider>
+      <RoutingContext.Provider value={{ teams: [], catalogs: { codex: "error" }, error: null, ensureCatalog }}>
+        <Chat session={session} plan={null} harnesses={[harness]} selectedHarness="other" busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="@codex/model-x" onPromptChange={() => {}} error={null} loading={false} />
+      </RoutingContext.Provider>
+    </TooltipProvider>
+  ));
+  const retryBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Retry model catalog"));
+  expect(retryBtn).not.toBeNull();
+  await act(async () => { retryBtn!.click(); });
+  expect(ensureCalls).toEqual(["codex", "codex"]);
+});

@@ -95,3 +95,59 @@ test("[ADR-0038.D5] stale file results cannot replace the reopened modal list", 
   expect(container.querySelector("#files-list")?.textContent).toContain("src/fresh.ts");
   expect(container.querySelector("#files-list")?.textContent).not.toContain("src/stale.ts");
 });
+
+test("[ADR-0038.D5] reopening a handoff resets the user's selections and input", async () => {
+  await mount(async () => {});
+  await fill();
+  const target = container.querySelector<HTMLSelectElement>('[aria-label="Target session"]')!;
+  await act(async () => { target.value = "2"; target.dispatchEvent(new Event("change", { bubbles: true })); });
+  await act(async () => container.querySelector<HTMLInputElement>('#files-list input')!.click());
+  await act(async () => root!.render(<HandoffModal task={task} sourceSessionId={1} isOpen={false} onClose={() => {}} />));
+  await act(async () => root!.render(<HandoffModal task={task} sourceSessionId={1} isOpen onClose={() => {}} sessions={[{ id: 1, title: "Source" }, { id: 2, title: "Target" }]} harnesses={harnesses} onSubmit={async () => {}} />));
+  expect(container.querySelector<HTMLSelectElement>('[aria-label="Target session"]')!.value).toBe("");
+  expect(container.querySelectorAll("textarea")[0].value).toBe("");
+  expect(container.querySelector<HTMLTextAreaElement>("#constraints")!.value).toBe("");
+  expect(container.querySelector<HTMLInputElement>("#acceptance")!.value).toBe("");
+  expect(Array.from(container.querySelectorAll<HTMLInputElement>('#files-list input')).every((input) => input.checked)).toBe(true);
+  expect(container.querySelectorAll('#files-list input')).toHaveLength(2);
+});
+
+test("[ADR-0038.D5] handoff participates in the global dialog guard and traps and restores focus", async () => {
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  opener.focus();
+  let closed = false;
+  try {
+    await mount(async () => {}, () => { closed = true; });
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"][data-state="open"]')!;
+    expect(dialog).not.toBeNull();
+    expect(document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')).toBe(dialog);
+    const close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close handoff"]')!;
+    const cancel = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Cancel")!;
+    expect(document.activeElement).toBe(close);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(cancel);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(close);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(closed).toBe(true);
+    await act(async () => root!.render(<HandoffModal task={task} sourceSessionId={1} isOpen={false} onClose={() => {}} />));
+    expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  } finally {
+    opener.remove();
+  }
+});
+
+test("[ADR-0038.D5] an earlier submission cannot close a reopened handoff", async () => {
+  const gate = Promise.withResolvers<void>();
+  let closed = false;
+  await mount(() => gate.promise, () => { closed = true; });
+  await fill();
+  await act(async () => container.querySelector<HTMLButtonElement>("#handoff-submit")!.click());
+  await act(async () => root!.render(<HandoffModal task={task} sourceSessionId={1} isOpen={false} onClose={() => { closed = true; }} />));
+  await act(async () => root!.render(<HandoffModal task={task} sourceSessionId={1} isOpen onClose={() => { closed = true; }} />));
+  await act(async () => { gate.resolve(); await gate.promise; });
+  expect(closed).toBe(false);
+  expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+});

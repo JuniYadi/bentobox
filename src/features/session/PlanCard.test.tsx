@@ -152,6 +152,30 @@ describe("[ADR-0016.D3] plan approval card", () => {
     expect(busyHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
   });
 
+  test("[ADR-0028.D3] approved plan with unstarted tasks allows retry start without reapproving", async () => {
+    const approvedUnstartedPlan = makePlan({ phase: "Approve", approved: true, tasks_started: false, revision: 4 });
+    const html = renderToStaticMarkup(<PlanCard plan={approvedUnstartedPlan} onApprove={() => {}} />);
+    expect(html).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>(?:Start build|Approve &amp; build)<\/button>/);
+
+    const captured: { revision: number | null } = { revision: null };
+    GlobalRegistrator.register({ url: "http://localhost/" });
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<PlanCard plan={approvedUnstartedPlan} onApprove={(rev) => { captured.revision = rev; }} />); });
+      const button = container.querySelector<HTMLButtonElement>("#approve");
+      expect(button).not.toBeNull();
+      await act(async () => { button!.click(); });
+      expect(captured.revision).toBe(4);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      await GlobalRegistrator.unregister();
+    }
+  });
+
   test("[ADR-0018.D1] showsPlanCard only for multi-task plans in Plan or Approve", () => {
     const tasks = [makeTask(), makeTask({ id: "task-2" })];
     expect(showsPlanCard(null)).toBe(false);
