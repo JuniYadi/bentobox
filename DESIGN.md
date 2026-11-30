@@ -19,6 +19,8 @@ typography:
   font-sans: "'Geist', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif"
   font-mono: "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
   body-size: "14px"
+  text-meta: "11px"
+  text-label: "13px"
 radii:
   sm: "4px"
   md: "6px"

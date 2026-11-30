@@ -149,3 +149,224 @@ These are primary project/protocol documentation starting points, not evidence t
 - Oh My Pi (`omp`) project: https://github.com/can1357/oh-my-pi
 - pi project: https://github.com/badlogic/pi-mono
 - OpenCode documentation: https://opencode.ai/docs/
+
+## 8. Design feature use cases
+
+Every row is one behavior from an approved design frame. Each frame's full behavior spec is in `docs/design/<frame>.md`, and its proposed decision record is the ADR in the Decision column. Rows whose data source is not yet built are listed as Open tasks in that ADR.
+
+### Project Tree (shadcn) (`project-tree-shadcn`)
+
+Spec: [`docs/design/project-tree-shadcn.md`](design/project-tree-shadcn.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| TREE-1 | Browse projects and sessions | ADR-0027.D1 | project_tree and sessionGlyph (src/features/project/api.ts); runner:event (src/features/runner/api.ts) |
+| TREE-2 | Add a project | ADR-0027.D1 | addProjectFromPicker and projectAdd (src/features/project/api.ts) |
+| TREE-3 | Create a session | ADR-0027.D1 | createSession (src/features/session/api.ts) |
+| TREE-4 | Search sessions | ADR-0027.D1 | none yet: needs session search and result navigation |
+| TREE-5 | Navigate to team settings | ADR-0027.D1 | teamsList (src/features/teams/api.ts) |
+| TREE-6 | Collapse and resize shell panels | ADR-0027.D2 | src/components/layout/geometry.ts and src/components/layout/keyboard.ts |
+| TREE-7 | Restore responsive shell geometry | ADR-0027.D2 | src/components/layout/geometry.ts; settings API (src/features/settings/api.ts) |
+| TREE-8 | Read chat and agent activity | ADR-0027.D3 | runner:event (src/features/runner/api.ts); src-tauri/src/runner/events.rs |
+| TREE-9 | Respond to agent permission requests | ADR-0027.D3 | runnerRespondPermission (src/features/runner/api.ts); none yet: needs a permission-request diff view |
+| TREE-10 | Compose and send a message | ADR-0027.D3 | startDirectRun (src/features/session/api.ts); runnerSend (src/features/runner/api.ts); src/features/session/composer.ts |
+| TREE-11 | Pick a team or harness | ADR-0027.D3 | sessionSetTeam and sessionSetModel (src/features/session/api.ts); src/features/agent/api.ts; teamsList (src/features/teams/api.ts) |
+| TREE-12 | Route a message inline | ADR-0027.D3 | src/features/routing/parser.ts; src/features/routing/suggest.ts; src/features/session/composer.ts |
+| TREE-13 | Toggle worktree isolation | ADR-0027.D3 | setSessionWorktree (src/features/session/api.ts) |
+| TREE-14 | Inspect GitHub issues and pull requests | ADR-0027.D4 | listGitHubIssues and listGitHubPullRequests (src/features/github/api.ts); none yet: needs issue and PR body, author, draft, mergeability and checks detail |
+| TREE-15 | Open GitHub item in browser | ADR-0027.D4 | openGitHubUrl (src/features/github/api.ts) |
+| TREE-16 | Act on GitHub inspector item | ADR-0027.D4 | none yet: needs GitHub mutation, issue-to-prompt, agent review and worktree removal actions |
+| TREE-17 | Display harness and account status | ADR-0027.D5 | src/features/agent/api.ts; getSessionUsage and getAccountQuota (src/features/usage/api.ts); checkGitHubStatus (src/features/github/api.ts) |
+
+### Plan & Approve (variant) (`project-tree-plan-approve`)
+
+Spec: [`docs/design/project-tree-plan-approve.md`](design/project-tree-plan-approve.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| PLAN-1 | Render plan card and phase | ADR-0028.D1 | session_get_plan and Plan/PlanTask (src/features/session/api.ts, src/features/session/types.ts) |
+| PLAN-2 | Choose a harness per task | ADR-0028.D2 | none yet: needs a per-task assignment picker wired to session_revise_plan and list_detected_harnesses |
+| PLAN-3 | Revise the proposed plan | ADR-0028.D2 | none yet: needs orchestrator execution and a revision-request flow using session_revise_plan (src/features/session/api.ts) |
+| PLAN-4 | Approve and build the displayed revision | ADR-0028.D3 | session_approve_plan (src/features/session/api.ts), runner_start (src/features/runner/api.ts) |
+| PLAN-5 | Choose the composer harness | ADR-0028.D4 | list_detected_harnesses and agent_list_models (src/features/agent/api.ts), session_set_model (src/features/session/api.ts) |
+| PLAN-6 | Navigate the project tree and settings | ADR-0028.D4 | project_tree and addProjectFromPicker (src/features/project/api.ts), session_list and session_create (src/features/session/api.ts) |
+| PLAN-7 | Collapse the sidebar | ADR-0028.D4 | settings_get and settings_set (src/features/settings/api.ts) |
+| PLAN-8 | Inspect GitHub issues and pull requests | ADR-0028.D4 | GitHub CLI wrappers (src/features/github/api.ts); none (example data) for the displayed issue and PR copy |
+| PLAN-9 | Responsive and keyboard access | ADR-0028.D4 | none (layout behavior) |
+
+### Agent Detail (`agent-detail`)
+
+Spec: [`docs/design/agent-detail.md`](design/agent-detail.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| AGENT-1 | Navigation and shell context switching | ADR-0029.D1 | session_list (src/features/session/api.ts) |
+| AGENT-2 | Return to orchestrator view | ADR-0029.D1 | session_get_plan (src/features/session/api.ts) |
+| AGENT-3 | Sub-agent lifecycle controls | ADR-0029.D2 | runner_stop (src/features/runner/api.ts) |
+| AGENT-4 | Tool execution and diff inspection | ADR-0029.D3 | db_events (src-tauri/src/db/api.ts) |
+| AGENT-5 | Switch inspector to diff tab from permission prompt | ADR-0029.D3 | db_events (src-tauri/src/db/api.ts) |
+| AGENT-6 | Resolve pending permission request | ADR-0029.D2 | runner_respond_permission (src/features/runner/api.ts) |
+| AGENT-7 | Steer sub-agent turn | ADR-0029.D2 | runner_send (src/features/runner/api.ts) |
+| AGENT-8 | Inspector tab switching and details | ADR-0029.D3 | db_events (src-tauri/src/db/api.ts) |
+| AGENT-9 | Live event log streaming and metrics updates | ADR-0029.D3 | onRunnerEvent (src/features/runner/api.ts) |
+
+### Settings (`settings-teams`)
+
+Spec: [`docs/design/settings-teams.md`](design/settings-teams.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| TEAMS-1 | Workspace shell navigation | ADR-0030.D1 | none yet: sidebar visibility preference; project_list and project_sessions (src/features/project/api.ts) provide projects and sessions |
+| TEAMS-2 | Navigate settings sections | ADR-0030.D1 | none (example data) |
+| TEAMS-3 | Return to session | ADR-0030.D1 | none yet: previous session navigation state |
+| TEAMS-4 | Generate and review team changes | ADR-0030.D2 | teams_generate_preview and teams_apply_generated (src/features/teams/api.ts) |
+| TEAMS-5 | Edit role teams and fallback chains | ADR-0030.D2 | teams_list, teams_upsert, teams_delete and teams_set_default (src/features/teams/api.ts); runner events (src-tauri/src/runner/events.rs) |
+| TEAMS-6 | General application preferences | ADR-0030.D3 | none yet: general preference registry, OS login integration and update channel settings; updater API exists in src/features/updater/api.ts |
+| TEAMS-7 | Manage harness configuration | ADR-0030.D3 | none yet: harness enablement, per-model effort, concurrency and custom harness settings; harness_settings_list (src/features/harness-paths/api.ts) |
+| TEAMS-8 | Routing and approval defaults | ADR-0030.D4 | none yet: approval settings and default-team UI integration; settings_get_all and settings_set (src/features/settings/api.ts) provide routing.default_effort and routing.unavailable_action |
+| TEAMS-9 | GitHub settings | ADR-0030.D4 | none yet: GitHub settings persistence; GitHub API (src/features/github/api.ts) |
+| TEAMS-10 | Worktree settings and cleanup | ADR-0030.D4 | none yet: worktree settings and settings-screen inventory/prune integration |
+| TEAMS-11 | Search and record keybindings | ADR-0030.D4 | none yet: keybinding registry, conflict validation and persistence |
+
+### Chat (`chat`)
+
+Spec: [`docs/design/chat.md`](design/chat.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| CHAT-1 | Session navigation and shell controls | ADR-0031.D1 | session_list (src/features/session/api.ts) |
+| CHAT-2 | Grouped activity event disclosure | ADR-0031.D1 | fetchIncrementalEvents (src/features/agent-detail/timeline.ts) |
+| CHAT-3 | Agent execution status and turn cancellation | ADR-0031.D1 | runner_stop (src/features/runner/api.ts) |
+| CHAT-4 | Inline tool permission response | ADR-0031.D2 | runner_respond_permission (src/features/runner/api.ts) |
+| CHAT-5 | Direct prompt composition and multi-turn send | ADR-0031.D3 | startDirectRun (src/features/session/api.ts), runner_send (src/features/runner/api.ts) |
+| CHAT-6 | Harness and model selection menu | ADR-0031.D4 | list_detected_harnesses (src/features/agent/api.ts), agent_list_models (src/features/agent/api.ts) |
+| CHAT-7 | Session execution mode selector | ADR-0031.D2 | runner_set_mode (src/features/runner/api.ts) |
+| CHAT-8 | Concise replies toggle | ADR-0031.D3 | session_set_concise (src/features/session/api.ts) |
+| CHAT-9 | Worktree isolation toggle | ADR-0031.D3 | session_set_worktree (src/features/session/api.ts) |
+| CHAT-10 | Global keyboard shortcuts and composer focus | ADR-0031.D1 | none (example data) |
+
+### Composer picker (harness · model · effort) (`composer-picker`)
+
+Spec: [`docs/design/composer-picker.md`](design/composer-picker.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| PICK-1 | Composer harness, model, and effort trigger | ADR-0032.D1 | listDetectedHarnesses (src/features/agent/api.ts), agentListModels (src/features/agent/api.ts) |
+| PICK-2 | Left pane harness and favorites category navigation | ADR-0032.D1 | listDetectedHarnesses (src/features/agent/api.ts), agentListModels (src/features/agent/api.ts) |
+| PICK-3 | Cross-harness model search filter | ADR-0032.D1 | agentListModels (src/features/agent/api.ts) |
+| PICK-4 | Model selection and keyboard navigation | ADR-0032.D1 | sessionSetModel (src/features/session/api.ts) |
+| PICK-5 | Off-canvas effort level flyout | ADR-0032.D2 | sessionSetEffort (src/features/session/api.ts), runnerSetEffort (src/features/runner/api.ts) |
+| PICK-6 | Favorite model star toggle and persistence | ADR-0032.D3 | favoriteAdd, favoriteRemove, favoritesList (src/features/favorites/api.ts) |
+| PICK-7 | Harness settings navigation shortcut | ADR-0032.D4 | harnessSettingsList (src/features/harness-paths/api.ts) |
+| PICK-8 | Prompt composition and direct run dispatch | ADR-0032.D1 | startDirectRun (src/features/session/api.ts) |
+| PICK-9 | Composer session mode selector | ADR-0032.D4 | none yet: needs session mode config binding in src/features/session/api.ts |
+| PICK-10 | Concise replies toggle switch | ADR-0032.D4 | sessionSetConcise (src/features/session/api.ts) |
+| PICK-11 | Git worktree isolation toggle switch | ADR-0032.D4 | setSessionWorktree (src/features/session/api.ts) |
+
+### Settings · Harnesses (executable path) (`settings-harnesses`)
+
+Spec: [`docs/design/settings-harnesses.md`](design/settings-harnesses.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| HARN-1 | Harness card and detection status display | ADR-0033.D1 | harnessSettingsList (src/features/harness-paths/api.ts) |
+| HARN-2 | Executable path input and validation | ADR-0033.D2 | harnessPathSet (src/features/harness-paths/api.ts) |
+| HARN-3 | Browse executable via file picker | ADR-0033.D2 | open (@tauri-apps/plugin-dialog via src/features/settings/HarnessesSection.tsx) |
+| HARN-4 | Reset executable path to auto-detection | ADR-0033.D2 | harnessPathClear (src/features/harness-paths/api.ts) |
+| HARN-5 | Advanced adapter launcher path configuration | ADR-0033.D3 | harnessPathSet / harnessPathClear (src/features/harness-paths/api.ts) |
+| HARN-6 | Settings navigation and session return links | ADR-0033.D4 | none (example data) |
+| HARN-7 | Authentication status display and live refresh | ADR-0033.D1 | getAuthStatus (src/features/auth/api.ts) |
+| HARN-8 | Composer model and effort catalog cache invalidation | ADR-0033.D2 | onHarnessesChanged (src/features/settings/HarnessesSection.tsx) |
+
+### Chat v2 · Markdown, hidden activity, pinned permission (`chat-v2`)
+
+Spec: [`docs/design/chat-v2.md`](design/chat-v2.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| CHAT2-1 | Navigation and shell session management | ADR-0034.D1 | listSessions (src/features/session/api.ts) |
+| CHAT2-2 | Markdown rendering with code blocks, tables, and copy | ADR-0034.D2 | onRunnerEvent (src/features/runner/api.ts) |
+| CHAT2-3 | Quiet turn activity summary and show-activity toggle | ADR-0034.D3 | onRunnerEvent (src/features/runner/api.ts) |
+| CHAT2-4 | Composer message drafting and multi-turn sending | ADR-0034.D1 | runnerSend (src/features/runner/api.ts) |
+| CHAT2-5 | Inline route chip removal and unknown model warning | ADR-0034.D4 | agentListModels (src/features/agent/api.ts) |
+| CHAT2-6 | Pinned permission approval and in-flight decision locking | ADR-0034.D5 | runnerRespondPermission (src/features/runner/api.ts) |
+| CHAT2-7 | Scroll management and jump to latest button | ADR-0034.D1 | none (example data) |
+| CHAT2-8 | Top-level recoverable error banner and retry action | ADR-0034.D1 | none yet: needs session error recovery endpoint |
+| CHAT2-9 | Worktree switch and non-git disability tooltip | ADR-0034.D4 | project_list (src/features/project/api.ts) |
+| CHAT2-10 | Mode and harness picker dropdown menus | ADR-0034.D4 | runnerSetMode (src/features/runner/api.ts) |
+| CHAT2-11 | Status bar task-level token and multi-currency cost breakdown | ADR-0034.D6 | getSessionUsage (src/features/usage/api.ts) |
+
+### Agent progress panel (`agent-progress`)
+
+Spec: [`docs/design/agent-progress.md`](design/agent-progress.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| PROG-1 | Agent identity and live current work | ADR-0035.D1 | dbEvents (src-tauri/src/db/api.ts), onRunnerEvent (src/features/runner/api.ts), session task data (src/features/session/types.ts) |
+| PROG-2 | Agent-authored plan and fallback | ADR-0035.D1 | none yet: needs ACP SessionUpdate::Plan persisted and delivered through src-tauri/src/runner/events.rs and dbEvents (src-tauri/src/db/api.ts) |
+| PROG-3 | Grouped steps and full tool output | ADR-0035.D2 | none yet: needs reliably recorded per-tool start and finish times; tool_call events and output from src-tauri/src/runner/events.rs via dbEvents (src-tauri/src/db/api.ts) |
+| PROG-4 | Per-file changes and diffs | ADR-0035.D2 | none yet: needs per-file unified diff content and line counts; file_changed events from src-tauri/src/runner/events.rs currently contain only paths |
+| PROG-5 | Task usage breakdown | ADR-0035.D3 | getSessionUsage (src/features/usage/api.ts), task mapping in src/features/agent-detail/timeline.ts |
+| PROG-6 | Raw event log | ADR-0035.D3 | dbEvents (src-tauri/src/db/api.ts), onRunnerEvent (src/features/runner/api.ts) |
+| PROG-7 | Confirm stopping an agent | ADR-0035.D4 | runnerStop (src/features/runner/api.ts), session task status (src/features/session/types.ts) |
+| PROG-8 | Open agent worktree in editor | ADR-0035.D4 | none yet: needs a command to open the task worktree in the configured editor; worktree paths from src/features/workspace/api.ts |
+| PROG-9 | Panel accessibility, responsive layout and persistence | ADR-0035.D1 | dbEvents (src-tauri/src/db/api.ts), onRunnerEvent (src/features/runner/api.ts) |
+
+### GitHub issue & PR detail (`github-detail`)
+
+Spec: [`docs/design/github-detail.md`](design/github-detail.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| GH-1 | Search issues and pull requests | ADR-0036.D1 | none yet: needs server-side search parameter in gh_list_issues and gh_list_prs (src-tauri/src/github/mod.rs); listGitHubIssues, listGitHubPullRequests (src/features/github/api.ts) |
+| GH-2 | Toggle issue and pull request view | ADR-0036.D1 | listGitHubIssues, listGitHubPullRequests (src/features/github/api.ts) |
+| GH-3 | Filter by state and assignee | ADR-0036.D1 | checkGitHubStatus (src/features/github/api.ts); none yet: needs state and assignee filter options in gh_list_issues and gh_list_prs (src-tauri/src/github/mod.rs) |
+| GH-4 | Select item and view detail navigation | ADR-0036.D2 | none yet: needs gh_get_issue_detail and gh_get_pr_detail in src-tauri/src/github/mod.rs; currently only number, title, state, url returned by listGitHubIssues / listGitHubPullRequests (src/features/github/api.ts) |
+| GH-5 | List load error retry | ADR-0036.D1 | checkGitHubStatus, listGitHubIssues, listGitHubPullRequests (src/features/github/api.ts) |
+| GH-6 | Expand and collapse older comments | ADR-0036.D2 | none yet: needs comments array in gh_get_issue_detail and gh_get_pr_detail (src-tauri/src/github/mod.rs) |
+| GH-7 | Generated prompt preview | ADR-0036.D3 | none yet: needs issue and PR body, labels, and changed files from gh_get_issue_detail / gh_get_pr_detail in src-tauri/src/github/mod.rs |
+| GH-8 | Start session from issue or pull request | ADR-0036.D3 | none yet: needs session creation with pre-populated multi-modal context (body, labels, files) via src/features/session/api.ts and src-tauri/src/session/mod.rs |
+| GH-9 | Use issue or pull request as composer prompt | ADR-0036.D3 | onUseAsPrompt (src/features/github/GitHubPanel.tsx) |
+| GH-10 | Check out pull request branch | ADR-0036.D3 | none yet: needs git branch checkout command in src-tauri/src/workspace/mod.rs or gh pr checkout bridge |
+| GH-11 | Open issue or pull request in external browser | ADR-0036.D3 | openGitHubUrl (src/features/github/api.ts) |
+| GH-12 | Bounded timeout runner and async command handling | ADR-0036.D4 | none yet: needs B3 spawn_blocking and bounded runner with timeout in src-tauri/src/github/mod.rs |
+| GH-13 | GitHub panel keyboard navigation and persistence | ADR-0036.D4 | src/features/github/GitHubPanel.tsx |
+
+### Onboarding, dialogs & states (`onboarding-and-dialogs`)
+
+Spec: [`docs/design/onboarding-and-dialogs.md`](design/onboarding-and-dialogs.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| ONB-1 | First-run onboarding project addition | ADR-0037.D1 | addProjectFromPicker (src/features/project/api.ts) |
+| ONB-2 | Detected harnesses status chips and settings navigation | ADR-0037.D1 | listDetectedHarnesses (src/features/agent/api.ts) |
+| ONB-3 | Delete team confirmation modal dialog | ADR-0037.D2 | teamsDelete (src/features/teams/api.ts) |
+| ONB-4 | Stop agent execution confirmation modal dialog | ADR-0037.D2 | runnerStop (src/features/runner/api.ts) |
+| ONB-5 | Placeholder skeleton loaders for tree, chat, and agent panels | ADR-0037.D3 | projectTree (src/features/project/api.ts) |
+| ONB-6 | Accessible sidebar toggle control with tooltip | ADR-0037.D4 | settingsGet / settingsSet (src/features/settings/api.ts) |
+| ONB-7 | Keyboard shortcuts cheat sheet modal dialog | ADR-0037.D4 | none (static shortcuts manifest) |
+| ONB-8 | Model favorite toggle with accessible labeling | ADR-0037.D4 | favoriteAdd / favoriteRemove (src/features/favorites/api.ts) |
+| ONB-9 | Universal ⌘K command palette and full-text search | ADR-0037.D5 | none yet: needs session full-text search command in src-tauri/src/session/ |
+| ONB-10 | Desktop system notifications for agent permission requests | ADR-0037.D6 | none yet: needs desktop notification dispatch for ACP permission requests in src-tauri/src/runner/ |
+| ONB-11 | Session row context action menu (Rename, Archive, Delete) | ADR-0037.D6 | none yet: needs session_rename, session_archive, session_delete in src-tauri/src/session/ |
+| ONB-12 | Project row context action menu (Remove from BentoBox) | ADR-0037.D6 | projectRemove (src/features/project/api.ts) |
+| ONB-13 | Global keyboard shortcuts registration and dispatch | ADR-0037.D4 | none (global browser keyboard event dispatch) |
+
+### Plan editing, worktrees & handoff (`plan-and-worktree`)
+
+Spec: [`docs/design/plan-and-worktree.md`](design/plan-and-worktree.md)
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| WT-1 | Navigation and shell context | ADR-0038.D1 | project_tree (src/features/project/api.ts) |
+| WT-2 | Worktree popover toggle | ADR-0038.D2 | list_worktrees (src/features/workspace/api.ts) |
+| WT-3 | Worktree diff inspection | ADR-0038.D2 | none yet: needs worktree_diff backend command in src-tauri/src/workspace/mod.rs |
+| WT-4 | Merge worktree into main | ADR-0038.D2 | none yet: needs merge_worktree backend command in src-tauri/src/workspace/mod.rs |
+| WT-5 | Open worktree in editor | ADR-0038.D2 | none yet: needs open_worktree_in_editor in src-tauri/src/workspace/mod.rs |
+| WT-6 | Discard worktree | ADR-0038.D2 | remove_worktree (src/features/workspace/api.ts) |
+| WT-7 | Project default settings | ADR-0038.D3 | none yet: needs project_settings_get/set in src-tauri/src/settings/mod.rs and src/features/settings/api.ts |
+| WT-8 | Plan task editing | ADR-0038.D4 | session_propose_plan (src/features/session/api.ts) |
+| WT-9 | Plan revision request | ADR-0038.D4 | session_revise_plan (src/features/session/api.ts) |
+| WT-10 | Plan approval and build execution | ADR-0038.D4 | session_approve_plan (src/features/session/api.ts) |
+| WT-11 | Task handoff dialog and prompt renderer | ADR-0038.D5 | render_handoff (src/features/handoff/api.ts) |
+| WT-12 | Completed task agent drill-down | ADR-0038.D1 | runner_get_events (src/features/runner/api.ts) |

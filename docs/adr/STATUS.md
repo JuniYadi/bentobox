@@ -57,3 +57,56 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0025.D1 | Let the user override each harness executable and adapter launcher path, validated with --version before saving | accepted, code and test present | - | `src-tauri/src/harness_paths/mod.rs`<br>`src/features/harness-paths/api.ts`<br>`src/features/settings/HarnessesSection.tsx` | `src-tauri/src/auth/auth_test.rs`<br>`src-tauri/src/harness_paths/harness_paths_test.rs`<br>`src/features/harness-paths/api.test.ts`<br>`src/features/settings/HarnessesSection.test.tsx` |
 | ADR-0026.D1 | Fix the ten precheck bugs and the four must-fix UX items before new features, then take enhancements and UX items from this backlog | accepted, no code yet | - | - | - |
 | ADR-0026.D2 | Every UI item in this backlog has an approved design frame in .design/frames, and implementation follows that frame | accepted, no code yet | - | - | - |
+| ADR-0027.D1 | Render projects and nested sessions in the sidebar tree with native folder adding, session creation, search, and settings navigation | proposed | TREE-1, TREE-2, TREE-3, TREE-4, TREE-5 | - | - |
+| ADR-0027.D2 | Support resizable, collapsible three-column layout geometry with proportional window scaling, keyboard toggles, and persisted state | proposed | TREE-6, TREE-7 | - | - |
+| ADR-0027.D3 | Render session chat and agent activity with in-line permission actions, composer routing, picker selection, and worktree isolation toggle | proposed | TREE-8, TREE-9, TREE-10, TREE-11, TREE-12, TREE-13 | - | - |
+| ADR-0027.D4 | Inspect GitHub issues and pull requests in contextual right panel tabs with browser opening and item actions | proposed | TREE-14, TREE-15, TREE-16 | - | - |
+| ADR-0027.D5 | Display live harness readiness, token context usage, account quota, and GitHub CLI identity in the status bar | proposed | TREE-17 | - | - |
+| ADR-0028.D1 | Show the live orchestrated plan and phase in chat | proposed | PLAN-1 | - | - |
+| ADR-0028.D2 | Revise the plan and assign a harness per task | proposed | PLAN-2, PLAN-3 | - | - |
+| ADR-0028.D3 | Approve the displayed revision before starting its tasks | proposed | PLAN-4 | - | - |
+| ADR-0028.D4 | Preserve the surrounding session shell and its accessible controls | proposed | PLAN-5, PLAN-6, PLAN-7, PLAN-8, PLAN-9 | - | - |
+| ADR-0029.D1 | Shell layout, breadcrumbs, and session navigation for sub-agent detail views | proposed | AGENT-1, AGENT-2 | - | - |
+| ADR-0029.D2 | Lifecycle actions, permission resolution, and steering for running sub-agents | proposed | AGENT-3, AGENT-6, AGENT-7 | - | - |
+| ADR-0029.D3 | Inspector tabs, diff visualization, and real-time event streaming in the sub-agent view | proposed | AGENT-4, AGENT-5, AGENT-8, AGENT-9 | - | - |
+| ADR-0030.D1 | Navigate full-width settings from the workspace shell | proposed | TEAMS-1, TEAMS-2, TEAMS-3 | - | - |
+| ADR-0030.D2 | Edit and generate role-based fallback teams with explicit preview | proposed | TEAMS-4, TEAMS-5 | - | - |
+| ADR-0030.D3 | Configure general preferences and detected harnesses | proposed | TEAMS-6, TEAMS-7 | - | - |
+| ADR-0030.D4 | Configure routing, GitHub, worktrees and keyboard bindings | proposed | TEAMS-8, TEAMS-9, TEAMS-10, TEAMS-11 | - | - |
+| ADR-0031.D1 | Present conversational turns and shell navigation in a quiet primary chat timeline with grouped tool activity | proposed | CHAT-1, CHAT-2, CHAT-3, CHAT-10 | - | - |
+| ADR-0031.D2 | Handle interactive permission requests and session execution modes inline with scoped grant rules | proposed | CHAT-4, CHAT-7 | - | - |
+| ADR-0031.D3 | Support direct multi-turn prompt submission with per-session concise and worktree switches | proposed | CHAT-5, CHAT-8, CHAT-9 | - | - |
+| ADR-0031.D4 | Expose composer harness and model catalog selection menus backed by advertised capability discovery | proposed | CHAT-6 | - | - |
+| ADR-0032.D1 | Two-pane composer picker popover with cross-harness model search and keyboard navigation | proposed | PICK-1, PICK-2, PICK-3, PICK-4, PICK-8 | - | - |
+| ADR-0032.D2 | Dynamic off-canvas reasoning effort flyout anchored to active model options | proposed | PICK-5 | - | - |
+| ADR-0032.D3 | Persistent favorites management across composite harness, model, and effort tuples | proposed | PICK-6 | - | - |
+| ADR-0032.D4 | Composer auxiliary routing shortcuts, session mode options, and execution controls | proposed | PICK-7, PICK-9, PICK-10, PICK-11 | - | - |
+| ADR-0033.D1 | Render harness inventory cards with transport, detection state, and auth status | proposed | HARN-1, HARN-7 | - | - |
+| ADR-0033.D2 | Validate executable overrides via --version before saving and permit resetting to PATH auto-detection | proposed | HARN-2, HARN-3, HARN-4, HARN-8 | - | - |
+| ADR-0033.D3 | Configure and validate adapter launcher overrides under advanced disclosure for wrapped ACP agents | proposed | HARN-5 | - | - |
+| ADR-0033.D4 | Provide settings pane navigation and return flow to composer session picker | proposed | HARN-6 | - | - |
+| ADR-0034.D1 | Provide conversation shell navigation, responsive message sending, and dismissible error retry banners | proposed | CHAT2-1, CHAT2-4, CHAT2-7, CHAT2-8 | - | - |
+| ADR-0034.D2 | Render Markdown messages with syntax-highlighted code blocks, copy actions, and external links | proposed | CHAT2-2 | - | - |
+| ADR-0034.D3 | Collapse quiet turn activity into an expandable summary and provide a session-level show activity toggle | proposed | CHAT2-3 | - | - |
+| ADR-0034.D4 | Support live inline route chips, mode and harness pickers, and disabled git worktree tooltips | proposed | CHAT2-5, CHAT2-9, CHAT2-10 | - | - |
+| ADR-0034.D5 | Pin pending permission requests above composer and lock decisions against double-submission | proposed | CHAT2-6 | - | - |
+| ADR-0034.D6 | Expose task-level token counts and multi-currency cost breakdowns in status bar popover | proposed | CHAT2-11 | - | - |
+| ADR-0035.D1 | Show agent identity, current work and authored plan in one progress panel | proposed | PROG-1, PROG-2, PROG-9 | - | - |
+| ADR-0035.D2 | Show grouped tool steps and per-file unified diffs | proposed | PROG-3, PROG-4 | - | - |
+| ADR-0035.D3 | Keep task usage and raw event access alongside progress | proposed | PROG-5, PROG-6 | - | - |
+| ADR-0035.D4 | Confirm agent stop and offer the worktree in the editor | proposed | PROG-7, PROG-8 | - | - |
+| ADR-0036.D1 | Query GitHub issues and pull requests with text search, type toggles, state and assignment filters, and resilient error recovery | proposed | GH-1, GH-2, GH-3, GH-5 | - | - |
+| ADR-0036.D2 | Inspect full issue and pull request detail with Markdown bodies, branch and review metadata, CI check rollups, and expandable discussion threads | proposed | GH-4, GH-6 | - | - |
+| ADR-0036.D3 | Generate structured agent prompts from issue and pull request context, launch new sessions, inject composer prompts, check out branches, and open external browser links | proposed | GH-7, GH-8, GH-9, GH-10, GH-11 | - | - |
+| ADR-0036.D4 | Run GitHub CLI commands asynchronously with bounded timeout and non-interactive safeguards, keyboard navigation, and view preference persistence | proposed | GH-12, GH-13 | - | - |
+| ADR-0037.D1 | Provide first-run onboarding with native folder picker and detected harness status | proposed | ONB-1, ONB-2 | - | - |
+| ADR-0037.D2 | Require explicit confirmation before destructive team deletion and agent execution cancellation | proposed | ONB-3, ONB-4 | - | - |
+| ADR-0037.D3 | Render neutral skeleton layout loaders during project tree, chat, and agent panel initialization | proposed | ONB-5 | - | - |
+| ADR-0037.D4 | Provide accessible icon controls, global shortcut listeners, and a keyboard shortcuts cheat sheet | proposed | ONB-6, ONB-7, ONB-8, ONB-13 | - | - |
+| ADR-0037.D5 | Introduce a universal ⌘K command palette with full-text search across sessions, messages, and projects | proposed | ONB-9 | - | - |
+| ADR-0037.D6 | Dispatch native desktop notifications for permission requests and expose row context action menus | proposed | ONB-10, ONB-11, ONB-12 | - | - |
+| ADR-0038.D1 | Shell navigation and agent drill-down preserve active session and worktree context | proposed | WT-1, WT-12 | - | - |
+| ADR-0038.D2 | Top-bar worktree popover provides full branch lifecycle controls, diff inspection, and stale detection | proposed | WT-2, WT-3, WT-4, WT-5, WT-6 | - | - |
+| ADR-0038.D3 | Per-project configuration stores defaults for task harness, model, effort, team, and worktree isolation | proposed | WT-7 | - | - |
+| ADR-0038.D4 | In-place plan editor enables direct task graph adjustments, feedback revisions, and explicit approval | proposed | WT-8, WT-9, WT-10 | - | - |
+| ADR-0038.D5 | Modal prompt handoff builder packages completed task context with live rendered envelope preview | proposed | WT-11 | - | - |

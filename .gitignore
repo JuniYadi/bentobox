@@ -35,6 +35,8 @@ dist-ssr
 .design/*
 !.design/frames.json
 !.design/tokens.css
+!.design/theme.css
+!.design/tailwind.js
 .design/frames/*
 !.design/frames/
 !.design/frames/project-tree-shadcn.html

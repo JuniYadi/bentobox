@@ -26,6 +26,236 @@
           "to": "settings-teams",
           "label": "Teams / Settings"
         }
+      ],
+      "features": [
+        {
+          "id": "TREE-1",
+          "title": "Browse projects and sessions",
+          "trigger": "Expand or collapse a project, or select a session",
+          "behavior": "Show registered projects with their nested sessions, state glyphs and available summary; selecting a session opens its chat.",
+          "states": [
+            "loading: show tree loading state",
+            "empty: explain that no projects or sessions are registered",
+            "error: show the load failure without fabricating entries"
+          ],
+          "rules": [
+            "Use text or accessible labels as well as color for session state",
+            "An expanded project reveals its sessions"
+          ],
+          "data": "project_tree and sessionGlyph (src/features/project/api.ts); runner:event (src/features/runner/api.ts)",
+          "adr": "ADR-0027.D1"
+        },
+        {
+          "id": "TREE-2",
+          "title": "Add a project",
+          "trigger": "Select Add project",
+          "behavior": "Open the native directory chooser and register the selected directory; cancelling does nothing.",
+          "states": [
+            "error: report invalid or inaccessible directory",
+            "non-git: warn that worktree isolation is unavailable"
+          ],
+          "rules": [
+            "Validate selected directories in the backend",
+            "A directory within a Git repository resolves to its root"
+          ],
+          "data": "addProjectFromPicker and projectAdd (src/features/project/api.ts)",
+          "adr": "ADR-0027.D1"
+        },
+        {
+          "id": "TREE-3",
+          "title": "Create a session",
+          "trigger": "Select New session under a project",
+          "behavior": "Create and select a session belonging to the project.",
+          "states": [
+            "loading: prevent duplicate creation",
+            "error: show failure and preserve project selection"
+          ],
+          "data": "createSession (src/features/session/api.ts)",
+          "adr": "ADR-0027.D1"
+        },
+        {
+          "id": "TREE-4",
+          "title": "Search sessions",
+          "trigger": "Select Search sessions or press Command/Control-K",
+          "behavior": "Open session search and navigate to a matching session.",
+          "states": [
+            "empty: show no matching sessions",
+            "error: show search failure"
+          ],
+          "data": "none yet: needs session search and result navigation",
+          "adr": "ADR-0027.D1"
+        },
+        {
+          "id": "TREE-5",
+          "title": "Navigate to team settings",
+          "trigger": "Select a team, Manage teams, or Settings",
+          "behavior": "Open the settings view; team controls open the Teams section.",
+          "states": [
+            "empty: show the teams empty state",
+            "error: show team load failure"
+          ],
+          "data": "teamsList (src/features/teams/api.ts)",
+          "adr": "ADR-0027.D1"
+        },
+        {
+          "id": "TREE-6",
+          "title": "Collapse and resize shell panels",
+          "trigger": "Use collapse controls, keyboard shortcuts, or drag a divider; double-click a divider to reset",
+          "behavior": "Toggle the sidebar and inspector independently and resize their widths within their limits.",
+          "rules": [
+            "Command/Control-B toggles the sidebar; Option/Alt-Command/Control-B toggles the inspector",
+            "Sidebar is clamped to 200\u2013420px and collapses to a 52px rail; inspector is clamped to 280\u2013640px",
+            "Double-click restores the respective default width"
+          ],
+          "data": "src/components/layout/geometry.ts and src/components/layout/keyboard.ts",
+          "adr": "ADR-0027.D2"
+        },
+        {
+          "id": "TREE-7",
+          "title": "Restore responsive shell geometry",
+          "behavior": "Fill the window with independently scrollable regions, restore saved fractional panel widths and collapsed states across launches, and initially collapse the inspector below 1200px.",
+          "rules": [
+            "At 1440px use 256px sidebar and 360px inspector defaults",
+            "Keep the center usable at the 1024px minimum window width"
+          ],
+          "data": "src/components/layout/geometry.ts; settings API (src/features/settings/api.ts)",
+          "global": true,
+          "adr": "ADR-0027.D2"
+        },
+        {
+          "id": "TREE-8",
+          "title": "Read chat and agent activity",
+          "trigger": "Select a session or Open agent",
+          "behavior": "Display the session conversation and agent activity; Open agent navigates to the agent detail view.",
+          "states": [
+            "loading: show progress while events load",
+            "empty: show an empty conversation",
+            "error: retain visible conversation and report refresh failure"
+          ],
+          "data": "runner:event (src/features/runner/api.ts); src-tauri/src/runner/events.rs",
+          "adr": "ADR-0027.D3"
+        },
+        {
+          "id": "TREE-9",
+          "title": "Respond to agent permission requests",
+          "trigger": "Select Allow, Deny, or View diff on a pending request",
+          "behavior": "Show the proposed change and send the user's permission response to the corresponding live request.",
+          "states": [
+            "disabled: no live pending request or response already sent",
+            "error: retain the request and show the response error"
+          ],
+          "data": "runnerRespondPermission (src/features/runner/api.ts); none yet: needs a permission-request diff view",
+          "adr": "ADR-0027.D3"
+        },
+        {
+          "id": "TREE-10",
+          "title": "Compose and send a message",
+          "trigger": "Enter a prompt and select Send",
+          "behavior": "Start a direct run for a new session or send the next prompt to its live agent, preserving the user's text.",
+          "states": [
+            "disabled: empty prompt or no runnable harness",
+            "loading: prevent duplicate sends",
+            "error: retain the draft and show the failure"
+          ],
+          "rules": [
+            "A non-git project runs in its selected directory without worktree isolation"
+          ],
+          "data": "startDirectRun (src/features/session/api.ts); runnerSend (src/features/runner/api.ts); src/features/session/composer.ts",
+          "adr": "ADR-0027.D3"
+        },
+        {
+          "id": "TREE-11",
+          "title": "Pick a team or harness",
+          "trigger": "Open the composer picker and choose a team or harness",
+          "behavior": "Select the session team or harness/model; inline routing takes precedence for its message.",
+          "states": [
+            "loading: show catalog loading",
+            "empty: explain when no runnable harness is available",
+            "disabled: explain unavailable or offline choices",
+            "error: show probe or save failure"
+          ],
+          "rules": [
+            "Use the advertised model and effort options, not example values",
+            "Session selection persists across restart"
+          ],
+          "data": "sessionSetTeam and sessionSetModel (src/features/session/api.ts); src/features/agent/api.ts; teamsList (src/features/teams/api.ts)",
+          "adr": "ADR-0027.D3"
+        },
+        {
+          "id": "TREE-12",
+          "title": "Route a message inline",
+          "trigger": "Type @harness/model:effort or @team:name in the composer",
+          "behavior": "Offer matching routes; arrow keys select, Enter or Tab inserts, and Escape dismisses. Show the route chip and indicate that it overrides the session choice for this message.",
+          "states": [
+            "empty: dismiss suggestions when there are no matches",
+            "disabled: explain unavailable routes",
+            "error: reject invalid or unadvertised choices without sending"
+          ],
+          "data": "src/features/routing/parser.ts; src/features/routing/suggest.ts; src/features/session/composer.ts",
+          "adr": "ADR-0027.D3"
+        },
+        {
+          "id": "TREE-13",
+          "title": "Toggle worktree isolation",
+          "trigger": "Toggle Worktree in the composer",
+          "behavior": "Set the current session's worktree opt-in.",
+          "states": [
+            "disabled: non-git project, because worktree isolation is unavailable",
+            "error: retain the previous choice and show the failure"
+          ],
+          "data": "setSessionWorktree (src/features/session/api.ts)",
+          "adr": "ADR-0027.D3"
+        },
+        {
+          "id": "TREE-14",
+          "title": "Inspect GitHub issues and pull requests",
+          "trigger": "Select an inspector tab or open an issue or PR",
+          "behavior": "Show one contextual tab per selected issue or pull request and display its details and state; switching tabs changes the detail.",
+          "states": [
+            "loading: show progress",
+            "empty: prompt the user to open an issue or PR",
+            "error: show actionable gh installation or authentication guidance"
+          ],
+          "data": "listGitHubIssues and listGitHubPullRequests (src/features/github/api.ts); none yet: needs issue and PR body, author, draft, mergeability and checks detail",
+          "adr": "ADR-0027.D4"
+        },
+        {
+          "id": "TREE-15",
+          "title": "Open GitHub item in browser",
+          "trigger": "Select Open in browser",
+          "behavior": "Open the selected issue or pull request URL using the system browser.",
+          "states": [
+            "disabled: no selected item or URL",
+            "error: report failure to open the browser"
+          ],
+          "data": "openGitHubUrl (src/features/github/api.ts)",
+          "adr": "ADR-0027.D4"
+        },
+        {
+          "id": "TREE-16",
+          "title": "Act on GitHub inspector item",
+          "trigger": "Select Use as prompt, Ready for review, Resolve with agent, Remove worktree, Review with agent, or Reopen",
+          "behavior": "Perform the named action against the selected item, respecting its state and requiring explicit user action.",
+          "states": [
+            "disabled: action is unavailable for the item's state or required integration is absent",
+            "error: report failure without implying success"
+          ],
+          "data": "none yet: needs GitHub mutation, issue-to-prompt, agent review and worktree removal actions",
+          "adr": "ADR-0027.D4"
+        },
+        {
+          "id": "TREE-17",
+          "title": "Display harness and account status",
+          "behavior": "Show harness availability, session usage, account quota and gh login as separate status values; unknown or unavailable data is labeled rather than fabricated.",
+          "states": [
+            "loading: show pending status",
+            "unavailable: explain missing quota or CLI authentication",
+            "error: report status probe failure"
+          ],
+          "data": "src/features/agent/api.ts; getSessionUsage and getAccountQuota (src/features/usage/api.ts); checkGitHubStatus (src/features/github/api.ts)",
+          "global": true,
+          "adr": "ADR-0027.D5"
+        }
       ]
     },
     {
@@ -48,7 +278,167 @@
           "label": "Approve & build"
         }
       ],
-      "notes": "Variant on approved base. Orchestrator only proposes; plan card lists tasks with per-task harness picker, token estimate, Approve & build. Header shows Plan \u2192 Approve \u2192 Build \u2192 Review phase stepper instead of mode tabs."
+      "notes": "Variant on approved base. Orchestrator only proposes; plan card lists tasks with per-task harness picker, token estimate, Approve & build. Header shows Plan \u2192 Approve \u2192 Build \u2192 Review phase stepper instead of mode tabs.",
+      "features": [
+        {
+          "id": "PLAN-1",
+          "title": "Render plan card and phase",
+          "trigger": "An orchestrated multi-task plan enters Plan or Approve",
+          "behavior": "Show the read-only orchestrator badge, numbered tasks, each task's harness or team, worktree, files and dependencies, and the worktree count and token estimate. Bind the Plan \u2192 Approve \u2192 Build \u2192 Review stepper to the actual phase.",
+          "states": [
+            "loading: show a loading state while fetching the plan",
+            "empty: no plan card when no multi-task plan exists; show an empty task state when applicable",
+            "error: show the fetch failure without claiming a phase",
+            "unknown: show unknown when any task estimate is unavailable"
+          ],
+          "rules": [
+            "Resolve dependency IDs to visible task numbers where possible",
+            "Single-task direct composer runs do not require plan approval"
+          ],
+          "data": "session_get_plan and Plan/PlanTask (src/features/session/api.ts, src/features/session/types.ts)",
+          "adr": "ADR-0028.D1",
+          "global": true
+        },
+        {
+          "id": "PLAN-2",
+          "title": "Choose a harness per task",
+          "trigger": "Open a task's harness picker and select an available harness or team",
+          "behavior": "Revise that task's assignment without changing the other tasks, show the resulting plan revision, and use the selected assignment when the plan is approved.",
+          "states": [
+            "loading: show detection and catalog progress",
+            "empty: show no available harnesses",
+            "disabled: unavailable or offline harnesses cannot be selected; explain why",
+            "error: preserve the prior assignment and show the save failure"
+          ],
+          "rules": [
+            "Use advertised models only; do not fabricate model options",
+            "Changing a task assignment creates a revised plan before approval"
+          ],
+          "data": "none yet: needs a per-task assignment picker wired to session_revise_plan and list_detected_harnesses",
+          "adr": "ADR-0028.D2"
+        },
+        {
+          "id": "PLAN-3",
+          "title": "Revise the proposed plan",
+          "trigger": "Choose Edit plan or Revise, or send a revision request in the composer",
+          "behavior": "Allow the user to request a changed multi-task plan and review the updated revision before approving; preserve typed text if orchestrator execution is unavailable.",
+          "states": [
+            "disabled: revision actions explain that orchestrator execution is unavailable when no orchestrator can process them",
+            "loading: prevent duplicate submissions during revision",
+            "error: retain the request and previous plan and display the failure",
+            "empty: do not send an empty revision"
+          ],
+          "rules": [
+            "The orchestrator remains read-only",
+            "Do not silently start a direct run in place of revising an orchestrated plan"
+          ],
+          "data": "none yet: needs orchestrator execution and a revision-request flow using session_revise_plan (src/features/session/api.ts)",
+          "adr": "ADR-0028.D2"
+        },
+        {
+          "id": "PLAN-4",
+          "title": "Approve and build the displayed revision",
+          "trigger": "Select Approve & build",
+          "behavior": "Submit the displayed plan revision for approval, then start eligible tasks through the runner. On a stale revision or start failure show the error and refresh the plan instead of claiming the build started.",
+          "states": [
+            "disabled: approval is unavailable while busy, already approved, or the phase does not permit approval",
+            "loading: prevent duplicate approval",
+            "error: display stale revision or backend failure"
+          ],
+          "rules": [
+            "No sub-agent starts before explicit approval except the accepted small-plan auto-approval policy",
+            "Respect task dependencies and worktree isolation",
+            "A direct one-task composer run is governed by ADR-0018.D1"
+          ],
+          "data": "session_approve_plan (src/features/session/api.ts), runner_start (src/features/runner/api.ts)",
+          "adr": "ADR-0028.D3"
+        },
+        {
+          "id": "PLAN-5",
+          "title": "Choose the composer harness",
+          "trigger": "Open the composer picker and choose a harness or model",
+          "behavior": "Select the session's harness and advertised model; distinguish this session selection from the individual plan-task assignments.",
+          "states": [
+            "loading: show detection and model probe progress",
+            "empty: explain when no runnable harness is available",
+            "disabled: offline harnesses cannot be chosen",
+            "error: retain the existing selection and show the failure"
+          ],
+          "rules": [
+            "Use the picker behavior and persistence from ADR-0024.D1",
+            "Changing this selection does not silently overwrite task assignments"
+          ],
+          "data": "list_detected_harnesses and agent_list_models (src/features/agent/api.ts), session_set_model (src/features/session/api.ts)",
+          "adr": "ADR-0028.D4"
+        },
+        {
+          "id": "PLAN-6",
+          "title": "Navigate the project tree and settings",
+          "trigger": "Expand a project, choose a session, add a project, or open Settings",
+          "behavior": "Show the project's sessions and their real status; navigate to the selected session, use the native project picker to add a project, or open Settings.",
+          "states": [
+            "loading: show tree loading",
+            "empty: show projects or sessions empty state",
+            "error: show project loading or add failure"
+          ],
+          "rules": [
+            "The selected session remains identifiable",
+            "Project expansion does not start an agent"
+          ],
+          "data": "project_tree and addProjectFromPicker (src/features/project/api.ts), session_list and session_create (src/features/session/api.ts)",
+          "adr": "ADR-0028.D4"
+        },
+        {
+          "id": "PLAN-7",
+          "title": "Collapse the sidebar",
+          "trigger": "Select Collapse sidebar or press \u2318B / Ctrl+B",
+          "behavior": "Toggle the sidebar between the full project tree and icon rail without losing the current session.",
+          "states": [
+            "collapsed: show the icon rail",
+            "expanded: show project and session labels"
+          ],
+          "rules": [
+            "Persist the collapsed state across restarts",
+            "Respect the accepted shell sizing and small-window rules"
+          ],
+          "data": "settings_get and settings_set (src/features/settings/api.ts)",
+          "adr": "ADR-0028.D4"
+        },
+        {
+          "id": "PLAN-8",
+          "title": "Inspect GitHub issues and pull requests",
+          "trigger": "Select an issue or pull-request tab or use an inspector action",
+          "behavior": "Display the selected item's details and offer actions supported by the GitHub integration; open the item in the browser when requested.",
+          "states": [
+            "loading: show item loading",
+            "empty: show no open items",
+            "error: display GitHub CLI or authentication failure",
+            "disabled: unsupported mutating actions explain why"
+          ],
+          "rules": [
+            "Example issue and PR text is not production data",
+            "Do not imply unsupported GitHub mutation commands exist"
+          ],
+          "data": "GitHub CLI wrappers (src/features/github/api.ts); none (example data) for the displayed issue and PR copy",
+          "adr": "ADR-0028.D4"
+        },
+        {
+          "id": "PLAN-9",
+          "title": "Responsive and keyboard access",
+          "trigger": "Resize the window or use keyboard navigation",
+          "behavior": "Keep the plan, controls and inspector usable without page-level overflow; allow keyboard focus and activation of every control and dismiss open pickers with Escape.",
+          "states": [
+            "small window: collapse the inspector by default below 1200px"
+          ],
+          "rules": [
+            "Use the shell's accepted proportional widths and clamps",
+            "Preserve focus when a picker closes"
+          ],
+          "data": "none (layout behavior)",
+          "adr": "ADR-0028.D4",
+          "global": true
+        }
+      ]
     },
     {
       "id": "agent-detail",
@@ -74,7 +464,140 @@
           "label": "Team"
         }
       ],
-      "notes": "Opened from a sub-agent card. Transcript with handoff prompt, tool calls, pending permission; right panel shows team fallback chain, context, cost, files, checks."
+      "notes": "Opened from a sub-agent card. Transcript with handoff prompt, tool calls, pending permission; right panel shows team fallback chain, context, cost, files, checks.",
+      "features": [
+        {
+          "id": "AGENT-1",
+          "title": "Navigation and shell context switching",
+          "trigger": "Clicking sidebar projects, sessions, teams, or collapse controls",
+          "behavior": "Allows switching active sessions, jumping to team configuration, toggling project branches, and collapsing the sidebar into an icon rail.",
+          "states": [
+            "loading: retains current active view while new session or team route loads",
+            "empty: renders fallback copy when a project has no sessions",
+            "error: preserves shell state if route transition fails"
+          ],
+          "rules": [
+            "\u2318B toggles sidebar collapse",
+            "Collapsed sidebar hides labels and reveals status pings on project icons"
+          ],
+          "data": "session_list (src/features/session/api.ts)",
+          "adr": "ADR-0029.D1"
+        },
+        {
+          "id": "AGENT-2",
+          "title": "Return to orchestrator view",
+          "trigger": "Clicking the back button in the header",
+          "behavior": "Navigates the user from the sub-agent inspector back to the parent orchestrator session tree.",
+          "states": [
+            "disabled: disabled when no parent orchestrator session exists"
+          ],
+          "rules": [
+            "Preserves current task filter and right panel selection when navigating back"
+          ],
+          "data": "session_get_plan (src/features/session/api.ts)",
+          "adr": "ADR-0029.D1"
+        },
+        {
+          "id": "AGENT-3",
+          "title": "Sub-agent lifecycle controls",
+          "trigger": "Clicking Pause, Stop, or Take over buttons",
+          "behavior": "Stop sends ACP session/cancel and marks the task cancelled. Pause and Take over remain disabled with descriptive tooltips per ACP protocol constraints.",
+          "states": [
+            "disabled: Pause disabled because ACP lacks a pause primitive; Take over disabled until interactive terminal handoff lands",
+            "loading: Stop button shows pending state while awaiting cancellation ack"
+          ],
+          "rules": [
+            "Stop cancels any active permission prompt automatically"
+          ],
+          "data": "runner_stop (src/features/runner/api.ts)",
+          "adr": "ADR-0029.D2"
+        },
+        {
+          "id": "AGENT-4",
+          "title": "Tool execution and diff inspection",
+          "trigger": "Clicking expandable activity items and tool outputs",
+          "behavior": "Expands tool outputs such as cargo check logs and inline mini-diffs emitted during sub-agent execution.",
+          "states": [
+            "empty: displays no-output placeholder when tool emits no stdout/stderr",
+            "loading: displays running state for ongoing checks"
+          ],
+          "rules": [
+            "Mini-diffs format additions and deletions using theme syntax colors"
+          ],
+          "data": "db_events (src-tauri/src/db/api.ts)",
+          "adr": "ADR-0029.D3"
+        },
+        {
+          "id": "AGENT-5",
+          "title": "Switch inspector to diff tab from permission prompt",
+          "trigger": "Clicking View diff on a pending permission card",
+          "behavior": "Activates the Diff tab in the right inspector and displays the full patch for the pending file write.",
+          "states": [
+            "loading: shows loading state if patch payload is being fetched"
+          ],
+          "rules": [
+            "Focuses the inspector and updates tab aria-selected state"
+          ],
+          "data": "db_events (src-tauri/src/db/api.ts)",
+          "adr": "ADR-0029.D3"
+        },
+        {
+          "id": "AGENT-6",
+          "title": "Resolve pending permission request",
+          "trigger": "Clicking Allow or Deny on the permission card",
+          "behavior": "Sends session/request_permission response with allow_once or reject_once to resume or halt the sub-agent turn.",
+          "states": [
+            "loading: buttons disabled while IPC request is in flight",
+            "error: shows inline banner if permission response fails"
+          ],
+          "rules": [
+            "Card disappears from pending status immediately upon resolution"
+          ],
+          "data": "runner_respond_permission (src/features/runner/api.ts)",
+          "adr": "ADR-0029.D2"
+        },
+        {
+          "id": "AGENT-7",
+          "title": "Steer sub-agent turn",
+          "trigger": "Typing guidance into the composer and clicking Send or pressing Enter",
+          "behavior": "Sends steering text as prompt to the sub-agent session. If turn is running, queues message for the subsequent turn.",
+          "states": [
+            "disabled: Send disabled when input is whitespace-only",
+            "loading: shows queued indicator when agent is currently executing"
+          ],
+          "rules": [
+            "Enter submits; Shift+Enter inserts newline"
+          ],
+          "data": "runner_send (src/features/runner/api.ts)",
+          "adr": "ADR-0029.D2"
+        },
+        {
+          "id": "AGENT-8",
+          "title": "Inspector tab switching and details",
+          "trigger": "Clicking Overview, Diff, or Logs tab triggers",
+          "behavior": "Switches the inspector panel content between overview metrics, full unified diffs, and timestamped raw session logs.",
+          "states": [
+            "empty: displays empty state when no diffs or logs have been recorded"
+          ],
+          "rules": [
+            "Active tab selection persists across event refreshes"
+          ],
+          "data": "db_events (src-tauri/src/db/api.ts)",
+          "adr": "ADR-0029.D3"
+        },
+        {
+          "id": "AGENT-9",
+          "title": "Live event log streaming and metrics updates",
+          "global": true,
+          "behavior": "Listens for runner:event notifications, refetches newly appended events, and recalculates token counters, context meter, and file touches.",
+          "rules": [
+            "Polls or listens via Tauri event listener",
+            "Redacts sensitive values according to database store rules"
+          ],
+          "data": "onRunnerEvent (src/features/runner/api.ts)",
+          "adr": "ADR-0029.D3"
+        }
+      ]
     },
     {
       "id": "settings-teams",
@@ -96,7 +619,192 @@
           "label": "Back"
         }
       ],
-      "notes": "Detected subscriptions, rule-based team generation with preview, editable teams with ordered fallback chains."
+      "notes": "Detected subscriptions, rule-based team generation with preview, editable teams with ordered fallback chains.",
+      "features": [
+        {
+          "id": "TEAMS-1",
+          "title": "Workspace shell navigation",
+          "trigger": "Choose a project, session, team, Settings, close, or collapse the sidebar",
+          "behavior": "Expand project sessions, navigate to the chosen workspace or settings and toggle the sidebar. Preserve session state indicators.",
+          "states": [
+            "loading: show project loading state",
+            "empty: show no projects or sessions",
+            "error: show the failed request",
+            "disabled: unavailable destinations cannot be selected"
+          ],
+          "rules": [
+            "Cmd/Ctrl+B toggles the sidebar; preserve its preference across restarts.",
+            "Keep the main settings content scrollable at narrow widths."
+          ],
+          "data": "none yet: sidebar visibility preference; project_list and project_sessions (src/features/project/api.ts) provide projects and sessions",
+          "adr": "ADR-0030.D1"
+        },
+        {
+          "id": "TEAMS-2",
+          "title": "Navigate settings sections",
+          "trigger": "Select a settings navigation item",
+          "behavior": "Display the selected section, update the breadcrumb and URL fragment, and reset the content scroll position; unknown fragments select Teams.",
+          "states": [
+            "disabled: section unavailable while its required data is loading"
+          ],
+          "data": "none (example data)",
+          "adr": "ADR-0030.D1"
+        },
+        {
+          "id": "TEAMS-3",
+          "title": "Return to session",
+          "trigger": "Choose Back to session",
+          "behavior": "Close full-width settings and return to the previous session.",
+          "states": [
+            "disabled: no previous session is available"
+          ],
+          "data": "none yet: previous session navigation state",
+          "adr": "ADR-0030.D1"
+        },
+        {
+          "id": "TEAMS-4",
+          "title": "Generate and review team changes",
+          "trigger": "Choose a goal, rule flags and maximum depth; generate, apply or discard",
+          "behavior": "Generate a preview of added and changed teams, including warnings. Apply only on explicit confirmation; discard leaves teams unchanged.",
+          "states": [
+            "loading: disable generation or apply while pending",
+            "empty: show no suggested changes",
+            "error: retain rules or preview and show the error",
+            "disabled: apply until a nonempty valid preview exists"
+          ],
+          "rules": [
+            "Depth is an integer from 1 to 10.",
+            "Quota unknown is not an assumption of availability.",
+            "Persist applied teams across restarts; discard never writes."
+          ],
+          "data": "teams_generate_preview and teams_apply_generated (src/features/teams/api.ts)",
+          "adr": "ADR-0030.D2"
+        },
+        {
+          "id": "TEAMS-5",
+          "title": "Edit role teams and fallback chains",
+          "trigger": "Create a team, edit its name, role or model, add or reorder a step, or set its role default",
+          "behavior": "Persist named teams and ordered harness/model/effort chains; show live, skipped, offline and standby status. On rate limit, quota exhaustion, logout or offline try the next step.",
+          "states": [
+            "loading: show teams loading",
+            "empty: offer New team",
+            "error: retain unsaved changes and show error",
+            "disabled: default or save while the team is invalid"
+          ],
+          "rules": [
+            "Require a nonempty unique name without whitespace or colons that does not collide with another team ID, and at least one step with a nonempty harness; preserve chain order.",
+            "Roles are orchestrator, sub_agents or review; effort is low, medium, high or unset.",
+            "Only one default per role; record actual fallback events.",
+            "Reordering must have a keyboard-accessible alternative."
+          ],
+          "data": "teams_list, teams_upsert, teams_delete and teams_set_default (src/features/teams/api.ts); runner events (src-tauri/src/runner/events.rs)",
+          "adr": "ADR-0030.D2"
+        },
+        {
+          "id": "TEAMS-6",
+          "title": "General application preferences",
+          "trigger": "Change appearance, startup, privacy or update settings",
+          "behavior": "Edit theme, font size, login launch, project folder, telemetry and update channel; browse for a folder or check for updates.",
+          "states": [
+            "loading: show current preferences while fetching",
+            "error: display failure and keep the last saved value",
+            "disabled: unavailable OS or updater capability"
+          ],
+          "rules": [
+            "Persist supported preferences across restarts; only show Saved after a successful write."
+          ],
+          "data": "none yet: general preference registry, OS login integration and update channel settings; updater API exists in src/features/updater/api.ts",
+          "adr": "ADR-0030.D3"
+        },
+        {
+          "id": "TEAMS-7",
+          "title": "Manage harness configuration",
+          "trigger": "Toggle a harness, change model effort or concurrency, re-check, open login or add a custom command",
+          "behavior": "Show detection, executable, transport, authentication and models; edit harness-specific configuration and launch login in a terminal.",
+          "states": [
+            "loading: show detection in progress",
+            "empty: offer custom harness",
+            "error: retain prior configuration and show probe or save error",
+            "disabled: login or model controls when the harness is unavailable"
+          ],
+          "rules": [
+            "Concurrency must be a positive integer.",
+            "Provider authentication belongs to the harness; never store provider keys."
+          ],
+          "data": "none yet: harness enablement, per-model effort, concurrency and custom harness settings; harness_settings_list (src/features/harness-paths/api.ts)",
+          "adr": "ADR-0030.D3"
+        },
+        {
+          "id": "TEAMS-8",
+          "title": "Routing and approval defaults",
+          "trigger": "Choose default role teams, effort, approval limits, required permissions or unavailable routing behavior",
+          "behavior": "Apply saved defaults to new sessions; inline routing overrides the session team for one message.",
+          "states": [
+            "loading: load current settings",
+            "empty: no eligible team for a role",
+            "error: show save failure without claiming success",
+            "disabled: auto-approval limits when auto-approval is off"
+          ],
+          "rules": [
+            "Approval requires both positive integer limits; required permission categories stay explicit.",
+            "Persist settings across restarts."
+          ],
+          "data": "none yet: approval settings and default-team UI integration; settings_get_all and settings_set (src/features/settings/api.ts) provide routing.default_effort and routing.unavailable_action",
+          "adr": "ADR-0030.D4"
+        },
+        {
+          "id": "TEAMS-9",
+          "title": "GitHub settings",
+          "trigger": "Re-check gh, edit repository or branch prefix, or change pull request defaults",
+          "behavior": "Show gh authentication and configure repository, branch and pull request defaults.",
+          "states": [
+            "loading: re-check in progress",
+            "empty: gh or repository not configured",
+            "error: show auth, validation or save failure",
+            "disabled: GitHub actions when gh is unavailable"
+          ],
+          "rules": [
+            "Do not store GitHub credentials; persist configured preferences."
+          ],
+          "data": "none yet: GitHub settings persistence; GitHub API (src/features/github/api.ts)",
+          "adr": "ADR-0030.D4"
+        },
+        {
+          "id": "TEAMS-10",
+          "title": "Worktree settings and cleanup",
+          "trigger": "Edit directory, naming, cleanup policy or concurrency, browse, or prune",
+          "behavior": "Configure worktree defaults and inspect or prune eligible worktrees with a clear confirmation.",
+          "states": [
+            "loading: list and disk usage are loading",
+            "empty: no worktrees",
+            "error: show path, list or prune failure",
+            "disabled: prune when no eligible worktrees exist"
+          ],
+          "rules": [
+            "Maximum parallel worktrees is a positive integer; never prune active worktrees.",
+            "Persist preferences across restarts."
+          ],
+          "data": "none yet: worktree settings and settings-screen inventory/prune integration",
+          "adr": "ADR-0030.D4"
+        },
+        {
+          "id": "TEAMS-11",
+          "title": "Search and record keybindings",
+          "trigger": "Search actions or select Record and press keys",
+          "behavior": "Filter shortcuts, show the empty state, record a replacement and cancel recording on Escape.",
+          "states": [
+            "empty: no shortcuts match",
+            "error: show conflicts or failure to save",
+            "disabled: recording while another shortcut is being captured"
+          ],
+          "rules": [
+            "Reject conflicting or reserved shortcuts and retain the old binding.",
+            "Persist accepted bindings across restarts; modifier-only presses do not finish recording."
+          ],
+          "data": "none yet: keybinding registry, conflict validation and persistence",
+          "adr": "ADR-0030.D4"
+        }
+      ]
     },
     {
       "id": "chat",
@@ -118,7 +826,172 @@
           "label": "Back"
         }
       ],
-      "notes": "Chat view for ADR-0018.D4, added at the user's approval. Clean elevated user bubble, borderless assistant message, collapsed Activity details, pending permission card, and composer with concise toggle."
+      "notes": "Chat view for ADR-0018.D4, added at the user's approval. Clean elevated user bubble, borderless assistant message, collapsed Activity details, pending permission card, and composer with concise toggle.",
+      "features": [
+        {
+          "id": "CHAT-1",
+          "title": "Session navigation and shell controls",
+          "trigger": "Click a session entry, settings button, or sidebar collapse trigger in the navigation shell",
+          "behavior": "Selects the target chat session, reloads project tree state, or opens application settings while keeping the current session state intact.",
+          "states": [
+            "active: active session highlighted with bg-accent text-accent-foreground",
+            "loading: project and session lists update asynchronously"
+          ],
+          "rules": [
+            "Active session ID is maintained in app state and synchronized with the route",
+            "Sidebar collapse collapses navigation width to icon rail"
+          ],
+          "data": "session_list (src/features/session/api.ts)",
+          "adr": "ADR-0031.D1"
+        },
+        {
+          "id": "CHAT-2",
+          "title": "Grouped activity event disclosure",
+          "trigger": "Click the Activity disclosure row",
+          "behavior": "Expands or collapses non-conversation agent lifecycle updates (tool calls, thoughts, background commands, and resolved permissions) into an aggregate summary.",
+          "states": [
+            "collapsed: shows summary title and count of recent actions",
+            "expanded: lists child tool and thought records inline"
+          ],
+          "rules": [
+            "Only non-conversation events are collapsed; user and assistant text remain in the primary chat stream",
+            "Child events share the parent tool call identifier for proper grouping"
+          ],
+          "data": "fetchIncrementalEvents (src/features/agent-detail/timeline.ts)",
+          "adr": "ADR-0031.D1"
+        },
+        {
+          "id": "CHAT-3",
+          "title": "Agent execution status and turn cancellation",
+          "trigger": "Click 'Open agent' or 'Stop' in the active agent status bar",
+          "behavior": "Open agent reveals full inspector details in the right context panel; Stop cancels the active agent turn via runnerStop.",
+          "states": [
+            "disabled: Stop is disabled when no task is running or in review",
+            "loading: status text reflects agent work in progress"
+          ],
+          "rules": [
+            "Cancelling a turn stops the active task but retains the persistent ACP process and event history"
+          ],
+          "data": "runner_stop (src/features/runner/api.ts)",
+          "adr": "ADR-0031.D1"
+        },
+        {
+          "id": "CHAT-4",
+          "title": "Inline tool permission response",
+          "trigger": "Click Deny, Allow, or Always allow on a pending permission card",
+          "behavior": "Submits the user decision for a pending session permission request to the runner and resolves the blocking card.",
+          "states": [
+            "pending: permission card is visible with warning border and action buttons",
+            "resolved: card is removed from the active conversation stream and recorded under Activity",
+            "disabled: Always allow is disabled unless the active agent mode/capability advertises session-wide grants"
+          ],
+          "rules": [
+            "Decisions are mapped to allow, deny, or allow_always",
+            "Always allow applies only within the current session scope"
+          ],
+          "data": "runner_respond_permission (src/features/runner/api.ts)",
+          "adr": "ADR-0031.D2"
+        },
+        {
+          "id": "CHAT-5",
+          "title": "Direct prompt composition and multi-turn send",
+          "trigger": "Submit the composer form, click Send, or press Enter without Shift in the prompt input",
+          "behavior": "Starts a direct one-task execution if no task is running, or sends the prompt as the next turn on the active ACP session without plan approval.",
+          "states": [
+            "empty: Send button disabled or prompts for goal text when input is blank",
+            "loading: composer disables submission while sending is in progress",
+            "error: inline error banner appears when routing or validation fails"
+          ],
+          "rules": [
+            "Single-task chat prompts are sent byte-for-byte unchanged unless concise replies are enabled",
+            "New prompt submissions reuse the existing ACP session after end_turn"
+          ],
+          "data": "startDirectRun (src/features/session/api.ts), runner_send (src/features/runner/api.ts)",
+          "adr": "ADR-0031.D3"
+        },
+        {
+          "id": "CHAT-6",
+          "title": "Harness and model selection menu",
+          "trigger": "Click the harness/model trigger button or select an option from the dropdown menu",
+          "behavior": "Opens the selection popover to choose the execution harness (Claude Code, OpenAI Codex, Oh My Pi, pi CLI) and advertised model for the session.",
+          "states": [
+            "open: popover menu displayed above composer toolbar",
+            "selected: active harness and model display check indicators",
+            "disabled: offline harnesses (e.g. pi CLI) cannot be selected"
+          ],
+          "rules": [
+            "Model options are populated from the active harness capability catalog",
+            "Selecting a different harness or model updates session configuration before prompting"
+          ],
+          "data": "list_detected_harnesses (src/features/agent/api.ts), agent_list_models (src/features/agent/api.ts)",
+          "adr": "ADR-0031.D4"
+        },
+        {
+          "id": "CHAT-7",
+          "title": "Session execution mode selector",
+          "trigger": "Click the Mode selector button in the composer toolbar",
+          "behavior": "Toggles or selects the session permission mode (Auto, Accept Edits, Default, Bypass) applied to the active agent process.",
+          "states": [
+            "active: button reflects currently selected mode ID",
+            "disabled: disabled if the active agent advertises no mode choices"
+          ],
+          "rules": [
+            "Mode choices follow advertised ACP agent modes",
+            "Bypass permissions is never selected by default"
+          ],
+          "data": "runner_set_mode (src/features/runner/api.ts)",
+          "adr": "ADR-0031.D2"
+        },
+        {
+          "id": "CHAT-8",
+          "title": "Concise replies toggle",
+          "trigger": "Click the Concise switch control",
+          "behavior": "Enables or disables the session-level concise instruction prefix prepended to agent prompt submissions.",
+          "states": [
+            "checked: switch thumb translated right with bg-primary track",
+            "unchecked: switch thumb translated left with bg-input track"
+          ],
+          "rules": [
+            "Setting persists per session across application restarts",
+            "When enabled, prepends: 'Keep replies short and direct. Do not describe the repository or your tools unless asked.'"
+          ],
+          "data": "session_set_concise (src/features/session/api.ts)",
+          "adr": "ADR-0031.D3"
+        },
+        {
+          "id": "CHAT-9",
+          "title": "Worktree isolation toggle",
+          "trigger": "Click the Worktree switch control",
+          "behavior": "Toggles whether new tasks for the session execute in dedicated Git worktrees or directly in the project root.",
+          "states": [
+            "checked: switch active, tasks run in isolated worktrees",
+            "unchecked: switch inactive, tasks run directly in project workspace",
+            "disabled: disabled when the active project is not a git repository"
+          ],
+          "rules": [
+            "Non-git workspaces fall back to direct project execution",
+            "Worktree toggle state persists per session in SQLite"
+          ],
+          "data": "session_set_worktree (src/features/session/api.ts)",
+          "adr": "ADR-0031.D3"
+        },
+        {
+          "id": "CHAT-10",
+          "title": "Global keyboard shortcuts and composer focus",
+          "trigger": "Press Cmd+K / Ctrl+K, or press Enter without Shift in composer",
+          "behavior": "Focuses session search from anywhere in the window, or triggers prompt submission from the composer textarea.",
+          "states": [
+            "focused: targeted input receives immediate keyboard focus"
+          ],
+          "rules": [
+            "Shift+Enter inserts a newline instead of submitting",
+            "Cmd+K shortcut is captured globally"
+          ],
+          "data": "none (example data)",
+          "adr": "ADR-0031.D1",
+          "global": true
+        }
+      ]
     },
     {
       "id": "composer-picker",
@@ -140,7 +1013,198 @@
           "label": "Harness settings\u2026"
         }
       ],
-      "notes": "Two-pane popover: harnesses on the left (Favorites first, status dot, model count), models on the right with global search. Star favorites a model + effort combo. Hovering or keyboard-highlighting a model row opens an off-canvas effort flyout, portaled outside the popover and anchored to that row's position; it re-anchors on list scroll and flips left near the window edge. Effort values and descriptions come from the agent (thought_level option); 'Default' means null. Honest states: auth_required, missing, offline, stale favorite. Example data only. Needs ADR-0022.D1 accepted plus a picker/favorites ADR."
+      "notes": "Two-pane popover: harnesses on the left (Favorites first, status dot, model count), models on the right with global search. Star favorites a model + effort combo. Hovering or keyboard-highlighting a model row opens an off-canvas effort flyout, portaled outside the popover and anchored to that row's position; it re-anchors on list scroll and flips left near the window edge. Effort values and descriptions come from the agent (thought_level option); 'Default' means null. Honest states: auth_required, missing, offline, stale favorite. Example data only. Needs ADR-0022.D1 accepted plus a picker/favorites ADR.",
+      "features": [
+        {
+          "id": "PICK-1",
+          "title": "Composer harness, model, and effort trigger",
+          "trigger": "Click the composer trigger button, or press Escape when popover is open",
+          "behavior": "Toggles the two-pane picker popover showing the active harness monogram, harness name, selected model, and effort tag. Opens with the search input focused and re-renders current selections.",
+          "states": [
+            "default: displays active harness monogram, harness name, model, and effort chip when non-default",
+            "open: aria-expanded is true, popover dialog visible above toolbar, search input focused",
+            "closed: aria-expanded is false, popover dialog hidden, focus returns to trigger"
+          ],
+          "rules": [
+            "Effort segment is omitted from trigger text when active effort is default (null)",
+            "Popover closes on Escape, outside click, or when a model/effort selection commits",
+            "Closing popover also dismisses any active off-canvas effort flyout"
+          ],
+          "data": "listDetectedHarnesses (src/features/agent/api.ts), agentListModels (src/features/agent/api.ts)",
+          "adr": "ADR-0032.D1"
+        },
+        {
+          "id": "PICK-2",
+          "title": "Left pane harness and favorites category navigation",
+          "trigger": "Click a harness button or Favorites row in the left pane, or navigate with ArrowUp/ArrowDown",
+          "behavior": "Switches browsing context in the right pane without changing committed session selections. Displays harness status dots (ready, auth, missing, offline), version metadata, and model counts.",
+          "states": [
+            "ready: green status dot, shows advertised model count, enables refresh action",
+            "auth: amber status dot, shows CLI authentication message with retry action",
+            "missing: red status dot, shows executable missing message with settings link",
+            "offline: dimmed status, shows offline transport notice"
+          ],
+          "rules": [
+            "Selecting a harness in the left pane browses options; committed model changes only on explicit model selection in right pane",
+            "When a search query is active, left pane item counts update to match query results per harness",
+            "Clicking retry re-invokes probe to check whether auth state has been satisfied"
+          ],
+          "data": "listDetectedHarnesses (src/features/agent/api.ts), agentListModels (src/features/agent/api.ts)",
+          "adr": "ADR-0032.D1"
+        },
+        {
+          "id": "PICK-3",
+          "title": "Cross-harness model search filter",
+          "trigger": "Type into the search input in the right pane",
+          "behavior": "Filters models across all ready harnesses in real time, grouping results by harness header in the right pane and updating counts in the left pane.",
+          "states": [
+            "empty: displays default model, harness favorites, and full model catalog for browsed harness",
+            "typing: groups matching models by harness; dismisses open effort flyout",
+            "no-matches: renders honest 'No models match' notice without placeholder fake models"
+          ],
+          "rules": [
+            "Search is case-insensitive and matches both model name and harness name",
+            "ArrowDown from search input moves focus directly into the first matching model row",
+            "Clearing search returns list view to current left pane selection"
+          ],
+          "data": "agentListModels (src/features/agent/api.ts)",
+          "adr": "ADR-0032.D1"
+        },
+        {
+          "id": "PICK-4",
+          "title": "Model selection and keyboard navigation",
+          "trigger": "Click a model row, or press Arrow keys to navigate and Enter to select",
+          "behavior": "Selects the chosen model and pending effort for the session, updates the trigger label, closes the popover, and focuses the prompt textarea.",
+          "states": [
+            "active: highlighted row with subtle surface background, sets focus and positions effort flyout",
+            "selected: checkmark indicator shown for committed model and effort",
+            "stale: favorite marked as 'not advertised' remains selectable and falls back to agent default"
+          ],
+          "rules": [
+            "Choosing a model commits session model via sessionSetModel",
+            "ArrowDown and ArrowUp navigate through visible model rows",
+            "ArrowRight on a model with reasoning effort opens/focuses effort flyout",
+            "ArrowLeft returns focus to the active harness item in the left pane"
+          ],
+          "data": "sessionSetModel (src/features/session/api.ts)",
+          "adr": "ADR-0032.D1"
+        },
+        {
+          "id": "PICK-5",
+          "title": "Off-canvas effort level flyout",
+          "trigger": "Hover or focus a model row with advertised reasoning effort, or press ArrowRight on that row",
+          "behavior": "Opens portaled effort list anchored to the active model row, presenting Default (agent default null) and advertised reasoning effort options with descriptions. Choosing an option updates pending/committed effort.",
+          "states": [
+            "open: positioned adjacent to anchored row, flips left if overflowing right viewport boundary",
+            "selected: checkmark beside active effort level",
+            "closed: hidden when active row scrolls out of visible listbox boundary or Escape/ArrowLeft pressed"
+          ],
+          "rules": [
+            "Flyout is shown only for models that advertise thought_level effort options",
+            "Effort levels are not hardcoded; values and descriptions come strictly from probed agent catalog",
+            "When switching models, current effort is retained only if supported by the new model, else resets to Default"
+          ],
+          "data": "sessionSetEffort (src/features/session/api.ts), runnerSetEffort (src/features/runner/api.ts)",
+          "adr": "ADR-0032.D2"
+        },
+        {
+          "id": "PICK-6",
+          "title": "Favorite model star toggle and persistence",
+          "trigger": "Click the star icon button on any model row",
+          "behavior": "Toggles favorite state for the combination of harness, model, and effort level. Persists via SQLite favorite_models table and updates the Favorites list across harnesses.",
+          "states": [
+            "favorited: solid yellow star, entry appears in Favorites category and harness favorites group",
+            "unfavorited: outline star, entry removed from favorites list"
+          ],
+          "rules": [
+            "Favorites store composite tuple (harness, model, effort, name)",
+            "Adding an existing favorite tuple is idempotent; removal deletes by composite key/id",
+            "Favorites persist across restarts and survive harness catalog cache updates"
+          ],
+          "data": "favoriteAdd, favoriteRemove, favoritesList (src/features/favorites/api.ts)",
+          "adr": "ADR-0032.D3"
+        },
+        {
+          "id": "PICK-7",
+          "title": "Harness settings navigation shortcut",
+          "trigger": "Click 'Harness settings\u2026' in popover footer or 'Set executable path' in missing state",
+          "behavior": "Navigates to the harness settings frame (settings-harnesses) to inspect detection paths, custom executable overrides, and launcher configurations.",
+          "states": [
+            "default: text link button with hover state in popover footer and missing state banner",
+            "clicked: navigates to settings-harnesses via data-goto"
+          ],
+          "rules": [
+            "Popover dismisses when navigating away to settings",
+            "Preserves existing composer prompt draft while visiting settings"
+          ],
+          "data": "harnessSettingsList (src/features/harness-paths/api.ts)",
+          "adr": "ADR-0032.D4"
+        },
+        {
+          "id": "PICK-8",
+          "title": "Prompt composition and direct run dispatch",
+          "trigger": "Type prompt in textarea and submit form via Enter or click Send button",
+          "behavior": "Captures prompt text and dispatches direct run or plan proposal using currently selected harness, model, effort, concise flag, and worktree flag.",
+          "states": [
+            "idle: placeholder visible, send button ready",
+            "submitting: prompt dispatched, composer disabled or cleared depending on session state"
+          ],
+          "rules": [
+            "Submission applies sessionSetModel and sessionSetEffort before sending first turn",
+            "Form prevents default page reload upon submission"
+          ],
+          "data": "startDirectRun (src/features/session/api.ts)",
+          "adr": "ADR-0032.D1"
+        },
+        {
+          "id": "PICK-9",
+          "title": "Composer session mode selector",
+          "trigger": "Click 'Mode: Auto \u2304' button in composer toolbar",
+          "behavior": "Opens mode menu to switch between Auto, Architect, Code, and Ask modes, or agent-advertised session mode options.",
+          "states": [
+            "default: displays current active mode label with dropdown chevron",
+            "menu-open: shows available session modes with selection indicator"
+          ],
+          "rules": [
+            "Defaults to Auto mode if no agent-specific mode option is advertised",
+            "Never defaults to bypassPermissions"
+          ],
+          "data": "none yet: needs session mode config binding in src/features/session/api.ts",
+          "adr": "ADR-0032.D4"
+        },
+        {
+          "id": "PICK-10",
+          "title": "Concise replies toggle switch",
+          "trigger": "Click the Concise switch control or its label",
+          "behavior": "Toggles concise mode for the session, controlling whether system prompt appends instructions for brief responses.",
+          "states": [
+            "off: switch thumb at left, background input color",
+            "on: switch thumb translated right, background primary accent"
+          ],
+          "rules": [
+            "Persists state to database via sessionSetConcise",
+            "Checked state applies to all subsequent assistant turns in the session"
+          ],
+          "data": "sessionSetConcise (src/features/session/api.ts)",
+          "adr": "ADR-0032.D4"
+        },
+        {
+          "id": "PICK-11",
+          "title": "Git worktree isolation toggle switch",
+          "trigger": "Click the Worktree switch control or its label",
+          "behavior": "Toggles whether tasks execute inside an isolated git worktree branch or directly in the current repository working tree.",
+          "states": [
+            "off: switch thumb at left, runs in current working tree",
+            "on: switch thumb translated right, runs inside dedicated isolated worktree"
+          ],
+          "rules": [
+            "Persists state via setSessionWorktree",
+            "Defaults to enabled for safety across automated task executions"
+          ],
+          "data": "setSessionWorktree (src/features/session/api.ts)",
+          "adr": "ADR-0032.D4"
+        }
+      ]
     },
     {
       "id": "settings-harnesses",
@@ -162,7 +1226,154 @@
           "label": "Back to session"
         }
       ],
-      "notes": "All five harnesses always listed. Executable field shows Auto/Custom tag, Browse and Reset; a path is saved only after '<path> --version' succeeds, otherwise an inline error and nothing is saved. Claude and codex get an 'Advanced: adapter launcher' (npx) field because the launcher is what actually starts the agent. Example data only; Browse and --version are simulated. Needs an executable-override ADR."
+      "notes": "All five harnesses always listed. Executable field shows Auto/Custom tag, Browse and Reset; a path is saved only after '<path> --version' succeeds, otherwise an inline error and nothing is saved. Claude and codex get an 'Advanced: adapter launcher' (npx) field because the launcher is what actually starts the agent. Example data only; Browse and --version are simulated. Needs an executable-override ADR.",
+      "features": [
+        {
+          "id": "HARN-1",
+          "title": "Harness card and detection status display",
+          "trigger": "Navigate to Settings \u2192 Harnesses",
+          "behavior": "Renders an inventory card for each supported harness (Claude Code, OpenAI Codex, Oh My Pi, OpenCode, pi) displaying monogram, display name, transport badge (ACP or Native process), detection indicator (Detected / Detected \u00b7 not runnable / Not found), and footer provenance text.",
+          "states": [
+            "loading: card skeleton while fetching settings list",
+            "empty: not possible (supported harnesses list is static in backend)",
+            "error: displays error banner if harness_settings_list fails",
+            "disabled: pi marked non-runnable due to unsupported native process transport"
+          ],
+          "rules": [
+            "All five adapters appear whether detected on PATH or not",
+            "Status dot is green for runnable detected harnesses, amber for detected but non-runnable harnesses, red for not found"
+          ],
+          "data": "harnessSettingsList (src/features/harness-paths/api.ts)",
+          "adr": "ADR-0033.D1"
+        },
+        {
+          "id": "HARN-2",
+          "title": "Executable path input and validation",
+          "trigger": "Edit path in Executable input and blur or press Enter",
+          "behavior": "Triggers backend executable path verification via `<path> --version`. While validating, displays busy feedback. On success, persists override to SQLite harness_paths table, updates tag to Custom, and refreshes detection status. On failure, keeps previous effective path, displays inline error message, and highlights input border.",
+          "states": [
+            "loading: busy state with 'Checking <path> --version \u2026' message and disabled inputs",
+            "empty: shows placeholder '/path/to/<harnessId>' and None tag if no binary exists",
+            "error: displays error message '\u2715 Not an executable file, or --version failed. Nothing was saved.'",
+            "disabled: disabled during in-flight validation"
+          ],
+          "rules": [
+            "Custom path is saved only when --version succeeds",
+            "Tag displays Auto when using login-shell PATH detection and Custom when override is stored",
+            "Enter key commits and blurs input"
+          ],
+          "data": "harnessPathSet (src/features/harness-paths/api.ts)",
+          "adr": "ADR-0033.D2"
+        },
+        {
+          "id": "HARN-3",
+          "title": "Browse executable via file picker",
+          "trigger": "Click 'Browse\u2026' button next to Executable path",
+          "behavior": "Opens native file dialog for executable selection. If a valid file is chosen, sets path input and immediately invokes validation and save.",
+          "states": [
+            "loading: button disabled during validation probe",
+            "empty: user cancel leaves current path unchanged",
+            "error: invalid file fails --version validation and shows error message",
+            "disabled: disabled while validation request is in-flight"
+          ],
+          "rules": [
+            "Single file selection only (directory selection disabled)"
+          ],
+          "data": "open (@tauri-apps/plugin-dialog via src/features/settings/HarnessesSection.tsx)",
+          "adr": "ADR-0033.D2"
+        },
+        {
+          "id": "HARN-4",
+          "title": "Reset executable path to auto-detection",
+          "trigger": "Click 'Reset' button next to Executable path",
+          "behavior": "Clears user override from SQLite database, reverts effective path to login-shell PATH auto-detection, switches tag from Custom to Auto, and updates card status.",
+          "states": [
+            "loading: disabled during in-flight clear request",
+            "empty: n/a",
+            "error: shows error text if clearance fails",
+            "disabled: disabled when field is not overridden (tag is Auto or None)"
+          ],
+          "rules": [
+            "Reset is enabled only when override !== null"
+          ],
+          "data": "harnessPathClear (src/features/harness-paths/api.ts)",
+          "adr": "ADR-0033.D2"
+        },
+        {
+          "id": "HARN-5",
+          "title": "Advanced adapter launcher path configuration",
+          "trigger": "Expand 'Advanced \u00b7 adapter launcher' disclosure and edit, browse, or reset launcher path",
+          "behavior": "Configures runner adapter launcher (e.g. npx) for ACP agents that execute via wrapper scripts. Validates via `<path> --version` before saving override and provides launcher hint copy.",
+          "states": [
+            "loading: busy state with spinner/text during --version verification",
+            "empty: shows placeholder '/path/to/npx'",
+            "error: shows error on validation failure without saving",
+            "disabled: reset button disabled when no custom launcher override exists"
+          ],
+          "rules": [
+            "Only shown for adapters using external launchers (Claude Code, OpenAI Codex)",
+            "Launcher binary is used for launch_spec execution while harness binary is used for version probe"
+          ],
+          "data": "harnessPathSet / harnessPathClear (src/features/harness-paths/api.ts)",
+          "adr": "ADR-0033.D3"
+        },
+        {
+          "id": "HARN-6",
+          "title": "Settings navigation and session return links",
+          "trigger": "Click 'Back to session', navigation buttons (Harnesses, Teams, Updates, GitHub), or composer picker link",
+          "behavior": "Navigates between settings tabs or exits settings view back to composer/session picker.",
+          "states": [
+            "loading: n/a",
+            "empty: n/a",
+            "error: n/a",
+            "disabled: active tab button styled as current page"
+          ],
+          "rules": [
+            "Harnesses section marked as current active page",
+            "Back to session returns to composer-picker"
+          ],
+          "data": "none (example data)",
+          "adr": "ADR-0033.D4"
+        },
+        {
+          "id": "HARN-7",
+          "title": "Authentication status display and live refresh",
+          "trigger": "Harness detection or path override commit",
+          "behavior": "Probes agent auth status for detected harnesses and displays authentication state in card footer. Informs user that credentials are managed by each agent's own CLI login.",
+          "states": [
+            "loading: displays unavailable while probing",
+            "empty: omitted when harness is not detected",
+            "error: graceful fallback to unavailable on auth probe failure",
+            "disabled: n/a"
+          ],
+          "rules": [
+            "Authentication probe runs only on detected harnesses",
+            "Persists credentials in agent keychain/native toolchain per ADR-0004"
+          ],
+          "data": "getAuthStatus (src/features/auth/api.ts)",
+          "adr": "ADR-0033.D1",
+          "global": true
+        },
+        {
+          "id": "HARN-8",
+          "title": "Composer model and effort catalog cache invalidation",
+          "trigger": "Successful executable path override or reset",
+          "behavior": "Notifies application and invalidates cached model and effort catalogs for the updated harness, ensuring composer picker reflects new binary version capabilities immediately.",
+          "states": [
+            "loading: n/a",
+            "empty: n/a",
+            "error: n/a",
+            "disabled: n/a"
+          ],
+          "rules": [
+            "Catalog cache is keyed by harness ID and binary version (ADR-0021.D1)",
+            "Composer updates without requiring full application restart"
+          ],
+          "data": "onHarnessesChanged (src/features/settings/HarnessesSection.tsx)",
+          "adr": "ADR-0033.D2",
+          "global": true
+        }
+      ]
     },
     {
       "id": "chat-v2",
@@ -184,7 +1395,189 @@
           "label": "Open agent"
         }
       ],
-      "notes": "U-M1, U-M2, U2, U4, U5, U6, U7, U9, E3 (ADR-0026). Markdown replies, activity hidden behind one per-turn line, sticky permission bar, jump-to-latest, route chip, error banner, wrapping toolbar, usage popover."
+      "notes": "U-M1, U-M2, U2, U4, U5, U6, U7, U9, E3 (ADR-0026). Markdown replies, activity hidden behind one per-turn line, sticky permission bar, jump-to-latest, route chip, error banner, wrapping toolbar, usage popover.",
+      "features": [
+        {
+          "id": "CHAT2-1",
+          "title": "Navigation and shell session management",
+          "trigger": "Click session item, Settings, or Collapse sidebar",
+          "behavior": "Selects active chat session or opens settings while preserving sidebar state across navigations.",
+          "states": [
+            "loading: session item disabled while switching sessions",
+            "empty: project tree shows 'No sessions'",
+            "error: shows error toast if session failed to load"
+          ],
+          "rules": [
+            "Active session row keeps accent background and accent-foreground text",
+            "Sidebar collapse state persists across reloads"
+          ],
+          "data": "listSessions (src/features/session/api.ts)",
+          "adr": "ADR-0034.D1"
+        },
+        {
+          "id": "CHAT2-2",
+          "title": "Markdown rendering with code blocks, tables, and copy",
+          "trigger": "Render message stream or click Copy / link",
+          "behavior": "Renders user and assistant messages as GitHub-flavored Markdown without raw HTML; clicking Copy writes snippet to clipboard; external links open via opener plugin.",
+          "states": [
+            "loading: stream renders chunks progressively with live caret",
+            "empty: renders empty text fallback",
+            "error: shows 'Copy unavailable' if clipboard permissions fail"
+          ],
+          "rules": [
+            "Fenced code blocks display language badge and copy action",
+            "Never execute raw HTML or scripts in message content"
+          ],
+          "data": "onRunnerEvent (src/features/runner/api.ts)",
+          "adr": "ADR-0034.D2"
+        },
+        {
+          "id": "CHAT2-3",
+          "title": "Quiet turn activity summary and show-activity toggle",
+          "trigger": "Toggle 'Show activity' checkbox or expand details summary",
+          "behavior": "Collapses intermediate runner activity (tool calls, thoughts) into one muted summary per turn by default; toggling Show activity or expanding discloses readable steps.",
+          "states": [
+            "loading: summary displays in-progress tool elapsed time",
+            "empty: hidden when turn contains only user/agent messages"
+          ],
+          "rules": [
+            "Raw event kind strings (tool_call, agent_thought) are never displayed directly",
+            "Show activity setting persists for the session"
+          ],
+          "data": "onRunnerEvent (src/features/runner/api.ts)",
+          "adr": "ADR-0034.D3"
+        },
+        {
+          "id": "CHAT2-4",
+          "title": "Composer message drafting and multi-turn sending",
+          "trigger": "Press Enter, submit form, or click send button",
+          "behavior": "Submits goal prompt using runnerSend or starts direct run; Shift+Enter inserts newline without sending.",
+          "states": [
+            "loading: send button disabled and displays sending state while dispatching",
+            "empty: send disabled with reason 'Describe a goal for the agent.'",
+            "disabled: disabled when prompt is blank or active session is missing"
+          ],
+          "rules": [
+            "Clears input and error on successful dispatch",
+            "Keyboard shortcut \u2318/ displays shortcut reference sheet"
+          ],
+          "data": "runnerSend (src/features/runner/api.ts)",
+          "adr": "ADR-0034.D1"
+        },
+        {
+          "id": "CHAT2-5",
+          "title": "Inline route chip removal and unknown model warning",
+          "trigger": "Click '\u00d7' on route chip or type inline @harness/model prefix",
+          "behavior": "Shows live inline route badge while typing and allows removing with \u00d7 button; displays warning dot and message for unknown model variants.",
+          "states": [
+            "loading: model validation loads catalog in background",
+            "error: amber warning indicator when model is not recognized in harness catalog"
+          ],
+          "rules": [
+            "Removing route chip reverts session to default harness configuration",
+            "Live warning does not block sending if harness fallback policy allows"
+          ],
+          "data": "agentListModels (src/features/agent/api.ts)",
+          "adr": "ADR-0034.D4"
+        },
+        {
+          "id": "CHAT2-6",
+          "title": "Pinned permission approval and in-flight decision locking",
+          "trigger": "Click Allow, Deny, Always allow, or Open agent",
+          "behavior": "Keeps pending permission request pinned above composer; disables all decision buttons immediately upon click to prevent conflicting or double submissions.",
+          "states": [
+            "loading: state text shows 'Answering\u2026' with buttons disabled",
+            "disabled: buttons disabled while decision request is in flight",
+            "error: shows error banner if runner_respond_permission rejects"
+          ],
+          "rules": [
+            "Always allow is offered only when capability payload permits allow_always",
+            "Open agent navigates to agent inspector view for deep inspection"
+          ],
+          "data": "runnerRespondPermission (src/features/runner/api.ts)",
+          "adr": "ADR-0034.D5"
+        },
+        {
+          "id": "CHAT2-7",
+          "title": "Scroll management and jump to latest button",
+          "trigger": "Scroll chat view or click 'Jump to latest' button",
+          "behavior": "Displays jump button when scrolled up more than 24px from bottom; clicking smoothly scrolls to latest message and hides button.",
+          "states": [
+            "loading: maintains scroll anchor during streaming updates",
+            "empty: hidden when conversation fits within viewport"
+          ],
+          "rules": [
+            "Auto-scrolls to bottom on new events only when already near bottom (<= 24px)"
+          ],
+          "data": "none (example data)",
+          "adr": "ADR-0034.D1",
+          "global": false
+        },
+        {
+          "id": "CHAT2-8",
+          "title": "Top-level recoverable error banner and retry action",
+          "trigger": "Click Retry or Dismiss button on error banner",
+          "behavior": "Displays recoverable response errors at top of chat; Retry resends last failed turn and disables button; Dismiss removes the banner.",
+          "states": [
+            "loading: Retry button disabled with 'Retrying the last response\u2026'",
+            "error: visible alert styling with danger dot indicator"
+          ],
+          "rules": [
+            "Error banner remains visible at top until user takes action or error resolves"
+          ],
+          "data": "none yet: needs session error recovery endpoint",
+          "adr": "ADR-0034.D1"
+        },
+        {
+          "id": "CHAT2-9",
+          "title": "Worktree switch and non-git disability tooltip",
+          "trigger": "Hover or focus Worktree toggle in non-git workspace",
+          "behavior": "Renders disabled switch when workspace is not a Git repository; exposes explanatory tooltip on hover or keyboard focus explaining why it is unavailable.",
+          "states": [
+            "disabled: project is non-git, switch disabled and muted at 55% opacity",
+            "loading: disabled during workspace probe"
+          ],
+          "rules": [
+            "Tooltip appears above control without clipping",
+            "Accessible via focus and aria-label"
+          ],
+          "data": "project_list (src/features/project/api.ts)",
+          "adr": "ADR-0034.D4"
+        },
+        {
+          "id": "CHAT2-10",
+          "title": "Mode and harness picker dropdown menus",
+          "trigger": "Click Mode or Harness/Model picker button",
+          "behavior": "Opens selection menu for agent ACP mode and harness/model options; updates session state upon selection.",
+          "states": [
+            "loading: picker shows loading indicator when fetching model catalog",
+            "disabled: disabled when runner is actively busy"
+          ],
+          "rules": [
+            "Mode picker lists only modes advertised by current agent session",
+            "Harness picker reflects live models during active task runs"
+          ],
+          "data": "runnerSetMode (src/features/runner/api.ts)",
+          "adr": "ADR-0034.D4"
+        },
+        {
+          "id": "CHAT2-11",
+          "title": "Status bar task-level token and multi-currency cost breakdown",
+          "trigger": "Click token usage summary in footer to toggle popover",
+          "behavior": "Opens popover displaying input tokens, output tokens, and per-task cost amounts grouped by currency (USD, EUR).",
+          "states": [
+            "loading: shows placeholder while usage totals load",
+            "empty: displays '0 tokens' if no usage reported",
+            "error: shows 'Usage unavailable' if usage fetch fails"
+          ],
+          "rules": [
+            "Formats token metrics with tabular numbers",
+            "Group costs by reported currency code"
+          ],
+          "data": "getSessionUsage (src/features/usage/api.ts)",
+          "adr": "ADR-0034.D6"
+        }
+      ]
     },
     {
       "id": "agent-progress",
@@ -206,7 +1599,158 @@
           "label": "Back"
         }
       ],
-      "notes": "U-M3, E3, E4, U1 (ADR-0026). Replaces Overview/Diff/Logs with progress header, ACP plan checklist (fallback step timeline), per-file changes with diff, usage, actions; richer sub-agent card."
+      "notes": "U-M3, E3, E4, U1 (ADR-0026). Replaces Overview/Diff/Logs with progress header, ACP plan checklist (fallback step timeline), per-file changes with diff, usage, actions; richer sub-agent card.",
+      "features": [
+        {
+          "id": "PROG-1",
+          "title": "Agent identity and live current work",
+          "trigger": "Open a sub-agent card or select an agent",
+          "behavior": "Open its progress panel and show its task title, harness, model, effort, status, elapsed time and the latest in-progress tool call as Now; the sub-agent card shows the same progress summary instead of a raw task ID.",
+          "states": [
+            "loading: show a pending summary while events load",
+            "empty: show no current work when no tool call is in progress",
+            "error: show the event loading error without inventing progress",
+            "disabled: opening an agent requires an associated task"
+          ],
+          "rules": [
+            "Use task-specific events; stop the elapsed timer when the task ends",
+            "Do not substitute an old completed tool call for current work"
+          ],
+          "data": "dbEvents (src-tauri/src/db/api.ts), onRunnerEvent (src/features/runner/api.ts), session task data (src/features/session/types.ts)",
+          "adr": "ADR-0035.D1"
+        },
+        {
+          "id": "PROG-2",
+          "title": "Agent-authored plan and fallback",
+          "trigger": "An agent progress panel or sub-agent card receives a plan update",
+          "behavior": "Show the latest agent-authored plan as a checklist with completed, in-progress and pending states and completed/total progress. If no plan is published, show the grouped tool-call timeline instead.",
+          "states": [
+            "loading: wait for event history before deciding there is no plan",
+            "empty: explain that the agent has not published a plan and show available steps",
+            "error: report event retrieval failure instead of presenting it as an empty plan"
+          ],
+          "rules": [
+            "Replace the displayed plan with the latest update, rather than merging stale entries",
+            "Do not divide by zero or display fabricated plan progress for an empty plan"
+          ],
+          "data": "none yet: needs ACP SessionUpdate::Plan persisted and delivered through src-tauri/src/runner/events.rs and dbEvents (src-tauri/src/db/api.ts)",
+          "adr": "ADR-0035.D1"
+        },
+        {
+          "id": "PROG-3",
+          "title": "Grouped steps and full tool output",
+          "trigger": "Expand a step or select Show full",
+          "behavior": "Group task tool calls into readable steps with status and duration; expand a step for its output and toggle truncated output in full.",
+          "states": [
+            "loading: indicate event history is loading",
+            "empty: show no steps when no tool calls exist",
+            "error: show event retrieval errors; indicate unavailable output or duration without inventing values"
+          ],
+          "rules": [
+            "Keep failed, completed and in-progress steps distinct",
+            "Native disclosures are keyboard operable; Show full exposes its expanded state"
+          ],
+          "data": "none yet: needs reliably recorded per-tool start and finish times; tool_call events and output from src-tauri/src/runner/events.rs via dbEvents (src-tauri/src/db/api.ts)",
+          "adr": "ADR-0035.D2"
+        },
+        {
+          "id": "PROG-4",
+          "title": "Per-file changes and diffs",
+          "trigger": "Expand a changed file",
+          "behavior": "Aggregate the selected agent's changes by file, show added and removed line counts, and expand each file into a unified diff with old and new line numbers.",
+          "states": [
+            "loading: indicate changes are loading",
+            "empty: show no files changed",
+            "error: show a diff retrieval error and retain other available files"
+          ],
+          "rules": [
+            "Include every changed file, not just the first diff",
+            "Do not infer line counts from filenames or show example diff as real data"
+          ],
+          "data": "none yet: needs per-file unified diff content and line counts; file_changed events from src-tauri/src/runner/events.rs currently contain only paths",
+          "adr": "ADR-0035.D2"
+        },
+        {
+          "id": "PROG-5",
+          "title": "Task usage breakdown",
+          "trigger": "Open or refresh an agent's progress panel",
+          "behavior": "Show task-scoped input tokens, output tokens and reported cost alongside progress.",
+          "states": [
+            "loading: indicate usage is loading",
+            "empty: show unavailable when no usage is reported",
+            "error: show a usage load error",
+            "empty: omit cost when it was not reported rather than assuming zero"
+          ],
+          "rules": [
+            "Keep currencies distinct and use reported task usage rather than session totals"
+          ],
+          "data": "getSessionUsage (src/features/usage/api.ts), task mapping in src/features/agent-detail/timeline.ts",
+          "adr": "ADR-0035.D3"
+        },
+        {
+          "id": "PROG-6",
+          "title": "Raw event log",
+          "trigger": "Select Raw log",
+          "behavior": "Open a dismissible view of the selected agent's recorded raw events, separate from the readable progress panel.",
+          "states": [
+            "loading: indicate events are loading",
+            "empty: show no recorded events",
+            "error: show retrieval failure"
+          ],
+          "rules": [
+            "Escape closes the dialog and focus returns to its trigger",
+            "Render event text as text, not HTML"
+          ],
+          "data": "dbEvents (src-tauri/src/db/api.ts), onRunnerEvent (src/features/runner/api.ts)",
+          "adr": "ADR-0035.D3"
+        },
+        {
+          "id": "PROG-7",
+          "title": "Confirm stopping an agent",
+          "trigger": "Select Stop, then confirm or cancel",
+          "behavior": "Ask for confirmation before calling runnerStop for the selected task; cancel or Escape closes the dialog without stopping it. Existing worktree changes remain.",
+          "states": [
+            "disabled: Stop is unavailable when the task is not running or cancellation is pending",
+            "loading: disable confirmation while stop is in flight",
+            "error: display the stop failure and allow retry"
+          ],
+          "rules": [
+            "Do not issue a stop request until confirmed",
+            "Restore focus to the trigger on dismissal"
+          ],
+          "data": "runnerStop (src/features/runner/api.ts), session task status (src/features/session/types.ts)",
+          "adr": "ADR-0035.D4"
+        },
+        {
+          "id": "PROG-8",
+          "title": "Open agent worktree in editor",
+          "trigger": "Select Open worktree in editor",
+          "behavior": "Open the selected agent's worktree in the configured editor.",
+          "states": [
+            "disabled: no worktree path or editor is available",
+            "error: report failure to launch the editor"
+          ],
+          "data": "none yet: needs a command to open the task worktree in the configured editor; worktree paths from src/features/workspace/api.ts",
+          "adr": "ADR-0035.D4"
+        },
+        {
+          "id": "PROG-9",
+          "title": "Panel accessibility, responsive layout and persistence",
+          "trigger": "Resize the window, navigate by keyboard, or reopen a session",
+          "behavior": "Keep the panel and controls usable with keyboard and at narrow widths; restore progress from persisted task events on reopening.",
+          "states": [
+            "loading: show loading until persisted events arrive"
+          ],
+          "rules": [
+            "Panel content scrolls independently; text and actions must not overlap or be clipped on narrow windows",
+            "Disclosures use Enter or Space; dialogs trap focus and support Escape",
+            "Disclosure and dialog open state is transient; persisted event data, not sample content, reconstructs progress"
+          ],
+          "data": "dbEvents (src-tauri/src/db/api.ts), onRunnerEvent (src/features/runner/api.ts)",
+          "adr": "ADR-0035.D1",
+          "global": true
+        }
+      ]
     },
     {
       "id": "github-detail",
@@ -228,7 +1772,224 @@
           "label": "Start session"
         }
       ],
-      "notes": "U-M4, E5 (ADR-0026). Searchable/filterable list, issue and PR detail with body, labels, comments, checks, files; Start session from this."
+      "notes": "U-M4, E5 (ADR-0026). Searchable/filterable list, issue and PR detail with body, labels, comments, checks, files; Start session from this.",
+      "features": [
+        {
+          "id": "GH-1",
+          "title": "Search issues and pull requests",
+          "trigger": "Type query string or issue/PR number in search field and press Enter",
+          "behavior": "Filter listed issues or pull requests by text query, title keyword, or item number (#N).",
+          "states": [
+            "loading: debounce input while search query evaluates",
+            "empty: show 'No issues or pull requests match query'",
+            "error: show inline error message if search fails"
+          ],
+          "rules": [
+            "Filters client-side against cached items or issues server query if backend search is available",
+            "Clearing the search input immediately restores the unfiltered list for current type and state filters"
+          ],
+          "data": "none yet: needs server-side search parameter in gh_list_issues and gh_list_prs (src-tauri/src/github/mod.rs); listGitHubIssues, listGitHubPullRequests (src/features/github/api.ts)",
+          "adr": "ADR-0036.D1"
+        },
+        {
+          "id": "GH-2",
+          "title": "Toggle issue and pull request view",
+          "trigger": "Select 'Issues' or 'PRs' segment button",
+          "behavior": "Switch list segment between issues and pull requests, updating displayed rows and available filters.",
+          "states": [
+            "loading: display skeleton rows while list contents load",
+            "empty: show 'No issues found' or 'No pull requests found'",
+            "error: show list loading failure with retry button"
+          ],
+          "rules": [
+            "Preserves the selected state filter when toggling segment",
+            "Active segment button displays surface-elevated styling and aria-selected state"
+          ],
+          "data": "listGitHubIssues, listGitHubPullRequests (src/features/github/api.ts)",
+          "adr": "ADR-0036.D1"
+        },
+        {
+          "id": "GH-3",
+          "title": "Filter by state and assignee",
+          "trigger": "Select 'Open', 'Closed', or 'All' filter button, or toggle 'Assigned to me' checkbox",
+          "behavior": "Filter GitHub items by state status and toggle filtering to items assigned to authenticated user.",
+          "states": [
+            "loading: refresh rows with skeleton placeholders while fetching filtered items",
+            "empty: show 'No items match filter criteria'",
+            "disabled: 'Assigned to me' is disabled when gh is unauthenticated"
+          ],
+          "rules": [
+            "State defaults to 'Open'; 'Assigned to me' uses username from checkGitHubStatus",
+            "Filters apply in combination with search query and active item type segment"
+          ],
+          "data": "checkGitHubStatus (src/features/github/api.ts); none yet: needs state and assignee filter options in gh_list_issues and gh_list_prs (src-tauri/src/github/mod.rs)",
+          "adr": "ADR-0036.D1"
+        },
+        {
+          "id": "GH-4",
+          "title": "Select item and view detail navigation",
+          "trigger": "Click an issue or PR row in the list, or select '\u2039 GitHub' in panel header",
+          "behavior": "Open the selected issue or pull request in the right detail panel, or return to list view on narrow viewports.",
+          "states": [
+            "loading: display detail loading skeleton while fetching full issue/PR payload",
+            "empty: show placeholder 'Select an issue or pull request to inspect details'",
+            "error: display error banner with reload option if detail fetch fails"
+          ],
+          "rules": [
+            "Selected row maintains active highlight in the list",
+            "On viewports below 1024px, viewing detail replaces list panel; on wide viewports, both remain visible",
+            "Escape key returns focus from detail to active list row"
+          ],
+          "data": "none yet: needs gh_get_issue_detail and gh_get_pr_detail in src-tauri/src/github/mod.rs; currently only number, title, state, url returned by listGitHubIssues / listGitHubPullRequests (src/features/github/api.ts)",
+          "adr": "ADR-0036.D2"
+        },
+        {
+          "id": "GH-5",
+          "title": "List load error retry",
+          "trigger": "Select 'Retry' button in error notification row",
+          "behavior": "Re-run GitHub status check and re-query issues or pull requests after a network failure, timeout, or CLI error.",
+          "states": [
+            "loading: display skeleton loading rows and disable retry while in flight",
+            "error: keep error state visible with retry if second attempt fails"
+          ],
+          "rules": [
+            "Resolves ADR-0026 B10 by ensuring loading spinners clear on rejection and show actionable error UI",
+            "Does not wipe previously cached items if background re-fetch fails"
+          ],
+          "data": "checkGitHubStatus, listGitHubIssues, listGitHubPullRequests (src/features/github/api.ts)",
+          "adr": "ADR-0036.D1"
+        },
+        {
+          "id": "GH-6",
+          "title": "Expand and collapse older comments",
+          "trigger": "Click or press Enter/Space on 'N older comments' summary element",
+          "behavior": "Expand or collapse the older comment thread in the issue or pull request discussion, keeping the latest comment visible.",
+          "states": [
+            "empty: hide disclosure element when issue or PR has 1 or 0 comments"
+          ],
+          "rules": [
+            "Uses semantic HTML details/summary for built-in keyboard accessibility",
+            "Displays author handle, relative timestamp, and markdown comment text"
+          ],
+          "data": "none yet: needs comments array in gh_get_issue_detail and gh_get_pr_detail (src-tauri/src/github/mod.rs)",
+          "adr": "ADR-0036.D2"
+        },
+        {
+          "id": "GH-7",
+          "title": "Generated prompt preview",
+          "trigger": "Click 'Preview prompt' button or prompt card close ('\u00d7') button, or press Escape",
+          "behavior": "Display or dismiss an overlay card containing the full agent prompt generated from issue/PR title, body, labels, and file list.",
+          "states": [
+            "loading: disable preview button until issue/PR details finish loading",
+            "empty: show default task template if issue/PR body has no summary text"
+          ],
+          "rules": [
+            "Card renders above action toolbar with shadow elevation and explicit close button",
+            "Escape dismisses preview card without altering underlying prompt data"
+          ],
+          "data": "none yet: needs issue and PR body, labels, and changed files from gh_get_issue_detail / gh_get_pr_detail in src-tauri/src/github/mod.rs",
+          "adr": "ADR-0036.D3"
+        },
+        {
+          "id": "GH-8",
+          "title": "Start session from issue or pull request",
+          "trigger": "Select 'Start session from this' primary action button",
+          "behavior": "Create a new agent session pre-populated with the issue or PR prompt, associated task files, and relevant branches.",
+          "states": [
+            "loading: show loading state on button and disable actions while session is created",
+            "disabled: disabled when no project is open or item number is missing",
+            "error: show error notification if session initialization fails"
+          ],
+          "rules": [
+            "Initializes session with orchestrator or default task team",
+            "Switches app view to newly created chat session and focuses composer"
+          ],
+          "data": "none yet: needs session creation with pre-populated multi-modal context (body, labels, files) via src/features/session/api.ts and src-tauri/src/session/mod.rs",
+          "adr": "ADR-0036.D3"
+        },
+        {
+          "id": "GH-9",
+          "title": "Use issue or pull request as composer prompt",
+          "trigger": "Select 'Use as prompt' button",
+          "behavior": "Insert the formatted issue/PR title, reference URL, and requirement summary into the active chat session's composer.",
+          "states": [
+            "disabled: disabled when active session composer is disabled or turn is streaming",
+            "loading: briefly show insertion confirmation state"
+          ],
+          "rules": [
+            "Appends to composer text if text already exists, or sets text if composer is empty",
+            "Focuses composer textarea after insertion"
+          ],
+          "data": "onUseAsPrompt (src/features/github/GitHubPanel.tsx)",
+          "adr": "ADR-0036.D3"
+        },
+        {
+          "id": "GH-10",
+          "title": "Check out pull request branch",
+          "trigger": "Select 'Check out branch' button",
+          "behavior": "Check out the pull request's headRefName branch into the current project repository worktree.",
+          "states": [
+            "loading: display 'Checking out\u2026' on button and disable action while command runs",
+            "disabled: disabled for issues (PRs only) or when dirty uncommitted local changes exist",
+            "error: display inline toast or banner if checkout fails or conflict occurs"
+          ],
+          "rules": [
+            "Invokes git checkout or gh pr checkout via backend runner",
+            "Refreshes repository branch indicator in top bar upon successful checkout"
+          ],
+          "data": "none yet: needs git branch checkout command in src-tauri/src/workspace/mod.rs or gh pr checkout bridge",
+          "adr": "ADR-0036.D3"
+        },
+        {
+          "id": "GH-11",
+          "title": "Open issue or pull request in external browser",
+          "trigger": "Select 'Open in browser \u2197' button",
+          "behavior": "Open the web URL of the selected issue or pull request in the user's default system browser.",
+          "states": [
+            "disabled: disabled when item has no valid URL",
+            "error: falls back to window.open if opener plugin fails"
+          ],
+          "rules": [
+            "Always opens in external browser via Tauri opener plugin to protect desktop webview security",
+            "Preserves current app state and leaves inspector panel open"
+          ],
+          "data": "openGitHubUrl (src/features/github/api.ts)",
+          "adr": "ADR-0036.D3"
+        },
+        {
+          "id": "GH-12",
+          "title": "Bounded timeout runner and async command handling",
+          "trigger": "Any GitHub CLI command execution (status probe, list, detail fetch)",
+          "behavior": "Execute all gh process invocations asynchronously with a bounded execution timeout to prevent freezing the UI.",
+          "states": [
+            "loading: background execution via spawn_blocking",
+            "error: timeout triggers cancellation and returns actionable diagnostic message"
+          ],
+          "rules": [
+            "Resolves ADR-0026 B3 by enforcing 5-second timeout on all gh subcommands",
+            "Sets GH_PROMPT_DISABLED=1 to avoid interactive terminal prompts freezing execution"
+          ],
+          "data": "none yet: needs B3 spawn_blocking and bounded runner with timeout in src-tauri/src/github/mod.rs",
+          "adr": "ADR-0036.D4",
+          "global": true
+        },
+        {
+          "id": "GH-13",
+          "title": "GitHub panel keyboard navigation and persistence",
+          "trigger": "Keyboard arrow navigation, Enter selection, Escape dismiss, or app restart",
+          "behavior": "Support full keyboard operation across list and detail views, and restore active tab and filter preferences on reopen.",
+          "states": [
+            "loading: restore persisted filter preferences on mount"
+          ],
+          "rules": [
+            "Arrow up/down moves focus across list rows; Enter opens detail; Escape closes prompt preview or navigates back to list",
+            "Persists last selected segment (Issues vs PRs) and state filter per project across app sessions"
+          ],
+          "data": "src/features/github/GitHubPanel.tsx",
+          "adr": "ADR-0036.D4",
+          "global": true
+        }
+      ]
     },
     {
       "id": "onboarding-and-dialogs",
@@ -245,7 +2006,247 @@
       },
       "status": "approved",
       "links": [],
-      "notes": "U1, U2, U3, U8, U10, E2, E6, E7 (ADR-0026). First-run, confirm dialogs, skeletons, shortcuts sheet, a11y notes, command palette, notification, context menus."
+      "notes": "U1, U2, U3, U8, U10, E2, E6, E7 (ADR-0026). First-run, confirm dialogs, skeletons, shortcuts sheet, a11y notes, command palette, notification, context menus.",
+      "features": [
+        {
+          "id": "ONB-1",
+          "title": "First-run onboarding project addition",
+          "trigger": "Click 'Add project' button or navigation project button",
+          "behavior": "Opens native OS folder picker; selecting a directory registers it as a project in BentoBox, persists the project record, and opens the project tree workspace. Canceling preserves the empty onboarding view.",
+          "states": [
+            "empty: displayed when no projects are registered in the database",
+            "loading: folder picker dialog active or directory metadata being verified",
+            "error: shows error alert if directory path cannot be read or added",
+            "disabled: button disabled while picker invocation is in flight"
+          ],
+          "rules": [
+            "Enter key triggers focused Add project button",
+            "Selected folder is probed for git repository status and registered via project_add",
+            "Navigates from onboarding view to project tree once project record is saved"
+          ],
+          "data": "addProjectFromPicker (src/features/project/api.ts)",
+          "adr": "ADR-0037.D1"
+        },
+        {
+          "id": "ONB-2",
+          "title": "Detected harnesses status chips and settings navigation",
+          "trigger": "Load onboarding view or click 'Settings' link / button",
+          "behavior": "Displays status chips for detected local agent harnesses (Claude Code, Codex, omp) with availability checkmarks; clicking Settings navigates to the Teams/Harness settings view.",
+          "states": [
+            "loading: probe actively scanning system PATH and saved overrides",
+            "empty: shown when no harnesses are found on system PATH",
+            "error: warning chip shown with direct navigation link if a harness is missing"
+          ],
+          "rules": [
+            "Harness probe runs on initial load via PATH lookup and custom executable overrides",
+            "Clicking Settings transitions directly to settings-teams frame",
+            "Updates chip indicators dynamically if harness availability changes"
+          ],
+          "data": "listDetectedHarnesses (src/features/agent/api.ts)",
+          "adr": "ADR-0037.D1"
+        },
+        {
+          "id": "ONB-3",
+          "title": "Delete team confirmation modal dialog",
+          "trigger": "Click 'Delete' button in team settings row",
+          "behavior": "Displays modal confirmation dialog with team name ('reviewers') explaining that configuration is removed while existing sessions remain; clicking Cancel dismisses; clicking Delete removes team and reassigns role default.",
+          "states": [
+            "loading: team deletion transaction in flight with buttons disabled",
+            "error: surfaces error message if team deletion fails",
+            "disabled: Delete button disabled if team is locked or deletion in progress"
+          ],
+          "rules": [
+            "Escape key or clicking Cancel dismisses confirmation dialog without side effects",
+            "Dialog traps focus while open; Delete button receives destructive styling",
+            "Existing sessions associated with the team are preserved after team removal"
+          ],
+          "data": "teamsDelete (src/features/teams/api.ts)",
+          "adr": "ADR-0037.D2"
+        },
+        {
+          "id": "ONB-4",
+          "title": "Stop agent execution confirmation modal dialog",
+          "trigger": "Click 'Stop' button in active runner header or agent panel",
+          "behavior": "Displays modal dialog asking 'Stop this agent?'; explains that current run will stop while completed work remains available; clicking Cancel dismisses; clicking Stop agent sends runner cancellation and halts ACP process.",
+          "states": [
+            "loading: cancellation signal in flight to runner",
+            "error: displays inline banner if stop signal times out or errors",
+            "disabled: Stop button disabled while cancellation is actively pending"
+          ],
+          "rules": [
+            "Escape key or clicking Cancel aborts the confirmation and allows run to continue",
+            "Prevents double submission by disabling buttons during runnerStop invocation",
+            "Preserves workspace changes and session events recorded before stop signal"
+          ],
+          "data": "runnerStop (src/features/runner/api.ts)",
+          "adr": "ADR-0037.D2"
+        },
+        {
+          "id": "ONB-5",
+          "title": "Placeholder skeleton loaders for tree, chat, and agent panels",
+          "trigger": "Initial application load, project switch, or session activation",
+          "behavior": "Renders neutral surface-elevated skeleton bars matching target layout geometry across project tree, chat stream, and agent panel until data finishes loading, preventing layout shifts.",
+          "states": [
+            "loading: skeleton geometry rendered while aria-busy is true",
+            "empty: transitions to empty state view if no data exists after load",
+            "error: transitions to error banner if query rejects"
+          ],
+          "rules": [
+            "Accessible aria-busy='true' and descriptive aria-label maintained during load",
+            "Replaced instantly by real rendered components once API promises resolve",
+            "Skeleton column proportions match standard three-pane responsive layout"
+          ],
+          "data": "projectTree (src/features/project/api.ts)",
+          "adr": "ADR-0037.D3"
+        },
+        {
+          "id": "ONB-6",
+          "title": "Accessible sidebar toggle control with tooltip",
+          "trigger": "Click 'Collapse sidebar' in footer or expand icon button in collapsed rail",
+          "behavior": "Toggles sidebar between expanded (256px) and collapsed icon rail; provides explicit aria-label ('Expand sidebar \u2318B') and popover tooltip for screen readers and pointer hover.",
+          "states": [
+            "expanded: sidebar width 256px with full labels and collapse footer item",
+            "collapsed: sidebar width 48px with icon-only buttons and hover tooltips",
+            "disabled: disabled during critical full-screen modal overlays"
+          ],
+          "rules": [
+            "Keyboard shortcut \u2318B toggles sidebar expanded/collapsed state globally",
+            "Icon button includes accessible name in aria-label matching tooltip text",
+            "Sidebar state persists in application settings across restarts"
+          ],
+          "data": "settingsGet / settingsSet (src/features/settings/api.ts)",
+          "adr": "ADR-0037.D4"
+        },
+        {
+          "id": "ONB-7",
+          "title": "Keyboard shortcuts cheat sheet modal dialog",
+          "trigger": "Press \u2318/ shortcut or click Help \u2192 Keyboard shortcuts",
+          "behavior": "Opens modal dialog listing all primary BentoBox key bindings (\u2318K, \u2318N, \u2318B, \u2325\u2318B, \u2318,, Enter, Shift+Enter, \u2318/); pressing Escape or clicking '\u00d7' dismisses the dialog.",
+          "states": [
+            "open: modal dialog rendered with key combo badges and focus trapped",
+            "closed: dialog unmounted from DOM or hidden"
+          ],
+          "rules": [
+            "Escape key or clicking close button dismisses dialog immediately",
+            "Displays platform-specific modifier glyphs (\u2318 on macOS, Ctrl on Windows/Linux)",
+            "Keyboard shortcut \u2318/ acts as toggle: opens when closed, closes when open"
+          ],
+          "data": "none (static shortcuts manifest)",
+          "adr": "ADR-0037.D4"
+        },
+        {
+          "id": "ONB-8",
+          "title": "Model favorite toggle with accessible labeling",
+          "trigger": "Click star icon button beside model name",
+          "behavior": "Toggles favorite bookmark status for model/harness combination; dynamically updates aria-label ('Add <name> to favorites' / 'Remove <name> from favorites') and persists to favorites store.",
+          "states": [
+            "active: model marked as favorite, star icon filled",
+            "inactive: model not in favorites, star icon outlined",
+            "loading: favorite mutation in flight",
+            "error: toast notification on database failure"
+          ],
+          "rules": [
+            "Screen reader announces full model name in button aria-label, not icon alone",
+            "Favorites list updates immediately and reflects across picker and composer",
+            "Favorite records persist across application restarts in local SQLite database"
+          ],
+          "data": "favoriteAdd / favoriteRemove (src/features/favorites/api.ts)",
+          "adr": "ADR-0037.D4"
+        },
+        {
+          "id": "ONB-9",
+          "title": "Universal \u2318K command palette and full-text search",
+          "trigger": "Press \u2318K or click 'Search sessions' in sidebar header",
+          "behavior": "Opens modal search palette with instant filtering over sessions, recent messages, projects, and actions; Arrow keys navigate results; Enter opens match; Esc closes palette.",
+          "states": [
+            "empty: shows recent sessions and suggestions when search input is empty",
+            "loading: search query running across indexed session messages and projects",
+            "no-results: displays 'No results found' with suggestion to clear filters",
+            "error: shows error message if search index is unavailable"
+          ],
+          "rules": [
+            "Typeahead matches highlight searched keywords with mark tags in results",
+            "Esc key closes command palette and restores previous window focus",
+            "Selecting a session navigates directly to that session in chat"
+          ],
+          "data": "none yet: needs session full-text search command in src-tauri/src/session/",
+          "adr": "ADR-0037.D5"
+        },
+        {
+          "id": "ONB-10",
+          "title": "Desktop system notifications for agent permission requests",
+          "trigger": "ACP agent requests path/tool permission while BentoBox is unfocused",
+          "behavior": "Dispatches native OS notification indicating agent harness, target path, and actions ('Allow', 'Open'); clicking Allow approves permission directly; clicking Open brings app to foreground and navigates to session.",
+          "states": [
+            "dispatched: notification delivered via native notification center",
+            "actioned: user clicked Allow or Open button",
+            "expired: notification dismissed or timed out",
+            "disabled: notifications disabled in system preferences"
+          ],
+          "rules": [
+            "Only triggered when application window is in background or inactive",
+            "Clicking Allow invokes runnerRespondPermission with allow decision",
+            "Clicking Open focuses BentoBox window and switches to session chat"
+          ],
+          "data": "none yet: needs desktop notification dispatch for ACP permission requests in src-tauri/src/runner/",
+          "adr": "ADR-0037.D6"
+        },
+        {
+          "id": "ONB-11",
+          "title": "Session row context action menu (Rename, Archive, Delete)",
+          "trigger": "Right-click or context menu key on session item in sidebar",
+          "behavior": "Opens floating context menu with session actions (Rename, Archive, Delete); selecting Rename opens inline edit field; Archive marks session closed; Delete prompts for confirmation before removal.",
+          "states": [
+            "open: floating menu rendered at cursor position with click-outside listener",
+            "closed: menu dismissed",
+            "disabled: Delete action disabled while session has active running tasks"
+          ],
+          "rules": [
+            "Clicking outside or pressing Escape closes context menu without action",
+            "Destructive Delete option styled in text-danger color",
+            "Menu items navigable via ArrowUp and ArrowDown keys with Enter to activate"
+          ],
+          "data": "none yet: needs session_rename, session_archive, session_delete in src-tauri/src/session/",
+          "adr": "ADR-0037.D6"
+        },
+        {
+          "id": "ONB-12",
+          "title": "Project row context action menu (Remove from BentoBox)",
+          "trigger": "Right-click or context menu key on project item in sidebar",
+          "behavior": "Opens context menu offering 'Remove from BentoBox...'; selecting it prompts confirmation and calls projectRemove to unregister project from workspace database without deleting files on disk.",
+          "states": [
+            "open: context menu positioned at target project row",
+            "closed: menu dismissed",
+            "loading: project removal transaction in flight",
+            "error: displays error banner if active tasks prevent unregistration"
+          ],
+          "rules": [
+            "Removing a project unregisters database records but leaves on-disk folder intact",
+            "If removed project was active, selection clears and switches to remaining project or onboarding",
+            "Escape or clicking outside dismisses menu without changes"
+          ],
+          "data": "projectRemove (src/features/project/api.ts)",
+          "adr": "ADR-0037.D6"
+        },
+        {
+          "id": "ONB-13",
+          "title": "Global keyboard shortcuts registration and dispatch",
+          "trigger": "User presses key combination anywhere within application window",
+          "behavior": "Listens for global keyboard events and routes them to appropriate handlers (\u2318K \u2192 palette, \u2318N \u2192 new session, \u2318B \u2192 sidebar toggle, \u2325\u2318B \u2192 agent panel toggle, \u2318, \u2192 settings, \u2318/ \u2192 shortcuts sheet) while ignoring collisions inside text inputs.",
+          "states": [
+            "active: global window keydown listener registered",
+            "suppressed: shortcuts bypassed when focused in input, textarea, or contentEditable"
+          ],
+          "rules": [
+            "Bypasses standard navigation shortcuts when typing in chat composer or search field",
+            "Normalizes macOS Cmd vs Windows/Linux Ctrl modifiers",
+            "Keyboard event listener cleans up on component unmount"
+          ],
+          "data": "none (global browser keyboard event dispatch)",
+          "adr": "ADR-0037.D4",
+          "global": true
+        }
+      ]
     },
     {
       "id": "plan-and-worktree",
@@ -267,7 +2268,203 @@
           "label": "Approve & build"
         }
       ],
-      "notes": "E1, E8, E9, E10 (ADR-0026). Editable plan card, worktree popover, handoff dialog, project defaults."
+      "notes": "E1, E8, E9, E10 (ADR-0026). Editable plan card, worktree popover, handoff dialog, project defaults.",
+      "features": [
+        {
+          "id": "WT-1",
+          "title": "Navigation and shell context",
+          "trigger": "Click session item, Settings, or Project tree in the sidebar",
+          "behavior": "Navigates between chat, settings-teams, and project tree views while preserving active session state and worktree selection.",
+          "states": [
+            "active: selected session highlighted in sidebar",
+            "hover: row highlights with accent background"
+          ],
+          "rules": [
+            "Selecting a session loads its plan, worktrees, and completed tasks",
+            "Sidebar collapse state persists across route changes"
+          ],
+          "data": "project_tree (src/features/project/api.ts)",
+          "adr": "ADR-0038.D1"
+        },
+        {
+          "id": "WT-2",
+          "title": "Worktree popover toggle",
+          "trigger": "Click the top-bar branch badge or close button",
+          "behavior": "Toggles the session worktrees popover displaying isolated branches, task statuses, diff stats, and worktree lifecycle actions.",
+          "states": [
+            "closed: aria-expanded is false and popover is hidden",
+            "open: aria-expanded is true, popover displays worktrees and closes settings popover if open"
+          ],
+          "rules": [
+            "Escape key or clicking outside closes the popover",
+            "Badge label reflects active or primary worktree branch"
+          ],
+          "data": "list_worktrees (src/features/workspace/api.ts)",
+          "adr": "ADR-0038.D2"
+        },
+        {
+          "id": "WT-3",
+          "title": "Worktree diff inspection",
+          "trigger": "Click View diff for a worktree entry",
+          "behavior": "Navigates to the agent-progress or diff viewer scoped to the selected task worktree and unmerged changes.",
+          "states": [
+            "ready: shows file delta and diff summary",
+            "empty: displays no uncommitted or unmerged changes"
+          ],
+          "rules": [
+            "Diff comparison is evaluated against session base branch (main)",
+            "Preserves worktree context when transitioning to progress view"
+          ],
+          "data": "none yet: needs worktree_diff backend command in src-tauri/src/workspace/mod.rs",
+          "adr": "ADR-0038.D2"
+        },
+        {
+          "id": "WT-4",
+          "title": "Merge worktree into main",
+          "trigger": "Click Merge into main and confirm prompt",
+          "behavior": "Requests branch merge from the isolated worktree into main with conflict precheck and non-destructive lifecycle guarantees.",
+          "states": [
+            "loading: action button disabled while merge precheck runs",
+            "error: shows conflict warning if fast-forward or clean merge fails",
+            "disabled: disabled when worktree task is actively running"
+          ],
+          "rules": [
+            "Requires explicit user confirmation before applying git merge",
+            "Preserves worktree directory until explicit discard or post-merge cleanup"
+          ],
+          "data": "none yet: needs merge_worktree backend command in src-tauri/src/workspace/mod.rs",
+          "adr": "ADR-0038.D2"
+        },
+        {
+          "id": "WT-5",
+          "title": "Open worktree in editor",
+          "trigger": "Click Open in editor for a worktree row",
+          "behavior": "Launches the external code editor pointing directly at the task worktree filesystem directory.",
+          "states": [
+            "disabled: disabled if worktree path does not exist on disk"
+          ],
+          "rules": [
+            "Uses system default editor or configured editor launcher path",
+            "Displays notification confirming target path dispatch"
+          ],
+          "data": "none yet: needs open_worktree_in_editor in src-tauri/src/workspace/mod.rs",
+          "adr": "ADR-0038.D2"
+        },
+        {
+          "id": "WT-6",
+          "title": "Discard worktree",
+          "trigger": "Click Discard and confirm destructive deletion prompt",
+          "behavior": "Removes the isolated worktree directory and associated task branch after confirming user intent.",
+          "states": [
+            "stale: warned with highlighted badge when task completed more than 7 days ago",
+            "loading: action disabled during removal",
+            "error: reports error if unmerged changes require force removal"
+          ],
+          "rules": [
+            "Requires confirmation modal/prompt to avoid accidental loss of unmerged edits",
+            "Invokes backend removeWorktree with task identifier and force flag when confirmed"
+          ],
+          "data": "remove_worktree (src/features/workspace/api.ts)",
+          "adr": "ADR-0038.D2"
+        },
+        {
+          "id": "WT-7",
+          "title": "Project default settings",
+          "trigger": "Click Project settings and adjust default harness, model, effort, team, or worktree opt-in",
+          "behavior": "Configures and persists repository-level defaults applied automatically when new tasks or sessions are initialized.",
+          "states": [
+            "closed: settings popover hidden",
+            "open: settings popover visible with current project defaults loaded"
+          ],
+          "rules": [
+            "Task-specific settings override project defaults when explicitly defined",
+            "Worktree isolation checkbox toggles default optInWorktree flag for new tasks"
+          ],
+          "data": "none yet: needs project_settings_get/set in src-tauri/src/settings/mod.rs and src/features/settings/api.ts",
+          "adr": "ADR-0038.D3"
+        },
+        {
+          "id": "WT-8",
+          "title": "Plan task editing",
+          "trigger": "Click + Add task, edit task title input, adjust harness/team selects, toggle worktree checkbox, or click Remove",
+          "behavior": "Directly manipulates the proposed plan task graph in-place before approval, updating task order numbers dynamically.",
+          "states": [
+            "empty: plan card renders empty state warning when all tasks are removed",
+            "modified: shows unsaved plan modifications awaiting approval or revision submission"
+          ],
+          "rules": [
+            "Task numbers re-index sequentially (1..N) on task addition or removal",
+            "New tasks default to project harness and team configuration",
+            "Each task worktree toggle specifies isolated branch creation for execution"
+          ],
+          "data": "session_propose_plan (src/features/session/api.ts)",
+          "adr": "ADR-0038.D4"
+        },
+        {
+          "id": "WT-9",
+          "title": "Plan revision request",
+          "trigger": "Enter text in Feedback to orchestrator textarea and click Revise",
+          "behavior": "Sends user feedback to the orchestrator to generate a refined plan revision before executing sub-agents.",
+          "states": [
+            "disabled: Revise disabled or warns when feedback textarea is empty",
+            "loading: indicates orchestrator replanning in progress"
+          ],
+          "rules": [
+            "Focuses textarea if Revise is clicked with empty feedback",
+            "Preserves existing tasks until revised plan payload returns"
+          ],
+          "data": "session_revise_plan (src/features/session/api.ts)",
+          "adr": "ADR-0038.D4"
+        },
+        {
+          "id": "WT-10",
+          "title": "Plan approval and build execution",
+          "trigger": "Click Approve & build",
+          "behavior": "Locks the current plan revision, validates that at least one task exists, and dispatches sub-agents into assigned worktrees.",
+          "states": [
+            "disabled: disabled when no tasks exist in the plan or when approval is in flight",
+            "success: updates status message and transitions plan to approved execution"
+          ],
+          "rules": [
+            "No agent execution starts until plan is explicitly approved",
+            "Sends expected revision number to prevent stale plan race conditions"
+          ],
+          "data": "session_approve_plan (src/features/session/api.ts)",
+          "adr": "ADR-0038.D4"
+        },
+        {
+          "id": "WT-11",
+          "title": "Task handoff dialog and prompt renderer",
+          "trigger": "Click Hand off\u2026 on completed task card, customize fields, and click Create handoff",
+          "behavior": "Opens dialog to configure delegation envelope (target session, target harness, included changed files, constraints, acceptance command) with live rendered prompt preview.",
+          "states": [
+            "closed: dialog closed and modal hidden",
+            "open: dialog open with prefilled completed task context",
+            "empty-files: preview warns 'No files selected' if all file checkboxes are unchecked"
+          ],
+          "rules": [
+            "Live preview updates reactively on any input or checkbox change",
+            "Create handoff submits structured envelope and closes modal dialog",
+            "Close button and Cancel dismiss modal without changes"
+          ],
+          "data": "render_handoff (src/features/handoff/api.ts)",
+          "adr": "ADR-0038.D5"
+        },
+        {
+          "id": "WT-12",
+          "title": "Completed task agent drill-down",
+          "trigger": "Click Open agent on completed task card",
+          "behavior": "Transitions view to agent-detail panel inspecting event timeline, token usage, and execution log for the finished task.",
+          "states": [
+            "default: button active with outline styling"
+          ],
+          "rules": [
+            "Passes completed task identifier to agent-detail view"
+          ],
+          "data": "runner_get_events (src/features/runner/api.ts)",
+          "adr": "ADR-0038.D1"
+        }
+      ]
     }
   ]
 }
