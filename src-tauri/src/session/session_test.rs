@@ -16,6 +16,170 @@ fn task(id: &str, dependencies: &[&str]) -> PlanTask {
 }
 fn cleanup(root: &std::path::Path) { std::fs::remove_dir_all(root).unwrap(); }
 
+// [ADR-0037.D5] Projects, sessions and message bodies remain searchable as data changes.
+#[test]
+fn full_text_search_indexes_project_session_and_message() {
+    let (store, root) = store();
+    let id = store.create_session("active").unwrap();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("INSERT INTO projects (name, root_path) VALUES ('Orchid garden', '/search-test')", []).unwrap();
+        conn.execute("UPDATE sessions SET title = 'Investigate regression', project_id = 1 WHERE id = ?1", [id]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload) VALUES (?1, 'agent_message', '{\"text\":\"Permission request details\"}')", [id]).unwrap();
+    }
+    assert_eq!(search(&store, "orch").unwrap()[0].kind, "project");
+    assert_eq!(search(&store, "regression").unwrap()[0].session_id, Some(id));
+    assert_eq!(search(&store, "permission").unwrap()[0].kind, "message");
+    assert!(search(&store, "\" OR *").unwrap().is_empty());
+    store.connection().unwrap().execute("UPDATE sessions SET archived = 1 WHERE id = ?1", [id]).unwrap();
+    assert!(search(&store, "permission").unwrap().is_empty());
+    drop(store);
+    cleanup(&root);
+}
+
+// [ADR-0037.D5] Literal user queries support Unicode and cannot inject FTS operators.
+#[test]
+fn full_text_search_handles_unicode_and_literal_punctuation() {
+    let (store, root) = store();
+    let id = store.create_session("active").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET title = 'naïve 東京 alpha' WHERE id = ?1", [id]).unwrap();
+    assert_eq!(search(&store, "naive").unwrap()[0].session_id, Some(id));
+    assert_eq!(search(&store, "東京").unwrap()[0].session_id, Some(id));
+    for query in ["\"", "*", "-", "💥", "(", "alpha OR missing"] {
+        assert!(search(&store, query).unwrap().is_empty(), "query should not broaden results: {query}");
+    }
+    drop(store);
+    cleanup(&root);
+}
+
+// [ADR-0037.D5] Search tracks edits and removals without retaining stale matches.
+#[test]
+fn search_index_tracks_project_session_and_event_mutations() {
+    let (store, root) = store();
+    let session = store.create_session("active").unwrap();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("INSERT INTO projects (name, root_path) VALUES ('oldproject', '/index-test')", []).unwrap();
+        conn.execute("UPDATE sessions SET title = 'oldsession', project_id = 1 WHERE id = ?1", [session]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload) VALUES (?1, 'agent_message', '{\"text\":\"oldmessage\"}')", [session]).unwrap();
+    }
+    assert_eq!(search(&store, "oldproject").unwrap().len(), 1);
+    assert_eq!(search(&store, "oldsession").unwrap().len(), 1);
+    assert_eq!(search(&store, "oldmessage").unwrap().len(), 1);
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("UPDATE projects SET name = 'newproject' WHERE id = 1", []).unwrap();
+        conn.execute("UPDATE sessions SET title = 'newsession' WHERE id = ?1", [session]).unwrap();
+        conn.execute("UPDATE events SET payload = '{\"text\":\"newmessage\"}' WHERE session_id = ?1", [session]).unwrap();
+    }
+    for stale in ["oldproject", "oldsession", "oldmessage"] { assert!(search(&store, stale).unwrap().is_empty()); }
+    assert_eq!(search(&store, "newproject").unwrap()[0].kind, "project");
+    assert_eq!(search(&store, "newsession").unwrap()[0].session_id, Some(session));
+    assert_eq!(search(&store, "newmessage").unwrap()[0].session_id, Some(session));
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("DELETE FROM events WHERE session_id = ?1", [session]).unwrap();
+        conn.execute("DELETE FROM projects WHERE id = 1", []).unwrap();
+    }
+    assert!(search(&store, "newproject").unwrap().is_empty());
+    assert!(search(&store, "newmessage").unwrap().is_empty());
+    assert_eq!(search(&store, "newsession").unwrap()[0].session_id, Some(session));
+    drop(store);
+    cleanup(&root);
+}
+
+// [ADR-0037.D5] Empty searches list the most recently active unarchived sessions first.
+#[test]
+fn empty_search_orders_sessions_by_recent_activity() {
+    let (store, root) = store();
+    let older = store.create_session("active").unwrap();
+    let newer = store.create_session("active").unwrap();
+    let archived = store.create_session("active").unwrap();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("UPDATE sessions SET created_at = '2026-01-01T00:00:00Z' WHERE id = ?1", [older]).unwrap();
+        conn.execute("UPDATE sessions SET created_at = '2026-01-02T00:00:00Z' WHERE id = ?1", [newer]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload, created_at) VALUES (?1, 'agent_message', '{\"text\":\"recent\"}', '2026-01-03T00:00:00Z')", [older]).unwrap();
+    }
+    archive(&store, archived, true).unwrap();
+    let ids: Vec<_> = search(&store, "").unwrap().into_iter().map(|result| result.session_id.unwrap()).collect();
+    assert_eq!(ids, vec![older, newer]);
+    drop(store);
+    cleanup(&root);
+}
+
+// [ADR-0037.D6] Renames persist, archived sessions can be restored, and deletion rejects active work.
+#[test]
+fn session_management_preserves_and_removes_data() {
+    let (store, root) = store();
+    let id = store.create_session("active").unwrap();
+    rename(&store, id, "  Named session  ").unwrap();
+    assert!(!store.update_generated_title(id, "Generated").unwrap());
+    assert_eq!(store.list_sessions().unwrap()[0].title, "Named session");
+    archive(&store, id, true).unwrap();
+    assert!(search(&store, "Named").unwrap().is_empty());
+    archive(&store, id, false).unwrap();
+    assert_eq!(search(&store, "Named").unwrap().len(), 1);
+    store.create_task(id, "active", "running").unwrap();
+    assert!(delete(&store, id).is_err());
+    store.connection().unwrap().execute("UPDATE tasks SET state = 'completed' WHERE session_id = ?1", [id]).unwrap();
+    delete(&store, id).unwrap();
+    assert!(store.list_sessions().unwrap().is_empty());
+    drop(store);
+    cleanup(&root);
+}
+
+// [ADR-0037.D6] Review work blocks deletion; deleting an inactive session removes only its own indexed events.
+#[test]
+fn session_deletion_preserves_active_and_unrelated_work() {
+    let (store, root) = store();
+    let target = store.create_session("active").unwrap();
+    let other = store.create_session("active").unwrap();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("INSERT INTO session_plans (session_id, plan) VALUES (?1, '{\"tasks\":[{\"status\":\"review\"}]}')", [target]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload) VALUES (?1, 'agent_message', '{\"text\":\"targetunique\"}')", [target]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload) VALUES (?1, 'agent_message', '{\"text\":\"otherunique\"}')", [other]).unwrap();
+    }
+    assert!(delete(&store, target).is_err());
+    assert_eq!(search(&store, "targetunique").unwrap()[0].session_id, Some(target));
+    store.connection().unwrap().execute("UPDATE session_plans SET plan = '{\"tasks\":[{\"status\":\"completed\"}]}' WHERE session_id = ?1", [target]).unwrap();
+    delete(&store, target).unwrap();
+    assert!(search(&store, "targetunique").unwrap().is_empty());
+    assert_eq!(search(&store, "otherunique").unwrap()[0].session_id, Some(other));
+    assert!(delete(&store, target).is_err());
+    drop(store);
+    cleanup(&root);
+}
+
+// [ADR-0037.D6] Archiving closes sessions and unarchiving restores their prior state, including after repeated requests.
+#[test]
+fn archive_closes_and_restores_original_state() {
+    let (store, root) = store();
+    let active = store.create_session("active").unwrap();
+    let closed = store.create_session("closed").unwrap();
+    archive(&store, active, true).unwrap();
+    archive(&store, active, true).unwrap();
+    archive(&store, closed, true).unwrap();
+    {
+        let conn = store.connection().unwrap();
+        assert_eq!(conn.query_row("SELECT state FROM sessions WHERE id = ?1", [active], |row| row.get::<_, String>(0)).unwrap(), "closed");
+        assert_eq!(conn.query_row("SELECT state FROM sessions WHERE id = ?1", [closed], |row| row.get::<_, String>(0)).unwrap(), "closed");
+    }
+    drop(store);
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    archive(&store, active, false).unwrap();
+    archive(&store, active, false).unwrap();
+    archive(&store, closed, false).unwrap();
+    {
+        let conn = store.connection().unwrap();
+        assert_eq!(conn.query_row("SELECT state FROM sessions WHERE id = ?1", [active], |row| row.get::<_, String>(0)).unwrap(), "active");
+        assert_eq!(conn.query_row("SELECT state FROM sessions WHERE id = ?1", [closed], |row| row.get::<_, String>(0)).unwrap(), "closed");
+    }
+    drop(store);
+    cleanup(&root);
+}
+
 // [ADR-0022.D1] Session effort persists across reopen and unknown sessions are rejected.
 #[test]
 fn session_effort_persists() {

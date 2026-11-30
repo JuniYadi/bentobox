@@ -73,6 +73,21 @@ export function listSessions(): Promise<SessionSummary[]> {
   return invoke("session_list");
 }
 
+/** @adr ADR-0037.D6 */
+export function sessionRename(sessionId: number, title: string): Promise<void> {
+  return invoke("session_rename", { sessionId, title });
+}
+
+/** @adr ADR-0037.D6 */
+export function sessionArchive(sessionId: number, archived: boolean): Promise<void> {
+  return invoke("session_archive", { sessionId, archived });
+}
+
+/** @adr ADR-0037.D6 */
+export function sessionDelete(sessionId: number): Promise<void> {
+  return invoke("session_delete", { sessionId });
+}
+
 /** @adr ADR-0010.D1 */
 export function setSessionWorktree(id: number, enabled: boolean): Promise<SessionSummary> {
   return invoke("session_set_worktree", { id, enabled });

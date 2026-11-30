@@ -36,6 +36,15 @@ libc = "0.2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+mac-notification-sys = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tauri-winrt-notification = "0.8"
+
 
 # @adr ADR-0015.D1
 # Smaller, faster-linking dev builds: keep file:line backtraces for our crate,

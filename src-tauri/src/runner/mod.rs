@@ -6,6 +6,8 @@
 // @adr ADR-0021.D2
 // @adr ADR-0011.D1
 // @adr ADR-0022.D1
+// @adr ADR-0037.D6
+mod notify;
 mod events;
 
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
@@ -118,6 +120,7 @@ pub struct Runner {
     emit: Emit,
     title_emit: Arc<dyn Fn(i64, &str) + Send + Sync>,
     registry: Arc<Mutex<Registry>>,
+    app: Option<tauri::AppHandle>,
     launch: Arc<dyn Fn(&str) -> Option<agent::LaunchSpec> + Send + Sync>,
     handshake_timeout: Duration,
 }
@@ -152,15 +155,18 @@ impl Runner {
     /// @adr ADR-0017.D1
     pub fn new(store: Store, app: tauri::AppHandle) -> Self {
         let app_title = app.clone();
-        Self::with_emitters(
+        let app_events = app.clone();
+        let mut runner = Self::with_emitters(
             store,
             Arc::new(move |session_id, event_id| {
-                let _ = app.emit("runner:event", EventNotice { session_id, event_id });
+                let _ = app_events.emit("runner:event", EventNotice { session_id, event_id });
             }),
             Arc::new(move |session_id, title| {
                 let _ = app_title.emit("session:title", serde_json::json!({ "sessionId": session_id, "title": title }));
             }),
-        )
+        );
+        runner.app = Some(app);
+        runner
     }
 
     #[cfg(test)]
@@ -173,6 +179,7 @@ impl Runner {
             store: store.clone(),
             emit,
             title_emit,
+            app: None,
             registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), shutting_down: false })),
             launch: {
                 let launch_store = store.clone();
@@ -707,6 +714,9 @@ impl Runner {
         let (incoming, mut receiver) = mpsc::unbounded_channel::<Incoming>();
         let worker_control = control.clone();
         let worker_store = self.store.clone();
+        let worker_runner = self.clone();
+        let worker_task_id = task.id.clone();
+        let worker_harness = task.harness.clone();
         let event_worker = tauri::async_runtime::spawn(async move {
             while let Some(message) = receiver.recv().await {
                 match message {
@@ -762,6 +772,9 @@ impl Runner {
                         let operation = request.tool_call.fields.title.clone().unwrap_or_else(|| request.tool_call.tool_call_id.0.to_string());
                         let target = request.tool_call.fields.locations.as_ref().and_then(|locations| locations.first()).map(|location| location.path.clone());
                         let (tx, rx) = oneshot::channel();
+                        let mut should_notify = false;
+                        let can_allow = allow.is_some();
+                        let notice_operation = target.as_ref().map(|path| format!("{operation}: {}", path.display())).unwrap_or_else(|| operation.clone());
                         {
                             let mut pending = worker_control.pending.lock().map_err(|_| "permission lock poisoned")?;
                             let mut events = worker_control.events.lock().map_err(|_| "event lock poisoned")?;
@@ -773,8 +786,12 @@ impl Runner {
                                 events.append("permission_resolved", json!({"request_id": request_id, "decision": "cancelled"}))?;
                                 let _ = tx.send(RequestPermissionOutcome::Cancelled);
                             } else {
-                                pending.insert(request_id, PendingPermission { allow, deny, allow_always, answer: tx });
+                                pending.insert(request_id.clone(), PendingPermission { allow, deny, allow_always, answer: tx });
+                                should_notify = true;
                             }
+                        }
+                        if should_notify {
+                            if let Some(app) = worker_runner.app.clone() { notify::dispatch(app, worker_runner.clone(), session_id, worker_task_id.clone(), request_id, worker_harness.clone(), notice_operation, can_allow); }
                         }
                         tauri::async_runtime::spawn(async move { reply(rx.await.unwrap_or(RequestPermissionOutcome::Cancelled)); });
                     }

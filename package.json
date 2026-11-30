@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "bun test",
+    "test": "bun test --isolate",
     "build": "bun run tokens:check && tsc && vite build",
     "tokens": "bun scripts/design-tokens.ts",
     "tokens:check": "bun scripts/design-tokens.ts --check",

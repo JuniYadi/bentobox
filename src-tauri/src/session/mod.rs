@@ -3,6 +3,8 @@
 // @adr ADR-0021.D2
 // @adr ADR-0011.D1
 // @adr ADR-0022.D1
+// @adr ADR-0037.D5
+// @adr ADR-0037.D6
 mod store;
 use crate::db::Store;
 use serde::{Deserialize, Serialize};
@@ -330,6 +332,104 @@ pub async fn session_set_effort(store: State<'_, Store>, session_id: i64, effort
 pub async fn session_set_team(store: State<'_, Store>, session_id: i64, team_id: Option<String>) -> Result<(), String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || store.set_session_team(session_id, team_id.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0037.D5
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    pub kind: String,
+    pub session_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub text: String,
+    pub project_name: Option<String>,
+}
+
+fn search(store: &Store, query: &str) -> Result<Vec<SearchResult>, String> {
+    let conn = store.connection()?;
+    let words = query.split_whitespace().map(|word| format!("\"{}\"*", word.replace('"', "\"\""))).collect::<Vec<_>>().join(" AND ");
+    let sql = if words.is_empty() {
+        "SELECT 'session', s.id, s.project_id, s.title, p.name FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.archived = 0 ORDER BY COALESCE((SELECT e.created_at FROM events e WHERE e.session_id = s.id ORDER BY e.created_at DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT 30"
+    } else {
+        "SELECT i.source, CASE WHEN i.source = 'session' THEN s.id WHEN i.source = 'message' THEN e.session_id ELSE NULL END, COALESCE(s.project_id, es.project_id, p.id), i.content, COALESCE(sp.name, ep.name, p.name)
+         FROM search_index i
+         LEFT JOIN sessions s ON i.source = 'session' AND s.id = i.source_id
+         LEFT JOIN projects sp ON sp.id = s.project_id
+         LEFT JOIN events e ON i.source = 'message' AND e.id = i.source_id
+         LEFT JOIN sessions es ON es.id = e.session_id
+         LEFT JOIN projects ep ON ep.id = es.project_id
+         LEFT JOIN projects p ON i.source = 'project' AND p.id = i.source_id
+         WHERE search_index MATCH ?1 AND (i.source = 'project' OR s.archived = 0 OR es.archived = 0)
+         ORDER BY rank LIMIT 50"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let map = |row: &rusqlite::Row<'_>| Ok(SearchResult { kind: row.get(0)?, session_id: row.get(1)?, project_id: row.get(2)?, text: row.get(3)?, project_name: row.get(4)? });
+    let rows = if words.is_empty() { stmt.query_map([], map) } else { stmt.query_map([words], map) }.map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// @adr ADR-0037.D5
+#[tauri::command]
+pub async fn session_search(store: State<'_, Store>, query: String) -> Result<Vec<SearchResult>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || search(&store, &query)).await.map_err(|e| e.to_string())?
+}
+
+fn rename(store: &Store, id: i64, title: &str) -> Result<(), String> {
+    let title = title.trim();
+    if title.is_empty() { return Err("Session name cannot be empty".into()); }
+    let mut conn = store.connection()?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if tx.execute("UPDATE sessions SET title = ?2 WHERE id = ?1", rusqlite::params![id, title]).map_err(|e| e.to_string())? == 0 { return Err("unknown session".into()); }
+    tx.execute("INSERT INTO session_title_state (session_id, custom) VALUES (?1, 1) ON CONFLICT(session_id) DO UPDATE SET custom = 1", [id]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn archive(store: &Store, id: i64, archived: bool) -> Result<(), String> {
+    let conn = store.connection()?;
+    let sql = if archived {
+        "UPDATE sessions SET archived_previous_state = CASE WHEN archived = 0 THEN state ELSE archived_previous_state END, state = 'closed', archived = 1 WHERE id = ?1"
+    } else {
+        "UPDATE sessions SET state = CASE WHEN archived = 1 THEN COALESCE(archived_previous_state, state) ELSE state END, archived_previous_state = NULL, archived = 0 WHERE id = ?1"
+    };
+    if conn.execute(sql, [id]).map_err(|e| e.to_string())? == 0 { return Err("unknown session".into()); }
+    Ok(())
+}
+
+fn delete(store: &Store, id: i64) -> Result<(), String> {
+    use rusqlite::OptionalExtension;
+    let mut conn = store.connection()?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let state: Option<String> = tx.query_row("SELECT state FROM sessions WHERE id = ?1", [id], |row| row.get(0)).optional().map_err(|e| e.to_string())?;
+    if state.is_none() { return Err("unknown session".into()); }
+    let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE session_id = ?1 AND state IN ('running', 'review')) OR EXISTS(SELECT 1 FROM session_plans, json_each(session_plans.plan, '$.tasks') WHERE session_id = ?1 AND json_extract(json_each.value, '$.status') IN ('running', 'review'))", [id], |row| row.get(0)).map_err(|e| e.to_string())?;
+    if active { return Err("Cannot delete a session with active tasks".into()); }
+    for table in ["task_dependencies", "events", "tasks", "session_plans", "session_title_state"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id]).map_err(|e| e.to_string())?;
+    }
+    tx.execute("DELETE FROM sessions WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// @adr ADR-0037.D6
+#[tauri::command]
+pub async fn session_rename(store: State<'_, Store>, session_id: i64, title: String) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || rename(&store, session_id, &title)).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0037.D6
+#[tauri::command]
+pub async fn session_archive(store: State<'_, Store>, session_id: i64, archived: bool) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || archive(&store, session_id, archived)).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0037.D6
+#[tauri::command]
+pub async fn session_delete(store: State<'_, Store>, session_id: i64) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || delete(&store, session_id)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

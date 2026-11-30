@@ -1,6 +1,7 @@
 // @adr ADR-0016.D2
 // @adr ADR-0019.D1
 // @adr ADR-0019.D2
+// @adr ADR-0027.D1
 use crate::db::Store;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ pub struct Project {
     pub name: String,
     pub root_path: String,
     pub is_git: bool,
+    pub branch: Option<String>,
     pub created_at: String,
 }
 
@@ -28,6 +30,7 @@ pub struct ProjectSession {
     pub last_activity_at: String,
     pub state: String,
     pub task_statuses: Vec<String>,
+    pub archived: bool,
 }
 
 /// @adr ADR-0016.D2
@@ -101,14 +104,14 @@ impl Store {
         let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
         if !exists { return Err("unknown project".into()); }
         if !force {
-            let running: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE s.project_id = ?1 AND t.state = 'running')", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
+            let running: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE s.project_id = ?1 AND t.state IN ('running', 'review'))", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
             let mut stmt = conn.prepare("SELECT p.plan FROM session_plans p JOIN sessions s ON s.id = p.session_id WHERE s.project_id = ?1").map_err(|e| e.to_string())?;
             let plans = stmt.query_map([id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
             let mut active = running;
             for plan in plans {
                 let plan: serde_json::Value = serde_json::from_str(&plan.map_err(|e| e.to_string())?).map_err(|e| format!("invalid persisted plan: {e}"))?;
                 let terminal = matches!(plan.get("phase").and_then(|p| p.as_str()), Some("Closed" | "Accepted" | "Rejected" | "Cancelled"));
-                let running_task = plan.get("tasks").and_then(|t| t.as_array()).is_some_and(|tasks| tasks.iter().any(|task| task.get("status").and_then(|s| s.as_str()) == Some("running")));
+                let running_task = plan.get("tasks").and_then(|t| t.as_array()).is_some_and(|tasks| tasks.iter().any(|task| matches!(task.get("status").and_then(|s| s.as_str()), Some("running" | "review"))));
                 active |= !terminal || running_task;
             }
             if active { return Err("cannot remove project while it has sessions that are not closed or tasks that are running".into()); }
@@ -119,21 +122,21 @@ impl Store {
 
     pub(crate) fn project_sessions(&self, project_id: i64) -> Result<Vec<ProjectSession>, String> {
         let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id = ?1 ORDER BY s.id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan, s.archived FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id = ?1 ORDER BY s.id DESC").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([project_id], |row| session_row(row, 0)).map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     pub(crate) fn unassigned_sessions(&self) -> Result<Vec<ProjectSession>, String> {
         let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id IS NULL ORDER BY s.id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan, s.archived FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id IS NULL ORDER BY s.id DESC").map_err(|e| e.to_string())?;
         stmt.query_map([], |row| session_row(row, 0)).map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     pub(crate) fn project_tree(&self) -> Result<Vec<ProjectTreeEntry>, String> {
         let projects = {
             let conn = self.connection()?;
-            let mut stmt = conn.prepare("SELECT project.id, project.name, project.root_path, project.created_at, s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan FROM projects project LEFT JOIN sessions s ON s.project_id = project.id LEFT JOIN session_plans p ON p.session_id = s.id ORDER BY project.name COLLATE NOCASE, project.id, s.id DESC").map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare("SELECT project.id, project.name, project.root_path, project.created_at, s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan, s.archived FROM projects project LEFT JOIN sessions s ON s.project_id = project.id LEFT JOIN session_plans p ON p.session_id = s.id ORDER BY project.name COLLATE NOCASE, project.id, s.id DESC").map_err(|e| e.to_string())?;
             let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
             let mut projects: Vec<(ProjectRow, Vec<ProjectSession>)> = Vec::new();
             while let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -160,7 +163,8 @@ fn project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRow> {
 
 fn project_with_git_status(row: ProjectRow) -> Project {
     let is_git = is_git_repo(Path::new(&row.root_path));
-    Project { id: row.id, name: row.name, root_path: row.root_path, is_git, created_at: row.created_at }
+    let branch = if is_git { std::process::Command::new("git").arg("-C").arg(&row.root_path).args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output().ok().filter(|output| output.status.success()).and_then(|output| String::from_utf8(output.stdout).ok()).map(|branch| branch.trim().to_owned()).filter(|branch| !branch.is_empty()) } else { None };
+    Project { id: row.id, name: row.name, root_path: row.root_path, is_git, branch, created_at: row.created_at }
 }
 
 fn session_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<ProjectSession> {
@@ -168,7 +172,7 @@ fn session_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Proje
     let parsed = plan.and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
     let phase = parsed.as_ref().and_then(|v| v.get("phase").and_then(|p| p.as_str()).map(str::to_owned));
     let task_statuses = parsed.as_ref().and_then(|v| v.get("tasks").and_then(|t| t.as_array())).map(|tasks| tasks.iter().filter_map(|t| t.get("status").and_then(|s| s.as_str()).map(str::to_owned)).collect()).unwrap_or_default();
-    Ok(ProjectSession { id: row.get(offset)?, title: row.get(offset + 1)?, state: row.get(offset + 2)?, last_activity_at: row.get(offset + 3)?, phase, task_statuses })
+    Ok(ProjectSession { id: row.get(offset)?, title: row.get(offset + 1)?, state: row.get(offset + 2)?, last_activity_at: row.get(offset + 3)?, phase, task_statuses, archived: row.get(offset + 5)? })
 }
 
 /// @adr ADR-0016.D2

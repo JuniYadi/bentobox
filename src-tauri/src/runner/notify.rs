@@ -1,0 +1,127 @@
+// @adr ADR-0037.D6
+use super::Runner;
+use tauri::{Emitter, Manager};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Action { Allow, Open, Ignore }
+
+fn decision(focused: bool, action: &str, can_allow: bool) -> Action {
+    if focused { return Action::Ignore; }
+    match action {
+        "allow" if can_allow => Action::Allow,
+        "open" | "default" => Action::Open,
+        _ => Action::Ignore,
+    }
+}
+
+#[derive(Clone)]
+struct Context { app: tauri::AppHandle, runner: Runner, session_id: i64, task_id: String, request_id: String, can_allow: bool }
+
+impl Context {
+    fn act(&self, action: &str) {
+        match decision(false, action, self.can_allow) {
+            Action::Allow => {
+                if let Err(error) = self.runner.respond(self.session_id, &self.task_id, &self.request_id, "allow") {
+                    if error != "permission request is not pending" && error != "task is not running" {
+                        eprintln!("Could not allow permission from notification: {error}");
+                    }
+                }
+            }
+            Action::Open => if let Some(window) = self.app.get_webview_window("main") {
+                if let Err(error) = window.show().and_then(|_| window.unminimize()).and_then(|_| window.set_focus()) { eprintln!("Could not focus BentoBox: {error}"); }
+                if let Err(error) = self.app.emit("navigate_session", self.session_id) { eprintln!("Could not navigate to session: {error}"); }
+            },
+            Action::Ignore => {}
+        }
+    }
+}
+
+pub(super) fn dispatch(app: tauri::AppHandle, runner: Runner, session_id: i64, task_id: String, request_id: String, harness: String, operation: String, can_allow: bool) {
+    let focused = match app.get_webview_window("main").map(|window| window.is_focused()) {
+        Some(Ok(focused)) => focused,
+        Some(Err(error)) => { eprintln!("Could not determine window focus: {error}"); return; }
+        None => { eprintln!("Could not notify: main window not found"); return; }
+    };
+    if decision(focused, "open", can_allow) == Action::Ignore { return; }
+    let context = Context { app, runner, session_id, task_id, request_id, can_allow };
+    tauri::async_runtime::spawn_blocking(move || send(context, &harness, &operation));
+}
+
+#[cfg(target_os = "macos")]
+fn send(context: Context, harness: &str, operation: &str) {
+    use mac_notification_sys::{MainButton, Notification, NotificationResponse, send_notification};
+    static APPLICATION: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    if let Err(error) = APPLICATION.get_or_init(|| mac_notification_sys::set_application(&context.app.config().identifier).map_err(|error| error.to_string())) {
+        eprintln!("Could not set notification application: {error}");
+        return;
+    }
+    let mut options = Notification::new();
+    options.wait_for_click(true);
+    if context.can_allow { options.main_button(MainButton::SingleAction("Allow")); }
+    match send_notification("Permission requested", Some(harness), operation, Some(&options)) {
+        Ok(NotificationResponse::ActionButton(_)) => context.act("allow"),
+        Ok(NotificationResponse::Click) => context.act("open"),
+        Ok(_) => {},
+        Err(error) => eprintln!("Could not send permission notification: {error}"),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_body(harness: &str, operation: &str) -> String {
+    let mut body = String::with_capacity(harness.len() + operation.len() + 2);
+    for (index, text) in [harness, operation].iter().enumerate() {
+        if index != 0 { body.push_str(": "); }
+        for ch in text.chars() {
+            match ch {
+                '&' => body.push_str("&amp;"),
+                '<' => body.push_str("&lt;"),
+                '>' => body.push_str("&gt;"),
+                '"' => body.push_str("&quot;"),
+                '\'' => body.push_str("&apos;"),
+                _ => body.push(ch),
+            }
+        }
+    }
+    body
+}
+
+#[cfg(target_os = "linux")]
+fn send(context: Context, harness: &str, operation: &str) {
+    let mut notification = notify_rust::Notification::new();
+    notification.appname("BentoBox").summary("Permission requested").body(&linux_body(harness, operation)).action("default", "Open");
+    if context.can_allow { notification.action("allow", "Allow"); }
+    match notification.show() {
+        Ok(handle) => handle.wait_for_action(|action| context.act(action)),
+        Err(error) => eprintln!("Could not send permission notification: {error}"),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn send(context: Context, harness: &str, operation: &str) {
+    let can_allow = context.can_allow;
+    let mut toast = tauri_winrt_notification::Toast::new("com.juniyadi.bentobox").title("Permission requested").text1(harness).text2(operation).add_button("Open", "open");
+    if can_allow { toast = toast.add_button("Allow", "allow"); }
+    toast = toast.on_activated(move |action| { context.act(action.as_deref().unwrap_or("open")); Ok(()) });
+    if let Err(error) = toast.show() { eprintln!("Could not send permission notification: {error}"); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn permission_notification_routing() {
+        // [ADR-0037.D6] Focused windows suppress notifications and only advertised permission can be allowed.
+        assert_eq!(decision(true, "open", true), Action::Ignore);
+        assert_eq!(decision(false, "allow", true), Action::Allow);
+        assert_eq!(decision(false, "allow", false), Action::Ignore);
+        assert_eq!(decision(false, "default", true), Action::Open);
+        assert_eq!(decision(false, "closed", true), Action::Ignore);
+    }
+
+    #[test]
+    fn permission_notification_escapes_linux_markup() {
+        // [ADR-0037.D6] Agent-controlled content must remain literal in permission prompts.
+        assert_eq!(linux_body("A&B", "<a href=\"x\">'open'</a>"), "A&amp;B: &lt;a href=&quot;x&quot;&gt;&apos;open&apos;&lt;/a&gt;");
+        assert_eq!(linux_body("Claude", "Read café.txt"), "Claude: Read café.txt");
+    }
+}

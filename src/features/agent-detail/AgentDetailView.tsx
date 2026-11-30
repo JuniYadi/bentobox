@@ -5,6 +5,8 @@ import type { Plan, PlanTask, Session } from "../session/types";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../components/ui/alert-dialog";
+import { Skeleton } from "../../components/ui/skeleton";
 import {
   runnerRespondPermission,
   runnerStop,
@@ -42,6 +44,8 @@ export function AgentDetailView({
 }: AgentDetailViewProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [confirmStop, setConfirmStop] = useState(false);
+  const stoppingRef = useRef(false);
   const pendingPermissions = useRef(new Set<string>());
   const [permissionsInFlight, setPermissionsInFlight] = useState<Set<string>>(() => new Set());
 
@@ -68,6 +72,8 @@ export function AgentDetailView({
   const canStop = task.status === "running" || task.status === "review";
 
   async function handleStop() {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
     setActionError(null);
     setBusyAction("stop");
     try {
@@ -75,6 +81,8 @@ export function AgentDetailView({
     } catch (err) {
       setActionError(`Could not stop task: ${String(err)}`);
     } finally {
+      stoppingRef.current = false;
+      setConfirmStop(false);
       setBusyAction(null);
     }
   }
@@ -179,7 +187,7 @@ export function AgentDetailView({
                 variant="outline"
                 size="sm"
                 disabled={!canStop || busyAction === "stop"}
-                onClick={() => void handleStop()}
+                onClick={() => setConfirmStop(true)}
                 title={canStop ? "Stop task" : disabledAgentControls.Stop}
                 aria-label="Stop"
               >
@@ -227,9 +235,7 @@ export function AgentDetailView({
             <span>{eventsError}</span>
           </div>
         ) : events === null ? (
-          <div className="py-8 text-center text-xs text-muted-foreground">
-            Loading events…
-          </div>
+          <div aria-busy="true" aria-label="Loading agent events" className="space-y-3 py-8"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" /></div>
         ) : timeline.length === 0 ? (
           <div className="py-8 text-center text-xs text-muted-foreground">
             No events recorded yet for this agent.
@@ -517,6 +523,9 @@ export function AgentDetailView({
           })
         )}
       </div>
+      <AlertDialog open={confirmStop} onOpenChange={(open) => { if (!open && !stoppingRef.current) setConfirmStop(false); }}>
+        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Stop this agent?</AlertDialogTitle><AlertDialogDescription>The current run will stop. Completed work remains saved.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={busyAction === "stop"}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={busyAction === "stop"} onClick={() => void handleStop()}>Stop agent</Button></AlertDialogFooter></AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

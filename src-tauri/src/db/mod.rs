@@ -2,6 +2,7 @@
 // @adr ADR-0020.D2
 // @adr ADR-0021.D2
 // @adr ADR-0011.D1
+// @adr ADR-0037.D5
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 9;
+const LATEST_SCHEMA_VERSION: i64 = 10;
 
 #[derive(Clone)]
 pub struct Store(std::sync::Arc<Mutex<Connection>>);
@@ -115,6 +116,28 @@ impl Store {
                  CREATE TABLE favorite_models (id INTEGER PRIMARY KEY AUTOINCREMENT, harness TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), UNIQUE(harness, model, effort));
                  CREATE TABLE harness_paths (harness_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('executable','launcher')), path TEXT NOT NULL, PRIMARY KEY(harness_id, kind));
                  PRAGMA user_version = 9;"
+            ).map_err(|e| e.to_string())?;
+        }
+        if version < 10 {
+            tx.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE sessions ADD COLUMN archived_previous_state TEXT;
+                 CREATE INDEX sessions_archived ON sessions(archived);
+                 CREATE INDEX events_session_created_at ON events(session_id, created_at DESC);
+                 CREATE VIRTUAL TABLE search_index USING fts5(source UNINDEXED, source_id UNINDEXED, content);
+                 INSERT INTO search_index SELECT 'project', id, name FROM projects;
+                 INSERT INTO search_index SELECT 'session', id, title FROM sessions;
+                 INSERT INTO search_index SELECT 'message', id, json_extract(payload, '$.text') FROM events WHERE json_valid(payload) AND json_type(payload, '$.text') = 'text';
+                 CREATE TRIGGER search_project_insert AFTER INSERT ON projects BEGIN INSERT INTO search_index VALUES ('project', new.id, new.name); END;
+                 CREATE TRIGGER search_project_update AFTER UPDATE OF name ON projects BEGIN DELETE FROM search_index WHERE source = 'project' AND source_id = old.id; INSERT INTO search_index VALUES ('project', new.id, new.name); END;
+                 CREATE TRIGGER search_project_delete AFTER DELETE ON projects BEGIN DELETE FROM search_index WHERE source = 'project' AND source_id = old.id; END;
+                 CREATE TRIGGER search_session_insert AFTER INSERT ON sessions BEGIN INSERT INTO search_index VALUES ('session', new.id, new.title); END;
+                 CREATE TRIGGER search_session_update AFTER UPDATE OF title ON sessions BEGIN DELETE FROM search_index WHERE source = 'session' AND source_id = old.id; INSERT INTO search_index VALUES ('session', new.id, new.title); END;
+                 CREATE TRIGGER search_session_delete AFTER DELETE ON sessions BEGIN DELETE FROM search_index WHERE source = 'session' AND source_id = old.id; END;
+                 CREATE TRIGGER search_event_insert AFTER INSERT ON events WHEN json_valid(new.payload) AND json_type(new.payload, '$.text') = 'text' BEGIN INSERT INTO search_index VALUES ('message', new.id, json_extract(new.payload, '$.text')); END;
+                 CREATE TRIGGER search_event_update AFTER UPDATE OF payload ON events BEGIN DELETE FROM search_index WHERE source = 'message' AND source_id = old.id; INSERT INTO search_index SELECT 'message', new.id, json_extract(new.payload, '$.text') WHERE json_valid(new.payload) AND json_type(new.payload, '$.text') = 'text'; END;
+                 CREATE TRIGGER search_event_delete AFTER DELETE ON events BEGIN DELETE FROM search_index WHERE source = 'message' AND source_id = old.id; END;
+                 PRAGMA user_version = 10;"
             ).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;

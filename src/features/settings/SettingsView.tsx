@@ -19,10 +19,17 @@ export interface SettingsViewProps {
 }
 
 /** @adr ADR-0016.D5 */
+/** @adr ADR-0027.D1 */
 export function SettingsView({ onClose, onHarnessesChanged, checkStatus = checkGitHubStatus }: SettingsViewProps) {
-  const [section, setSection] = useState<Section>("Harnesses");
+  const [section, setSection] = useState<Section>(() => typeof window !== "undefined" && window.location.hash.toLowerCase() === "#teams" ? "Teams" : "Harnesses");
   const [github, setGithub] = useState<GhStatus | null>(null);
   const [githubError, setGithubError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const navigate = () => { const hash = window.location.hash.toLowerCase(); if (hash === "#teams") setSection("Teams"); else if (hash === "#harnesses") setSection("Harnesses"); };
+    window.addEventListener("hashchange", navigate);
+    return () => window.removeEventListener("hashchange", navigate);
+  }, []);
 
   useEffect(() => {
     let active = true;

@@ -1,6 +1,11 @@
 import { Check, ChevronDown, ChevronRight, Plus, TriangleAlert } from "lucide-react";
 import { SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { sessionGlyph, type Project, type ProjectSession } from "../../features/project/api";
+import { Skeleton } from "../ui/skeleton";
+import { useState } from "react";
+import { ContextMenu } from "radix-ui";
+import { Input } from "../ui/input";
+import { Button } from "../ui/button";
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0019.D1 */
@@ -12,11 +17,16 @@ export interface ProjectTreeProps {
   activeSessionId: number | null;
   filter: string;
   loading: boolean;
+  creatingSession?: boolean;
   expanded: Record<number, boolean>;
   onAddProject: () => void;
   onToggleProject: (id: number, expanded: boolean) => void;
   onSelectSession: (id: number) => void;
   onCreateSession: (project: Project) => void;
+  onRenameSession?: (id: number, title: string) => void;
+  onArchiveSession?: (id: number, archived: boolean) => void;
+  onDeleteSession?: (item: ProjectSession) => void;
+  onRemoveProject?: (project: Project) => void;
 }
 
 function Glyph({ item }: { item: ProjectSession }) {
@@ -36,35 +46,46 @@ function sessionMeta(activity: string) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+function SessionRow({ item, active, onSelect, onRename, onArchive, onDelete }: { item: ProjectSession; active: boolean; onSelect: (id: number) => void; onRename?: (id: number, title: string) => void; onArchive?: (id: number, archived: boolean) => void; onDelete?: (item: ProjectSession) => void }) {
+  const [renaming, setRenaming] = useState(false);
+  const [title, setTitle] = useState(item.title);
+  if (renaming) return <Input autoFocus aria-label={`Rename ${item.title}`} value={title} onChange={(event) => setTitle(event.target.value)} onBlur={() => setRenaming(false)} onKeyDown={(event) => { if (event.key === "Escape") setRenaming(false); if (event.key === "Enter" && title.trim()) { onRename?.(item.id, title.trim()); setRenaming(false); } }} />;
+  return <ContextMenu.Root><ContextMenu.Trigger asChild><SidebarMenuButton className="h-7" isActive={active} onClick={() => onSelect(item.id)} title={item.title}><Glyph item={item} /><span>{item.title}</span>{item.archived && <span>Archived</span>}<span className="ml-auto text-xs text-muted-foreground">{sessionMeta(item.lastActivityAt)}</span></SidebarMenuButton></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-40 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => { setTitle(item.title); setRenaming(true); }}>Rename</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onArchive?.(item.id, !item.archived)}>{item.archived ? "Unarchive" : "Archive"}</ContextMenu.Item><ContextMenu.Item disabled={item.taskStatuses.some((status) => status === "running" || status === "review")} className="cursor-pointer rounded px-2 py-1 text-sm text-destructive outline-none focus:bg-accent data-[disabled]:opacity-50" onSelect={() => onDelete?.(item)}>Delete…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>;
+}
+
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0019.D1 */
 /** @adr ADR-0019.D2 */
-export function ProjectTree({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, onAddProject, onToggleProject, onSelectSession, onCreateSession }: ProjectTreeProps) {
-  const search = filter.toLowerCase();
-  const matches = projects.filter((project) => (project.name + " " + (sessionsByProject[project.id] ?? []).map((session) => session.title).join(" ")).toLowerCase().includes(search));
+/** @adr ADR-0027.D1 */
+export function ProjectTree(props: ProjectTreeProps) {
   return <SidebarGroup>
     <SidebarGroupLabel>Projects</SidebarGroupLabel>
-    <SidebarGroupAction aria-label="Add project" title="Add project" onClick={onAddProject}><Plus /></SidebarGroupAction>
-    <SidebarGroupContent>
+    <SidebarGroupAction aria-label="Add project" title="Add project" onClick={props.onAddProject}><Plus /></SidebarGroupAction>
+    <ProjectTreeContent {...props} />
+  </SidebarGroup>;
+}
+
+function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, creatingSession = false, onToggleProject, onSelectSession, onCreateSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject }: ProjectTreeProps) {
+  const [showArchived, setShowArchived] = useState(false);
+  const search = filter.toLowerCase();
+  const matches = projects.filter((project) => (project.name + " " + (sessionsByProject[project.id] ?? []).map((session) => session.title).join(" ")).toLowerCase().includes(search));
+  return <SidebarGroupContent>
+      {loading && <div aria-busy="true" aria-label="Loading project tree" className="space-y-3 px-2 py-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="ml-4 h-4 w-4/5" /><Skeleton className="ml-4 h-4 w-3/5" /></div>}
+      <Button type="button" variant="ghost" role="switch" aria-checked={showArchived} className="h-7 justify-start px-2 text-xs text-muted-foreground" onClick={() => setShowArchived((value) => !value)}>Show archived {showArchived ? "on" : "off"}</Button>
       {matches.map((project) => {
-        const sessions = (sessionsByProject[project.id] ?? []).filter((item) => project.name.toLowerCase().includes(search) || item.title.toLowerCase().includes(search));
+        const sessions = (sessionsByProject[project.id] ?? []).filter((item) => (showArchived || !item.archived) && (project.name.toLowerCase().includes(search) || item.title.toLowerCase().includes(search)));
         const isOpen = expanded[project.id] ?? true;
         return <SidebarMenu key={project.id}>
           <SidebarMenuItem>
-            <SidebarMenuButton onClick={() => onToggleProject(project.id, !isOpen)} aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span>{project.name}</span>{!project.isGit && <span title="Not a git repository: worktree isolation is unavailable" aria-label="Not a git repository: worktree isolation is unavailable"><TriangleAlert className="text-warning" /></span>}</SidebarMenuButton>
-            {isOpen && <div className="my-0.5 mb-1.5 ml-[17px] border-l border-border pl-2">
-              {sessions.map((item) => <SidebarMenuItem key={item.id}>
-                <SidebarMenuButton className="h-7" isActive={item.id === activeSessionId} onClick={() => onSelectSession(item.id)} title={item.title}>
-                  <Glyph item={item} /><span>{item.title}</span><span className="ml-auto text-xs text-muted-foreground">{sessionMeta(item.lastActivityAt)}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>)}
-              <SidebarMenuItem><SidebarMenuButton className="h-7" onClick={() => onCreateSession(project)}><Plus /><span>New session</span></SidebarMenuButton></SidebarMenuItem>
-            </div>}
+            <ContextMenu.Root><ContextMenu.Trigger asChild><SidebarMenuButton onClick={() => onToggleProject(project.id, !isOpen)} aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span>{project.name}</span>{project.branch && <span className="ml-auto truncate text-xs text-muted-foreground">{project.branch}</span>}{!isOpen && sessions.length > 0 && <span className="text-xs text-muted-foreground" aria-label={`${sessions.length} sessions`}>{sessions.length}</span>}{!project.isGit && <span title="Not a git repository: worktree isolation is unavailable" aria-label="Not a git repository: worktree isolation is unavailable"><TriangleAlert className="text-warning" /></span>}</SidebarMenuButton></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
+            {isOpen && <ul className="my-0.5 mb-1.5 ml-[17px] border-l border-border pl-2">
+              {sessions.map((item) => <SidebarMenuItem key={item.id}><SessionRow item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onDelete={onDeleteSession} /></SidebarMenuItem>)}
+              <SidebarMenuItem><SidebarMenuButton disabled={creatingSession} className="h-7" onClick={() => onCreateSession(project)}><Plus /><span>New session</span></SidebarMenuButton></SidebarMenuItem>
+            </ul>}
           </SidebarMenuItem>
         </SidebarMenu>;
       })}
-      {unassignedSessions.length > 0 && <SidebarMenu><SidebarMenuItem><div className="px-2 py-1 text-sm text-muted-foreground">Unassigned</div>{unassignedSessions.filter((item) => item.title.toLowerCase().includes(search) || "unassigned".includes(search)).map((item) => <SidebarMenuButton key={item.id} className="h-7" isActive={item.id === activeSessionId} onClick={() => onSelectSession(item.id)} title={item.title}><Glyph item={item} /><span>{item.title}</span><span className="ml-auto text-xs text-muted-foreground">{sessionMeta(item.lastActivityAt)}</span></SidebarMenuButton>)}</SidebarMenuItem></SidebarMenu>}
+      {unassignedSessions.length > 0 && <SidebarMenu><SidebarMenuItem><div className="px-2 py-1 text-sm text-muted-foreground">Unassigned</div>{unassignedSessions.filter((item) => (showArchived || !item.archived) && (item.title.toLowerCase().includes(search) || "unassigned".includes(search))).map((item) => <SessionRow key={item.id} item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onDelete={onDeleteSession} />)}</SidebarMenuItem></SidebarMenu>}
       {!loading && !projects.length && <p className="px-2 py-3 text-sm text-muted-foreground">No projects registered.</p>}
-    </SidebarGroupContent>
-  </SidebarGroup>;
+    </SidebarGroupContent>;
 }
