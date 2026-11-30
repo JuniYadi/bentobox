@@ -29,3 +29,25 @@ test("[ADR-0037.D5] the palette selects a real session result with the keyboard"
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0037.D5] search highlights matching text and Escape dismisses the palette", async () => {
+  const invoke = mock(async (_command: string, args: { query: string }) => args.query ? [{ kind: "message", sessionId: 7, projectId: 4, text: "Permission handling", projectName: "Bento" }] : []);
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke } });
+  // React DOM and Radix must load after the test document is registered.
+  const { createRoot } = await import("react-dom/client");
+  const { CommandPalette } = await import("./CommandPalette");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  let open = true;
+  await act(async () => root.render(<CommandPalette open onOpenChange={(value) => { open = value; }} onSelect={() => {}} />));
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Search BentoBox"]')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "permission"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  const delay = Promise.withResolvers<void>(); setTimeout(delay.resolve, 120);
+  await act(async () => { await delay.promise; });
+  expect(document.querySelector("mark")?.textContent).toBe("Permission");
+  expect(invoke.mock.calls.some(([, args]) => args.query === "permission")).toBe(true);
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(open).toBe(false);
+  await act(async () => root.unmount());
+  container.remove();
+});
