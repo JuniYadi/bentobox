@@ -37,6 +37,8 @@ import packageJson from "../package.json";
 import { WorktreePopover } from "./features/workspace/WorktreePopover";
 import { ProjectSettingsPopover } from "./features/settings/ProjectSettingsPopover";
 import { projectSettingsGet } from "./features/settings/api";
+import { handoffDispatch } from "./features/session/api";
+import type { HandoffSelection } from "./features/handoff/HandoffModal";
 
 
 const version = packageJson.version;
@@ -646,6 +648,19 @@ export default function App() {
       setError(null);
     } catch (reason) { setError(`Could not set session team: ${String(reason)}`); }
   }
+  async function submitHandoff(taskId: string, selection: HandoffSelection) {
+    if (!activeSession) throw new Error("No source session selected.");
+    const result = await handoffDispatch(activeSession.id, taskId, selection.targetSessionId, selection.harness, selection.model, selection.handoff);
+    setActiveSessionId(result.session_id);
+    setView({ kind: "main" });
+    try {
+      const allSessions = await listSessions();
+      setConversation((current) => ({ ...current, sessions: allSessions.map((item) => ({ ...item, subAgents: current.sessions.find((s) => s.id === item.id)?.subAgents ?? [] })) }));
+    } catch (reason) {
+      setNotice(`Handoff created, but sessions could not be refreshed: ${String(reason)}`);
+    }
+    void reloadProjects().catch((reason) => setNotice(`Handoff created, but projects could not be refreshed: ${String(reason)}`));
+  }
   async function handleSend() {
     if (!activeSession || !prompt.trim() || sendingRef.current) return;
     const parsed = parseInlineRoute(prompt, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
@@ -722,7 +737,7 @@ export default function App() {
               : <>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
+                <Chat projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>

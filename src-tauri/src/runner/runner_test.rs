@@ -51,6 +51,10 @@ for line in sys.stdin:
             send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32000,'message':'Authentication required'}})
             continue
         res = {'sessionId': sess_id}
+        if scenario.startswith('orch_') and scenario != 'orch_nomode':
+            res['modes'] = {'currentModeId':'default','availableModes':[{'id':'default','name':'Default'},{'id':'auto','name':'Auto'},{'id':'plan','name':'Plan'}]}
+        elif scenario == 'orch_nomode':
+            res['modes'] = {'currentModeId':'default','availableModes':[{'id':'default','name':'Default'},{'id':'acceptEdits','name':'Accept Edits'}]}
         if scenario in ('modes', 'multi_turn') and session_counter == 1:
             res['modes'] = {
                 'currentModeId': 'default',
@@ -225,6 +229,29 @@ for line in sys.stdin:
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
         turn += 1
+        if scenario.startswith('orch_'):
+            plan_json = '```json\n' + json.dumps([{'id':'a','title':'Revised A','harness':'codex'},{'id':'b','title':'New B','harness':'codex','dependencies':['a']}]) + '\n```'
+            if selected_mode != 'plan':
+                send({'jsonrpc':'2.0','id':prompt_id,'error':{'code':-32000,'message':'not in plan mode: '+str(selected_mode)}})
+                continue
+            if scenario == 'orch_malformed':
+                update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'I would split the work but here is no plan.'}})
+                reply(prompt_id, {'stopReason':'end_turn'})
+                continue
+            if scenario == 'orch_mutate':
+                with open(os.path.join(cwd, 'stray.txt'), 'w') as stray: stray.write('changed')
+            if scenario == 'orch_slow': time.sleep(0.8)
+            if scenario == 'orch_mode_leave':
+                update(prompt_session, {'sessionUpdate':'current_mode_update','currentModeId':'default'})
+                continue
+            if scenario in ('orch_write', 'orch_fetch'):
+                orch_pending = (prompt_id, prompt_session, plan_json)
+                kind, title = ('fetch', 'Fetch https://example.invalid') if scenario == 'orch_fetch' else ('edit', 'Edit src/main.rs')
+                send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'sessionId':prompt_session,'toolCall':{'toolCallId':'edit-1','title':title,'kind':kind},'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Deny','kind':'reject_once'}]}})
+                continue
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Plan:\n' + plan_json}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
         if scenario == 'native_mode_notification':
             update(prompt_session, {'sessionUpdate':'current_mode_update','currentModeId':'other'})
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Mode updated'}})
@@ -302,6 +329,10 @@ for line in sys.stdin:
             text = 'correct' if a.get('optionId') == 'yes' and b.get('optionId') == 'no' else 'incorrect'
             update(sess_id, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':text}})
             if p_id: reply(p_id, {'stopReason':'end_turn'})
+        elif scenario in ('orch_write', 'orch_fetch'):
+            if msg['result']['outcome'].get('optionId') != 'no': sys.exit(8)
+            update(orch_pending[1], {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Edit was denied.\n' + orch_pending[2]}})
+            reply(orch_pending[0], {'stopReason':'end_turn'})
         elif scenario in ('allow','deny','deny_only','steer','allow_always'):
             opt = msg['result']['outcome'].get('optionId')
             expected = 'no' if scenario in ('deny','deny_only') else ('always' if scenario == 'allow_always' else 'yes')
@@ -330,7 +361,7 @@ fn setup() -> (Runner, i64, Arc<TaskControl>, watch::Receiver<bool>, PlanTask) {
         stop,
     });
     runner.registry.lock().unwrap().running.insert((session, "task".into()), control.clone());
-    let task = PlanTask { id: "task".into(), title: "Do the task".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "running".into() };
+    let task = PlanTask { id: "task".into(), title: "Do the task".into(), team: "".into(), pinned: false, prompt: None, base_branch: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "running".into() };
     (runner, session, control, receiver, task)
 }
 
@@ -505,7 +536,7 @@ fn real_agent_omp_smoke() {
         let session_id = store.create_session("active").unwrap();
         store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), session_id]).unwrap();
         let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
-        let task = PlanTask { id: "task-1".into(), title: "Reply with OK without making changes".into(), team: "".into(), pinned: false, harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task-1".into(), title: "Reply with OK without making changes".into(), team: "".into(), pinned: false, prompt: None, base_branch: None, harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         let plan = session::propose(&store, session_id, vec![task]).unwrap();
         session::approve(&store, session_id, plan.revision).unwrap();
         assert_eq!(runner.start(session_id).unwrap(), ["task-1"]);
@@ -2070,7 +2101,7 @@ fn title_model_selection_per_harness_with_fallback() {
                 *cap.lock().unwrap() = Some(title.to_string());
             }));
             runner.launch = Arc::new(|_| Some(launch("models")));
-            let task = PlanTask { id: "task".into(), title: "Write an algorithm".into(), team: "".into(), pinned: false, harness: harness.into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+            let task = PlanTask { id: "task".into(), title: "Write an algorithm".into(), team: "".into(), pinned: false, prompt: None, base_branch: None, harness: harness.into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
             session::propose(&runner.store, session_id, vec![task]).unwrap();
             session::approve(&runner.store, session_id, 1).unwrap();
             runner.start(session_id).unwrap();
@@ -2122,7 +2153,7 @@ fn typed_title_not_overwritten_by_generated_title() {
         let session = store.create_named_session("User Typed Title", proj.id, &root, false).unwrap();
         let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
         runner.launch = Arc::new(|_| Some(launch("models")));
-        let task = PlanTask { id: "task".into(), title: "Do work".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task".into(), title: "Do work".into(), team: "".into(), pinned: false, prompt: None, base_branch: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         session::propose(&runner.store, session.id, vec![task]).unwrap();
         session::approve(&runner.store, session.id, 1).unwrap();
         runner.start(session.id).unwrap();
@@ -2148,7 +2179,7 @@ fn failed_or_timed_out_title_keeps_truncated_first_message() {
         let session = store.create_named_session("New session", proj.id, &root, false).unwrap();
         let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
         runner.launch = Arc::new(|_| Some(launch("title_fail")));
-        let task = PlanTask { id: "task".into(), title: "Investigate and solve the issue with concurrency in runner".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task".into(), title: "Investigate and solve the issue with concurrency in runner".into(), team: "".into(), pinned: false, prompt: None, base_branch: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         session::propose(&runner.store, session.id, vec![task]).unwrap();
         session::approve(&runner.store, session.id, 1).unwrap();
         runner.start(session.id).unwrap();
@@ -2236,7 +2267,7 @@ fn recover_marks_orphaned_review_tasks_interrupted() {
     let store = Store::open(":memory:").unwrap();
     let session_id = store.create_session("active").unwrap();
     let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
-    let task = PlanTask { id: "task-r".into(), title: "Review task".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+    let task = PlanTask { id: "task-r".into(), title: "Review task".into(), team: "".into(), pinned: false, prompt: None, base_branch: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
     session::propose(&store, session_id, vec![task]).unwrap();
     session::approve(&store, session_id, 1).unwrap();
     session::transition(&store, session_id, "task-r", "running").unwrap();
@@ -2294,7 +2325,7 @@ fn session_transition_allows_review_to_running() {
     // [ADR-0018.D2] Task transition must allow review -> running for a subsequent turn
     let store = Store::open(":memory:").unwrap();
     let session = store.create_session("active").unwrap();
-    let task = PlanTask { id: "task-1".into(), title: "Work".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+    let task = PlanTask { id: "task-1".into(), title: "Work".into(), team: "".into(), pinned: false, prompt: None, base_branch: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
     session::propose(&store, session, vec![task]).unwrap();
     session::approve(&store, session, 1).unwrap();
     session::transition(&store, session, "task-1", "running").unwrap();
@@ -2332,7 +2363,7 @@ fn adr0020_multi_task_and_task_with_files_keep_wrapper() {
         // Case 1: Multi-task plan (2 tasks) without files still uses wrapper
         {
             let (runner, session_id, control, stop, task1) = setup();
-            let task2 = PlanTask { id: "task2".into(), title: "Second".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+            let task2 = PlanTask { id: "task2".into(), title: "Second".into(), team: "".into(), pinned: false, prompt: None, base_branch: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
             session::propose(&runner.store, session_id, vec![task1.clone(), task2]).unwrap();
             session::approve(&runner.store, session_id, 1).unwrap();
             let worker = runner.clone();
@@ -2805,7 +2836,7 @@ fn adr0021_title_session_unaffected_by_sessions_model() {
             id: "task".into(),
             title: "Write an algorithm".into(),
             team: "".into(),
-            pinned: false,
+            pinned: false, prompt: None, base_branch: None,
             harness: "claude-code".into(),
             model: Some("gpt-4o".into()),
             effort: None,
@@ -3226,4 +3257,284 @@ fn retry_marker_failure_rolls_back_task_transition() { // [ADR-0027.D3]
     assert!(runner.retry(session, "task").is_err());
     assert_eq!(runner.plan(session).unwrap().unwrap().tasks[0].status, "failed");
     assert!(!runner.store.events(session, 0, 100).unwrap().iter().any(|event| event.kind == "retry"));
+}
+
+fn orchestrator_fixture(scenario: &'static str) -> (PathBuf, Store, Runner, i64) {
+    let root = std::env::temp_dir().join(format!("bentobox-orch-{scenario}-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&root).status().unwrap().success());
+    }
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![root.to_string_lossy().to_string(), session_id]).unwrap();
+    store.set_session_harness(session_id, Some("codex")).unwrap();
+    let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+    runner.launch = Arc::new(move |_| Some(launch(scenario)));
+    let (_, _, _, _, mut task) = setup();
+    task.id = "a".into();
+    task.harness = "claude".into();
+    task.pinned = true;
+    task.status = "queued".into();
+    session::propose(&store, session_id, vec![task]).unwrap();
+    (root, store, runner, session_id)
+}
+
+fn current_plan(store: &Store, session_id: i64) -> Plan {
+    serde_json::from_str::<Plan>(&store.load_plan(session_id).unwrap().unwrap()).unwrap()
+}
+
+// [ADR-0028.D3] A read-only orchestrator reply becomes the next revision; pinned assignments survive.
+#[test]
+fn orchestrator_reply_becomes_a_new_revision() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_valid");
+        let plan = runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1).await.unwrap();
+        assert_eq!(plan.revision, 2);
+        assert_eq!(plan.tasks.iter().map(|task| task.title.as_str()).collect::<Vec<_>>(), ["Revised A", "New B"]);
+        assert_eq!(plan.tasks[0].harness, "claude", "pinned task keeps its harness");
+        assert!(plan.tasks[0].pinned);
+        assert_eq!(plan.tasks[1].harness, "codex");
+        assert_eq!(plan.tasks[1].dependencies, ["a"]);
+        assert!(!plan.approved);
+        assert!(runner.registry.lock().unwrap().orchestrating.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0028.D3] Malformed orchestrator output is an error and the previous plan stays.
+#[test]
+fn malformed_orchestrator_output_leaves_the_plan_unchanged() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_malformed");
+        let before = current_plan(&store, session_id);
+        let error = runner.revise_plan(session_id, before.tasks.clone(), "split it".into(), 1).await.unwrap_err();
+        assert!(error.contains("exactly one fenced JSON block"), "{error}");
+        assert_eq!(current_plan(&store, session_id), before);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] The orchestrator's write permission requests are rejected through ToolPolicy.
+#[test]
+fn orchestrator_write_permission_is_denied() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_write");
+        let plan = runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1).await.unwrap();
+        assert_eq!(plan.revision, 2);
+        let events = store.events(session_id, 0, 1000).unwrap();
+        assert!(events.iter().any(|event| event.kind == "agent_log" && event.payload["text"].as_str().is_some_and(|text| text.contains("denied: Edit src/main.rs"))));
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] A workspace change during the orchestrator call fails it and keeps the previous plan.
+#[test]
+fn changed_workspace_snapshot_fails_the_orchestrator_call() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_mutate");
+        let before = current_plan(&store, session_id);
+        let error = runner.revise_plan(session_id, before.tasks.clone(), "split it".into(), 1).await.unwrap_err();
+        assert!(error.contains("changed the workspace"), "{error}");
+        assert_eq!(current_plan(&store, session_id), before);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0028.D3] A revision that finishes after the user approved is rejected; the approved plan stays.
+#[test]
+fn stale_orchestrator_revision_after_approval_is_rejected() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_slow");
+        let tasks = current_plan(&store, session_id).tasks;
+        let worker = runner.clone();
+        let revision = tauri::async_runtime::spawn(async move { worker.revise_plan(session_id, tasks, "split it".into(), 1).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let approved = session::approve(&store, session_id, 1).unwrap();
+        let error = revision.await.unwrap().unwrap_err();
+        assert!(error.contains("before approval"), "{error}");
+        assert_eq!(current_plan(&store, session_id), approved);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] A harness that advertises no read-only mode is refused before any prompt.
+#[test]
+fn orchestrator_refuses_a_harness_without_read_only_mode() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_nomode");
+        let error = runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1).await.unwrap_err();
+        assert!(error.contains("no read-only mode"), "{error}");
+        assert_eq!(current_plan(&store, session_id).revision, 1);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+fn handoff_fixture(name: &str) -> (PathBuf, PathBuf, Store, i64, PathBuf) {
+    let root = std::env::temp_dir().join(format!("bentobox-handoff-{name}-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(dir).status().unwrap().success());
+    for args in [&["init", "-q"][..], &["config", "user.email", "test@example.invalid"], &["config", "user.name", "Test"], &["commit", "--allow-empty", "-qm", "initial"]] { git(&repo, args); }
+    let store = Store::open(":memory:").unwrap();
+    let source = store.create_session("active").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), source]).unwrap();
+    let worktree = PathBuf::from(workspace::create_configured(&repo, "src", "HEAD", true, None, 10, &[]).unwrap().unwrap().worktree.path).canonicalize().unwrap();
+    std::fs::write(worktree.join("lib.txt"), "source work\n").unwrap();
+    git(&worktree, &["add", "lib.txt"]);
+    git(&worktree, &["commit", "-qm", "source work"]);
+    let (_, _, _, _, mut task) = setup();
+    task.id = "src".into();
+    task.worktree = true;
+    task.status = "queued".into();
+    session::propose(&store, source, vec![task]).unwrap();
+    session::approve(&store, source, 1).unwrap();
+    for next in ["running", "review", "completed"] { session::transition(&store, source, "src", next).unwrap(); }
+    (root, repo, store, source, worktree)
+}
+
+fn handoff_input() -> crate::handoff::Handoff {
+    crate::handoff::Handoff { goal: "Continue the source work".into(), non_goals: vec!["No redesign".into()], files: vec![], constraints: vec!["Keep focused".into()], acceptance_commands: vec!["cargo test".into()], worktree_path: "ignored-client-path".into() }
+}
+
+// [ADR-0038.D5] The handoff source is the task's managed worktree, resolved on the backend, and only for finished tasks.
+#[test]
+fn handoff_source_resolves_to_the_task_worktree() {
+    let (root, _repo, store, source, worktree) = handoff_fixture("resolve");
+    let resolved = crate::handoff::dispatch::resolve_source(&store, source, "src").unwrap();
+    assert_eq!(resolved.dir, worktree);
+    assert_eq!(resolved.base_branch.as_deref(), Some("bentobox/src"));
+    let (text, _) = crate::handoff::dispatch::render_for(&store, source, "src", handoff_input()).unwrap();
+    assert!(text.contains(&format!("Worktree:\n{}", worktree.display())), "{text}");
+    assert!(text.contains("- lib.txt"), "changed files come from the source branch: {text}");
+    assert!(crate::handoff::dispatch::resolve_source(&store, source, "missing").is_err());
+    session::transition(&store, source, "src", "completed").unwrap_err();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// [ADR-0038.D5] A source worktree with uncommitted changes is refused.
+#[test]
+fn handoff_refuses_uncommitted_source_changes() {
+    let (root, _repo, store, source, worktree) = handoff_fixture("dirty");
+    std::fs::write(worktree.join("draft.txt"), "uncommitted").unwrap();
+    let error = crate::handoff::dispatch::resolve_source(&store, source, "src").err().unwrap();
+    assert!(error.contains("commit source changes first"), "{error}");
+    let error = crate::handoff::dispatch::render_for(&store, source, "src", handoff_input()).err().unwrap();
+    assert!(error.contains("commit source changes first"), "{error}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// [ADR-0038.D5] A dispatched task starts with the envelope as its prompt, in a worktree branched from the source task.
+#[test]
+fn dispatched_handoff_starts_with_its_prompt_and_base_branch() {
+    tauri::async_runtime::block_on(async {
+        let (root, repo, store, source, _worktree) = handoff_fixture("dispatch");
+        let target = store.create_session("active").unwrap();
+        store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), target]).unwrap();
+        let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+        runner.launch = Arc::new(|_| Some(launch("inspect")));
+        let dispatched = crate::handoff::dispatch::dispatch(&store, &runner, source, "src", Some(target), "codex", None, handoff_input()).unwrap();
+        assert_eq!(dispatched.session_id, target);
+        let plan = current_plan(&store, target);
+        let task = plan.tasks.iter().find(|task| task.id == dispatched.task_id).unwrap();
+        assert_eq!(task.base_branch.as_deref(), Some("bentobox/src"));
+        assert!(task.prompt.as_deref().is_some_and(|prompt| prompt.starts_with("Goal:\nContinue the source work")));
+        let events = wait_for(&store, target, "agent_message", 1).await;
+        let received: serde_json::Value = serde_json::from_str(events.iter().find(|event| event.kind == "agent_message").unwrap().payload["text"].as_str().unwrap()).unwrap();
+        assert_eq!(received["prompt"].as_str(), task.prompt.as_deref());
+        let cwd = PathBuf::from(received["cwd"].as_str().unwrap());
+        assert_eq!(std::fs::read_to_string(cwd.join("lib.txt")).unwrap(), "source work\n", "the receiving worktree starts from the source branch");
+        runner.shutdown();
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] Fetch is not a read tool for the orchestrator; its permission request is denied.
+#[test]
+fn orchestrator_fetch_permission_is_denied() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_fetch");
+        runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1).await.unwrap();
+        let events = store.events(session_id, 0, 1000).unwrap();
+        assert!(events.iter().any(|event| event.kind == "agent_log" && event.payload["text"].as_str().is_some_and(|text| text.contains("denied: Fetch"))));
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] Leaving read-only mode mid-turn cancels the turn at once instead of waiting for it to end.
+#[test]
+fn orchestrator_leaving_read_only_mode_aborts_the_turn() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_mode_leave");
+        let before = current_plan(&store, session_id);
+        let error = tokio::time::timeout(Duration::from_secs(10), runner.revise_plan(session_id, before.tasks.clone(), "split it".into(), 1)).await.expect("turn was not aborted").unwrap_err();
+        assert!(error.contains("left its read-only mode"), "{error}");
+        assert_eq!(current_plan(&store, session_id), before);
+        assert!(runner.registry.lock().unwrap().orchestrating.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] The workspace snapshot never opens a FIFO or follows a symlink, so it cannot hang the call.
+#[test]
+fn orchestrator_snapshot_skips_fifos_and_symlinks() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_valid");
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        std::os::unix::fs::symlink(root.join("pipe"), root.join("link")).unwrap();
+        let plan = tokio::time::timeout(Duration::from_secs(10), runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1)).await.expect("snapshot hung").unwrap();
+        assert_eq!(plan.revision, 2);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+fn orch_reply(tasks: serde_json::Value) -> String { format!("```json\n{tasks}\n```") }
+
+fn prior_task(id: &str, pinned: bool) -> PlanTask {
+    let (_, _, _, _, mut task) = setup();
+    task.id = id.into();
+    task.harness = "claude".into();
+    task.pinned = pinned;
+    task
+}
+
+// [ADR-0011.D1] The orchestrator cannot assign a team, which would replace the allowed harness at run time.
+#[test]
+fn orchestrator_team_assignment_is_rejected_unless_kept() {
+    let harnesses = vec!["codex".to_owned()];
+    let reply = orch_reply(json!([{"id": "b", "title": "B", "harness": "codex", "team": "anything"}]));
+    let error = orchestrator::parse_plan_reply(&reply, &[], &harnesses, false).unwrap_err();
+    assert!(error.contains("only the user can assign teams"), "{error}");
+    let mut kept = prior_task("b", false);
+    kept.team = "anything".into();
+    let tasks = orchestrator::parse_plan_reply(&reply, &[kept], &harnesses, false).unwrap();
+    assert_eq!(tasks[0].team, "anything");
+}
+
+// [ADR-0028.D2] A revision may not drop a pinned task, and keeps a task's handoff prompt and base branch.
+#[test]
+fn orchestrator_revision_keeps_pinned_tasks_and_handoff_fields() {
+    let harnesses = vec!["codex".to_owned()];
+    let reply = orch_reply(json!([{"id": "b", "title": "B", "harness": "codex"}]));
+    let error = orchestrator::parse_plan_reply(&reply, &[prior_task("a", true)], &harnesses, false).unwrap_err();
+    assert!(error.contains("dropped pinned task a"), "{error}");
+    let mut prior = prior_task("b", false);
+    prior.prompt = Some("envelope".into());
+    prior.base_branch = Some("bentobox/src".into());
+    let tasks = orchestrator::parse_plan_reply(&reply, &[prior], &harnesses, false).unwrap();
+    assert_eq!(tasks[0].prompt.as_deref(), Some("envelope"));
+    assert_eq!(tasks[0].base_branch.as_deref(), Some("bentobox/src"));
+}
+
+// [ADR-0028.D3] Task count, id length and the reserved orchestrator id are bounded.
+#[test]
+fn orchestrator_reply_limits_are_enforced() {
+    let harnesses = vec!["codex".to_owned()];
+    let many: Vec<_> = (0..51).map(|i| json!({"id": format!("t{i}"), "title": "T", "harness": "codex"})).collect();
+    assert!(orchestrator::parse_plan_reply(&orch_reply(json!(many)), &[], &harnesses, false).unwrap_err().contains("at most 50"));
+    let long = "a".repeat(65);
+    assert!(orchestrator::parse_plan_reply(&orch_reply(json!([{"id": long, "title": "T", "harness": "codex"}])), &[], &harnesses, false).unwrap_err().contains("invalid task id"));
+    assert!(orchestrator::parse_plan_reply(&orch_reply(json!([{"id": "orchestrator", "title": "T", "harness": "codex"}])), &[], &harnesses, false).unwrap_err().contains("invalid task id"));
 }

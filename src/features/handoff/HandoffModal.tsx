@@ -3,180 +3,113 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { renderHandoff, type Handoff } from "./api";
+import { handoffChangedFiles, type Handoff } from "./api";
+import { handoffPreview } from "@/features/session/api";
 import type { PlanTask } from "@/features/session/types";
+import type { DetectedHarness, ModelCatalog } from "@/features/agent/api";
+
+/** @adr ADR-0038.D5 */
+export interface HandoffSelection {
+  targetSessionId: number | null;
+  harness: string;
+  model: string | null;
+  handoff: Handoff;
+}
 
 /** @adr ADR-0038.D5 */
 export interface HandoffModalProps {
   task: PlanTask;
+  sourceSessionId?: number;
   isOpen: boolean;
   onClose: () => void;
-  workspaceRoot?: string;
-  onSubmit?: (handoffData: Handoff) => void;
+  sessions?: { id: number; title: string }[];
+  harnesses?: DetectedHarness[];
+  catalogs?: Record<string, ModelCatalog | "loading" | "error">;
+  onProbe?: (harness: string) => void;
+  onSubmit?: (selection: HandoffSelection) => Promise<void>;
 }
 
 /** @adr ADR-0038.D5 */
-export function HandoffModal({
-  task,
-  isOpen,
-  onClose,
-  workspaceRoot,
-  onSubmit,
-}: HandoffModalProps) {
-  const [includedFiles, setIncludedFiles] = useState<string[]>(task.files);
+export function HandoffModal({ task, sourceSessionId, isOpen, onClose, sessions = [], harnesses = [], catalogs = {}, onProbe, onSubmit }: HandoffModalProps) {
+  const [availableFiles, setAvailableFiles] = useState<string[]>([]);
+  const [includedFiles, setIncludedFiles] = useState<string[]>([]);
+  const [filesLoading, setFilesLoading] = useState(true);
+  const [filesError, setFilesError] = useState<string | null>(null);
+  const [nonGoals, setNonGoals] = useState("");
   const [constraints, setConstraints] = useState("");
   const [acceptance, setAcceptance] = useState("");
+  const [target, setTarget] = useState("");
+  const [harness, setHarness] = useState(() => harnesses.find((h) => h.runnable && h.capabilities.harness_id === task.harness)?.capabilities.harness_id ?? harnesses.find((h) => h.runnable)?.capabilities.harness_id ?? "");
+  const [model, setModel] = useState("");
   const [previewText, setPreviewText] = useState("");
-
-  const allAvailableFiles = task.files;
-
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const handoff: Handoff = {
+    goal: `Continue from completed task: ${task.title}`,
+    non_goals: nonGoals.split("\n").map((s) => s.trim()).filter(Boolean),
+    files: includedFiles.map((path) => ({ path, lines: null })),
+    constraints: constraints.split("\n").map((s) => s.trim()).filter(Boolean),
+    acceptance_commands: acceptance.split("\n").map((s) => s.trim()).filter(Boolean),
+    worktree_path: ".",
+  };
   useEffect(() => {
+    setAvailableFiles([]);
+    setIncludedFiles([]);
+    setFilesLoading(true);
+    setFilesError(null);
     if (!isOpen) return;
-    if (!workspaceRoot) { setPreviewText("Workspace path is unavailable."); return; }
-    let active = true;
-    renderHandoff(workspaceRoot, {
-      goal: `Continue from completed task: ${task.title}`,
-      non_goals: [],
-      files: includedFiles.map((path) => ({ path, lines: null })),
-      constraints: constraints.trim() ? [constraints.trim()] : [],
-      acceptance_commands: acceptance.trim() ? [acceptance.trim()] : [],
-      worktree_path: ".",
-    }).then((rendered) => { if (active) setPreviewText(rendered); })
-      .catch((error) => { if (active) setPreviewText(`Could not render handoff: ${String(error)}`); });
-    return () => { active = false; };
-  }, [isOpen, includedFiles, constraints, acceptance, task, workspaceRoot]);
-
-  // Handle escape
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
-
-  const toggleFile = (filePath: string) => {
-    if (includedFiles.includes(filePath)) {
-      setIncludedFiles(includedFiles.filter((f) => f !== filePath));
-    } else {
-      setIncludedFiles([...includedFiles, filePath]);
+    if (sourceSessionId == null) {
+      setFilesLoading(false);
+      setFilesError("Source session is unavailable.");
+      return;
     }
-  };
-
-  const handleCreateHandoff = () => {
-    if (!onSubmit) return;
-    onSubmit({
-      goal: `Continue from completed task: ${task.title}`,
-      non_goals: [],
-      files: includedFiles.map((path) => ({ path, lines: null })),
-      constraints: constraints.trim() ? [constraints.trim()] : [],
-      acceptance_commands: acceptance.trim() ? [acceptance.trim()] : [],
-      worktree_path: ".",
+    let active = true;
+    handoffChangedFiles(sourceSessionId, task.id).then((files) => {
+      if (active) { setAvailableFiles(files); setIncludedFiles(files); setFilesLoading(false); }
+    }).catch((reason) => {
+      if (active) { setFilesError(`Could not load changed files: ${String(reason)}`); setFilesLoading(false); }
     });
-    onClose();
+    return () => { active = false; };
+  }, [isOpen, sourceSessionId, task.id]);
+  useEffect(() => {
+    if (!isOpen || sourceSessionId == null) return;
+    let active = true;
+    const input: Handoff = { goal: `Continue from completed task: ${task.title}`, non_goals: nonGoals.split("\n").map((s) => s.trim()).filter(Boolean), files: includedFiles.map((path) => ({ path, lines: null })), constraints: constraints.split("\n").map((s) => s.trim()).filter(Boolean), acceptance_commands: acceptance.split("\n").map((s) => s.trim()).filter(Boolean), worktree_path: "." };
+    handoffPreview(sourceSessionId, task.id, input).then((text) => { if (active) setPreviewText(text); }).catch((reason) => { if (active) setPreviewText(`Could not render handoff: ${String(reason)}`); });
+    return () => { active = false; };
+  }, [isOpen, sourceSessionId, task.id, task.title, includedFiles, nonGoals, constraints, acceptance]);
+  useEffect(() => {
+    if (!isOpen) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !submitting) onClose(); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [isOpen, onClose, submitting]);
+  useEffect(() => { if (isOpen && harness) onProbe?.(harness); }, [isOpen, harness]);
+  if (!isOpen) return null;
+  const catalog = catalogs[harness];
+  const models = catalog && typeof catalog === "object" ? catalog.models : [];
+  const submit = async () => {
+    if (!onSubmit || submitting || filesLoading || filesError || includedFiles.length === 0) return;
+    setSubmitting(true); setError(null);
+    try { await onSubmit({ targetSessionId: target ? Number(target) : null, harness, model: model || null, handoff }); onClose(); }
+    catch (reason) { setError(String(reason)); }
+    finally { setSubmitting(false); }
   };
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="handoff-title"
-      id="handoff-dialog"
-      data-feature="WT-11"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-    >
-      <div className="flex max-h-[90vh] w-[620px] max-w-full flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg">
-        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3.5">
-          <div>
-            <h2 className="text-sm font-semibold" id="handoff-title">
-              Hand off completed task
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              {task.title}
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            data-dialog-close
-            aria-label="Close handoff"
-            onClick={onClose}
-            className="h-7 w-7"
-          >
-            <X className="size-4" />
-          </Button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-          {!onSubmit && <p role="status" className="text-xs text-muted-foreground">Handoff submission is unavailable.</p>}
-          {onSubmit && <>
-
-          <fieldset className="rounded-md border border-border p-3">
-            <legend className="px-1 text-xs font-medium">Changed files to include</legend>
-            <div className="grid gap-2" id="files-list">
-              {allAvailableFiles.map((file) => (
-                <label
-                  key={file}
-                  className="inline-flex items-center gap-2 text-xs text-muted-foreground cursor-pointer"
-                >
-                  <input
-                    type="checkbox"
-                    value={file}
-                    checked={includedFiles.includes(file)}
-                    onChange={() => toggleFile(file)}
-                  />
-                  <span className="font-mono text-foreground">{file}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          <label className="grid gap-1 text-xs">
-            <span>Constraints</span>
-            <Textarea
-              id="constraints"
-              rows={2}
-              value={constraints}
-              placeholder="e.g. Preserve existing event handling; keep changes focused."
-              onChange={(e) => setConstraints(e.target.value)}
-              className="text-xs resize-y"
-            />
-          </label>
-
-          <label className="grid gap-1 text-xs">
-            <span>Acceptance command</span>
-            <Input
-              id="acceptance"
-              type="text"
-              value={acceptance}
-              placeholder="e.g. cargo test or npm test"
-              onChange={(e) => setAcceptance(e.target.value)}
-              className="h-8 text-xs font-mono"
-            />
-          </label>
-          </>}
-
-          <div className="grid gap-1 text-xs">
-            <span className="font-medium">Rendered handoff prompt</span>
-            <div
-              id="preview"
-              className="whitespace-pre-wrap rounded-md border border-border bg-background p-3 font-mono text-xs text-foreground"
-            >
-              {previewText}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
-          <Button variant="outline" size="sm" data-dialog-close onClick={onClose}>
-            Cancel
-          </Button>
-          {onSubmit && <Button id="handoff-submit" size="sm" onClick={handleCreateHandoff}>Create handoff</Button>}
-        </div>
+  return <div role="dialog" aria-modal="true" aria-labelledby="handoff-title" id="handoff-dialog" data-feature="WT-11" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div className="flex max-h-[90vh] w-[620px] max-w-full flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg">
+      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3.5"><div><h2 className="text-sm font-semibold" id="handoff-title">Hand off completed task</h2><p className="text-xs text-muted-foreground">{task.title}</p></div><Button variant="ghost" size="icon" aria-label="Close handoff" disabled={submitting} onClick={onClose}><X className="size-4" /></Button></div>
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+        <label className="grid gap-1 text-xs">Target session<select aria-label="Target session" value={target} onChange={(e) => setTarget(e.target.value)}><option value="">New session</option>{sessions.filter((s) => s.id !== sourceSessionId).map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}</select></label>
+        <label className="grid gap-1 text-xs">Harness<select aria-label="Handoff harness" value={harness} onChange={(e) => { setHarness(e.target.value); setModel(""); }}><option value="" disabled>Select harness</option>{harnesses.map((h) => <option key={h.capabilities.harness_id} value={h.capabilities.harness_id} disabled={!h.runnable}>{h.capabilities.display_name}{!h.runnable ? " (offline)" : ""}</option>)}</select></label>
+        <label className="grid gap-1 text-xs">Model<select aria-label="Handoff model" value={model} onChange={(e) => setModel(e.target.value)}><option value="">Default model</option>{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+        <fieldset className="rounded-md border border-border p-3"><legend className="px-1 text-xs font-medium">Changed files to include</legend>{filesLoading && <p role="status">Loading changed files…</p>}{filesError && <p role="alert" className="text-xs text-destructive">{filesError}</p>}{!filesLoading && !filesError && availableFiles.length === 0 && <p className="text-xs text-muted-foreground">No changed files available.</p>}<div className="grid gap-2" id="files-list">{availableFiles.map((file) => <label key={file} className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={includedFiles.includes(file)} onChange={() => setIncludedFiles((current) => current.includes(file) ? current.filter((f) => f !== file) : [...current, file])} /><span className="font-mono">{file}</span></label>)}</div></fieldset>
+        <label className="grid gap-1 text-xs">Non-goals<Textarea value={nonGoals} onChange={(e) => setNonGoals(e.target.value)} /></label>
+        <label className="grid gap-1 text-xs">Constraints<Textarea id="constraints" value={constraints} onChange={(e) => setConstraints(e.target.value)} /></label>
+        <label className="grid gap-1 text-xs">Acceptance command<Input id="acceptance" value={acceptance} onChange={(e) => setAcceptance(e.target.value)} /></label>
+        <div className="grid gap-1 text-xs"><span className="font-medium">Rendered handoff prompt</span><div id="preview" className="whitespace-pre-wrap rounded-md border border-border bg-background p-3 font-mono text-xs">{previewText}</div></div>
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </div>
+      <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3"><Button variant="outline" size="sm" disabled={submitting} onClick={onClose}>Cancel</Button><Button id="handoff-submit" size="sm" disabled={!onSubmit || submitting || filesLoading || !!filesError || !harness || !includedFiles.length || !nonGoals.trim() || !constraints.trim() || !acceptance.trim()} onClick={() => void submit()}>{submitting ? "Creating…" : "Create handoff"}</Button></div>
     </div>
-  );
+  </div>;
 }

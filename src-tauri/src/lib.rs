@@ -137,7 +137,11 @@ pub fn run() {
             workspace::merge_worktree_command,
             workspace::discard_worktree_with_backup,
             workspace::get_repo_branch,
-            runner::runner_retry
+            runner::runner_retry,
+            session::session_plan_goal,
+            handoff::dispatch::handoff_preview,
+            handoff::dispatch::handoff_dispatch,
+            handoff::dispatch::handoff_changed_files
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

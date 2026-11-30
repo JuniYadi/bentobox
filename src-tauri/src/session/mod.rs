@@ -28,6 +28,12 @@ pub struct PlanTask {
     pub estimated_tokens: Option<u64>,
     #[serde(default)]
     pub pinned: bool,
+    /// Exact prompt for the task's first turn, set by a dispatched handoff envelope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// Branch the task worktree starts from instead of HEAD, set by a dispatched handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
     pub status: String,
 }
 
@@ -43,6 +49,9 @@ pub struct Plan {
     #[serde(default)]
     pub tasks_started: bool,
     pub tasks: Vec<PlanTask>,
+    /// The goal the orchestrator planned for; absent for direct runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
 }
 
 /// @adr ADR-0010.D1
@@ -104,8 +113,53 @@ fn mutate_plan(store: &Store, session_id: i64, mutate: impl FnOnce(&mut Plan) ->
     })
 }
 
+/// How a new plan revision may replace the stored plan.
+/// @adr ADR-0010.D1
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProposeGuard {
+    /// Replace any plan whose tasks have not started, or a finished plan.
+    Any,
+    /// Only create a plan when none is active (none, Rejected, Cancelled or Closed).
+    Fresh,
+    /// Only replace this exact unapproved revision still in the Plan phase.
+    Revision(u64),
+}
+
+fn finished_phase(phase: &str) -> bool { matches!(phase, "Rejected" | "Cancelled" | "Closed") }
+
 /// @adr ADR-0010.D1
 pub fn propose(store: &Store, session_id: i64, tasks: Vec<PlanTask>) -> Result<Plan, String> {
+    propose_with(store, session_id, tasks, ProposeGuard::Any, None)
+}
+
+/// Validates the task graph, then writes a new revision only if `guard` still holds inside the
+/// plan transaction. A `Revision` guard keeps the previous goal when `goal` is `None`.
+/// @adr ADR-0010.D1
+pub fn propose_with(store: &Store, session_id: i64, tasks: Vec<PlanTask>, guard: ProposeGuard, goal: Option<String>) -> Result<Plan, String> {
+    validate_tasks(&tasks)?;
+    store.mutate_plan(session_id, |raw| {
+        let previous = raw.map(|raw| serde_json::from_str::<Plan>(&raw).map_err(|e| e.to_string())).transpose()?;
+        match (guard, previous.as_ref()) {
+            (ProposeGuard::Revision(_), None) => return Err("plan does not exist".into()),
+            (ProposeGuard::Revision(expected), Some(plan)) => {
+                if plan.revision != expected { return Err("plan revision mismatch: the plan changed while this revision was prepared".into()); }
+                if plan.approved || plan.phase != "Plan" { return Err("plan can only be revised before approval".into()); }
+            }
+            (ProposeGuard::Fresh, Some(plan)) if !finished_phase(&plan.phase) => return Err("session already has a plan in progress".into()),
+            (ProposeGuard::Any, Some(plan)) if (plan.tasks_started || plan.tasks.iter().any(|task| task.status != "queued")) && !finished_phase(&plan.phase) => {
+                return Err("cannot revise a plan after a task has started; cancel the plan first".into());
+            }
+            _ => {}
+        }
+        let goal = match guard { ProposeGuard::Revision(_) => goal.or_else(|| previous.as_ref().and_then(|plan| plan.goal.clone())), _ => goal };
+        let revision = previous.map(|plan| plan.revision.checked_add(1).ok_or_else(|| "plan revision overflow".to_string())).transpose()?.unwrap_or(1);
+        let estimated_tokens = tasks.iter().try_fold(0u64, |sum, task| sum.checked_add(task.estimated_tokens?)).filter(|total| *total > 0);
+        let plan = Plan { session_id, revision, phase: "Plan".into(), approved: false, estimated_tokens, tasks_started: false, tasks: tasks.into_iter().map(|mut task| { task.status = "queued".into(); task }).collect(), goal };
+        Ok((serde_json::to_string(&plan).map_err(|e| e.to_string())?, plan))
+    })
+}
+
+fn validate_tasks(tasks: &[PlanTask]) -> Result<(), String> {
     if tasks.is_empty() { return Err("plan must contain at least one task".into()); }
     if tasks.iter().any(|task| task.id.is_empty() || task.title.is_empty() || task.harness.is_empty()) {
         return Err("task id, title, and harness are required".into());
@@ -115,7 +169,7 @@ pub fn propose(store: &Store, session_id: i64, tasks: Vec<PlanTask>) -> Result<P
         return Err("task ids or dependencies are invalid".into());
     }
     let mut graph = std::collections::HashMap::<&str, Vec<&str>>::new();
-    for task in &tasks { graph.insert(&task.id, task.dependencies.iter().map(String::as_str).collect()); }
+    for task in tasks { graph.insert(&task.id, task.dependencies.iter().map(String::as_str).collect()); }
     fn visit<'a>(node: &'a str, graph: &std::collections::HashMap<&'a str, Vec<&'a str>>, visiting: &mut std::collections::HashSet<&'a str>, done: &mut std::collections::HashSet<&'a str>) -> bool {
         if done.contains(node) { return true; }
         if !visiting.insert(node) { return false; }
@@ -123,17 +177,8 @@ pub fn propose(store: &Store, session_id: i64, tasks: Vec<PlanTask>) -> Result<P
         visiting.remove(node); done.insert(node); true
     }
     let mut done = std::collections::HashSet::new();
-    for task in &tasks { if !visit(&task.id, &graph, &mut std::collections::HashSet::new(), &mut done) { return Err("dependencies contain a cycle".into()); } }
-    store.mutate_plan(session_id, |raw| {
-        let previous = raw.map(|raw| serde_json::from_str::<Plan>(&raw).map_err(|e| e.to_string())).transpose()?;
-        if previous.as_ref().is_some_and(|plan| (plan.tasks_started || plan.tasks.iter().any(|task| task.status != "queued")) && plan.phase != "Cancelled") {
-            return Err("cannot revise a plan after a task has started; cancel the plan first".into());
-        }
-        let revision = previous.map(|plan| plan.revision.checked_add(1).ok_or_else(|| "plan revision overflow".to_string())).transpose()?.unwrap_or(1);
-        let estimated_tokens = tasks.iter().try_fold(0u64, |sum, task| sum.checked_add(task.estimated_tokens?)).filter(|total| *total > 0);
-        let plan = Plan { session_id, revision, phase: "Plan".into(), approved: false, estimated_tokens, tasks_started: false, tasks: tasks.into_iter().map(|mut task| { task.status = "queued".into(); task }).collect() };
-        Ok((serde_json::to_string(&plan).map_err(|e| e.to_string())?, plan))
-    })
+    for task in tasks { if !visit(&task.id, &graph, &mut std::collections::HashSet::new(), &mut done) { return Err("dependencies contain a cycle".into()); } }
+    Ok(())
 }
 
 /// @adr ADR-0010.D1
@@ -230,16 +275,25 @@ pub async fn session_propose_plan(store: State<'_, Store>, session_id: i64, task
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || { let plan = propose(&store, session_id, tasks)?; auto_approve_small_plan(&store, plan) }).await.map_err(|e| e.to_string())?
 }
+/// Non-empty feedback asks the read-only orchestrator to revise the user's edited tasks; without feedback the
+/// edited tasks are saved directly. Both only replace `expected_revision` while it is still unapproved.
 /// @adr ADR-0010.D1
+/// @adr ADR-0028.D3
 #[tauri::command]
-pub async fn session_revise_plan(store: State<'_, Store>, session_id: i64, tasks: Vec<PlanTask>, feedback: Option<String>) -> Result<Plan, String> {
+pub async fn session_revise_plan(store: State<'_, Store>, runner: State<'_, crate::runner::Runner>, session_id: i64, tasks: Vec<PlanTask>, feedback: Option<String>, expected_revision: i64) -> Result<Plan, String> {
+    let expected = u64::try_from(expected_revision).map_err(|_| "plan revision must not be negative".to_string())?;
+    if let Some(feedback) = feedback.filter(|text| !text.trim().is_empty()) {
+        return runner.inner().clone().revise_plan(session_id, tasks, feedback, expected).await;
+    }
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        if feedback.as_deref().is_some_and(|text| !text.trim().is_empty()) {
-            return Err("Orchestrator plan revision is unavailable; feedback was not submitted".into());
-        }
-        propose(&store, session_id, tasks)
-    }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || propose_with(&store, session_id, tasks, ProposeGuard::Revision(expected), None)).await.map_err(|e| e.to_string())?
+}
+/// Asks the read-only orchestrator for the first plan of `goal` in this session.
+/// @adr ADR-0010.D1
+/// @adr ADR-0028.D3
+#[tauri::command]
+pub async fn session_plan_goal(runner: State<'_, crate::runner::Runner>, session_id: i64, goal: String) -> Result<Plan, String> {
+    runner.inner().clone().plan_goal(session_id, goal).await
 }
 /// @adr ADR-0010.D1
 #[tauri::command]
@@ -424,7 +478,7 @@ fn archive(store: &Store, id: i64, archived: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn delete(store: &Store, id: i64) -> Result<(), String> {
+pub(crate) fn delete(store: &Store, id: i64) -> Result<(), String> {
     use rusqlite::OptionalExtension;
     let mut conn = store.connection()?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;

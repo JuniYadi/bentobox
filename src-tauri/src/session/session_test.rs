@@ -12,7 +12,7 @@ fn store() -> (Store, std::path::PathBuf) {
     (store, root)
 }
 fn task(id: &str, dependencies: &[&str]) -> PlanTask {
-    PlanTask { id: id.into(), title: id.into(), team: "team".into(), harness: "harness".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: dependencies.iter().map(|s| (*s).into()).collect(), estimated_tokens: Some(100), status: String::new(), pinned: false }
+    PlanTask { id: id.into(), title: id.into(), team: "team".into(), harness: "harness".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: dependencies.iter().map(|s| (*s).into()).collect(), estimated_tokens: Some(100), status: String::new(), pinned: false, prompt: None, base_branch: None }
 }
 fn cleanup(root: &std::path::Path) { std::fs::remove_dir_all(root).unwrap(); }
 
@@ -598,5 +598,58 @@ fn session_harness_is_scoped_and_persists_across_reopen() { // [ADR-0038.D3]
     assert_eq!(sessions.iter().find(|s| s.id == first).unwrap().harness.as_deref(), Some("omp"));
     assert_eq!(sessions.iter().find(|s| s.id == second).unwrap().harness.as_deref(), Some("codex"));
     drop(reopened);
+    cleanup(&root);
+}
+
+#[test]
+fn revision_guard_rejects_stale_revision_and_keeps_plan() {
+    // [ADR-0028.D2] A failed revision leaves the previous plan visible.
+    let (store, root) = store();
+    let session = store.create_session("active").unwrap();
+    propose_with(&store, session, vec![task("a", &[])], ProposeGuard::Fresh, Some("Ship it".into())).unwrap();
+    propose(&store, session, vec![task("a", &[]), task("b", &[])]).unwrap();
+    let error = propose_with(&store, session, vec![task("c", &[])], ProposeGuard::Revision(1), None).unwrap_err();
+    assert!(error.contains("revision mismatch"), "{error}");
+    let current: Plan = serde_json::from_str(&store.load_plan(session).unwrap().unwrap()).unwrap();
+    assert_eq!(current.revision, 2);
+    assert_eq!(current.tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    let revised = propose_with(&store, session, vec![task("c", &[])], ProposeGuard::Revision(2), None).unwrap();
+    assert_eq!(revised.revision, 3);
+    cleanup(&root);
+}
+
+#[test]
+fn revision_guard_rejects_an_approved_plan() {
+    // [ADR-0028.D3] A revision that finishes after approval must not un-approve the plan.
+    let (store, root) = store();
+    let session = store.create_session("active").unwrap();
+    propose_with(&store, session, vec![task("a", &[])], ProposeGuard::Fresh, Some("Goal".into())).unwrap();
+    approve(&store, session, 1).unwrap();
+    let error = propose_with(&store, session, vec![task("b", &[])], ProposeGuard::Revision(1), None).unwrap_err();
+    assert!(error.contains("before approval"), "{error}");
+    let current: Plan = serde_json::from_str(&store.load_plan(session).unwrap().unwrap()).unwrap();
+    assert!(current.approved);
+    assert_eq!(current.phase, "Approve");
+    assert_eq!(current.goal.as_deref(), Some("Goal"));
+    cleanup(&root);
+}
+
+#[test]
+fn closed_plan_can_be_replaced_by_a_fresh_plan() {
+    // [ADR-0010.D1] A session whose plan was accepted can take the next goal.
+    let (store, root) = store();
+    let session = store.create_session("active").unwrap();
+    propose(&store, session, vec![task("a", &[])]).unwrap();
+    approve(&store, session, 1).unwrap();
+    assert!(propose_with(&store, session, vec![task("b", &[])], ProposeGuard::Fresh, None).unwrap_err().contains("in progress"));
+    transition(&store, session, "a", "running").unwrap();
+    transition(&store, session, "a", "review").unwrap();
+    transition(&store, session, "a", "completed").unwrap();
+    accept(&store, session).unwrap();
+    let next = propose_with(&store, session, vec![task("b", &[])], ProposeGuard::Fresh, Some("Next".into())).unwrap();
+    assert_eq!((next.revision, next.phase.as_str(), next.approved), (2, "Plan", false));
+    assert_eq!(next.tasks[0].status, "queued");
+    assert_eq!(next.goal.as_deref(), Some("Next"));
+    assert_eq!(propose(&store, session, vec![task("c", &[])]).unwrap().revision, 3);
     cleanup(&root);
 }

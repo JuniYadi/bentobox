@@ -5,7 +5,6 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
-  ORCHESTRATOR_UNAVAILABLE_REASON,
   PlanCard,
   showsPlanCard,
 } from "./PlanCard";
@@ -128,22 +127,11 @@ describe("[ADR-0016.D3] plan approval card", () => {
     expect(html).not.toContain("after #build-api");
   });
 
-  test("[ADR-0038.D4] Revise button is live and displays unavailable reason when backend rejects or unavailReason is supplied", () => {
-    const liveHtml = renderToStaticMarkup(
-      <PlanCard plan={makePlan()} onApprove={() => {}} />
-    );
-    expect(liveHtml).toContain("Revise");
-    expect(liveHtml).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Revise<\/button>/);
-
-    const unavailHtml = renderToStaticMarkup(
-      <PlanCard plan={makePlan()} onApprove={() => {}} reviseUnavailableReason={ORCHESTRATOR_UNAVAILABLE_REASON} />
-    );
-    expect(unavailHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Revise<\/button>/);
-    expect(unavailHtml).toContain("plan-card-revise-reason");
-    expect(unavailHtml).toContain("Orchestrator execution isn&#x27;t available yet. Your text will remain here.");
-    expect(ORCHESTRATOR_UNAVAILABLE_REASON).toBe(
-      "Orchestrator execution isn't available yet. Your text will remain here."
-    );
+  test("[ADR-0038.D4] Revise button and feedback are available", () => {
+    const html = renderToStaticMarkup(<PlanCard plan={makePlan()} onApprove={() => {}} />);
+    expect(html).toContain("Revise");
+    expect(html).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Revise<\/button>/);
+    expect(html).not.toMatch(/<textarea[^>]*\sdisabled(?:=""|>|\s)/);
   });
 
   test("Approve & build is enabled only when plan.phase is Plan and not approved", () => {

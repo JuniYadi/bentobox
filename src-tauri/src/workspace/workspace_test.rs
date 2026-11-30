@@ -27,6 +27,19 @@ fn run(cwd: &Path, args: &[&str]) {
 }
 use std::time::{SystemTime, UNIX_EPOCH};
 
+// [ADR-0003.D1] Changed paths retain non-ASCII characters and embedded newlines.
+#[test]
+fn branch_changed_files_preserves_git_paths() {
+    let repo = Repo::new();
+    let created = create(&repo.0, "changed-paths", "main", true).unwrap().unwrap();
+    let worktree = Path::new(&created.worktree.path);
+    assert!(branch_changed_files(&repo.0, "changed-paths").unwrap().is_empty());
+    for name in ["café.txt", "line\nbreak.txt"] { fs::write(worktree.join(name), "content").unwrap(); }
+    run(worktree, &["add", "--all"]);
+    run(worktree, &["commit", "-m", "changed paths"]);
+    assert_eq!(branch_changed_files(&repo.0, "changed-paths").unwrap(), ["café.txt", "line\nbreak.txt"]);
+}
+
 #[test]
 fn create_list_remove_worktree() { // [ADR-0003.D1]
     let repo = Repo::new();

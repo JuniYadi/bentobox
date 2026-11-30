@@ -9,15 +9,15 @@ import type { Plan } from "./types";
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-let mockRevisePlan = mock((_sessionId: number, _tasks: unknown[], _feedback?: string): Promise<unknown> => {
+let mockRevisePlan = mock((_sessionId: number, _tasks: unknown[], _feedback?: string | null, _expectedRevision?: number): Promise<unknown> => {
   return Promise.resolve({ ...samplePlan, revision: 3 });
 });
 
 mock.module("@tauri-apps/api/core", () => ({
   transformCallback: () => 1,
-  invoke: (cmd: string, args: { sessionId: number; tasks: unknown[]; feedback?: string }) => {
+  invoke: (cmd: string, args: { sessionId: number; tasks: unknown[]; feedback?: string | null; expectedRevision?: number }) => {
     if (cmd === "session_revise_plan") {
-      return mockRevisePlan(args.sessionId, args.tasks, args.feedback);
+      return mockRevisePlan(args.sessionId, args.tasks, args.feedback, args.expectedRevision);
     }
     return Promise.resolve();
   },
@@ -76,7 +76,7 @@ const samplePlan: Plan = {
       effort: null,
       worktree: true,
       files: [],
-      dependencies: [],
+      dependencies: ["task-1"],
       estimated_tokens: 1300,
       pinned: false,
       status: "queued",
@@ -203,6 +203,8 @@ test("[ADR-0028.D2] changing one assignment preserves the others and yields a re
 
   // Verify task 1 was preserved
   expect(currentTasks[0].harness).toBe("codex");
+  expect(currentTasks[0].pinned).toBe(true);
+  expect(currentTasks[0].team).toBe("");
   expect(currentTasks[1].harness).toBe("Codex");
   expect(currentTasks[1].title).toBe("Stream session events");
   expect(currentTasks[1].team).toBe("Core");
@@ -274,6 +276,7 @@ test("[ADR-0028.D2] revise failure retains input and surfaces error, success cle
 
   // Input retained on failure
   expect(feedbackText).toBe("Add unit tests first");
+  expect(mockRevisePlan).toHaveBeenCalledWith(1, samplePlan.tasks, "Add unit tests first", 2);
   const alert = container.querySelector('[role="alert"]');
   expect(alert).not.toBeNull();
   expect(alert?.textContent).toContain("Orchestrator offline");
@@ -286,4 +289,25 @@ test("[ADR-0028.D2] revise failure retains input and surfaces error, success cle
   });
 
   expect(feedbackText).toBe("");
+});
+
+test("[ADR-0038.D4] removing a task removes its dependency edges", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  let tasks = samplePlan.tasks;
+  await act(async () => root!.render(<PlanCard plan={samplePlan} tasks={tasks} onTasksChange={(next) => { tasks = next; }} onApprove={() => {}} />));
+  await act(async () => (container.querySelector('button[aria-label="Remove task"]') as HTMLButtonElement).click());
+  expect(tasks).toHaveLength(1);
+  expect(tasks[0].dependencies).toEqual([]);
+});
+
+test("[ADR-0028.D2] pending feedback revision shows busy and blocks approval", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const { promise, resolve } = Promise.withResolvers<Plan>();
+  mockRevisePlan = mock(() => promise);
+  await act(async () => root!.render(<PlanCard plan={samplePlan} feedback="Improve tests" onApprove={() => {}} />));
+  await act(async () => (container.querySelector("#revise") as HTMLButtonElement).click());
+  expect(mockRevisePlan).toHaveBeenCalledWith(1, samplePlan.tasks, "Improve tests", 2);
+  expect(container.querySelector("#revise")?.textContent).toBe("Revising…");
+  expect((container.querySelector("#approve") as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => resolve({ ...samplePlan, revision: 3 }));
 });

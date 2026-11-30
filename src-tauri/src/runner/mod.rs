@@ -11,6 +11,8 @@ mod notify;
 // @adr ADR-0013.D4
 // @adr ADR-0022.D3
 mod events;
+// @adr ADR-0028.D3
+mod orchestrator;
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, LineDirection, schema::ProtocolVersion};
 use agent_client_protocol::v1::{
@@ -112,6 +114,8 @@ struct TaskControl {
 struct Registry {
     running: HashMap<TaskKey, Arc<TaskControl>>,
     sessions: HashSet<i64>,
+    /// Sessions with an orchestrator call in flight; at most one per session.
+    orchestrating: HashMap<i64, Arc<tokio::sync::Notify>>,
     shutting_down: bool,
 }
 
@@ -146,6 +150,7 @@ pub struct Runner {
     harness_slots: Arc<HarnessSlots>,
     launch: Arc<dyn Fn(&str) -> Option<agent::LaunchSpec> + Send + Sync>,
     handshake_timeout: Duration,
+    orchestrate_timeout: Duration,
 }
 
 #[derive(Clone, Serialize)]
@@ -203,7 +208,7 @@ impl Runner {
             emit,
             title_emit,
             app: None,
-            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), shutting_down: false })),
+            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), shutting_down: false })),
             harness_slots: Arc::new(HarnessSlots::default()),
             launch: {
                 let launch_store = store.clone();
@@ -215,6 +220,7 @@ impl Runner {
                 })
             },
             handshake_timeout: HANDSHAKE_TIMEOUT,
+            orchestrate_timeout: orchestrator::ORCHESTRATE_TIMEOUT,
         }
     }
 
@@ -712,19 +718,23 @@ impl Runner {
     /// How many agent tasks are running; the updater refuses to restart the app over them.
     /// @adr ADR-0013.D4
     pub fn running_count(&self) -> Result<usize, String> {
-        self.registry.lock().map(|registry| registry.running.len()).map_err(|_| "runner state is unavailable".to_string())
+        self.registry.lock().map(|registry| registry.running.len() + registry.orchestrating.len()).map_err(|_| "runner state is unavailable".to_string())
     }
 
     /// @adr ADR-0017.D1
     pub fn shutdown(&self) {
         let tasks: Vec<_> = match self.registry.lock() {
-            Ok(mut registry) => { registry.shutting_down = true; registry.running.iter().map(|(key, control)| (key.clone(), control.clone())).collect() },
+            Ok(mut registry) => {
+                registry.shutting_down = true;
+                for cancel in registry.orchestrating.values() { cancel.notify_one(); }
+                registry.running.iter().map(|(key, control)| (key.clone(), control.clone())).collect()
+            },
             Err(_) => return,
         };
         for ((session, task), _) in &tasks { let _ = self.stop(*session, task); }
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
-            if self.registry.lock().map(|registry| registry.running.is_empty()).unwrap_or(true) { return; }
+            if self.registry.lock().map(|registry| registry.running.is_empty() && registry.orchestrating.is_empty()).unwrap_or(true) { return; }
             std::thread::sleep(Duration::from_millis(10));
         }
         for ((session_id, task_id), control) in &tasks {
@@ -869,7 +879,7 @@ impl Runner {
         let first_attempt = workspace.is_none();
         let (cwd, branch) = if let Some(existing) = workspace.as_ref() { existing.clone() } else if task.worktree && crate::project::is_git_repo(&root) {
             let (base, limit, projects) = self.store.worktree_config()?;
-            let worktree = workspace::create_configured(&root, &task.id, "HEAD", true, base.as_deref(), limit, &projects)?.ok_or("worktree creation disabled")?.worktree;
+            let worktree = workspace::create_configured(&root, &task.id, task.base_branch.as_deref().unwrap_or("HEAD"), true, base.as_deref(), limit, &projects)?.ok_or("worktree creation disabled")?.worktree;
             (PathBuf::from(worktree.path).canonicalize().map_err(|e| e.to_string())?, worktree.branch)
         } else { (root, None) };
         *workspace = Some((cwd.clone(), branch.clone()));
@@ -901,7 +911,7 @@ impl Runner {
         }
         let follow_up_text = retry.as_ref().filter(|(_, initial)| !initial).map(|(text, _)| text.clone());
         let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.len() == 1 && task.files.is_empty()).unwrap_or(false);
-        let mut prompt = if let Some(text) = follow_up_text { text } else if is_single_task_chat {
+        let mut prompt = if let Some(text) = follow_up_text { text } else if let Some(envelope) = task.prompt.clone() { envelope } else if is_single_task_chat {
             task.title.clone()
         } else {
             let mut wrapped = format!("Goal: {}\n", task.title);

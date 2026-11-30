@@ -26,3 +26,8 @@ export interface Handoff {
 export function renderHandoff(workspaceRoot: string, handoff: Handoff): Promise<string> {
   return invoke<string>("render_handoff", { workspaceRoot, handoff });
 }
+
+/** @adr ADR-0038.D5 */
+export function handoffChangedFiles(sourceSessionId: number, taskId: string): Promise<string[]> {
+  return invoke("handoff_changed_files", { sourceSessionId, taskId });
+}

@@ -13,6 +13,8 @@ export interface PlanTask {
   model?: string | null;
   effort?: string | null;
   pinned?: boolean;
+  prompt?: string | null;
+  base_branch?: string | null;
   worktree: boolean;
   files: string[];
   dependencies: string[];
@@ -23,6 +25,7 @@ export interface PlanTask {
 /** @adr ADR-0010.D1 */
 export interface Plan {
   session_id: number;
+  goal?: string | null;
   revision: number;
   phase: SessionPhase;
   approved: boolean;

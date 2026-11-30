@@ -8,7 +8,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
 import { modelPickerState, sendState } from "./composer";
 import { SubAgentCard } from "../agent-detail";
-import type { Handoff } from "../handoff/api";
+import type { HandoffSelection } from "../handoff/HandoffModal";
+import { revisePlan } from "./api";
 import { partitionChatTimeline } from "../agent-detail/timeline";
 import type { DetectedHarness, EffortCatalog, ModelCatalog, ModelOption } from "../agent/api";
 import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
@@ -63,7 +64,8 @@ export interface ChatProps {
   onStop?: (taskId: string) => void;
   defaultHarness?: string;
   defaultTeam?: string;
-  onSubmitHandoff?: (handoffData: Handoff) => void;
+  onSubmitHandoff?: (taskId: string, selection: HandoffSelection) => Promise<void>;
+  handoffSessions?: { id: number; title: string }[];
 }
 
 function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { prompt: string; onPromptChange: (value: string) => void; onSend?: () => void; harnesses: DetectedHarness[]; plan: Plan | null }) {
@@ -218,10 +220,27 @@ export function Chat({
   defaultHarness,
   defaultTeam,
   onSubmitHandoff,
+  handoffSessions = [],
 }: ChatProps) {
   const { teams } = useContext(RoutingContext);
   const [editedTasks, setEditedTasks] = useState<PlanTask[]>(plan?.tasks ?? []);
   const [planFeedback, setPlanFeedback] = useState<string>("");
+  const [revisionBusy, setRevisionBusy] = useState(false);
+  const [revisionError, setRevisionError] = useState<string | null>(null);
+  const revisionLock = useRef(false);
+  const activeSessionRef = useRef(session?.id);
+  activeSessionRef.current = session?.id;
+  const reviseFromComposer = async () => {
+    if (!plan || !prompt.trim() || revisionLock.current || revisionBusy || busy) return;
+    revisionLock.current = true;
+    setRevisionBusy(true);
+    setRevisionError(null);
+    try {
+      const revised = await revisePlan(plan.session_id, editedTasks, prompt.trim(), plan.revision);
+      if (activeSessionRef.current === plan.session_id) { onPlanChange?.(revised); onPromptChange(""); }
+    } catch (reason) { if (activeSessionRef.current === plan.session_id) setRevisionError(`Revision failed: ${String(reason)}`); }
+    finally { revisionLock.current = false; setRevisionBusy(false); }
+  };
   const [taskDefaults, setTaskDefaults] = useState<{ projectId: number; settings: ProjectSettings; effort: string | null } | null>(null);
   const [defaultsError, setDefaultsError] = useState<string | null>(null);
   useEffect(() => {
@@ -320,12 +339,12 @@ export function Chat({
       .catch((reason: unknown) => { if (active) setActivityError(`Show activity unavailable: ${String(reason)}`); });
     return () => { active = false; };
   }, []);
-  const currentSendState = sendState({
-    text: prompt,
-    harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null),
-    plan,
-  });
+  const showingPlan = showsPlanCard(plan);
+  const currentSendState = showingPlan
+    ? { enabled: !!prompt.trim() && !busy && !revisionBusy, reason: null }
+    : sendState({ text: prompt, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan });
   const sendDisabled = !currentSendState.enabled || !session;
+  const send = showingPlan ? () => void reviseFromComposer() : onSend;
   const tasks = plan?.tasks ?? [];
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
   const chatItems = parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))).sort((a, b) => a.event.id - b.event.id);
@@ -402,8 +421,8 @@ export function Chat({
         )}
 
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
-          {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} error={defaultsError ?? undefined} onApprove={onApprove} onPlanChange={onPlanChange} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} reviseUnavailableReason="Orchestrator revision is not available yet; edit tasks directly and Approve" />}
-          {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} workspaceRoot={session.workspacePath} onSubmitHandoff={onSubmitHandoff} />)}
+          {showsPlanCard(plan) && plan && <PlanCard key={plan.session_id} plan={plan} busy={busy || revisionBusy} error={revisionError ?? defaultsError ?? undefined} onApprove={onApprove} onPlanChange={(updated) => { if (activeSessionRef.current === updated.session_id) onPlanChange?.(updated); }} onRevisionBusyChange={setRevisionBusy} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
+          {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />)}
           {task && plan?.tasks_started && (
             <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">
               <div className="flex items-center gap-2 text-muted-foreground">
@@ -537,8 +556,8 @@ export function Chat({
           </section>
         );
       })}
-      <form onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && onSend) onSend(); }} className="rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring" data-feature="CHAT2-4">
-        <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? onSend : undefined} harnesses={harnesses} plan={plan} />
+      <form onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className="rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring" data-feature="CHAT2-4">
+        <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
         {currentSendState.reason && (
           <p
             id="send-disabled-reason"

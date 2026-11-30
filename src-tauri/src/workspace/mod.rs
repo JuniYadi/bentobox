@@ -342,6 +342,62 @@ pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_comm
     git(repo, &["branch", "-D", "--", &branch])?;
     Ok(())
 }
+
+/// The managed worktree checked out on `bentobox/<task_id>` for this repository, if any.
+/// @adr ADR-0003.D1
+pub(crate) fn task_worktree(repo: &Path, task_id: &str) -> Result<Option<PathBuf>, String> {
+    validate_task_id(task_id)?;
+    let root = managed_root(repo)?;
+    let branch = format!("bentobox/{task_id}");
+    Ok(list_all(repo)?.into_iter().find(|item| item.branch.as_deref() == Some(&branch) && is_managed(&root, item)).map(|item| PathBuf::from(item.path)))
+}
+
+/// Paths with uncommitted (staged, unstaged or untracked) changes in `dir`.
+/// @adr ADR-0003.D1
+pub(crate) fn uncommitted(dir: &Path) -> Result<bool, String> {
+    Ok(!git(dir, &["status", "--porcelain", "--untracked-files=all"])?.trim().is_empty())
+}
+
+/// Files the task branch changed since it forked from the repository HEAD.
+/// @adr ADR-0003.D1
+pub(crate) fn branch_changed_files(repo: &Path, task_id: &str) -> Result<Vec<String>, String> {
+    validate_task_id(task_id)?;
+    let range = format!("HEAD...bentobox/{task_id}");
+    Ok(git(repo, &["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", &range])?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
+}
+
+/// Fingerprint of a repository's HEAD, status and the content of every changed or untracked regular file
+/// (at most `SNAPSHOT_FILE_BYTES` each; symlinks and special files are fingerprinted by metadata, never opened).
+/// It cannot see ignored files, paths outside the repository, or `.git` hooks and config.
+/// @adr ADR-0003.D1
+const SNAPSHOT_FILE_BYTES: u64 = 16 << 20;
+pub(crate) fn snapshot(repo: &Path) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    let head = git_output(repo, &["rev-parse", "--verify", "-q", "HEAD"], true)?.unwrap_or_default();
+    let status = git(repo, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut entries = status.split('\0').filter(|entry| !entry.is_empty());
+    while let Some(entry) = entries.next() {
+        let Some(path) = entry.get(3..) else { continue };
+        if matches!(entry.as_bytes()[0], b'R' | b'C') { entries.next(); }
+        path.hash(&mut hasher);
+        let full = repo.join(path);
+        match std::fs::symlink_metadata(&full) {
+            Ok(metadata) if metadata.file_type().is_file() => {
+                metadata.len().hash(&mut hasher);
+                let mut bytes = Vec::new();
+                match std::fs::File::open(&full).and_then(|file| file.take(SNAPSHOT_FILE_BYTES).read_to_end(&mut bytes)) {
+                    Ok(_) => bytes.hash(&mut hasher),
+                    Err(error) => error.kind().hash(&mut hasher),
+                }
+            }
+            Ok(metadata) if metadata.file_type().is_symlink() => std::fs::read_link(&full).ok().hash(&mut hasher),
+            Ok(metadata) => (metadata.len(), metadata.modified().ok()).hash(&mut hasher),
+            Err(error) => error.kind().hash(&mut hasher),
+        }
+    }
+    Ok(format!("{}\n{status}\n{:016x}", head.trim(), hasher.finish()))
+}
 pub(crate) fn prune_candidates(repo: &Path, protected: &std::collections::HashSet<String>) -> Result<Vec<Worktree>, String> {
     Ok(list(repo, true)?.into_iter().filter(|worktree| Path::new(&worktree.path).file_name().and_then(|name| name.to_str()).is_some_and(|id| !protected.contains(id))).collect())
 }
