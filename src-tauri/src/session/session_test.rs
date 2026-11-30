@@ -37,6 +37,42 @@ fn full_text_search_indexes_project_session_and_message() {
     cleanup(&root);
 }
 
+// [ADR-0037.D5] Search tracks edits and removals without retaining stale matches.
+#[test]
+fn search_index_tracks_project_session_and_event_mutations() {
+    let (store, root) = store();
+    let session = store.create_session("active").unwrap();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("INSERT INTO projects (name, root_path) VALUES ('oldproject', '/index-test')", []).unwrap();
+        conn.execute("UPDATE sessions SET title = 'oldsession', project_id = 1 WHERE id = ?1", [session]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload) VALUES (?1, 'agent_message', '{\"text\":\"oldmessage\"}')", [session]).unwrap();
+    }
+    assert_eq!(search(&store, "oldproject").unwrap().len(), 1);
+    assert_eq!(search(&store, "oldsession").unwrap().len(), 1);
+    assert_eq!(search(&store, "oldmessage").unwrap().len(), 1);
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("UPDATE projects SET name = 'newproject' WHERE id = 1", []).unwrap();
+        conn.execute("UPDATE sessions SET title = 'newsession' WHERE id = ?1", [session]).unwrap();
+        conn.execute("UPDATE events SET payload = '{\"text\":\"newmessage\"}' WHERE session_id = ?1", [session]).unwrap();
+    }
+    for stale in ["oldproject", "oldsession", "oldmessage"] { assert!(search(&store, stale).unwrap().is_empty()); }
+    assert_eq!(search(&store, "newproject").unwrap()[0].kind, "project");
+    assert_eq!(search(&store, "newsession").unwrap()[0].session_id, Some(session));
+    assert_eq!(search(&store, "newmessage").unwrap()[0].session_id, Some(session));
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("DELETE FROM events WHERE session_id = ?1", [session]).unwrap();
+        conn.execute("DELETE FROM projects WHERE id = 1", []).unwrap();
+    }
+    assert!(search(&store, "newproject").unwrap().is_empty());
+    assert!(search(&store, "newmessage").unwrap().is_empty());
+    assert_eq!(search(&store, "newsession").unwrap()[0].session_id, Some(session));
+    drop(store);
+    cleanup(&root);
+}
+
 // [ADR-0037.D6] Renames persist, archived sessions can be restored, and deletion rejects active work.
 #[test]
 fn session_management_preserves_and_removes_data() {
