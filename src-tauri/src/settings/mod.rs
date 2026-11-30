@@ -35,7 +35,6 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "general.font_size", value_type: SettingType::String },
     SettingDef { key: "general.project_folder", value_type: SettingType::String },
     SettingDef { key: "general.telemetry", value_type: SettingType::Boolean },
-    SettingDef { key: "general.launch_at_login", value_type: SettingType::Boolean },
     SettingDef { key: "harness.claude.effort", value_type: SettingType::String },
     SettingDef { key: "harness.codex.effort", value_type: SettingType::String },
     SettingDef { key: "harness.omp.effort", value_type: SettingType::String },

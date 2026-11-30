@@ -199,3 +199,12 @@ fn keyboard_bindings_require_a_modifier_and_a_well_formed_code() {
         assert!(valid_keybindings(&with_binding("search", binding), false), "{binding} must be accepted");
     }
 }
+
+// [ADR-0030.D3] Launch at login lives in the operating system, so the settings store has no key for it.
+#[test]
+fn launch_at_login_is_not_a_stored_setting() {
+    let store = Store::open(":memory:").unwrap();
+    assert!(store.setting_set_with(REGISTRY, "general.launch_at_login", &json!(true)).is_err());
+    assert!(store.setting_value("general.launch_at_login").is_err());
+    assert!(!store.settings_get_all_with(REGISTRY).unwrap().contains_key("general.launch_at_login"));
+}

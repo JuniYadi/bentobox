@@ -78,13 +78,10 @@ export function GeneralSection() {
     } catch (cause) { setError(String(cause)); }
   }
 
+  // The operating system owns this state: the checkbox reads isEnabled() on load, so nothing is stored in settings.
   async function saveAutostart(value: boolean) {
-    try {
-      await (value ? enable() : disable());
-      try { await settingsSet("general.launch_at_login", value); }
-      catch (cause) { await (value ? disable() : enable()); throw cause; }
-      setLaunchAtLogin(value); setError(null);
-    } catch (cause) { setError(String(cause)); }
+    try { await (value ? enable() : disable()); setLaunchAtLogin(value); setError(null); }
+    catch (cause) { setError(String(cause)); }
   }
 
   async function saveUpdateChannel(value: string) {

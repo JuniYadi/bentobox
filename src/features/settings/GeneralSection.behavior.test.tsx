@@ -56,3 +56,24 @@ test("[ADR-0030.D3] a failed preferences load cannot overwrite saved values and 
   expect(node.textContent).not.toContain("preferences unavailable"); expect(writes).toEqual([]);
   await act(async () => root.unmount()); node.remove();
 });
+
+test("[ADR-0030.D3] toggling launch at login changes the OS registration and stores no setting", async () => {
+  const calls: string[] = []; const writes: unknown[] = [];
+  ipc.handler = async (command, args) => {
+    calls.push(command);
+    if (command === "settings_get_all") return {};
+    if (command === "plugin:autostart|is_enabled") return false;
+    if (command === "plugin:autostart|enable") return null;
+    if (command === "settings_set") { writes.push(args); return null; }
+    throw new Error(`Unexpected command ${command}`);
+  };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  const box = Array.from(node.querySelectorAll("label")).find((label) => label.textContent?.includes("Launch at login"))!.querySelector("input")!;
+  expect(box.checked).toBe(false);
+  await act(async () => { box.click(); });
+  expect(calls).toContain("plugin:autostart|enable");
+  expect(writes).toEqual([]);
+  expect(box.checked).toBe(true);
+  await act(async () => root.unmount()); node.remove();
+});
