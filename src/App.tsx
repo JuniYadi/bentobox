@@ -423,13 +423,11 @@ export default function App() {
           setLiveEffort: (value) => runnerSetEffort(activeSession.id, task!.id, value),
         },
       );
-      if (activeSessionIdRef.current !== activeSession.id) return;
-      setSelectedHarness(harnessId);
+      if (activeSessionIdRef.current === activeSession.id) setSelectedHarness(harnessId);
       setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === activeSession.id ? { ...item, model: modelId, effort } : item) }));
-      setError(null);
+      if (activeSessionIdRef.current === activeSession.id) setError(null);
     } catch (reason) {
-      if (activeSessionIdRef.current !== activeSession.id) return;
-      setError(`Could not change picker selection: ${String(reason)}`);
+      if (activeSessionIdRef.current === activeSession.id) setError(`Could not change picker selection: ${String(reason)}`);
       void listSessions().then((items) => {
         const updated = items.find((item) => item.id === activeSession.id);
         if (updated) setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === updated.id ? { ...item, model: updated.model, effort: updated.effort } : item) }));
@@ -466,10 +464,9 @@ export default function App() {
         let catalog = modelCatalogs[parsed.route.harness];
         if (!catalog) {
           const catalogVersion = catalogGeneration.current;
-          const catalogRequest = catalogRequests.current[parsed.route.harness] ?? 0;
           catalog = await agentListModels(parsed.route.harness);
           if (activeSessionIdRef.current !== activeSession.id) return;
-          if (catalogVersion !== catalogGeneration.current || catalogRequest !== (catalogRequests.current[parsed.route.harness] ?? 0)) { setRouteError("Harness settings changed while loading models. Please send again."); return; }
+          if (catalogVersion !== catalogGeneration.current) { setRouteError("Harness settings changed while loading models. Please send again."); return; }
           const harness = parsed.route.harness;
           setModelCatalogs((current) => ({ ...current, [harness]: catalog as ModelCatalog }));
         }

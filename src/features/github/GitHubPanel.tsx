@@ -11,6 +11,7 @@ type GitHubItem = (GhIssue | GhPullRequest) & { kind: "issue" | "pull request" }
 /** @adr ADR-0008.D1 */
 export interface GitHubPanelProps {
   onUseAsPrompt?: (prompt: string) => void;
+  checkStatus?: () => Promise<GhStatus>;
 }
 
 
@@ -19,7 +20,7 @@ function itemKey(item: GitHubItem): string {
 }
 
 /** @adr ADR-0008.D1 */
-export function GitHubPanel({ onUseAsPrompt }: GitHubPanelProps) {
+export function GitHubPanel({ onUseAsPrompt, checkStatus = checkGitHubStatus }: GitHubPanelProps) {
   const [status, setStatus] = useState<GhStatus | null>(null);
   const [items, setItems] = useState<GitHubItem[]>([]);
   const [opened, setOpened] = useState<GitHubItem[]>([]);
@@ -31,7 +32,7 @@ export function GitHubPanel({ onUseAsPrompt }: GitHubPanelProps) {
     let current = true;
     void (async () => {
       try {
-        let result = await checkGitHubStatus();
+        const result = await checkStatus();
         if (!current) return;
         setStatus(result);
         if (!result.installed || !result.authenticated) return;
@@ -47,7 +48,7 @@ export function GitHubPanel({ onUseAsPrompt }: GitHubPanelProps) {
       }
     })();
     return () => { current = false; };
-  }, []);
+  }, [checkStatus]);
 
   const selected = opened.find((item) => itemKey(item) === selectedKey);
   const unavailable = status && (!status.installed || !status.authenticated);

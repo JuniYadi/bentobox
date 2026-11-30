@@ -83,6 +83,28 @@ fn completed_and_failed_tool_calls_are_evicted_after_their_final_event() { // [A
 }
 
 #[test]
+fn late_tool_updates_keep_parent_with_bounded_recent_metadata() { // [ADR-0026.D1]
+    use agent_client_protocol::v1::schema::{ToolCall, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task".into(), Arc::new(|_, _| {}));
+    let mut call = ToolCall::new(ToolCallId::new("late"), "Edit");
+    call.status = ToolCallStatus::Completed;
+    call.meta = Some(serde_json::Map::from_iter([("parent_tool_call_id".into(), json!("parent"))]));
+    writer.update(SessionUpdate::ToolCall(call)).unwrap();
+    writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("late"), ToolCallUpdateFields::default()))).unwrap();
+    let events = store.events(session_id, 0, 100).unwrap();
+    assert_eq!(events.last().unwrap().payload["parent_tool_call_id"], "parent");
+    assert_eq!(events.last().unwrap().payload["tool"], "Edit");
+    for index in 0..260 {
+        let mut call = ToolCall::new(ToolCallId::new(format!("id-{index}")), "Read");
+        call.status = ToolCallStatus::Completed;
+        writer.update(SessionUpdate::ToolCall(call)).unwrap();
+    }
+    assert_eq!(writer.recent_tools.len(), 256);
+}
+
+#[test]
 fn agent_message_and_thought_chunks_carry_parent_tool_call_id_and_separate_by_parent() {
     // [ADR-0018.D4] Carry parent id through chunk path into agent_message and agent_thought; chunks with different parents are not merged.
     use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, TextContent};

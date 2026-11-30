@@ -230,6 +230,9 @@ export function Chat({
                 </div>
               );
             }
+            if (event.kind === "undelivered_message") {
+              return <p key={event.id} role="alert" className="text-sm text-destructive">Message not delivered: “{typeof payload.text === "string" ? payload.text : ""}”</p>;
+            }
             const requestId = String(payload.request_id ?? event.id);
             const operation = typeof payload.operation === "string" ? payload.operation : "";
             const target = typeof payload.target === "string" ? payload.target : "";

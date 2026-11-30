@@ -82,7 +82,7 @@ export function partitionChatTimeline(events: DbEvent[], task: PlanTask): { chat
   for (const event of relevant) {
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
     const requestId = String(payload.request_id ?? event.id);
-    const chat = typeof payload.parent_tool_call_id !== "string" && (event.kind === "user_message" || event.kind === "agent_message" || (event.kind === "permission_request" && isPermissionPending(relevant, requestId, task.status)));
+    const chat = typeof payload.parent_tool_call_id !== "string" && (event.kind === "user_message" || event.kind === "agent_message" || event.kind === "undelivered_message" || (event.kind === "permission_request" && isPermissionPending(relevant, requestId, task.status)));
 
     if (chat) {
       if (event.kind === "agent_message" && lastEventWasAgentMessage && chatItems.length > 0) {

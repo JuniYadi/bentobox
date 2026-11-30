@@ -15,17 +15,18 @@ type Section = (typeof settingsSections)[number];
 export interface SettingsViewProps {
   onClose: () => void;
   onHarnessesChanged?: () => void;
+  checkStatus?: () => Promise<GhStatus>;
 }
 
 /** @adr ADR-0016.D5 */
-export function SettingsView({ onClose, onHarnessesChanged }: SettingsViewProps) {
+export function SettingsView({ onClose, onHarnessesChanged, checkStatus = checkGitHubStatus }: SettingsViewProps) {
   const [section, setSection] = useState<Section>("Harnesses");
   const [github, setGithub] = useState<GhStatus | null>(null);
   const [githubError, setGithubError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    checkGitHubStatus().then((status) => {
+    checkStatus().then((status) => {
       if (active) setGithub(status);
     }).catch((cause) => {
       if (active) setGithubError(cause instanceof Error ? cause.message : String(cause));
@@ -33,7 +34,7 @@ export function SettingsView({ onClose, onHarnessesChanged }: SettingsViewProps)
     return () => {
       active = false;
     };
-  }, []);
+  }, [checkStatus]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">

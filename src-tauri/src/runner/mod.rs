@@ -26,7 +26,7 @@ use agent_client_protocol::v1::{
 use events::{Emit, EventWriter};
 use serde::Serialize;
 use serde_json::json;
-use std::{collections::{HashMap, HashSet, VecDeque}, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
+use std::{collections::{HashMap, HashSet, VecDeque}, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::Duration};
 use tauri::{Emitter, State};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -81,6 +81,7 @@ struct TaskControl {
     send_queue: Mutex<VecDeque<String>>,
     prompt_notify: Arc<tokio::sync::Notify>,
     abort: Mutex<Option<tokio::task::AbortHandle>>,
+    preserve_worktree: AtomicBool,
     revision: u64,
     stop: watch::Sender<bool>,
 }
@@ -121,14 +122,18 @@ impl Runner {
             conn.query_row("PRAGMA database_list", [], |row| row.get(2)).map_err(|e| e.to_string())?
         };
         let data_dir = std::path::Path::new(&database).parent().filter(|path| !path.as_os_str().is_empty()).ok_or("Cannot determine app data directory for worktree backup")?;
-        workspace::cleanup(std::path::Path::new(workspace_path), &task.id, data_dir)
+        workspace::cleanup(std::path::Path::new(workspace_path), &task.id, data_dir, matches!(task.status.as_str(), "completed" | "review"))
     }
-    fn cleanup_inactive_worktrees(&self, session_id: i64, plan: &Plan, running: &[String]) -> Result<(), String> {
-        let workspace_path = self.store.list_sessions()?.into_iter().find(|item| item.id == session_id).ok_or("unknown session")?.workspace_path;
+    fn cleanup_inactive_worktrees(&self, session_id: i64, plan: &Plan, running: &[String]) {
+        let workspace_path = self.store.list_sessions().and_then(|sessions| sessions.into_iter().find(|item| item.id == session_id).map(|item| item.workspace_path).ok_or_else(|| "unknown session".into()));
         for task in &plan.tasks {
-            if !running.contains(&task.id) { self.cleanup_worktree(&workspace_path, task)?; }
+            if running.contains(&task.id) { continue; }
+            let result = workspace_path.as_ref().map_err(Clone::clone).and_then(|path| self.cleanup_worktree(path, task));
+            if let Err(error) = result {
+                let events = EventWriter::new(self.store.clone(), session_id, task.id.clone(), self.emit.clone());
+                if let Err(emit_error) = events.append("agent_log", json!({"level": "error", "text": format!("Worktree cleanup failed: {error}")})) { eprintln!("Worktree cleanup failed: {error}; unable to record error: {emit_error}"); }
+            }
         }
-        Ok(())
     }
 
 
@@ -226,6 +231,7 @@ impl Runner {
                 send_queue: Mutex::new(VecDeque::new()),
                 prompt_notify: Arc::new(tokio::sync::Notify::new()),
                 abort: Mutex::new(None),
+                preserve_worktree: AtomicBool::new(false),
                 revision: plan.revision,
                 stop,
             });
@@ -247,6 +253,9 @@ impl Runner {
 
     fn stop(&self, session_id: i64, task_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
+        if self.plan(session_id)?.is_some_and(|plan| plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "review" | "completed"))) {
+            control.preserve_worktree.store(true, Ordering::Relaxed);
+        }
         Self::stop_control(&control)
     }
 
@@ -270,7 +279,8 @@ impl Runner {
         registry.sessions.remove(&session_id);
         let running: Vec<_> = registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect();
         let mut failure = None;
-        for (_, control) in &running {
+        for (task_id, control) in &running {
+            if plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "review" | "completed")) { control.preserve_worktree.store(true, Ordering::Relaxed); }
             if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
         }
         for (task_id, control) in &running {
@@ -283,11 +293,11 @@ impl Runner {
                 }
             }
         }
-        let plan = session::cancel(&self.store, session_id)?;
+        let cancelled = session::cancel(&self.store, session_id)?;
         let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
         drop(registry);
-        self.cleanup_inactive_worktrees(session_id, &plan, &running_ids)?;
-        match failure { Some(error) => Err(error), None => Ok(plan) }
+        self.cleanup_inactive_worktrees(session_id, &plan, &running_ids);
+        match failure { Some(error) => Err(error), None => Ok(cancelled) }
     }
 
     pub(crate) fn accept_session(&self, session_id: i64) -> Result<Plan, String> {
@@ -296,12 +306,16 @@ impl Runner {
         if plan.phase != "Review" { return Err("only a plan in Review can be accepted".into()); }
         registry.sessions.remove(&session_id);
         let running: Vec<_> = registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect();
-        for (_, control) in &running { Self::stop_control(control)?; }
-        let plan = session::accept(&self.store, session_id)?;
+        let mut failure = None;
+        for (task_id, control) in &running {
+            if plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "review" | "completed")) { control.preserve_worktree.store(true, Ordering::Relaxed); }
+            if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
+        }
+        let accepted = session::accept(&self.store, session_id)?;
         let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
         drop(registry);
-        self.cleanup_inactive_worktrees(session_id, &plan, &running_ids)?;
-        Ok(plan)
+        self.cleanup_inactive_worktrees(session_id, &plan, &running_ids);
+        match failure { Some(error) => Err(error), None => Ok(accepted) }
     }
 
     fn respond(&self, session_id: i64, task_id: &str, request_id: &str, decision: &str) -> Result<(), String> {
@@ -453,14 +467,22 @@ impl Runner {
         let result = self.run_task_attempts(session_id, &task, &workspace_path, control.clone(), stop).await;
         if *control.stop.borrow() {
             let runner = self.clone();
-            let cleanup_task = task.clone();
+            let mut cleanup_task = task.clone();
+            if control.preserve_worktree.load(Ordering::Relaxed) { cleanup_task.status = "review".into(); }
             let cleanup_path = workspace_path.clone();
-            match tauri::async_runtime::spawn_blocking(move || runner.cleanup_worktree(&cleanup_path, &cleanup_task)).await {
-                Ok(Ok(())) => {},
-                result => { if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"text": format!("Worktree cleanup failed: {result:?}")})); } }
+            let failure = match tauri::async_runtime::spawn_blocking(move || runner.cleanup_worktree(&cleanup_path, &cleanup_task)).await {
+                Ok(result) => result.err(),
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(error) = failure {
+                if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Worktree cleanup failed: {error}")})); }
             }
         }
-        if let Ok(mut queue) = control.send_queue.lock() { queue.clear(); }
+        if let Ok(mut queue) = control.send_queue.lock() {
+            if let Ok(events) = control.events.lock() {
+                for text in queue.drain(..) { let _ = events.append("undelivered_message", json!({"level": "error", "text": text})); }
+            }
+        }
         if let Ok(mut pending) = control.pending.lock() {
             for (request_id, permission) in std::mem::take(&mut *pending) {
                 if let Ok(events) = control.events.lock() {
@@ -679,10 +701,16 @@ impl Runner {
         let probe_store = self.store.clone();
         let probe_harness = harness.clone();
         let binary_version = tauri::async_runtime::spawn_blocking(move || {
-            let overrides = probe_store.harness_overrides().ok()?;
-            let path = std::env::var_os("PATH")?;
-            agent::CapabilityRegistry::get(&probe_harness)?.detect(&path, &overrides)?.capabilities.binary_version
-        }).await.map_err(|e| e.to_string())?;
+            let overrides = match probe_store.harness_overrides() {
+                Ok(overrides) => overrides,
+                Err(error) => return Err(error),
+            };
+            let Some(path) = std::env::var_os("PATH") else { return Ok(None); };
+            Ok(agent::CapabilityRegistry::get(&probe_harness).and_then(|adapter| adapter.detect(&path, &overrides)).and_then(|detected| detected.capabilities.binary_version))
+        }).await.map_err(|e| e.to_string())?.unwrap_or_else(|error| {
+            if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"text": format!("failed to read harness overrides: {error}")})); }
+            None
+        });
         let harness_version = binary_version.clone();
         let connection = Client.v1()
             .on_receive_notification(async move |notification: SessionNotification, _cx| {

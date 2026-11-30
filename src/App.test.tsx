@@ -1,11 +1,99 @@
-import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import type AppType from "./App";
+import type { createRoot as CreateRootType } from "react-dom/client";
 
-test("[ADR-0026.D1] asynchronous send and picker updates are guarded by the active session", async () => {
-  const source = await readFile(new URL("./App.tsx", import.meta.url), "utf8");
-  const picker = source.slice(source.indexOf("async function handlePickerSelection"), source.indexOf("async function handleSelectTeam"));
-  const send = source.slice(source.indexOf("async function handleSend"), source.indexOf("return (", source.indexOf("async function handleSend")));
-  expect(picker).toContain("if (activeSessionIdRef.current !== activeSession.id) return;");
-  expect(send).toContain("if (activeSessionIdRef.current !== activeSession.id) return;");
-  expect(send).toContain("activeSessionIdRef.current === activeSession.id && planGeneration.current === generation");
+GlobalRegistrator.register({ url: "http://localhost/" });
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const sessions = [1, 2].map((id) => ({ id, title: `Session ${id}`, workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] }));
+const project = { id: 1, name: "Project", rootPath: "/repo", isGit: true, createdAt: "2026-01-01" };
+const summaries = sessions.map((item) => ({ id: item.id, title: item.title, phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }));
+const harness = { runnable: true, executable_path: "/omp", launch_note: null, capabilities: { harness_id: "omp", display_name: "OMP", transport: "acp", transport_args: [], executable: "omp", binary_version: "1", models: null, effort_levels: null, features: {}, known_limitations: [] } };
+let modelGate = Promise.withResolvers<void>();
+let sendGate = Promise.withResolvers<never>();
+let persistedModel: string | null = null;
+let calls: string[] = [];
+Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
+Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+  transformCallback: () => 1,
+  invoke: async (command: string) => {
+    calls.push(command);
+    switch (command) {
+      case "project_tree": return [{ project, sessions: summaries }];
+      case "project_unassigned_sessions": case "teams_list": case "db_events": case "favorites_list": case "harness_settings_list": return [];
+      case "session_list": return sessions.map((session) => ({ ...session, model: session.id === 1 ? persistedModel : null }));
+      case "session_get_plan": return null;
+      case "list_detected_harnesses": return [harness];
+      case "agent_list_models": return { models: [{ id: "model-a", name: "Model A" }], currentModel: null, effort: null, status: "ready", note: null };
+      case "session_set_model": return modelGate.promise;
+      case "session_propose_plan": return sendGate.promise;
+      case "gh_check_status": return { installed: false, authenticated: false, username: null, message: "Unavailable" };
+      case "plugin:event|listen": return 1;
+      default: return null;
+    }
+  },
+} });
+let root: Root | undefined;
+let container: HTMLDivElement;
+let App: typeof AppType;
+let createRoot: typeof CreateRootType;
+beforeAll(async () => {
+  // React DOM and the app must load after DOM registration for native input events.
+  ({ createRoot } = await import("react-dom/client"));
+  ({ default: App } = await import("./App"));
+});
+afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); });
+afterAll(async () => { await GlobalRegistrator.unregister(); });
+async function mount() {
+  calls = []; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<App />); });
+}
+async function click(element: Element | null | undefined) {
+  expect(element).toBeTruthy();
+  await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+}
+
+test("[ADR-0026.D1] picker completion updates its original session, not the current session", async () => {
+  modelGate = Promise.withResolvers<void>();
+  await mount();
+  await click(container.querySelector('button[aria-haspopup="dialog"]'));
+  const option = [...container.querySelectorAll('[role="option"]')].find((element) => element.textContent?.includes("Model A"));
+  await click(option);
+  expect(calls).toContain("session_set_model");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { modelGate.resolve(); await modelGate.promise; await Promise.resolve(); await Promise.resolve(); });
+  expect(container.querySelector('button[aria-haspopup="dialog"]')?.textContent).not.toContain("Model A");
+  await click(container.querySelector('button[title="Session 1"]'));
+  expect(container.querySelector('button[aria-haspopup="dialog"]')?.textContent).toContain("Model A");
+});
+
+test("[ADR-0026.D1] picker failure resynchronizes its original session after switching", async () => {
+  modelGate = Promise.withResolvers<void>(); persistedModel = null;
+  await mount();
+  await click(container.querySelector('button[aria-haspopup="dialog"]'));
+  await click([...container.querySelectorAll('[role="option"]')].find((element) => element.textContent?.includes("Model A")));
+  await click(container.querySelector('button[title="Session 2"]'));
+  persistedModel = "model-a";
+  await act(async () => { modelGate.reject(new Error("picker failed")); await modelGate.promise.catch(() => {}); await Promise.resolve(); await Promise.resolve(); });
+  expect(container.textContent).not.toContain("picker failed");
+  expect(calls.filter((command) => command === "session_list").length).toBeGreaterThan(1);
+  await click(container.querySelector('button[title="Session 1"]'));
+  expect(container.querySelector('button[aria-haspopup="dialog"]')?.textContent).toContain("Model A");
+  persistedModel = null;
+});
+
+test("[ADR-0026.D1] a failed send cannot show an error in a newly selected session", async () => {
+  sendGate = Promise.withResolvers<never>();
+  await mount();
+  const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]');
+  expect(input).toBeTruthy();
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Investigate this"); input!.dispatchEvent(new Event("input", { bubbles: true })); });
+  await click(container.querySelector('button[aria-label="Send"]'));
+  expect(calls).toContain("session_propose_plan");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { sendGate.reject(new Error("send failed")); await sendGate.promise.catch(() => {}); });
+  expect(container.textContent).not.toContain("send failed");
+  expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
 });

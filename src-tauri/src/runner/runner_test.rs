@@ -237,6 +237,7 @@ fn setup() -> (Runner, i64, Arc<TaskControl>, watch::Receiver<bool>, PlanTask) {
         send_queue: Mutex::new(VecDeque::new()),
         prompt_notify: Arc::new(tokio::sync::Notify::new()),
         abort: Mutex::new(None),
+        preserve_worktree: AtomicBool::new(false),
         revision: 1,
         stop,
     });
@@ -572,6 +573,99 @@ fn queued_steer_is_not_logged_before_dispatch() { // [ADR-0026.D1]
     runner.send(session_id, "task", "not dispatched".into()).unwrap();
     assert_eq!(control.send_queue.lock().unwrap().len(), 1);
     assert!(!runner.store.events(session_id, 0, 100).unwrap().iter().any(|event| event.kind == "user_message" && event.payload["text"] == "not dispatched"));
+}
+
+#[test]
+fn stopped_turn_reports_each_undelivered_steer() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, control, stop, task) = setup();
+        runner.launch = Arc::new(|_| Some(launch("stop")));
+        session::propose(&runner.store, session_id, vec![task.clone()]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        session::transition(&runner.store, session_id, "task", "running").unwrap();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.run_task(session_id, task, cwd, control, stop).await });
+        wait_for(&runner.store, session_id, "permission_request", 1).await;
+        runner.send(session_id, "task", "first queued message".into()).unwrap();
+        runner.send(session_id, "task", "second queued message".into()).unwrap();
+        runner.stop(session_id, "task").unwrap();
+        handle.await.unwrap();
+        let events = runner.store.events(session_id, 0, 100).unwrap();
+        let texts: Vec<_> = events.iter().filter(|event| event.kind == "undelivered_message").map(|event| event.payload["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["first queued message", "second queued message"]);
+    });
+}
+
+#[test]
+fn cancel_keeps_state_and_cleans_other_tasks_after_backup_error() { // [ADR-0026.D1]
+    let root = std::env::temp_dir().join(format!("bentobox-cleanup-error-{}-{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let repo = root.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    }
+    let dirty = workspace::create(&repo, "dirty", "HEAD", true).unwrap().unwrap().worktree.path;
+    let clean = workspace::create(&repo, "clean", "HEAD", true).unwrap().unwrap().worktree.path;
+    std::fs::write(PathBuf::from(&dirty).join("work.txt"), "preserve").unwrap();
+    std::fs::write(root.join("worktree-backups"), "not a directory").unwrap();
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let session_id = store.create_session("active").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), session_id]).unwrap();
+    let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+    let (_, _, _, _, mut first) = setup();
+    first.id = "dirty".into(); first.worktree = true;
+    let mut second = first.clone(); second.id = "clean".into();
+    session::propose(&store, session_id, vec![first, second]).unwrap();
+    session::approve(&store, session_id, 1).unwrap();
+    assert_eq!(runner.cancel_session(session_id).unwrap().phase, "Cancelled");
+    assert!(PathBuf::from(dirty).exists());
+    assert!(!PathBuf::from(clean).exists());
+    let events = store.events(session_id, 0, 100).unwrap();
+    assert!(events.iter().any(|event| event.kind == "agent_log" && event.payload["text"].as_str().is_some_and(|text| text.contains("Worktree cleanup failed"))));
+    drop(runner); drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn accepting_plan_remains_closed_when_worktree_backup_fails() { // [ADR-0026.D1]
+    let root = std::env::temp_dir().join(format!("bentobox-accept-error-{}-{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let repo = root.join("repo"); std::fs::create_dir(&repo).unwrap();
+    for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    }
+    let worktree = workspace::create(&repo, "task", "HEAD", true).unwrap().unwrap().worktree.path;
+    std::fs::write(PathBuf::from(&worktree).join("work.txt"), "preserve").unwrap();
+    std::fs::write(root.join("worktree-backups"), "not a directory").unwrap();
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let session_id = store.create_session("active").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), session_id]).unwrap();
+    let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+    let (_, _, _, _, mut task) = setup(); task.worktree = true;
+    session::propose(&store, session_id, vec![task]).unwrap();
+    session::approve(&store, session_id, 1).unwrap();
+    for state in ["running", "review", "completed"] { session::transition(&store, session_id, "task", state).unwrap(); }
+    assert_eq!(runner.accept_session(session_id).unwrap().phase, "Closed");
+    assert!(PathBuf::from(worktree).exists());
+    assert!(store.events(session_id, 0, 100).unwrap().iter().any(|event| event.kind == "agent_log" && event.payload["level"] == "error"));
+    drop(runner); drop(store); std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn harness_override_read_failure_is_logged() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        runner.store.connection().unwrap().execute("DROP TABLE harness_paths", []).unwrap();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session_id, &task, &cwd, control, stop, launch("stop"), Duration::from_secs(5)).await });
+        let events = wait_for(&runner.store, session_id, "agent_log", 1).await;
+        assert!(events.iter().any(|event| event.kind == "agent_log" && event.payload["text"].as_str().is_some_and(|text| text.contains("failed to read harness overrides"))));
+        runner.stop(session_id, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
 }
 
 #[test]

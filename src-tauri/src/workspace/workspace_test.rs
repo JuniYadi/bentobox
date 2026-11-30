@@ -71,7 +71,7 @@ fn retry_reuses_existing_managed_worktree() { // [ADR-0026.D1]
 fn cleanup_removes_clean_worktree_and_branch() { // [ADR-0026.D1]
     let repo = Repo::new();
     let created = create(&repo.0, "clean", "main", true).unwrap().unwrap();
-    cleanup(&repo.0, "clean", repo.0.parent().unwrap()).unwrap();
+    cleanup(&repo.0, "clean", repo.0.parent().unwrap(), false).unwrap();
     assert!(!Path::new(&created.worktree.path).exists());
     assert!(git_output(&repo.0, &["show-ref", "--verify", "--quiet", "refs/heads/bentobox/clean"], true).unwrap().is_none());
 }
@@ -81,7 +81,7 @@ fn cleanup_backs_up_dirty_changes_before_removal() { // [ADR-0026.D1]
     let repo = Repo::new();
     let created = create(&repo.0, "dirty-backup", "main", true).unwrap().unwrap();
     fs::write(Path::new(&created.worktree.path).join("new.txt"), "precious changes\n").unwrap();
-    cleanup(&repo.0, "dirty-backup", repo.0.parent().unwrap()).unwrap();
+    cleanup(&repo.0, "dirty-backup", repo.0.parent().unwrap(), false).unwrap();
     let backup = fs::read_dir(repo.0.parent().unwrap().join("worktree-backups")).unwrap().next().unwrap().unwrap().path();
     assert!(fs::read_to_string(backup).unwrap().contains("+precious changes"));
     assert!(!Path::new(&created.worktree.path).exists());
@@ -94,8 +94,42 @@ fn cleanup_keeps_dirty_worktree_if_backup_fails() { // [ADR-0026.D1]
     fs::write(Path::new(&created.worktree.path).join("new.txt"), "preserve\n").unwrap();
     let not_a_directory = repo.0.parent().unwrap().join("file");
     fs::write(&not_a_directory, "file").unwrap();
-    assert!(cleanup(&repo.0, "failed-backup", &not_a_directory).is_err());
+    assert!(cleanup(&repo.0, "failed-backup", &not_a_directory, false).is_err());
     assert!(Path::new(&created.worktree.path).join("new.txt").exists());
+}
+
+#[test]
+fn committed_work_is_bundled_before_cleanup() { // [ADR-0026.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "committed", "main", true).unwrap().unwrap();
+    let path = Path::new(&created.worktree.path);
+    fs::write(path.join("commit.txt"), "valuable work\n").unwrap();
+    run(path, &["add", "commit.txt"]);
+    run(path, &["commit", "-m", "valuable work"]);
+    let commit = git(path, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+    cleanup(&repo.0, "committed", repo.0.parent().unwrap(), false).unwrap();
+    let backup = fs::read_dir(repo.0.parent().unwrap().join("worktree-backups")).unwrap().next().unwrap().unwrap().path();
+    let refs = Command::new("git").args(["bundle", "list-heads", backup.to_str().unwrap()]).output().unwrap();
+    assert!(refs.status.success());
+    assert!(String::from_utf8(refs.stdout).unwrap().contains(&commit));
+    assert!(!path.exists());
+}
+
+#[test]
+fn committed_worktree_survives_failed_backup_and_review_cleanup() { // [ADR-0026.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "committed-safe", "main", true).unwrap().unwrap();
+    let path = Path::new(&created.worktree.path);
+    fs::write(path.join("commit.txt"), "valuable work\n").unwrap();
+    run(path, &["add", "commit.txt"]);
+    run(path, &["commit", "-m", "valuable work"]);
+    let invalid = repo.0.parent().unwrap().join("not-a-directory");
+    fs::write(&invalid, "file").unwrap();
+    assert!(cleanup(&repo.0, "committed-safe", &invalid, false).is_err());
+    assert!(path.exists());
+    assert!(git_output(&repo.0, &["show-ref", "--verify", "--quiet", "refs/heads/bentobox/committed-safe"], true).unwrap().is_some());
+    cleanup(&repo.0, "committed-safe", repo.0.parent().unwrap(), true).unwrap();
+    assert!(path.exists());
 }
 
 #[test]

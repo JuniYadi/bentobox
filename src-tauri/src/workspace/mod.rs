@@ -151,23 +151,35 @@ fn remove(repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), 
     Ok(())
 }
 
-pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path) -> Result<(), String> {
+pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_committed: bool) -> Result<(), String> {
     validate_task_id(task_id)?;
     let path = managed_root(repo)?.join(task_id);
     let worktrees = list_all(repo)?;
     let Some(item) = worktrees.iter().find(|item| Path::new(&item.path) == path) else { return Ok(()); };
     if item.branch.as_deref() != Some(&format!("bentobox/{task_id}")) { return Err("Managed worktree is not on its task branch".into()); }
-    if !git(&path, &["status", "--porcelain", "--untracked-files=all"])?.is_empty() {
-        let backup_dir = data_dir.join("worktree-backups");
+    let branch = format!("bentobox/{task_id}");
+    let range = format!("HEAD..{branch}");
+    let commits: u64 = git(repo, &["rev-list", "--count", &range])?.trim().parse().map_err(|_| "Invalid Git commit count")?;
+    if preserve_committed && commits > 0 { return Ok(()); }
+    let dirty = !git(&path, &["status", "--porcelain", "--untracked-files=all"])?.is_empty();
+    let backup_dir = data_dir.join("worktree-backups");
+    let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+    if commits > 0 || dirty {
         std::fs::create_dir_all(&backup_dir).map_err(|e| format!("Cannot create worktree backup directory: {e}"))?;
+    }
+    if commits > 0 {
+        let bundle = backup_dir.join(format!("{task_id}-{timestamp}.bundle"));
+        let bundle_path = bundle.to_str().ok_or("Backup path is not UTF-8")?;
+        git(repo, &["bundle", "create", bundle_path, &branch]).map_err(|e| format!("Cannot write worktree commit backup: {e}"))?;
+    }
+    if dirty {
         git(&path, &["add", "-A"])?;
         let patch = git(&path, &["diff", "--cached", "--binary", "HEAD"])?;
-        let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
         let backup = backup_dir.join(format!("{task_id}-{timestamp}.patch"));
         std::fs::write(&backup, patch).map_err(|e| format!("Cannot write worktree backup {}: {e}", backup.display()))?;
     }
     remove(repo, task_id, true, true)?;
-    git(repo, &["branch", "-D", "--", &format!("bentobox/{task_id}")])?;
+    git(repo, &["branch", "-D", "--", &branch])?;
     Ok(())
 }
 
