@@ -37,7 +37,7 @@ export function CustomHarnesses({ onChanged }: { onChanged?: () => void }) {
     {error && <p role="alert">{error}</p>}
     {items.map((item) => <div key={item.id} className="flex items-center justify-between gap-2"><span>{item.name} · {item.command}</span><Button variant="outline" size="sm" disabled={busy} onClick={() => void save(items.filter((entry) => entry.id !== item.id))}>Remove {item.name}</Button></div>)}
     <Input aria-label="Custom harness name" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} placeholder="Name" />
-    <Input aria-label="Custom harness command" value={command} disabled={busy} onChange={(event) => setCommand(event.target.value)} placeholder="Executable command or absolute path" />
+    <Input aria-label="Custom harness command" value={command} disabled={busy} onChange={(event) => setCommand(event.target.value)} placeholder="Absolute path to the executable" />
     <textarea aria-label="Custom harness arguments" value={args} disabled={busy} onChange={(event) => setArgs(event.target.value)} placeholder="Arguments, one per line" className="w-full rounded border bg-background p-2" />
     <Button disabled={busy} onClick={() => void add()}>Add custom harness</Button>
   </section>;

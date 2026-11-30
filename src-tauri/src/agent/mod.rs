@@ -91,11 +91,11 @@ fn custom_launch(item: &CustomHarness, path: &OsStr) -> Option<LaunchSpec> {
 }
 
 pub(crate) fn custom_launch_for(store: &Store, id: &str, path: &OsStr) -> Result<Option<LaunchSpec>, String> {
-    Ok(store.custom_harnesses()?.iter().find(|item| item.id == id).and_then(|item| custom_launch(item, path)))
+    Ok(store.verified_custom_harnesses()?.iter().find(|item| item.id == id).and_then(|item| custom_launch(item, path)))
 }
 
 fn detect_custom(store: &Store, path: &OsStr) -> Result<Vec<DetectedHarness>, String> {
-    Ok(store.custom_harnesses()?.into_iter().filter_map(|item| {
+    Ok(store.verified_custom_harnesses()?.into_iter().filter_map(|item| {
         let spec = custom_launch(&item, path)?;
         let version = probe_version(&spec.program);
         Some(DetectedHarness { capabilities: CapabilityDescriptor { harness_id: item.id, display_name: item.name, executable: item.command, transport: TransportKind::Acp, transport_args: item.args, binary_version: version, models: None, effort_levels: None, features: Features::UNKNOWN, known_limitations: vec!["Capabilities have not been verified".into()] }, executable_path: spec.program, runnable: true, launch_note: None })

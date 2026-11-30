@@ -99,12 +99,27 @@ fn valid_keybindings(raw: &str, mac: bool) -> bool {
         && bindings.values().filter_map(Value::as_str).collect::<std::collections::HashSet<_>>().len() == SHORTCUT_ACTIONS.len()
 }
 
+fn custom_verified_key(id: &str) -> String { format!("custom_harness_verified:{id}") }
+
 impl Store {
     pub(crate) fn setting_value(&self, key: &str) -> Result<Option<Value>, String> {
         self.setting_get_with(REGISTRY, key)
     }
-    pub(crate) fn custom_harnesses(&self) -> Result<Vec<crate::agent::CustomHarness>, String> {
-        self.setting_value("harness.custom")?.and_then(|v| v.as_str().map(str::to_owned)).map(|s| serde_json::from_str(&s).map_err(|e| e.to_string())).transpose().map(Option::unwrap_or_default)
+    pub(crate) fn setting_set(&self, key: &str, value: &Value) -> Result<(), String> {
+        self.setting_set_with(REGISTRY, key, value)
+    }
+    /// Custom harnesses whose command passed `--version` verification when it was saved. Detection and launch read only these,
+    /// so a value that reached the store any other way is never executed.
+    pub(crate) fn verified_custom_harnesses(&self) -> Result<Vec<crate::agent::CustomHarness>, String> {
+        let stored: Vec<crate::agent::CustomHarness> = self.setting_value("harness.custom")?.and_then(|v| v.as_str().map(str::to_owned)).map(|s| serde_json::from_str(&s).map_err(|e| e.to_string())).transpose()?.unwrap_or_default();
+        let mut verified = Vec::with_capacity(stored.len());
+        for item in stored {
+            if self.custom_harness_verified(&item.id)?.as_deref() == Some(item.command.as_str()) { verified.push(item); }
+        }
+        Ok(verified)
+    }
+    fn custom_harness_verified(&self, id: &str) -> Result<Option<String>, String> {
+        Ok(self.capability(&custom_verified_key(id))?.and_then(|v| v.as_str().map(str::to_owned)))
     }
 
     pub(crate) fn worktree_config(&self) -> Result<(Option<std::path::PathBuf>, usize, Vec<std::path::PathBuf>), String> {
@@ -181,6 +196,13 @@ impl Store {
             self.connection()?.execute(query, params![key, def.value_type.name(), raw]).map_err(|e| e.to_string())?;
             return Ok(());
         }
+        let items: Vec<crate::agent::CustomHarness> = serde_json::from_str(value.as_str().ok_or("Invalid custom harness configuration")?).map_err(|e| e.to_string())?;
+        // A command becomes launchable only by passing the same check as a harness path override, before anything is stored.
+        // Entries whose command was already verified are not run again, so removing one entry never depends on the others still working.
+        for item in &items {
+            if self.custom_harness_verified(&item.id)?.as_deref() == Some(item.command.as_str()) { continue; }
+            crate::harness_paths::validate_path(std::path::Path::new(&item.command), crate::harness_paths::PathKind::Executable).map_err(|e| format!("custom harness {}: {e}", item.name))?;
+        }
         let mut conn = self.connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         {
@@ -188,12 +210,17 @@ impl Store {
             let mut ids = std::collections::HashSet::new();
             if let Some(previous) = previous {
                 let stored: String = serde_json::from_str(&previous).map_err(|e| e.to_string())?;
-                let items: Vec<crate::agent::CustomHarness> = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
-                ids.extend(items.into_iter().map(|item| item.id));
+                let old: Vec<crate::agent::CustomHarness> = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
+                ids.extend(old.into_iter().map(|item| item.id));
             }
-            let items: Vec<crate::agent::CustomHarness> = serde_json::from_str(value.as_str().ok_or("Invalid custom harness configuration")?).map_err(|e| e.to_string())?;
-            ids.extend(items.into_iter().map(|item| item.id));
-            for id in ids { crate::harness_paths::invalidate_catalog(&tx, &id)?; }
+            ids.extend(items.iter().map(|item| item.id.clone()));
+            for id in &ids {
+                tx.execute("DELETE FROM capability_cache WHERE key = ?1", [custom_verified_key(id)]).map_err(|e| e.to_string())?;
+                crate::harness_paths::invalidate_catalog(&tx, id)?;
+            }
+            for item in &items {
+                tx.execute("INSERT INTO capability_cache (key, value) VALUES (?1, ?2)", params![custom_verified_key(&item.id), serde_json::to_string(&item.command).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+            }
         }
         tx.execute(query, params![key, def.value_type.name(), raw]).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -223,7 +250,7 @@ pub async fn settings_get(store: State<'_, Store>, key: String) -> Result<Option
 #[tauri::command]
 pub async fn settings_set(store: State<'_, Store>, key: String, value: Value) -> Result<(), String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || store.setting_set_with(REGISTRY, &key, &value)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || store.setting_set(&key, &value)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
