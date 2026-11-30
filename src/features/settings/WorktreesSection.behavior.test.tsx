@@ -28,3 +28,28 @@ test("[ADR-0030.D4] prune is disabled when all managed worktrees are active", as
   expect(button.title).toContain("No inactive worktrees");
   await act(async () => root.unmount()); node.remove();
 });
+
+test("[ADR-0030.D4] a prune that removes some worktrees and fails on one shows both outcomes", async () => {
+  let pruned = false;
+  ipc.handler = async (command) => {
+    if (command === "project_list") return [{ id: 1, name: "repo", rootPath: "/repo", isGit: true }];
+    if (command === "settings_get_all") return {};
+    if (command === "list_worktrees") return pruned ? [{ path: "/wt/b-blocked", branch: "bentobox/b-blocked" }] : [{ path: "/wt/a-first", branch: "bentobox/a-first" }, { path: "/wt/b-blocked", branch: "bentobox/b-blocked" }, { path: "/wt/c-last", branch: "bentobox/c-last" }];
+    if (command === "workspace_prune_candidates") return pruned ? [{ path: "/wt/b-blocked", branch: "bentobox/b-blocked" }] : [{ path: "/wt/a-first", branch: null }, { path: "/wt/b-blocked", branch: null }, { path: "/wt/c-last", branch: null }];
+    if (command === "workspace_prune_worktrees") { pruned = true; return { removed: ["/wt/a-first", "/wt/c-last"], failures: [{ path: "/wt/b-blocked", error: "worktree has ignored files; preserved at /wt/b-blocked" }] }; }
+    throw new Error(`Unexpected command ${command}`);
+  };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  const find = (label: string) => Array.from(document.body.querySelectorAll("button")).find((item) => item.textContent === label)!;
+  await act(async () => { find("Prune inactive worktrees").click(); });
+  await act(async () => { find("Prune").click(); });
+  const status = node.querySelector('[role="status"]')!.textContent!;
+  expect(status).toContain("Pruned 2 worktrees.");
+  expect(status).toContain("/wt/a-first");
+  expect(status).toContain("/wt/c-last");
+  const alert = node.querySelector('[role="alert"]')!.textContent!;
+  expect(alert).toContain("1 worktree was not pruned.");
+  expect(alert).toContain("/wt/b-blocked: worktree has ignored files");
+  await act(async () => root.unmount()); node.remove();
+});

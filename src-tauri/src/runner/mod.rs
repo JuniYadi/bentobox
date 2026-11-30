@@ -265,7 +265,7 @@ impl Runner {
         workspace::prune_candidates(std::path::Path::new(repo_path), &self.protected_worktrees(&registry)?)
     }
 
-    fn prune_worktrees(&self, repo_path: &str) -> Result<usize, String> {
+    fn prune_worktrees(&self, repo_path: &str) -> Result<workspace::PruneResult, String> {
         // Keep the registry locked until removal finishes so scheduling cannot start a task in a pruned worktree.
         let registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
         let protected = self.protected_worktrees(&registry)?;
@@ -1264,7 +1264,7 @@ pub fn runner_stop(runner: State<'_, Runner>, session_id: i64, task_id: String) 
 pub fn runner_running_count(runner: State<'_, Runner>) -> Result<usize, String> { runner.running_count() }
 /// @adr ADR-0026.D1
 #[tauri::command]
-pub async fn workspace_prune_worktrees(runner: State<'_, Runner>, repo_path: String) -> Result<usize, String> {
+pub async fn workspace_prune_worktrees(runner: State<'_, Runner>, repo_path: String) -> Result<workspace::PruneResult, String> {
     let runner = runner.inner().clone();
     tauri::async_runtime::spawn_blocking(move || runner.prune_worktrees(&repo_path)).await.map_err(|error| error.to_string())?
 }

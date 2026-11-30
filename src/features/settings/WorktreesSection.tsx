@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "../../components/ui/alert-dialog";
 import { Button } from "../../components/ui/button";
 import { projectList, type Project } from "../project/api";
-import { listWorktrees, pruneCandidates, pruneWorktrees, type Worktree } from "../workspace/api";
+import { listWorktrees, pruneCandidates, pruneWorktrees, type PruneResult, type Worktree } from "../workspace/api";
 import { settingsGetAll, settingsSet } from "./api";
 
 /** @adr ADR-0030.D4 */
@@ -22,7 +22,7 @@ export function WorktreesSection() {
   const [inventoryError, setInventoryError] = useState(false);
   const [inventoryRetry, setInventoryRetry] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<PruneResult | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -70,10 +70,10 @@ export function WorktreesSection() {
   async function prune() {
     setBusy(true); setResult(null);
     try {
-      const count = await pruneWorktrees(repo);
+      const pruned = await pruneWorktrees(repo);
+      setResult(pruned); setError(null);
       const [remaining, eligible] = await Promise.all([listWorktrees(repo, true), pruneCandidates(repo)]);
       setWorktrees(remaining); setEligibleCount(eligible.length);
-      setResult(`Pruned ${count} worktree${count === 1 ? "" : "s"}.`); setError(null);
     } catch (cause) { setError(String(cause)); setInventoryError(true); }
     finally { setBusy(false); }
   }
@@ -88,6 +88,7 @@ export function WorktreesSection() {
     <label className="block">Project <select aria-label="Worktree project" value={repo} onChange={(event) => setRepo(event.target.value)} disabled={busy || !loaded || projects.length === 0} className="rounded border bg-background px-2 py-1">{projects.map((project) => <option key={project.id} value={project.rootPath}>{project.name}</option>)}</select></label>
     {busy || inventoryLoading ? <p>Loading worktrees…</p> : !loaded || inventoryError ? null : worktrees.length === 0 ? <p>No managed worktrees.</p> : <ul>{worktrees.map((item) => <li key={item.path}>{item.branch ?? item.path}</li>)}</ul>}
     <AlertDialog><AlertDialogTrigger asChild><Button disabled={busy || !loaded || inventoryLoading || inventoryError || !repo || eligibleCount === 0} title={inventoryError ? "Worktree inventory unavailable" : inventoryLoading ? "Loading worktrees" : eligibleCount === 0 ? "No inactive worktrees to prune" : undefined}>Prune inactive worktrees</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Prune inactive worktrees?</AlertDialogTitle><AlertDialogDescription>Running and review tasks are kept. Uncommitted changes are backed up before removal.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void prune()}>Prune</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-    {result && <p role="status">{result}</p>}
+    {result && <div role="status"><p>Pruned {result.removed.length} worktree{result.removed.length === 1 ? "" : "s"}.</p>{result.removed.length > 0 && <ul>{result.removed.map((path) => <li key={path}>Removed {path}</li>)}</ul>}</div>}
+    {result && result.failures.length > 0 && <div role="alert"><p>{result.failures.length} worktree{result.failures.length === 1 ? " was" : "s were"} not pruned.</p><ul>{result.failures.map((failure) => <li key={failure.path}>{failure.path}: {failure.error}</li>)}</ul></div>}
   </section>;
 }

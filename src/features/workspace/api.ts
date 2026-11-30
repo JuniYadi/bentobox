@@ -28,7 +28,13 @@ export function removeWorktree(repoPath: string, taskId: string, force: boolean,
 }
 
 /** @adr ADR-0030.D4 */
-export function pruneWorktrees(repoPath: string): Promise<number> {
+export interface PruneResult {
+  removed: string[];
+  failures: { path: string; error: string }[];
+}
+
+/** @adr ADR-0030.D4 */
+export function pruneWorktrees(repoPath: string): Promise<PruneResult> {
   return invoke("workspace_prune_worktrees", { repoPath });
 }
 

@@ -234,14 +234,33 @@ pub(crate) fn prune_candidates(repo: &Path, protected: &std::collections::HashSe
     Ok(list(repo, true)?.into_iter().filter(|worktree| Path::new(&worktree.path).file_name().and_then(|name| name.to_str()).is_some_and(|id| !protected.contains(id))).collect())
 }
 
-pub(crate) fn prune(repo: &Path, protected: &std::collections::HashSet<String>, data_dir: &Path) -> Result<usize, String> {
-    let mut removed = 0;
+#[derive(Debug, Serialize)]
+pub struct PruneFailure {
+    pub path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct PruneResult {
+    pub removed: Vec<String>,
+    pub failures: Vec<PruneFailure>,
+}
+
+/// Removes every inactive worktree it can. One worktree failing (for example because it holds ignored files) is reported
+/// and the rest are still processed; only a failure to list the candidates aborts the run.
+pub(crate) fn prune(repo: &Path, protected: &std::collections::HashSet<String>, data_dir: &Path) -> Result<PruneResult, String> {
+    let mut result = PruneResult::default();
     for worktree in prune_candidates(repo, protected)? {
-        let Some(task_id) = Path::new(&worktree.path).file_name().and_then(|name| name.to_str()) else { continue; };
-        cleanup(repo, task_id, data_dir, false)?;
-        removed += 1;
+        let outcome = match Path::new(&worktree.path).file_name().and_then(|name| name.to_str()) {
+            Some(task_id) => cleanup(repo, task_id, data_dir, false),
+            None => Err("worktree path has no directory name".to_string()),
+        };
+        match outcome {
+            Ok(()) => result.removed.push(worktree.path),
+            Err(error) => result.failures.push(PruneFailure { path: worktree.path, error }),
+        }
     }
-    Ok(removed)
+    Ok(result)
 }
 
 #[tauri::command]
