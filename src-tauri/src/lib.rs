@@ -130,7 +130,8 @@ pub fn run() {
             workspace::merge_worktree_command,
             workspace::discard_worktree_with_backup,
             workspace::get_repo_branch,
-            runner::runner_retry
+            runner::runner_retry,
+            session::session_plan_goal
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

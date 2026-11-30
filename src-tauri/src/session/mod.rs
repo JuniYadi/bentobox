@@ -272,16 +272,25 @@ pub async fn session_propose_plan(store: State<'_, Store>, session_id: i64, task
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || { let plan = propose(&store, session_id, tasks)?; auto_approve_small_plan(&store, plan) }).await.map_err(|e| e.to_string())?
 }
+/// Non-empty feedback asks the read-only orchestrator to revise the user's edited tasks; without feedback the
+/// edited tasks are saved directly. Both only replace `expected_revision` while it is still unapproved.
 /// @adr ADR-0010.D1
+/// @adr ADR-0028.D3
 #[tauri::command]
-pub async fn session_revise_plan(store: State<'_, Store>, session_id: i64, tasks: Vec<PlanTask>, feedback: Option<String>) -> Result<Plan, String> {
+pub async fn session_revise_plan(store: State<'_, Store>, runner: State<'_, crate::runner::Runner>, session_id: i64, tasks: Vec<PlanTask>, feedback: Option<String>, expected_revision: i64) -> Result<Plan, String> {
+    let expected = u64::try_from(expected_revision).map_err(|_| "plan revision must not be negative".to_string())?;
+    if let Some(feedback) = feedback.filter(|text| !text.trim().is_empty()) {
+        return runner.inner().clone().revise_plan(session_id, tasks, feedback, expected).await;
+    }
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        if feedback.as_deref().is_some_and(|text| !text.trim().is_empty()) {
-            return Err("Orchestrator plan revision is unavailable; feedback was not submitted".into());
-        }
-        propose(&store, session_id, tasks)
-    }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || propose_with(&store, session_id, tasks, ProposeGuard::Revision(expected), None)).await.map_err(|e| e.to_string())?
+}
+/// Asks the read-only orchestrator for the first plan of `goal` in this session.
+/// @adr ADR-0010.D1
+/// @adr ADR-0028.D3
+#[tauri::command]
+pub async fn session_plan_goal(runner: State<'_, crate::runner::Runner>, session_id: i64, goal: String) -> Result<Plan, String> {
+    runner.inner().clone().plan_goal(session_id, goal).await
 }
 /// @adr ADR-0010.D1
 #[tauri::command]
