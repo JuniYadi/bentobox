@@ -81,6 +81,34 @@ fn session_deletion_preserves_active_and_unrelated_work() {
     cleanup(&root);
 }
 
+// [ADR-0037.D6] Archiving closes sessions and unarchiving restores their prior state, including after repeated requests.
+#[test]
+fn archive_closes_and_restores_original_state() {
+    let (store, root) = store();
+    let active = store.create_session("active").unwrap();
+    let closed = store.create_session("closed").unwrap();
+    archive(&store, active, true).unwrap();
+    archive(&store, active, true).unwrap();
+    archive(&store, closed, true).unwrap();
+    {
+        let conn = store.connection().unwrap();
+        assert_eq!(conn.query_row("SELECT state FROM sessions WHERE id = ?1", [active], |row| row.get::<_, String>(0)).unwrap(), "closed");
+        assert_eq!(conn.query_row("SELECT state FROM sessions WHERE id = ?1", [closed], |row| row.get::<_, String>(0)).unwrap(), "closed");
+    }
+    drop(store);
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    archive(&store, active, false).unwrap();
+    archive(&store, active, false).unwrap();
+    archive(&store, closed, false).unwrap();
+    {
+        let conn = store.connection().unwrap();
+        assert_eq!(conn.query_row("SELECT state FROM sessions WHERE id = ?1", [active], |row| row.get::<_, String>(0)).unwrap(), "active");
+        assert_eq!(conn.query_row("SELECT state FROM sessions WHERE id = ?1", [closed], |row| row.get::<_, String>(0)).unwrap(), "closed");
+    }
+    drop(store);
+    cleanup(&root);
+}
+
 // [ADR-0022.D1] Session effort persists across reopen and unknown sessions are rejected.
 #[test]
 fn session_effort_persists() {

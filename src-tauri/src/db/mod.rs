@@ -121,6 +121,7 @@ impl Store {
         if version < 10 {
             tx.execute_batch(
                 "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE sessions ADD COLUMN archived_previous_state TEXT;
                  CREATE INDEX sessions_archived ON sessions(archived);
                  CREATE VIRTUAL TABLE search_index USING fts5(source UNINDEXED, source_id UNINDEXED, content);
                  INSERT INTO search_index SELECT 'project', id, name FROM projects;

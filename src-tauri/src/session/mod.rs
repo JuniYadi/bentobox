@@ -386,7 +386,12 @@ fn rename(store: &Store, id: i64, title: &str) -> Result<(), String> {
 
 fn archive(store: &Store, id: i64, archived: bool) -> Result<(), String> {
     let conn = store.connection()?;
-    if conn.execute("UPDATE sessions SET archived = ?2 WHERE id = ?1", rusqlite::params![id, archived]).map_err(|e| e.to_string())? == 0 { return Err("unknown session".into()); }
+    let sql = if archived {
+        "UPDATE sessions SET archived_previous_state = CASE WHEN archived = 0 THEN state ELSE archived_previous_state END, state = 'closed', archived = 1 WHERE id = ?1"
+    } else {
+        "UPDATE sessions SET state = CASE WHEN archived = 1 THEN COALESCE(archived_previous_state, state) ELSE state END, archived_previous_state = NULL, archived = 0 WHERE id = ?1"
+    };
+    if conn.execute(sql, [id]).map_err(|e| e.to_string())? == 0 { return Err("unknown session".into()); }
     Ok(())
 }
 
