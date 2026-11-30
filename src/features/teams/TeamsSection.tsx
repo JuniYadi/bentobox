@@ -3,6 +3,7 @@ import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
 import { Badge } from "../../components/ui/badge";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../components/ui/alert-dialog";
 import { listDetectedHarnesses, agentListModels, type DetectedHarness } from "../agent/api";
 import { getAuthStatus, type AuthStatus } from "../auth/api";
 import { settingsGet, settingsSet } from "../settings/api";
@@ -90,6 +91,9 @@ export function TeamsSection(props?: TeamsSectionProps) {
   const previewDiffsRef = useRef<GeneratedTeamDiff[] | null>(props?.initialPreview ?? null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
+  const [deleteCandidate, setDeleteCandidate] = useState<Team | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
 
   // Defaults state
   const [defaultEffort, setDefaultEffort] = useState<"low" | "medium" | "high">(
@@ -225,11 +229,19 @@ export function TeamsSection(props?: TeamsSectionProps) {
   };
 
   const handleDeleteTeam = async (id: string) => {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
     try {
       await teamsDelete(id);
       setTeams((prev) => (prev ? prev.filter((t) => t.id !== id) : []));
+      setDeleteCandidate(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
+      setDeleteCandidate(null);
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
     }
   };
 
@@ -580,7 +592,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
                       variant="ghost"
                       size="sm"
                       className="text-muted-foreground hover:text-foreground"
-                      onClick={() => handleDeleteTeam(team.id)}
+                      onClick={() => setDeleteCandidate(team)}
                       aria-label={`Delete team ${team.name}`}
                     >
                       Delete
@@ -747,6 +759,12 @@ export function TeamsSection(props?: TeamsSectionProps) {
           ))}
         </div>
       </section>
+      <AlertDialog open={deleteCandidate !== null} onOpenChange={(open) => { if (!open && !deleting) setDeleteCandidate(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle>Delete team '{deleteCandidate?.name}'?</AlertDialogTitle><AlertDialogDescription>This removes the team configuration. Existing sessions are preserved.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={deleting} onClick={() => { if (deleteCandidate) void handleDeleteTeam(deleteCandidate.id); }}>Delete</Button></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Defaults section */}
       <section aria-label="Routing defaults">

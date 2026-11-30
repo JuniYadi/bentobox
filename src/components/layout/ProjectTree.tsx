@@ -1,6 +1,7 @@
 import { Check, ChevronDown, ChevronRight, Plus, TriangleAlert } from "lucide-react";
 import { SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { sessionGlyph, type Project, type ProjectSession } from "../../features/project/api";
+import { Skeleton } from "../ui/skeleton";
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0019.D1 */
@@ -46,6 +47,7 @@ export function ProjectTree({ projects, sessionsByProject, unassignedSessions = 
     <SidebarGroupLabel>Projects</SidebarGroupLabel>
     <SidebarGroupAction aria-label="Add project" title="Add project" onClick={onAddProject}><Plus /></SidebarGroupAction>
     <SidebarGroupContent>
+      {loading && <div aria-busy="true" aria-label="Loading project tree" className="space-y-3 px-2 py-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="ml-4 h-4 w-4/5" /><Skeleton className="ml-4 h-4 w-3/5" /></div>}
       {matches.map((project) => {
         const sessions = (sessionsByProject[project.id] ?? []).filter((item) => project.name.toLowerCase().includes(search) || item.title.toLowerCase().includes(search));
         const isOpen = expanded[project.id] ?? true;
