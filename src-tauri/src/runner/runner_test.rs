@@ -241,9 +241,13 @@ for line in sys.stdin:
             if scenario == 'orch_mutate':
                 with open(os.path.join(cwd, 'stray.txt'), 'w') as stray: stray.write('changed')
             if scenario == 'orch_slow': time.sleep(0.8)
-            if scenario == 'orch_write':
+            if scenario == 'orch_mode_leave':
+                update(prompt_session, {'sessionUpdate':'current_mode_update','currentModeId':'default'})
+                continue
+            if scenario in ('orch_write', 'orch_fetch'):
                 orch_pending = (prompt_id, prompt_session, plan_json)
-                send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'sessionId':prompt_session,'toolCall':{'toolCallId':'edit-1','title':'Edit src/main.rs','kind':'edit'},'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Deny','kind':'reject_once'}]}})
+                kind, title = ('fetch', 'Fetch https://example.invalid') if scenario == 'orch_fetch' else ('edit', 'Edit src/main.rs')
+                send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'sessionId':prompt_session,'toolCall':{'toolCallId':'edit-1','title':title,'kind':kind},'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Deny','kind':'reject_once'}]}})
                 continue
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Plan:\n' + plan_json}})
             reply(prompt_id, {'stopReason':'end_turn'})
@@ -325,7 +329,7 @@ for line in sys.stdin:
             text = 'correct' if a.get('optionId') == 'yes' and b.get('optionId') == 'no' else 'incorrect'
             update(sess_id, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':text}})
             if p_id: reply(p_id, {'stopReason':'end_turn'})
-        elif scenario == 'orch_write':
+        elif scenario in ('orch_write', 'orch_fetch'):
             if msg['result']['outcome'].get('optionId') != 'no': sys.exit(8)
             update(orch_pending[1], {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Edit was denied.\n' + orch_pending[2]}})
             reply(orch_pending[0], {'stopReason':'end_turn'})
@@ -3445,4 +3449,92 @@ fn dispatched_handoff_starts_with_its_prompt_and_base_branch() {
         runner.shutdown();
         std::fs::remove_dir_all(root).unwrap();
     });
+}
+
+// [ADR-0010.D1] Fetch is not a read tool for the orchestrator; its permission request is denied.
+#[test]
+fn orchestrator_fetch_permission_is_denied() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_fetch");
+        runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1).await.unwrap();
+        let events = store.events(session_id, 0, 1000).unwrap();
+        assert!(events.iter().any(|event| event.kind == "agent_log" && event.payload["text"].as_str().is_some_and(|text| text.contains("denied: Fetch"))));
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] Leaving read-only mode mid-turn cancels the turn at once instead of waiting for it to end.
+#[test]
+fn orchestrator_leaving_read_only_mode_aborts_the_turn() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_mode_leave");
+        let before = current_plan(&store, session_id);
+        let error = tokio::time::timeout(Duration::from_secs(10), runner.revise_plan(session_id, before.tasks.clone(), "split it".into(), 1)).await.expect("turn was not aborted").unwrap_err();
+        assert!(error.contains("left its read-only mode"), "{error}");
+        assert_eq!(current_plan(&store, session_id), before);
+        assert!(runner.registry.lock().unwrap().orchestrating.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] The workspace snapshot never opens a FIFO or follows a symlink, so it cannot hang the call.
+#[test]
+fn orchestrator_snapshot_skips_fifos_and_symlinks() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_valid");
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        std::os::unix::fs::symlink(root.join("pipe"), root.join("link")).unwrap();
+        let plan = tokio::time::timeout(Duration::from_secs(10), runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1)).await.expect("snapshot hung").unwrap();
+        assert_eq!(plan.revision, 2);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+fn orch_reply(tasks: serde_json::Value) -> String { format!("```json\n{tasks}\n```") }
+
+fn prior_task(id: &str, pinned: bool) -> PlanTask {
+    let (_, _, _, _, mut task) = setup();
+    task.id = id.into();
+    task.harness = "claude".into();
+    task.pinned = pinned;
+    task
+}
+
+// [ADR-0011.D1] The orchestrator cannot assign a team, which would replace the allowed harness at run time.
+#[test]
+fn orchestrator_team_assignment_is_rejected_unless_kept() {
+    let harnesses = vec!["codex".to_owned()];
+    let reply = orch_reply(json!([{"id": "b", "title": "B", "harness": "codex", "team": "anything"}]));
+    let error = orchestrator::parse_plan_reply(&reply, &[], &harnesses, false).unwrap_err();
+    assert!(error.contains("only the user can assign teams"), "{error}");
+    let mut kept = prior_task("b", false);
+    kept.team = "anything".into();
+    let tasks = orchestrator::parse_plan_reply(&reply, &[kept], &harnesses, false).unwrap();
+    assert_eq!(tasks[0].team, "anything");
+}
+
+// [ADR-0028.D2] A revision may not drop a pinned task, and keeps a task's handoff prompt and base branch.
+#[test]
+fn orchestrator_revision_keeps_pinned_tasks_and_handoff_fields() {
+    let harnesses = vec!["codex".to_owned()];
+    let reply = orch_reply(json!([{"id": "b", "title": "B", "harness": "codex"}]));
+    let error = orchestrator::parse_plan_reply(&reply, &[prior_task("a", true)], &harnesses, false).unwrap_err();
+    assert!(error.contains("dropped pinned task a"), "{error}");
+    let mut prior = prior_task("b", false);
+    prior.prompt = Some("envelope".into());
+    prior.base_branch = Some("bentobox/src".into());
+    let tasks = orchestrator::parse_plan_reply(&reply, &[prior], &harnesses, false).unwrap();
+    assert_eq!(tasks[0].prompt.as_deref(), Some("envelope"));
+    assert_eq!(tasks[0].base_branch.as_deref(), Some("bentobox/src"));
+}
+
+// [ADR-0028.D3] Task count, id length and the reserved orchestrator id are bounded.
+#[test]
+fn orchestrator_reply_limits_are_enforced() {
+    let harnesses = vec!["codex".to_owned()];
+    let many: Vec<_> = (0..51).map(|i| json!({"id": format!("t{i}"), "title": "T", "harness": "codex"})).collect();
+    assert!(orchestrator::parse_plan_reply(&orch_reply(json!(many)), &[], &harnesses, false).unwrap_err().contains("at most 50"));
+    let long = "a".repeat(65);
+    assert!(orchestrator::parse_plan_reply(&orch_reply(json!([{"id": long, "title": "T", "harness": "codex"}])), &[], &harnesses, false).unwrap_err().contains("invalid task id"));
+    assert!(orchestrator::parse_plan_reply(&orch_reply(json!([{"id": "orchestrator", "title": "T", "harness": "codex"}])), &[], &harnesses, false).unwrap_err().contains("invalid task id"));
 }

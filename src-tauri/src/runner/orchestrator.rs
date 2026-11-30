@@ -2,6 +2,11 @@
 // @adr ADR-0018.D3
 // @adr ADR-0017.D1
 //! One read-only ACP call that plans or revises a session's tasks (ADR-0010.D1 orchestrator boundary).
+//!
+//! Read-only rests on three checks: an advertised read-only mode, denial of every mutating permission request,
+//! and a git snapshot (HEAD, `git status` and the content of changed or untracked regular files) taken before
+//! and after the call. The snapshot cannot see ignored files, paths outside the repository, or `.git` itself
+//! (hooks, config, refs other than HEAD), so a harness that writes there without asking is not detected.
 use super::*;
 use crate::session::{Actor, ProposeGuard, Tool, ToolPolicy};
 use agent_client_protocol::v1::schema::{SessionUpdate, ToolKind};
@@ -14,11 +19,21 @@ pub(crate) const ORCHESTRATE_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const ORCHESTRATOR_TASK: &str = "orchestrator";
 /// Advertised mode ids that are read-only. `auto`, `acceptEdits`, `default` and `bypassPermissions` never qualify.
 const READ_ONLY_MODES: &[&str] = &["plan", "read-only", "readonly", "read_only"];
+/// Longest orchestrator reply kept; a longer reply fails the call.
+const MAX_REPLY_BYTES: usize = 1 << 20;
+/// Most tasks one orchestrator plan may contain.
+const MAX_TASKS: usize = 50;
+/// Longest task id the orchestrator may choose.
+const MAX_TASK_ID: usize = 64;
+/// Limit for each workspace snapshot; a snapshot that takes longer fails the call.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
+/// What the snapshot check covers, for error messages.
+const SNAPSHOT_SCOPE: &str = "the check covers HEAD, git status and changed or untracked files; it cannot see ignored files, paths outside the repository or .git hooks and config";
 
 struct Flight { registry: Arc<Mutex<Registry>>, session_id: i64 }
 impl Drop for Flight {
     fn drop(&mut self) {
-        if let Ok(mut registry) = self.registry.lock() { registry.orchestrating.remove(&self.session_id); }
+        self.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner).orchestrating.remove(&self.session_id);
     }
 }
 
@@ -36,7 +51,7 @@ enum Attempt {
 /// Maps an ACP tool kind to the orchestrator policy. Unknown kinds are treated as mutating.
 fn tool_for(kind: Option<ToolKind>) -> Tool {
     match kind {
-        Some(ToolKind::Read | ToolKind::Think | ToolKind::Fetch) => Tool::ReadFile,
+        Some(ToolKind::Read | ToolKind::Think) => Tool::ReadFile,
         Some(ToolKind::Search) => Tool::SearchFiles,
         Some(ToolKind::Edit) => Tool::EditFile,
         Some(ToolKind::Delete | ToolKind::Move) => Tool::WriteFile,
@@ -108,27 +123,48 @@ pub(crate) fn parse_plan_reply(reply: &str, previous: &[PlanTask], harnesses: &[
     let blocks = fenced_json_blocks(reply);
     if blocks.len() != 1 { return Err(format!("orchestrator reply must contain exactly one fenced JSON block, found {}", blocks.len())); }
     let proposed: Vec<ProposedTask> = serde_json::from_str(blocks[0]).map_err(|error| format!("orchestrator JSON is not a task list: {error}"))?;
+    if proposed.len() > MAX_TASKS { return Err(format!("orchestrator proposed {} tasks; at most {MAX_TASKS} are allowed", proposed.len())); }
+    if let Some(missing) = previous.iter().find(|task| task.pinned && !proposed.iter().any(|item| item.id == task.id)) {
+        return Err(format!("orchestrator dropped pinned task {}; unpin it to let the orchestrator remove it", missing.id));
+    }
     proposed.into_iter().map(|item| {
-        if item.id.is_empty() || item.id.starts_with('-') || !item.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
+        if item.id.is_empty() || item.id.len() > MAX_TASK_ID || item.id.starts_with('-') || item.id == ORCHESTRATOR_TASK || !item.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
             return Err(format!("orchestrator proposed an invalid task id '{}'", item.id));
         }
         let prior = previous.iter().find(|task| task.id == item.id);
+        let (prompt, base_branch) = (prior.and_then(|task| task.prompt.clone()), prior.and_then(|task| task.base_branch.clone()));
         Ok(match prior.filter(|task| task.pinned) {
             Some(pinned) => PlanTask {
                 id: item.id, title: item.title, team: pinned.team.clone(), harness: pinned.harness.clone(), model: pinned.model.clone(), effort: pinned.effort.clone(),
                 worktree: item.worktree.unwrap_or(pinned.worktree), files: item.files, dependencies: item.dependencies, estimated_tokens: item.estimated_tokens,
-                pinned: true, prompt: None, base_branch: None, status: "queued".into(),
+                pinned: true, prompt, base_branch, status: "queued".into(),
             },
             None => {
                 if !harnesses.contains(&item.harness) { return Err(format!("orchestrator assigned unknown harness '{}' to task {}", item.harness, item.id)); }
+                // A team replaces the harness at run time, so the orchestrator may only keep a team the user already chose.
+                let team = item.team.trim().to_owned();
+                if !team.is_empty() && prior.is_none_or(|task| task.team != team) {
+                    return Err(format!("orchestrator assigned team '{team}' to task {}; only the user can assign teams", item.id));
+                }
                 PlanTask {
                     worktree: item.worktree.or(prior.map(|task| task.worktree)).unwrap_or(default_worktree),
-                    id: item.id, title: item.title, team: item.team, harness: item.harness, model: item.model, effort: item.effort,
-                    files: item.files, dependencies: item.dependencies, estimated_tokens: item.estimated_tokens, pinned: false, prompt: None, base_branch: None, status: "queued".into(),
+                    id: item.id, title: item.title, team, harness: item.harness, model: item.model, effort: item.effort,
+                    files: item.files, dependencies: item.dependencies, estimated_tokens: item.estimated_tokens, pinned: false, prompt, base_branch, status: "queued".into(),
                 }
             }
         })
     }).collect()
+}
+
+/// Takes a workspace snapshot off the async runtime; a snapshot that fails or times out fails the call.
+async fn snapshot(root: &Path) -> Result<String, String> {
+    let root = root.to_path_buf();
+    match tokio::time::timeout(SNAPSHOT_TIMEOUT, tauri::async_runtime::spawn_blocking(move || workspace::snapshot(&root))).await {
+        Ok(Ok(Ok(snapshot))) => Ok(snapshot),
+        Ok(Ok(Err(error))) => Err(format!("Cannot snapshot the workspace to verify the orchestrator stayed read-only: {error}")),
+        Ok(Err(error)) => Err(format!("Cannot snapshot the workspace to verify the orchestrator stayed read-only: {error}")),
+        Err(_) => Err(format!("Workspace snapshot timed out after {}s; the orchestrator call was not trusted", SNAPSHOT_TIMEOUT.as_secs())),
+    }
 }
 
 impl Runner {
@@ -164,9 +200,12 @@ impl Runner {
         let _flight = {
             let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
             if registry.shutting_down { return Err("runner is shutting down".into()); }
-            if !registry.orchestrating.insert(session_id) { return Err("an orchestrator revision is already running for this session".into()); }
-            Flight { registry: self.registry.clone(), session_id }
+            if registry.orchestrating.contains_key(&session_id) { return Err("an orchestrator revision is already running for this session".into()); }
+            let cancel = Arc::new(tokio::sync::Notify::new());
+            registry.orchestrating.insert(session_id, cancel.clone());
+            (Flight { registry: self.registry.clone(), session_id }, cancel)
         };
+        let (_flight, cancel) = _flight;
         let session = self.store.list_sessions()?.into_iter().find(|item| item.id == session_id).ok_or("unknown session")?;
         let root = PathBuf::from(&session.workspace_path).canonicalize().map_err(|error| error.to_string())?;
         if !crate::project::is_git_repo(&root) {
@@ -178,16 +217,18 @@ impl Runner {
         let mut refused = Vec::new();
         for candidate in candidates {
             let Some(spec) = (self.launch)(&candidate.harness) else { refused.push(format!("{}: harness is not runnable", candidate.harness)); continue; };
-            let snapshot_root = root.clone();
-            let before = tauri::async_runtime::spawn_blocking(move || workspace::snapshot(&snapshot_root)).await.map_err(|error| error.to_string())??;
-            let result = match tokio::time::timeout(self.orchestrate_timeout, self.orchestrate_call(&root, &candidate, spec, events.clone(), &prompt)).await {
-                Ok(result) => result,
-                Err(_) => Err(Attempt::Failed(format!("timed out after {}s", self.orchestrate_timeout.as_secs()))),
+            let before = snapshot(&root).await.inspect_err(|message| log("error", message.clone()))?;
+            let call = tokio::time::timeout(self.orchestrate_timeout, self.orchestrate_call(&root, &candidate, spec, events.clone(), &prompt));
+            let result = tokio::select! {
+                result = call => match result {
+                    Ok(result) => result,
+                    Err(_) => Err(Attempt::Failed(format!("timed out after {}s", self.orchestrate_timeout.as_secs()))),
+                },
+                _ = cancel.notified() => Err(Attempt::Failed("runner is shutting down".into())),
             };
-            let snapshot_root = root.clone();
-            let after = tauri::async_runtime::spawn_blocking(move || workspace::snapshot(&snapshot_root)).await.map_err(|error| error.to_string())??;
+            let after = snapshot(&root).await.inspect_err(|message| log("error", message.clone()))?;
             if before != after {
-                let message = format!("The orchestrator ({}) changed the workspace (git status or HEAD differs); its plan was discarded and the previous plan kept", candidate.harness);
+                let message = format!("The orchestrator ({}) changed the workspace (git status or HEAD differs); its plan was discarded and the previous plan kept ({SNAPSHOT_SCOPE})", candidate.harness);
                 log("error", message.clone());
                 return Err(message);
             }
@@ -210,9 +251,11 @@ impl Runner {
         let text = Arc::new(Mutex::new(String::new()));
         let locked_mode = Arc::new(Mutex::new(None::<String>));
         let left_read_only = Arc::new(AtomicBool::new(false));
+        let overflow = Arc::new(AtomicBool::new(false));
+        let abort = Arc::new(tokio::sync::Notify::new());
         let outcome = Arc::new(Mutex::new(None::<Result<String, Attempt>>));
-        let (notify_text, notify_mode, notify_left) = (text.clone(), locked_mode.clone(), left_read_only.clone());
-        let (final_text, final_mode, final_left, final_outcome) = (text.clone(), locked_mode.clone(), left_read_only.clone(), outcome.clone());
+        let (notify_text, notify_mode, notify_left, notify_overflow, notify_abort) = (text.clone(), locked_mode.clone(), left_read_only.clone(), overflow.clone(), abort.clone());
+        let (final_text, final_mode, final_left, final_overflow, final_abort, final_outcome) = (text.clone(), locked_mode.clone(), left_read_only.clone(), overflow.clone(), abort.clone(), outcome.clone());
         let (cwd, model, prompt, handshake_timeout) = (root.to_path_buf(), candidate.model.clone(), prompt.to_owned(), self.handshake_timeout);
         let agent = AcpAgent::new(AcpAgentConfig::new(spec.program).args(spec.args));
         let connection = Client.v1()
@@ -220,14 +263,17 @@ impl Runner {
                 let locked = notify_mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                 match notification.update {
                     SessionUpdate::AgentMessageChunk(chunk) => {
-                        if let ContentBlock::Text(chunk) = chunk.content { notify_text.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_str(&chunk.text); }
+                        if let ContentBlock::Text(chunk) = chunk.content {
+                            let mut text = notify_text.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if text.len() + chunk.text.len() > MAX_REPLY_BYTES { notify_overflow.store(true, Ordering::SeqCst); notify_abort.notify_one(); } else { text.push_str(&chunk.text); }
+                        }
                     }
                     SessionUpdate::CurrentModeUpdate(update) => {
-                        if locked.is_some_and(|mode| mode != update.current_mode_id.0.as_ref()) { notify_left.store(true, Ordering::SeqCst); }
+                        if locked.is_some_and(|mode| mode != update.current_mode_id.0.as_ref()) { notify_left.store(true, Ordering::SeqCst); notify_abort.notify_one(); }
                     }
                     SessionUpdate::ConfigOptionUpdate(update) => {
                         if let (Some(mode), Some((_, _, current))) = (locked, find_mode_config(&update.config_options)) {
-                            if mode != current { notify_left.store(true, Ordering::SeqCst); }
+                            if mode != current { notify_left.store(true, Ordering::SeqCst); notify_abort.notify_one(); }
                         }
                     }
                     _ => {}
@@ -287,9 +333,16 @@ impl Runner {
                         return Err(Attempt::Refused(no_read_only_mode(&[])));
                     };
                     *final_mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mode);
-                    let response = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(prompt))])).block_task().await
-                        .map_err(|error| Attempt::Failed(error.to_string()))?;
+                    let turn = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(prompt))])).block_task();
+                    let response = tokio::select! {
+                        response = turn => response.map_err(|error| Attempt::Failed(error.to_string()))?,
+                        _ = final_abort.notified() => {
+                            let _ = connection.send_notification(CancelNotification::new(session.session_id.clone()));
+                            return Err(Attempt::Failed(if final_overflow.load(Ordering::SeqCst) { format!("the orchestrator reply exceeded {MAX_REPLY_BYTES} bytes") } else { "the orchestrator left its read-only mode; the turn was cancelled".into() }));
+                        }
+                    };
                     if final_left.load(Ordering::SeqCst) { return Err(Attempt::Failed("the orchestrator left its read-only mode".into())); }
+                    if final_overflow.load(Ordering::SeqCst) { return Err(Attempt::Failed(format!("the orchestrator reply exceeded {MAX_REPLY_BYTES} bytes"))); }
                     if !matches!(response.stop_reason, StopReason::EndTurn) { return Err(Attempt::Failed(format!("the orchestrator stopped with {:?}", response.stop_reason))); }
                     Ok(final_text.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
                 }.await;

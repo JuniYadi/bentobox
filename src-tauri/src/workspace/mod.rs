@@ -366,9 +366,11 @@ pub(crate) fn branch_changed_files(repo: &Path, task_id: &str) -> Result<Vec<Str
     Ok(git(repo, &["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", &range])?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
 }
 
-/// Fingerprint of a repository's HEAD, status and the content of every changed or untracked path.
-/// Equal fingerprints mean nothing tracked or untracked (outside ignored paths) changed between them.
+/// Fingerprint of a repository's HEAD, status and the content of every changed or untracked regular file
+/// (at most `SNAPSHOT_FILE_BYTES` each; symlinks and special files are fingerprinted by metadata, never opened).
+/// It cannot see ignored files, paths outside the repository, or `.git` hooks and config.
 /// @adr ADR-0003.D1
+const SNAPSHOT_FILE_BYTES: u64 = 16 << 20;
 pub(crate) fn snapshot(repo: &Path) -> Result<String, String> {
     use std::hash::{Hash, Hasher};
     let head = git_output(repo, &["rev-parse", "--verify", "-q", "HEAD"], true)?.unwrap_or_default();
@@ -379,8 +381,18 @@ pub(crate) fn snapshot(repo: &Path) -> Result<String, String> {
         let Some(path) = entry.get(3..) else { continue };
         if matches!(entry.as_bytes()[0], b'R' | b'C') { entries.next(); }
         path.hash(&mut hasher);
-        match std::fs::read(repo.join(path)) {
-            Ok(bytes) => bytes.hash(&mut hasher),
+        let full = repo.join(path);
+        match std::fs::symlink_metadata(&full) {
+            Ok(metadata) if metadata.file_type().is_file() => {
+                metadata.len().hash(&mut hasher);
+                let mut bytes = Vec::new();
+                match std::fs::File::open(&full).and_then(|file| file.take(SNAPSHOT_FILE_BYTES).read_to_end(&mut bytes)) {
+                    Ok(_) => bytes.hash(&mut hasher),
+                    Err(error) => error.kind().hash(&mut hasher),
+                }
+            }
+            Ok(metadata) if metadata.file_type().is_symlink() => std::fs::read_link(&full).ok().hash(&mut hasher),
+            Ok(metadata) => (metadata.len(), metadata.modified().ok()).hash(&mut hasher),
             Err(error) => error.kind().hash(&mut hasher),
         }
     }

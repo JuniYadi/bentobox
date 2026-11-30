@@ -115,7 +115,7 @@ struct Registry {
     running: HashMap<TaskKey, Arc<TaskControl>>,
     sessions: HashSet<i64>,
     /// Sessions with an orchestrator call in flight; at most one per session.
-    orchestrating: HashSet<i64>,
+    orchestrating: HashMap<i64, Arc<tokio::sync::Notify>>,
     shutting_down: bool,
 }
 
@@ -208,7 +208,7 @@ impl Runner {
             emit,
             title_emit,
             app: None,
-            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), orchestrating: HashSet::new(), shutting_down: false })),
+            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), shutting_down: false })),
             harness_slots: Arc::new(HarnessSlots::default()),
             launch: {
                 let launch_store = store.clone();
@@ -718,19 +718,23 @@ impl Runner {
     /// How many agent tasks are running; the updater refuses to restart the app over them.
     /// @adr ADR-0013.D4
     pub fn running_count(&self) -> Result<usize, String> {
-        self.registry.lock().map(|registry| registry.running.len()).map_err(|_| "runner state is unavailable".to_string())
+        self.registry.lock().map(|registry| registry.running.len() + registry.orchestrating.len()).map_err(|_| "runner state is unavailable".to_string())
     }
 
     /// @adr ADR-0017.D1
     pub fn shutdown(&self) {
         let tasks: Vec<_> = match self.registry.lock() {
-            Ok(mut registry) => { registry.shutting_down = true; registry.running.iter().map(|(key, control)| (key.clone(), control.clone())).collect() },
+            Ok(mut registry) => {
+                registry.shutting_down = true;
+                for cancel in registry.orchestrating.values() { cancel.notify_one(); }
+                registry.running.iter().map(|(key, control)| (key.clone(), control.clone())).collect()
+            },
             Err(_) => return,
         };
         for ((session, task), _) in &tasks { let _ = self.stop(*session, task); }
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
-            if self.registry.lock().map(|registry| registry.running.is_empty()).unwrap_or(true) { return; }
+            if self.registry.lock().map(|registry| registry.running.is_empty() && registry.orchestrating.is_empty()).unwrap_or(true) { return; }
             std::thread::sleep(Duration::from_millis(10));
         }
         for ((session_id, task_id), control) in &tasks {
