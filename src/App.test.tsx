@@ -22,6 +22,8 @@ let failTeam = false;
 let globalWorktree = false;
 let projectDefaults: { harness: string | null; model: string | null; effort: string | null; team: string | null; worktree: boolean } | null = null;
 let createdSession = false;
+let handoffPlan = false;
+let revisionPlan = false;
 Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
   transformCallback: () => 1,
@@ -37,7 +39,10 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "session_create": createdSession = true; return { ...sessions[0], id: 3, title: "New session" };
       case "project_settings_get": return projectDefaults;
       case "settings_get": return args?.key === "routing.default_effort" ? storedEffort : args?.key === "worktrees.default_opt_in" ? globalWorktree : null;
-      case "session_get_plan": return null;
+      case "session_get_plan": return (handoffPlan || revisionPlan) && args?.sessionId === 1 ? { session_id: 1, revision: 7, phase: revisionPlan ? "Plan" : "Review", approved: !revisionPlan, estimated_tokens: null, tasks_started: !revisionPlan, tasks: [{ id: "t1", title: "Completed work", team: "", harness: "omp", worktree: true, files: ["src/a.ts"], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }, { id: "t2", title: "Other work", team: "", harness: "omp", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }] } : null;
+      case "session_revise_plan": return { session_id: 1, revision: 8, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: args?.tasks };
+      case "handoff_preview": return "Rendered handoff";
+      case "handoff_dispatch": return { session_id: 2, task_id: "new-task" };
       case "list_detected_harnesses": return [harness];
       case "agent_list_models": return { models: [{ id: "model-a", name: "Model A" }], currentModel: null, effort: null, status: "ready", note: null };
       case "session_set_model": return modelGate.promise;
@@ -191,4 +196,31 @@ test("[ADR-0038.D3] all failed default setters are reported without hiding the n
     expect(container.textContent).toContain("default team (Error: team unavailable)");
     expect(container.querySelector('button[title="New session"]')?.getAttribute("data-active")).toBe("true");
   } finally { projectDefaults = null; storedEffort = null; failEffort = false; }
+});
+
+test("[ADR-0038.D5] successful handoff dispatch navigates to the target session", async () => {
+  handoffPlan = true;
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Hand off")));
+    const target = container.querySelector<HTMLSelectElement>('[aria-label="Target session"]')!;
+    await act(async () => { target.value = "2"; target.dispatchEvent(new Event("change", { bubbles: true })); });
+    const fields = [container.querySelectorAll("#handoff-dialog textarea")[0], container.querySelectorAll("#handoff-dialog textarea")[1], container.querySelector<HTMLInputElement>("#acceptance")!];
+    for (const field of fields) await act(async () => { const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, "test"); field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await click(container.querySelector("#handoff-submit"));
+    expect(requests.find((item) => item.command === "handoff_dispatch")?.args).toMatchObject({ sourceSessionId: 1, targetSessionId: 2, taskId: "t1", harness: "omp" });
+    expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
+  } finally { handoffPlan = false; }
+});
+
+test("[ADR-0028.D2] composer submits plan feedback with displayed revision", async () => {
+  revisionPlan = true;
+  try {
+    await mount();
+    const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Add integration tests"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await click(container.querySelector('button[aria-label="Send"]'));
+    expect(requests.find((item) => item.command === "session_revise_plan")?.args).toMatchObject({ sessionId: 1, expectedRevision: 7, feedback: "Add integration tests" });
+    expect(calls).not.toContain("session_propose_plan");
+  } finally { revisionPlan = false; }
 });

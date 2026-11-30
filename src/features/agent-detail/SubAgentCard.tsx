@@ -5,8 +5,8 @@ import { Card } from "../../components/ui/card";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { progressElapsed, taskEvents } from "./timeline";
-import { HandoffModal } from "../handoff/HandoffModal";
-import type { Handoff } from "../handoff/api";
+import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
+import type { DetectedHarness, ModelCatalog } from "../agent/api";
 
 /** @adr ADR-0035.D1 */
 export interface SubAgentCardProps {
@@ -14,13 +14,18 @@ export interface SubAgentCardProps {
   events?: DbEvent[] | null;
   onOpen: () => void;
   onHandoff?: (task: PlanTask) => void;
-  onSubmitHandoff?: (handoffData: Handoff) => void;
+  onSubmitHandoff?: (selection: HandoffSelection) => Promise<void>;
+  sourceSessionId?: number;
+  sessions?: { id: number; title: string }[];
+  harnesses?: DetectedHarness[];
+  catalogs?: Record<string, ModelCatalog | "loading" | "error">;
+  onProbe?: (harness: string) => void;
   workspaceRoot?: string;
 }
 
 /** @adr ADR-0035.D1 */
 /** @adr ADR-0038.D1 */
-export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff, workspaceRoot }: SubAgentCardProps) {
+export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff, sourceSessionId, sessions, harnesses, catalogs, onProbe }: SubAgentCardProps) {
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -117,7 +122,11 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
         task={task}
         isOpen={handoffOpen}
         onClose={() => setHandoffOpen(false)}
-        workspaceRoot={workspaceRoot}
+        sourceSessionId={sourceSessionId}
+        sessions={sessions}
+        harnesses={harnesses}
+        catalogs={catalogs}
+        onProbe={onProbe}
         onSubmit={onSubmitHandoff}
       />
     </Card>

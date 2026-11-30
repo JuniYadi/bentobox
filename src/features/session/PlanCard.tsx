@@ -15,9 +15,6 @@ import type { ProjectSettings } from "../settings/api";
 /** @adr ADR-0016.D3 */
 export const PLAN_COMPOSER_PLACEHOLDER = "Reply to revise the plan, or approve above…";
 
-/** @adr ADR-0016.D3 */
-export const ORCHESTRATOR_UNAVAILABLE_REASON =
-  "Orchestrator execution isn't available yet. Your text will remain here.";
 
 /** @adr ADR-0016.D3 */
 /** @adr ADR-0038.D4 */
@@ -33,7 +30,7 @@ export interface PlanCardProps {
   onTasksChange?: (tasks: PlanTask[]) => void;
   feedback?: string;
   onFeedbackChange?: (feedback: string) => void;
-  reviseUnavailableReason?: string;
+  onRevisionBusyChange?: (busy: boolean) => void;
   pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
   defaultHarness?: string;
   defaultTeam?: string;
@@ -62,7 +59,7 @@ export function PlanCard({
   onTasksChange,
   feedback: propFeedback,
   onFeedbackChange,
-  reviseUnavailableReason,
+  onRevisionBusyChange,
   pickerCatalogs = {},
   defaultHarness,
   defaultTeam,
@@ -115,7 +112,8 @@ export function PlanCard({
   };
 
   const removeTask = (index: number) => {
-    const next = tasks.filter((_, i) => i !== index);
+    const removedId = tasks[index].id;
+    const next = tasks.filter((_, i) => i !== index).map((task) => ({ ...task, dependencies: task.dependencies.filter((id) => id !== removedId) }));
     setTasks(next);
   };
 
@@ -153,15 +151,17 @@ export function PlanCard({
       return;
     }
     setReviseLoading(true);
+    onRevisionBusyChange?.(true);
     setReviseError(null);
     try {
-      const revised = await revisePlan(plan.session_id, tasks, trimmed);
+      const revised = await revisePlan(plan.session_id, tasks, trimmed, plan.revision);
       onPlanChange?.(revised);
       setFeedback("");
     } catch (e) {
       setReviseError(`Revision failed: ${String(e)}`);
     } finally {
       setReviseLoading(false);
+      onRevisionBusyChange?.(false);
     }
   };
 
@@ -172,13 +172,15 @@ export function PlanCard({
     if (tasksDiffer) {
       try {
         setReviseLoading(true);
-        const revised = await revisePlan(plan.session_id, tasks);
+        onRevisionBusyChange?.(true);
+        const revised = await revisePlan(plan.session_id, tasks, null, plan.revision);
         onPlanChange?.(revised);
         onApprove(revised.revision);
       } catch (e) {
         setReviseError(`Failed to update plan before approval: ${String(e)}`);
       } finally {
         setReviseLoading(false);
+        onRevisionBusyChange?.(false);
       }
     } else {
       onApprove(plan.revision);
@@ -190,7 +192,7 @@ export function PlanCard({
   const totalTokensText =
     plan.estimated_tokens === null ? "unknown" : plan.estimated_tokens.toLocaleString();
 
-  const isReviseDisabled = busy || !!reviseUnavailableReason;
+  const isReviseDisabled = busy || reviseLoading;
 
   const harnessList = harnesses;
 
@@ -263,7 +265,7 @@ export function PlanCard({
                       aria-label="Task harness"
                       className="rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground"
                       value={task.harness}
-                      onChange={(e) => updateTask(index, { harness: e.target.value, model: null })}
+                      onChange={(e) => updateTask(index, { harness: e.target.value, model: null, team: "", pinned: true })}
                     >
                       {harnessList.map((h) => (
                         <option
@@ -366,7 +368,7 @@ export function PlanCard({
           rows={2}
           placeholder="What should change in this plan?"
           value={feedback}
-          disabled={!!reviseUnavailableReason}
+          disabled={busy || reviseLoading}
           onChange={(e) => setFeedback(e.target.value)}
           className="w-full resize-y text-xs"
         />
@@ -405,7 +407,6 @@ export function PlanCard({
               size="sm"
               disabled={isReviseDisabled || reviseLoading}
               onClick={handleRevise}
-              aria-describedby={reviseUnavailableReason ? "plan-card-revise-reason" : undefined}
             >
               {reviseLoading ? "Revising…" : "Revise"}
             </Button>
@@ -424,11 +425,6 @@ export function PlanCard({
           </div>
         </div>
 
-        {reviseUnavailableReason ? (
-          <p id="plan-card-revise-reason" className="text-right text-xs text-muted-foreground">
-            {reviseUnavailableReason}
-          </p>
-        ) : null}
       </div>
 
       {error || reviseError ? (

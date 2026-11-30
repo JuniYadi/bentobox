@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Plan, PlanTask } from "./types";
 import { runnerStart } from "../runner/api";
+import type { Handoff } from "../handoff/api";
 
 /** @adr ADR-0010.D1 */
 export function proposePlan(sessionId: number, tasks: PlanTask[]): Promise<Plan> {
@@ -16,8 +17,23 @@ export async function startDirectRun(sessionId: number, tasks: PlanTask[]): Prom
 }
 
 /** @adr ADR-0010.D1 */
-export function revisePlan(sessionId: number, tasks: PlanTask[], feedback?: string): Promise<Plan> {
-  return invoke("session_revise_plan", { sessionId, tasks, feedback: feedback ?? null });
+export function revisePlan(sessionId: number, tasks: PlanTask[], feedback: string | null, expectedRevision: number): Promise<Plan> {
+  return invoke("session_revise_plan", { sessionId, tasks, feedback, expectedRevision });
+}
+
+/** @adr ADR-0028.D2 */
+export function planGoal(sessionId: number, goal: string): Promise<Plan> {
+  return invoke("session_plan_goal", { sessionId, goal });
+}
+
+/** @adr ADR-0038.D5 */
+export function handoffPreview(sourceSessionId: number, taskId: string, handoff: Handoff): Promise<string> {
+  return invoke("handoff_preview", { sourceSessionId, taskId, handoff });
+}
+
+/** @adr ADR-0038.D5 */
+export function handoffDispatch(sourceSessionId: number, taskId: string, targetSessionId: number | null, harness: string, model: string | null, handoff: Handoff): Promise<{ session_id: number; task_id: string }> {
+  return invoke("handoff_dispatch", { sourceSessionId, taskId, targetSessionId, harness, model, handoff });
 }
 
 /** @adr ADR-0010.D1 */
