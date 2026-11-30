@@ -49,8 +49,14 @@ const EDITOR_REASONS: Record<EditorBlock, string> = {
   invalid_worktree: "This worktree can no longer be opened",
 };
 
+/** Delay before refetching usage after new events, so a burst of events causes one request. @adr ADR-0035.D3 */
 const USAGE_DEBOUNCE_MS = 500;
-/** Numbers diff lines from the counts in each hunk header; lines outside a hunk (file headers) are never counted. */
+
+/**
+ * Numbers diff lines from the counts in each hunk header; lines outside a hunk (file headers) are never counted.
+ *
+ * @adr ADR-0035.D2
+ */
 function numberDiff(diff: string): string {
   let oldLine = 0;
   let newLine = 0;
@@ -80,7 +86,11 @@ function numberDiff(diff: string): string {
   }).join("\n");
 }
 
-/** Keeps sub-cent amounts visible instead of rounding them to 0.00. */
+/**
+ * Keeps sub-cent amounts visible instead of rounding them to 0.00.
+ *
+ * @adr ADR-0035.D3
+ */
 function formatCost(currency: string, amount: number): string {
   const digits = amount > 0 && amount < 0.01 ? 6 : 2;
   return `${currency} ${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits })}`;
