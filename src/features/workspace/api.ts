@@ -33,6 +33,15 @@ export function openWorktreeInEditor(path: string): Promise<void> {
 }
 
 /** @adr ADR-0035.D4 */
-export function worktreeEditorAvailable(path: string): Promise<boolean> {
+export type EditorBlock = "no_editor" | "editor_missing" | "invalid_worktree";
+
+/** @adr ADR-0035.D4 */
+export interface EditorStatus {
+  available: boolean;
+  reason: EditorBlock | null;
+}
+
+/** @adr ADR-0035.D4 */
+export function worktreeEditorAvailable(path: string): Promise<EditorStatus> {
   return invoke("worktree_editor_available", { path });
 }

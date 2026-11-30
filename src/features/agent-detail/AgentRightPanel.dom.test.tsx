@@ -427,4 +427,24 @@ describe("[ADR-0035.D4] Stop confirmation and editor actions", () => {
     root = null;
     container.remove();
   });
+
+  test("[ADR-0035.D4] disables Open in editor and says why when no editor is configured", async () => {
+    // Per-test Tauri internals instead of a process-wide module mock.
+    const invoke = mock(async (cmd: string) => (cmd === "worktree_editor_available" ? { available: false, reason: "no_editor" } : undefined));
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: { invoke } });
+    const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "handoff", payload: { plan_task_id: "task-prog-1", worktree_path: "/tmp/test/.bentobox-worktrees/t1" }, created_at: "2026-11-30" }];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} />); });
+    const open = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Open worktree in editor"));
+    expect(open).toBeDefined();
+    expect(open!.disabled).toBe(true);
+    expect(container.querySelector("#editor-reason")?.textContent).toContain("Set an editor");
+    expect(open!.getAttribute("aria-describedby")).toBe("editor-reason");
+    expect(invoke).toHaveBeenCalledWith("worktree_editor_available", { path: "/tmp/test/.bentobox-worktrees/t1" }, undefined);
+    await act(async () => { root.unmount(); });
+    container.remove();
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  });
 });

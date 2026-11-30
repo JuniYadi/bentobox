@@ -4,7 +4,7 @@ import type { Plan, PlanTask, Session } from "../session/types";
 import type { SessionUsage } from "../usage/api";
 import { getSessionUsage } from "../usage/api";
 import { runnerStop } from "../runner/api";
-import { openWorktreeInEditor, worktreeEditorAvailable } from "../workspace/api";
+import { openWorktreeInEditor, worktreeEditorAvailable, type EditorBlock, type EditorStatus } from "../workspace/api";
 import { Button } from "../../components/ui/button";
 import { progressElapsed, taskEvents } from "./timeline";
 import { StopDialog } from "./StopDialog";
@@ -43,6 +43,12 @@ interface FileChange {
   additions: number | null;
   deletions: number | null;
 }
+const EDITOR_REASONS: Record<EditorBlock, string> = {
+  no_editor: "Set an editor in Settings, General",
+  editor_missing: "The configured editor was not found. Check Settings, General",
+  invalid_worktree: "This worktree can no longer be opened",
+};
+
 
 /** @adr ADR-0035.D1 */
 export function AgentRightPanel({
@@ -60,7 +66,7 @@ export function AgentRightPanel({
   const [rawOpen, setRawOpen] = useState(false);
   const [stopOpen, setStopOpen] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
-  const [editorConfigured, setEditorConfigured] = useState(false);
+  const [editorStatus, setEditorStatus] = useState<EditorStatus | null>(null);
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
   const [, setTick] = useState(0);
 
@@ -226,13 +232,15 @@ export function AgentRightPanel({
 
   useEffect(() => {
     let active = true;
-    setEditorConfigured(false);
+    setEditorStatus(null);
     if (task.worktree && worktreePath && worktreePath !== session.workspacePath) {
-      worktreeEditorAvailable(worktreePath).then((available) => { if (active) setEditorConfigured(available); })
+      worktreeEditorAvailable(worktreePath).then((status) => { if (active) setEditorStatus(status); })
         .catch((error: unknown) => { if (active) setEditorError(error instanceof Error ? error.message : String(error)); });
     }
     return () => { active = false; };
   }, [task.worktree, worktreePath, session.workspacePath]);
+
+  const editorReason = editorStatus && !editorStatus.available ? EDITOR_REASONS[editorStatus.reason ?? "invalid_worktree"] : null;
 
   const handleOpenEditor = async () => {
     setEditorError(null);
@@ -553,13 +561,15 @@ export function AgentRightPanel({
               type="button"
               variant="outline"
               size="sm"
-              disabled={!task.worktree || !worktreePath || worktreePath === session.workspacePath || !editorConfigured}
+              disabled={!task.worktree || !worktreePath || worktreePath === session.workspacePath || !editorStatus?.available}
+              aria-describedby={editorReason ? "editor-reason" : undefined}
               onClick={() => void handleOpenEditor()}
               className="h-7 px-3 text-xs"
             >
               Open worktree in editor
             </Button>
           </div>
+          {editorReason && <div id="editor-reason" className="mt-2 text-muted-foreground text-meta">{editorReason}</div>}
           {editorError && <div className="mt-2 text-muted-foreground text-meta">{editorError}</div>}
         </section>
       </div>

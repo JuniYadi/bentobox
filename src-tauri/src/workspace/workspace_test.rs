@@ -260,3 +260,26 @@ fn validates_registered_project_root_and_managed_worktree_paths() {
     let non_existent = repo.0.join("does-not-exist");
     assert!(validate_editor_path(&store, non_existent.to_str().unwrap()).is_err());
 }
+
+#[test]
+fn editor_status_reports_why_the_worktree_cannot_be_opened() {
+    // [ADR-0035.D4] The panel needs a reason, not just a disabled button, and there is no OS fallback.
+    let store = Store::open(":memory:").unwrap();
+    let repo = Repo::new();
+    let created = create(&repo.0, "editor-status", "main", true).unwrap().unwrap();
+    let repo_canonical = repo.0.canonicalize().unwrap();
+    store.connection().unwrap().execute("INSERT INTO projects (name, root_path) VALUES ('p', ?1)", [repo_canonical.to_str().unwrap()]).unwrap();
+
+    let none = editor_status_with(&store, &created.worktree.path, None, None);
+    assert_eq!((none.available, none.reason), (false, Some(EditorBlock::NoEditor)));
+
+    let missing = editor_status_with(&store, &created.worktree.path, Some("/definitely-missing-bentobox-editor"), None);
+    assert_eq!((missing.available, missing.reason), (false, Some(EditorBlock::EditorMissing)));
+
+    let invalid = editor_status_with(&store, std::env::temp_dir().to_str().unwrap(), Some("/bin/sh"), None);
+    assert_eq!((invalid.available, invalid.reason), (false, Some(EditorBlock::InvalidWorktree)));
+
+    let ready = editor_status_with(&store, &created.worktree.path, Some("/bin/sh"), None);
+    assert_eq!((ready.available, ready.reason), (true, None));
+    assert_eq!(serde_json::to_value(&none).unwrap(), serde_json::json!({"available": false, "reason": "no_editor"}));
+}

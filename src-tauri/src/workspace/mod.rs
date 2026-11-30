@@ -267,11 +267,29 @@ pub async fn open_worktree_in_editor(store: State<'_, Store>, path: String) -> R
     tauri::async_runtime::spawn_blocking(move || launch_editor_for_path(&store_clone, &path)).await.map_err(|e| e.to_string())?
 }
 
+/// Why the worktree cannot be opened in an editor; absent when it can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorBlock { NoEditor, EditorMissing, InvalidWorktree }
+
+#[derive(Debug, Serialize)]
+pub struct EditorStatus { pub available: bool, pub reason: Option<EditorBlock> }
+
+pub(crate) fn editor_status_with(store: &Store, path: &str, visual_env: Option<&str>, editor_env: Option<&str>) -> EditorStatus {
+    let reason = match resolve_editor_with(store, visual_env, editor_env) {
+        None => Some(EditorBlock::NoEditor),
+        Some((program, _)) if !editor_program_available(&program) => Some(EditorBlock::EditorMissing),
+        Some(_) if validate_editor_path(store, path).is_err() => Some(EditorBlock::InvalidWorktree),
+        Some(_) => None,
+    };
+    EditorStatus { available: reason.is_none(), reason }
+}
+
 #[tauri::command]
-pub async fn worktree_editor_available(store: State<'_, Store>, path: String) -> Result<bool, String> {
+pub async fn worktree_editor_available(store: State<'_, Store>, path: String) -> Result<EditorStatus, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || Ok(resolve_editor(&store).is_some_and(|(program, _)| editor_program_available(&program)) && validate_editor_path(&store, &path).is_ok()))
-        .await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || editor_status_with(&store, &path, std::env::var("VISUAL").ok().as_deref(), std::env::var("EDITOR").ok().as_deref()))
+        .await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
