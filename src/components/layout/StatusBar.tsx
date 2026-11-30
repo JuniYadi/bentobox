@@ -38,6 +38,7 @@ export function QuotaIndicators({ states }: { states: QuotaState[] }) {
 /** @adr ADR-0027.D5 */
 export function StatusBar({ selectedSessionId }: StatusBarProps) {
   const [harnesses, setHarnesses] = useState<HarnessState[]>([]);
+  const [harnessError, setHarnessError] = useState<string | null>(null);
   const [usage, setUsage] = useState<SessionUsage | null>(null);
   const [usageLoading, setUsageLoading] = useState(selectedSessionId != null);
   const [usageReason, setUsageReason] = useState("");
@@ -51,7 +52,8 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
     const refresh = async () => {
       const request = ++generation;
       setStatusLoading(true);
-      const detected = await listDetectedHarnesses().catch(() => []);
+      let detectionError: string | null = null;
+      const detected = await listDetectedHarnesses().catch((error: unknown) => { detectionError = error instanceof Error ? error.message : String(error); return []; });
       if (!current) return;
       const states = await Promise.all(detected.map(async (harness): Promise<HarnessState> => {
         try { return { harness, auth: await getAuthStatus(harness.capabilities.harness_id), reason: "" }; }
@@ -62,7 +64,7 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
         catch (error) { return { harnessId: harness.capabilities.harness_id, quota: null, reason: error instanceof Error ? error.message : String(error) }; }
       }));
       const gh = await checkGitHubStatus().catch(() => null);
-      if (current && request === generation) { setHarnesses(states); setQuotaStates(quotas); setGithub(gh); setStatusLoading(false); }
+      if (current && request === generation) { setHarnesses(states); setHarnessError(detectionError); setQuotaStates(quotas); setGithub(gh); setStatusLoading(false); }
     };
     void refresh();
     window.addEventListener("bentobox-harnesses-changed", refresh);
@@ -89,7 +91,7 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
 
 
   return <TooltipProvider><footer data-region="status" aria-label="Workspace status" tabIndex={0} className="flex h-7 shrink-0 items-center gap-4 overflow-x-auto whitespace-nowrap border-t px-3 text-[11px] text-muted-foreground">
-    {statusLoading ? <span role="status" className="shrink-0">Loading harnesses…</span> : harnesses.length === 0 ? <Tooltip><TooltipTrigger asChild><span className="truncate">Harnesses unavailable</span></TooltipTrigger><TooltipContent>No harnesses detected</TooltipContent></Tooltip> : harnesses.map(({ harness, auth, reason }) => {
+    {statusLoading ? <span role="status" className="shrink-0">Loading harnesses…</span> : harnesses.length === 0 ? <Tooltip><TooltipTrigger asChild><span role={harnessError ? "alert" : undefined} title={harnessError ?? "No harnesses detected"} className="truncate">{harnessError ? "Harness detection failed" : "Harnesses unavailable"}</span></TooltipTrigger><TooltipContent>{harnessError ?? "No harnesses detected"}</TooltipContent></Tooltip> : harnesses.map(({ harness, auth, reason }) => {
       const state = auth?.state;
       const dot = !harness.runnable ? "bg-warning" : state === "authenticated" ? "bg-success" : state === "unauthenticated" ? "bg-warning" : "bg-muted-foreground";
       const message = !harness.runnable ? harness.launch_note ?? "Harness unavailable" : reason || (state === "authenticated" ? "Ready · signed in" : state === "unauthenticated" ? "Not signed in" : "Authentication status unavailable");

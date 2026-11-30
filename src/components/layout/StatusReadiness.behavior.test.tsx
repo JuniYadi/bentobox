@@ -71,3 +71,25 @@ test("[ADR-0027.D5] status values show loading until probes resolve", async () =
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0027.D5] failed harness detection is distinguished from an empty inventory", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+    invoke: async (command: string) => {
+      if (command === "list_detected_harnesses") throw new Error("probe failed");
+      if (command === "gh_check_status") return { installed: true, authenticated: true, username: "alice", message: "Signed in" };
+      return null;
+    },
+  } });
+  // React DOM and Radix must load after the test document is registered.
+  const { createRoot } = await import("react-dom/client");
+  const { StatusBar } = await import("./StatusBar");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<StatusBar />));
+  const error = container.querySelector('[role="alert"]');
+  expect(error?.textContent).toBe("Harness detection failed");
+  expect(error?.getAttribute("title")).toContain("probe failed");
+  expect(container.textContent).toContain("gh @alice");
+  await act(async () => root.unmount());
+  container.remove();
+});
