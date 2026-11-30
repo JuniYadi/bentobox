@@ -5,14 +5,17 @@ const calls: string[] = [];
 let nextCheck: unknown = null;
 let failInstall = false;
 let runningAgents = 0;
+let channel: string | null = null;
 
 mock.module("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
     calls.push(cmd);
+    if (cmd === "settings_get") return Promise.resolve(channel);
     return Promise.resolve(cmd === "runner_running_count" ? runningAgents : undefined);
   },
 }));
 mock.module("@tauri-apps/plugin-updater", () => ({
+  Update: class { constructor(readonly metadata: unknown) {} },
   check: () => {
     calls.push("check");
     return Promise.resolve(nextCheck);
@@ -48,6 +51,7 @@ beforeEach(() => {
   nextCheck = null;
   failInstall = false;
   runningAgents = 0;
+  channel = null;
 });
 
 describe("[ADR-0013.D4] updater", () => {
@@ -60,14 +64,20 @@ describe("[ADR-0013.D4] updater", () => {
 
   test("a null check result means the app is current", async () => {
     expect(await checkForUpdate()).toEqual({ status: "current" });
-    expect(calls).toEqual(["check"]);
+    expect(calls).toEqual(["settings_get", "check"]);
+  });
+
+  test("[ADR-0030.D3] beta preference uses the beta updater endpoint", async () => {
+    channel = "beta";
+    expect(await checkForUpdate()).toEqual({ status: "current" });
+    expect(calls).toEqual(["settings_get", "updater_check_beta"]);
   });
 
   test("a found update is returned for the user to confirm, not installed", async () => {
     const update = fakeUpdate([]);
     nextCheck = update;
     expect(await checkForUpdate()).toEqual({ status: "available", update: update as never });
-    expect(calls).toEqual(["check"]);
+    expect(calls).toEqual(["settings_get", "check"]);
   });
 
   test("install reports progress from Started/Progress events, then restarts only after a successful install", async () => {

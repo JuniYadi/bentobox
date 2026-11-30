@@ -29,6 +29,7 @@ shell-words = "1"
 agent-client-protocol = { version = "=5.6.1", features = ["process"] }
 tokio = { version = "1", features = ["sync", "time", "macros"] }
 uuid = { version = "1", features = ["v4"] }
+tauri-plugin-autostart = "2.7.0"
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

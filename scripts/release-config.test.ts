@@ -26,7 +26,9 @@ describe("[ADR-0013.D1] release pipeline", () => {
       "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu",
     ]);
-    expect(workflow.jobs["verify-version"].if).toBe("github.event_name == 'release'");
+    // Beta tags only feed the rolling beta manifest and never trigger a stable build.
+    expect(workflow.jobs["verify-version"].if).toBe("github.event_name == 'release' && github.event.release.tag_name != 'beta'");
+    expect(workflow.jobs["publish-beta-manifest"].if).toBe("github.event_name == 'release' && github.event.release.prerelease && github.event.release.tag_name != 'beta'");
     expect(workflow.jobs.build.needs).toBe("verify-version");
   });
 });

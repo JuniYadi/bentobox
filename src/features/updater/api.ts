@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import { check, Update, type DownloadEvent } from "@tauri-apps/plugin-updater";
+import { settingsGet } from "../settings/api";
 
 /** @adr ADR-0013.D4 */
 export type UpdateCheck = { status: "current" } | { status: "available"; update: Update };
@@ -13,7 +14,9 @@ export interface DownloadProgress {
 
 /** Asks the release-hosted latest.json whether a newer signed build exists. Only called on a user action. @adr ADR-0013.D4 */
 export async function checkForUpdate(): Promise<UpdateCheck> {
-  const update = await check();
+  const channel = await settingsGet("general.update_channel");
+  const metadata = channel === "beta" ? await invoke<{ rid: number; currentVersion: string; version: string; body?: string; rawJson: Record<string, unknown> } | null>("updater_check_beta") : null;
+  const update = channel === "beta" ? (metadata ? new Update(metadata) : null) : await check();
   return update ? { status: "available", update } : { status: "current" };
 }
 

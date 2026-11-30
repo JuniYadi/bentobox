@@ -1,6 +1,7 @@
 // @adr ADR-0016.D5
 // @adr ADR-0012.D1
 // @adr ADR-0030.D3
+// @adr ADR-0030.D4
 use crate::db::Store;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
@@ -15,9 +16,42 @@ enum SettingType { Boolean, String }
 struct SettingDef { key: &'static str, value_type: SettingType }
 
 const REGISTRY: &[SettingDef] = &[
-    SettingDef { key: "general.editor", value_type: SettingType::String },
     SettingDef { key: "routing.default_effort", value_type: SettingType::String },
     SettingDef { key: "routing.unavailable_action", value_type: SettingType::String },
+    SettingDef { key: "settings.section", value_type: SettingType::String },
+    SettingDef { key: "general.theme", value_type: SettingType::String },
+    SettingDef { key: "general.editor", value_type: SettingType::String },
+    SettingDef { key: "worktrees.default_opt_in", value_type: SettingType::Boolean },
+    SettingDef { key: "keyboard.bindings", value_type: SettingType::String },
+    SettingDef { key: "github.default_state", value_type: SettingType::String },
+    SettingDef { key: "github.assigned_to_me", value_type: SettingType::Boolean },
+    SettingDef { key: "github.default_repository", value_type: SettingType::String },
+    SettingDef { key: "harness.claude.enabled", value_type: SettingType::Boolean },
+    SettingDef { key: "harness.codex.enabled", value_type: SettingType::Boolean },
+    SettingDef { key: "harness.omp.enabled", value_type: SettingType::Boolean },
+    SettingDef { key: "harness.opencode.enabled", value_type: SettingType::Boolean },
+    SettingDef { key: "harness.pi.enabled", value_type: SettingType::Boolean },
+    SettingDef { key: "general.font_size", value_type: SettingType::String },
+    SettingDef { key: "general.project_folder", value_type: SettingType::String },
+    SettingDef { key: "general.telemetry", value_type: SettingType::Boolean },
+    SettingDef { key: "harness.claude.effort", value_type: SettingType::String },
+    SettingDef { key: "harness.codex.effort", value_type: SettingType::String },
+    SettingDef { key: "harness.omp.effort", value_type: SettingType::String },
+    SettingDef { key: "harness.opencode.effort", value_type: SettingType::String },
+    SettingDef { key: "harness.pi.effort", value_type: SettingType::String },
+    SettingDef { key: "routing.auto_approve", value_type: SettingType::Boolean },
+    SettingDef { key: "routing.auto_approve_max_tasks", value_type: SettingType::String },
+    SettingDef { key: "routing.auto_approve_max_files", value_type: SettingType::String },
+    SettingDef { key: "general.update_channel", value_type: SettingType::String },
+    SettingDef { key: "harness.claude.concurrency", value_type: SettingType::String },
+    SettingDef { key: "harness.codex.concurrency", value_type: SettingType::String },
+    SettingDef { key: "harness.omp.concurrency", value_type: SettingType::String },
+    SettingDef { key: "harness.opencode.concurrency", value_type: SettingType::String },
+    SettingDef { key: "harness.pi.concurrency", value_type: SettingType::String },
+    SettingDef { key: "worktrees.base_directory", value_type: SettingType::String },
+    SettingDef { key: "worktrees.max_parallel", value_type: SettingType::String },
+    SettingDef { key: "harness.custom", value_type: SettingType::String },
+    SettingDef { key: "harness.model_efforts", value_type: SettingType::String },
 ];
 
 fn validate<'a>(registry: &'a [SettingDef], key: &str, value: Option<&Value>) -> Result<&'a SettingDef, String> {
@@ -29,7 +63,76 @@ fn validate<'a>(registry: &'a [SettingDef], key: &str, value: Option<&Value>) ->
     Ok(def)
 }
 
+/// Actions the frontend registers in `ShortcutAction`; a stored binding set names exactly these.
+const SHORTCUT_ACTIONS: [&str; 6] = ["left", "right", "search", "new-session", "settings", "shortcuts"];
+
+const BINDING_MODIFIERS: [&str; 4] = ["Meta", "Ctrl", "Alt", "Shift"];
+
+/// Splits a binding such as `Meta+Alt+KeyB` into its modifiers and key code; `None` when it is not in that format.
+fn parse_binding(binding: &str) -> Option<(Vec<&str>, &str)> {
+    let mut parts: Vec<&str> = binding.split('+').collect();
+    let code = parts.pop().filter(|code| !code.is_empty() && !BINDING_MODIFIERS.contains(code))?;
+    let distinct = parts.iter().collect::<std::collections::HashSet<_>>().len() == parts.len();
+    (distinct && parts.iter().all(|part| BINDING_MODIFIERS.contains(part))).then_some((parts, code))
+}
+
+/// Combinations the operating system keeps for itself; the capture UI rejects the same set.
+fn reserved_binding(modifiers: &[&str], code: &str, mac: bool) -> bool {
+    let has = |modifier: &str| modifiers.contains(&modifier);
+    if mac { has("Meta") && matches!(code, "KeyQ" | "KeyW" | "KeyH" | "KeyM" | "Tab") }
+    else { (has("Alt") && matches!(code, "F4" | "Tab")) || (has("Ctrl") && has("Alt") && code == "Delete") }
+}
+
+/// A usable binding has a Meta, Ctrl or Alt modifier (Shift alone would fire while typing) and is not OS-reserved.
+fn valid_binding(binding: &str, mac: bool) -> bool {
+    binding.len() <= 128 && parse_binding(binding).is_some_and(|(modifiers, code)| {
+        ["Meta", "Ctrl", "Alt"].iter().any(|modifier| modifiers.contains(modifier)) && !reserved_binding(&modifiers, code, mac)
+    })
+}
+
+fn valid_keybindings(raw: &str, mac: bool) -> bool {
+    let Ok(bindings) = serde_json::from_str::<serde_json::Map<String, Value>>(raw) else { return false };
+    bindings.len() == SHORTCUT_ACTIONS.len()
+        && SHORTCUT_ACTIONS.iter().all(|action| bindings.get(*action).and_then(Value::as_str).is_some_and(|binding| valid_binding(binding, mac)))
+        && bindings.values().filter_map(Value::as_str).collect::<std::collections::HashSet<_>>().len() == SHORTCUT_ACTIONS.len()
+}
+
+fn custom_verified_key(id: &str) -> String { format!("custom_harness_verified:{id}") }
+
 impl Store {
+    pub(crate) fn setting_value(&self, key: &str) -> Result<Option<Value>, String> {
+        self.setting_get_with(REGISTRY, key)
+    }
+    pub(crate) fn setting_set(&self, key: &str, value: &Value) -> Result<(), String> {
+        self.setting_set_with(REGISTRY, key, value)
+    }
+    /// Custom harnesses whose command passed `--version` verification when it was saved. Detection and launch read only these,
+    /// so a value that reached the store any other way is never executed.
+    pub(crate) fn verified_custom_harnesses(&self) -> Result<Vec<crate::agent::CustomHarness>, String> {
+        let stored: Vec<crate::agent::CustomHarness> = self.setting_value("harness.custom")?.and_then(|v| v.as_str().map(str::to_owned)).map(|s| serde_json::from_str(&s).map_err(|e| e.to_string())).transpose()?.unwrap_or_default();
+        let mut verified = Vec::with_capacity(stored.len());
+        for item in stored {
+            if self.custom_harness_verified(&item.id)?.as_deref() == Some(item.command.as_str()) { verified.push(item); }
+        }
+        Ok(verified)
+    }
+    fn custom_harness_verified(&self, id: &str) -> Result<Option<String>, String> {
+        Ok(self.capability(&custom_verified_key(id))?.and_then(|v| v.as_str().map(str::to_owned)))
+    }
+
+    pub(crate) fn worktree_config(&self) -> Result<(Option<std::path::PathBuf>, usize, Vec<std::path::PathBuf>), String> {
+        let base = self.setting_value("worktrees.base_directory")?.and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(std::path::PathBuf::from));
+        let limit = self.setting_value("worktrees.max_parallel")?.and_then(|v| v.as_str().and_then(|s| s.parse::<usize>().ok())).filter(|n| *n > 0).unwrap_or(3);
+        let projects = self.list_projects()?.into_iter().filter(|project| project.is_git).map(|project| std::path::PathBuf::from(project.root_path)).collect();
+        Ok((base, limit, projects))
+    }
+
+
+    pub(crate) fn harness_enabled(&self, id: &str) -> Result<bool, String> {
+        if id.starts_with("custom-") { return Ok(true); }
+        let key = format!("harness.{id}.enabled");
+        Ok(self.setting_get_with(REGISTRY, &key)?.and_then(|value| value.as_bool()).unwrap_or(true))
+    }
     pub(crate) fn get_setting(&self, key: &str) -> Result<Option<Value>, String> {
         self.setting_get_with(REGISTRY, key)
     }
@@ -59,11 +162,69 @@ impl Store {
         let allowed = match key {
             "routing.default_effort" => matches!(value.as_str(), Some("low" | "medium" | "high")),
             "routing.unavailable_action" => matches!(value.as_str(), Some("ask" | "fallback")),
+            "settings.section" => matches!(value.as_str(), Some("General" | "Harnesses" | "Teams" | "Updates" | "GitHub" | "Worktrees" | "Keybindings" | "Routing")),
+            "keyboard.bindings" => value.as_str().is_some_and(|raw| valid_keybindings(raw, cfg!(target_os = "macos"))),
+            "general.theme" => matches!(value.as_str(), Some("system" | "dark" | "light")),
+            "github.default_state" => matches!(value.as_str(), Some("open" | "closed" | "all")),
+            "github.default_repository" => value.as_str().is_some_and(|s| s.is_empty() || s.len() <= 160 && s.split_once('/').is_some_and(|(owner, repo)| owner.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) && !repo.is_empty() && !matches!(repo, "." | "..") && owner.bytes().chain(repo.bytes()).all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))),
+            "general.font_size" => matches!(value.as_str(), Some("small" | "medium" | "large")),
+            "general.project_folder" => value.as_str().is_some_and(|s| !s.contains('\0') && s.len() <= 4096),
+            key if key.starts_with("harness.") && key.ends_with(".effort") => matches!(value.as_str(), Some("default" | "low" | "medium" | "high")),
+            "general.telemetry" => value.as_bool() == Some(false),
+            "general.editor" => value.as_str().is_some_and(crate::workspace::valid_editor_setting),
+            "routing.auto_approve_max_tasks" | "routing.auto_approve_max_files" => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),
+            "general.update_channel" => matches!(value.as_str(), Some("stable" | "beta")),
+            key if key.starts_with("harness.") && key.ends_with(".concurrency") => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),
+            "worktrees.base_directory" => value.as_str().is_some_and(|s| !s.contains('\0') && s.len() <= 4096 && (s.is_empty() || std::path::Path::new(s).is_absolute())),
+            "worktrees.max_parallel" => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),
+            "harness.model_efforts" => value.as_str().filter(|s| s.len() <= 131_072).and_then(|s| serde_json::from_str::<serde_json::Map<String, Value>>(s).ok()).is_some_and(|harnesses| {
+                harnesses.len() <= 32 && harnesses.iter().all(|(harness, models)| {
+                    !harness.is_empty() && harness.len() <= 128 && !matches!(harness.as_str(), "__proto__" | "constructor" | "prototype") && models.as_object().is_some_and(|models| {
+                        models.len() <= 256 && models.iter().all(|(model, effort)| !model.trim().is_empty() && model.len() <= 256 && !matches!(model.as_str(), "__proto__" | "constructor" | "prototype") && matches!(effort.as_str(), Some("low" | "medium" | "high")))
+                    })
+                })
+            }),
+            "harness.custom" => value.as_str().and_then(|s| serde_json::from_str::<Vec<crate::agent::CustomHarness>>(s).ok()).is_some_and(|items| {
+                let ids: std::collections::HashSet<_> = items.iter().map(|item| &item.id).collect();
+                items.len() <= 32 && ids.len() == items.len() && items.iter().all(|item| item.valid())
+            }),
             _ => true,
         };
         if !allowed { return Err(format!("invalid value for setting: {key}")); }
         let raw = serde_json::to_string(value).map_err(|e| e.to_string())?;
-        self.connection()?.execute("INSERT INTO settings (key, value_type, value) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value_type = excluded.value_type, value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", params![key, def.value_type.name(), raw]).map_err(|e| e.to_string())?;
+        let query = "INSERT INTO settings (key, value_type, value) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value_type = excluded.value_type, value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+        if key != "harness.custom" {
+            self.connection()?.execute(query, params![key, def.value_type.name(), raw]).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        let items: Vec<crate::agent::CustomHarness> = serde_json::from_str(value.as_str().ok_or("Invalid custom harness configuration")?).map_err(|e| e.to_string())?;
+        // A command becomes launchable only by passing the same check as a harness path override, before anything is stored.
+        // Entries whose command was already verified are not run again, so removing one entry never depends on the others still working.
+        for item in &items {
+            if self.custom_harness_verified(&item.id)?.as_deref() == Some(item.command.as_str()) { continue; }
+            crate::harness_paths::validate_path(std::path::Path::new(&item.command), crate::harness_paths::PathKind::Executable).map_err(|e| format!("custom harness {}: {e}", item.name))?;
+        }
+        let mut conn = self.connection()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        {
+            let previous: Option<String> = tx.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0)).optional().map_err(|e| e.to_string())?;
+            let mut ids = std::collections::HashSet::new();
+            if let Some(previous) = previous {
+                let stored: String = serde_json::from_str(&previous).map_err(|e| e.to_string())?;
+                let old: Vec<crate::agent::CustomHarness> = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
+                ids.extend(old.into_iter().map(|item| item.id));
+            }
+            ids.extend(items.iter().map(|item| item.id.clone()));
+            for id in &ids {
+                tx.execute("DELETE FROM capability_cache WHERE key = ?1", [custom_verified_key(id)]).map_err(|e| e.to_string())?;
+                crate::harness_paths::invalidate_catalog(&tx, id)?;
+            }
+            for item in &items {
+                tx.execute("INSERT INTO capability_cache (key, value) VALUES (?1, ?2)", params![custom_verified_key(&item.id), serde_json::to_string(&item.command).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+            }
+        }
+        tx.execute(query, params![key, def.value_type.name(), raw]).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 }
@@ -90,9 +251,13 @@ pub async fn settings_get(store: State<'_, Store>, key: String) -> Result<Option
 #[tauri::command]
 pub async fn settings_set(store: State<'_, Store>, key: String, value: Value) -> Result<(), String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || store.setting_set_with(REGISTRY, &key, &value)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || store.setting_set(&key, &value)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 #[path = "settings_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "harness_enablement_test.rs"]
+mod harness_enablement_tests;

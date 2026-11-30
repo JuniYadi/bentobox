@@ -59,11 +59,20 @@ describe("[ADR-0019.D1] project folder picker", () => {
 
   test("cancelling does not register a project", async () => {
     const open = spyOn(dialog, "open").mockResolvedValue(null);
-    const invoke = spyOn(core, "invoke");
+    const invoke = spyOn(core, "invoke").mockImplementation((async (command: string) => { if (command === "settings_get") return null; throw new Error(`unexpected ${command}`); }) as never);
     try {
       expect(await pickProjectDirectory()).toBeNull();
       expect(await addProjectFromPicker()).toBeNull();
-      expect(invoke).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalledWith("project_add", expect.anything());
+    } finally { open.mockRestore(); invoke.mockRestore(); }
+  });
+
+  test("[ADR-0030.D3] the saved default project folder is where the picker opens", async () => {
+    const open = spyOn(dialog, "open").mockResolvedValue(null);
+    const invoke = spyOn(core, "invoke").mockImplementation((async (command: string) => command === "settings_get" ? "/projects" : null) as never);
+    try {
+      await pickProjectDirectory();
+      expect(open).toHaveBeenCalledWith({ directory: true, multiple: false, defaultPath: "/projects" });
     } finally { open.mockRestore(); invoke.mockRestore(); }
   });
 });

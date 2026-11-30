@@ -27,6 +27,22 @@ export function removeWorktree(repoPath: string, taskId: string, force: boolean,
   return invoke("remove_worktree", { repoPath, taskId, force, enabled });
 }
 
+/** @adr ADR-0030.D4 */
+export interface PruneResult {
+  removed: string[];
+  failures: { path: string; error: string }[];
+}
+
+/** @adr ADR-0030.D4 */
+export function pruneWorktrees(repoPath: string): Promise<PruneResult> {
+  return invoke("workspace_prune_worktrees", { repoPath });
+}
+
+/** @adr ADR-0030.D4 */
+export function pruneCandidates(repoPath: string): Promise<Worktree[]> {
+  return invoke("workspace_prune_candidates", { repoPath });
+}
+
 /** @adr ADR-0035.D4 */
 export function openWorktreeInEditor(path: string): Promise<void> {
   return invoke("open_worktree_in_editor", { path });

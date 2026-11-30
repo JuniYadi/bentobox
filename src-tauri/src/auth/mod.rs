@@ -167,7 +167,15 @@ fn open_terminal(executable: &Path, args: &[&str]) -> Result<(), String> {
     };
     #[cfg(target_os = "linux")]
     let mut command = { let mut command = Command::new("x-terminal-emulator"); command.arg("-e").arg(executable).args(args); command };
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x00000010;
+        let mut child = Command::new(executable).args(args).creation_flags(CREATE_NEW_CONSOLE).spawn().map_err(|e| format!("Could not open the native authentication flow: {e}"))?;
+        std::thread::spawn(move || { let _ = child.wait(); });
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     { let _ = (executable, args); return Err("Opening a terminal is not supported on this platform".into()); }
     #[cfg(target_os = "linux")]
     { launch_terminal(&mut command) }

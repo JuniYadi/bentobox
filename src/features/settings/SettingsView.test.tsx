@@ -4,17 +4,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SettingsView, settingsSections } from "./SettingsView";
 
 describe("[ADR-0016.D5] settings view", () => {
-  test("navigation contains exactly the data-backed sections", () => {
-    expect([...settingsSections]).toEqual(["Harnesses", "Teams", "Updates", "GitHub"]);
+  test("[ADR-0030.D1] navigation exposes the supported settings sections", () => {
+    expect([...settingsSections]).toEqual(["General", "Harnesses", "Teams", "Routing", "Updates", "GitHub", "Worktrees", "Keybindings"]);
     const html = renderToStaticMarkup(<SettingsView onClose={() => {}} />);
     const nav = html.match(/<nav\b[^>]*>[\s\S]*?<\/nav>/)?.[0];
     expect(nav).toBeDefined();
-    expect(nav?.match(/<button\b/g)).toHaveLength(4);
-    expect(nav).toMatch(/>Harnesses<\/button>/);
-    expect(nav).toMatch(/>Teams<\/button>/);
-    expect(nav).toMatch(/>Updates<\/button>/);
-    expect(nav).toMatch(/>GitHub<\/button>/);
-    expect(html).not.toContain("Worktree isolation");
+    expect(nav?.match(/<button\b/g)).toHaveLength(8);
+    for (const section of settingsSections) expect(nav).toContain(`>${section}</button>`);
     expect(html).toContain("Agent CLIs BentoBox can start.");
     expect(html).toContain("Back to session");
   });

@@ -223,6 +223,26 @@ fn resolves_editor_precedence_without_os_fallback() {
     assert_eq!(args, vec!["-n"]);
 }
 
+// [ADR-0035.D4] Saved commands use the launcher parser and require an available, non-terminal editor.
+#[cfg(unix)]
+#[test]
+fn saved_editor_commands_validate_programs_and_literal_arguments() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    let program = repo.0.join("GUI editor");
+    fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let command = format!("\"{}\" --wait 'literal argument'", program.display());
+    assert!(valid_editor_setting(&command));
+    assert_eq!(parse_editor_command(&command).unwrap(), (program.to_str().unwrap().to_owned(), vec!["--wait".into(), "literal argument".into()]));
+    assert!(valid_editor_setting(""), "empty is unset");
+    for invalid in [" ", "'' --wait", "\"unterminated", "/definitely-missing-bentobox-editor", "nano", "/usr/bin/vim --wait"] {
+        assert!(!valid_editor_setting(invalid), "{invalid:?} must be rejected");
+    }
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!valid_editor_setting(&command), "a file without execute permission is not an editor");
+}
+
 #[test]
 fn validates_registered_project_root_and_managed_worktree_paths() {
     // [ADR-0035.D4] Path must be a directory that is a registered project root or managed worktree.

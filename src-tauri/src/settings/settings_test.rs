@@ -101,3 +101,136 @@ fn routing_settings_validate_values() {
         }
     }
 }
+
+#[test]
+fn github_repository_preference_rejects_malformed_values() { // [ADR-0030.D4]
+    let store = Store::open(":memory:").unwrap();
+    for value in ["", "owner/repository", "some-org/repo_name.v2"] {
+        store.setting_set_with(REGISTRY, "github.default_repository", &json!(value)).unwrap();
+        assert_eq!(store.setting_value("github.default_repository").unwrap(), Some(json!(value)));
+    }
+    for value in ["owner", "/repo", "owner/", "owner/repo/extra", "owner/repo --flag", "owner/\0repo", "-option/repo", "owner/.."] {
+        assert!(store.setting_set_with(REGISTRY, "github.default_repository", &json!(value)).is_err());
+    }
+}
+
+fn default_bindings(modifier: &str) -> serde_json::Value {
+    json!({
+        "left": format!("{modifier}+KeyB"), "right": format!("{modifier}+Alt+KeyB"), "search": format!("{modifier}+KeyK"),
+        "new-session": format!("{modifier}+KeyN"), "settings": format!("{modifier}+Comma"), "shortcuts": format!("{modifier}+Slash"),
+    })
+}
+
+// [ADR-0030.D4] The frontend's default bindings for both platforms pass the real validator and read back unchanged.
+#[test]
+fn keyboard_bindings_accept_frontend_defaults_on_both_platforms() {
+    for modifier in ["Meta", "Ctrl"] {
+        let store = Store::open(":memory:").unwrap();
+        let raw = json!(default_bindings(modifier).to_string());
+        store.setting_set_with(REGISTRY, "keyboard.bindings", &raw).unwrap();
+        assert_eq!(store.setting_value("keyboard.bindings").unwrap(), Some(raw));
+    }
+}
+
+// [ADR-0030.D4] The validator's action list is the frontend's ShortcutAction union, so the two cannot drift apart.
+#[test]
+fn keyboard_binding_actions_match_the_frontend_union() {
+    let source = include_str!("../../../src/components/layout/keyboard.ts");
+    let line = source.lines().find(|line| line.contains("export type ShortcutAction =")).expect("ShortcutAction declaration");
+    let mut frontend: Vec<&str> = line.split_once('=').unwrap().1.trim().trim_end_matches(';').split('|').map(|part| part.trim().trim_matches('"')).collect();
+    let mut backend = SHORTCUT_ACTIONS.to_vec();
+    frontend.sort_unstable();
+    backend.sort_unstable();
+    assert_eq!(frontend, backend);
+}
+
+// [ADR-0030.D4] A binding set missing any action, or naming an unknown one, is rejected.
+#[test]
+fn keyboard_bindings_reject_missing_and_unknown_actions() {
+    let store = Store::open(":memory:").unwrap();
+    for action in SHORTCUT_ACTIONS {
+        let mut bindings = default_bindings("Ctrl");
+        bindings.as_object_mut().unwrap().remove(action);
+        assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(bindings.to_string())).is_err(), "missing {action} must be rejected");
+    }
+    let mut extra = default_bindings("Ctrl");
+    extra.as_object_mut().unwrap().insert("quit".into(), json!("Ctrl+KeyQ"));
+    assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(extra.to_string())).is_err());
+    assert_eq!(store.setting_value("keyboard.bindings").unwrap(), None);
+}
+
+fn with_binding(action: &str, binding: &str) -> String {
+    let mut bindings = default_bindings("Ctrl");
+    bindings[action] = json!(binding);
+    bindings.to_string()
+}
+
+// [ADR-0030.D4] Combinations the operating system keeps for itself are rejected on that platform.
+#[test]
+fn keyboard_bindings_reject_os_reserved_combinations() {
+    let mac = ["Meta+KeyQ", "Meta+KeyW", "Meta+KeyH", "Meta+KeyM", "Meta+Tab", "Meta+Shift+KeyQ"];
+    let other = ["Alt+F4", "Alt+Tab", "Ctrl+Alt+Delete", "Ctrl+Alt+Tab"];
+    for binding in mac { assert!(!valid_keybindings(&with_binding("search", binding), true), "{binding} is reserved on macOS"); }
+    for binding in other { assert!(!valid_keybindings(&with_binding("search", binding), false), "{binding} is reserved on Windows and Linux"); }
+    // Each list is specific to its platform, so a binding that is free on the other one is kept.
+    assert!(valid_keybindings(&with_binding("search", "Meta+KeyW"), false));
+    assert!(valid_keybindings(&with_binding("search", "Ctrl+Alt+KeyM"), true));
+    for binding in ["Meta+KeyJ", "Meta+Alt+KeyJ", "Ctrl+Alt+KeyJ"] { assert!(valid_keybindings(&with_binding("search", binding), true), "{binding} is free on macOS"); }
+}
+
+// [ADR-0030.D4] The reserved check runs in the real save path for the host platform.
+#[test]
+fn keyboard_bindings_save_rejects_the_host_reserved_combination() {
+    let store = Store::open(":memory:").unwrap();
+    let reserved = if cfg!(target_os = "macos") { "Meta+KeyQ" } else { "Alt+F4" };
+    assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(with_binding("search", reserved))).is_err());
+    assert_eq!(store.setting_value("keyboard.bindings").unwrap(), None);
+    store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(with_binding("search", "Ctrl+Alt+KeyJ"))).unwrap();
+}
+
+// [ADR-0030.D4] A binding must carry Meta, Ctrl or Alt; Shift alone and malformed strings are rejected.
+#[test]
+fn keyboard_bindings_require_a_modifier_and_a_well_formed_code() {
+    let store = Store::open(":memory:").unwrap();
+    for binding in ["KeyJ", "Shift+KeyJ", "Tab", "Ctrl", "Ctrl+", "+KeyJ", "Ctrl+Ctrl+KeyJ", "Hyper+KeyJ", "Ctrl+Shift", "Ctrl++KeyJ"] {
+        assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(with_binding("search", binding))).is_err(), "{binding} must be rejected");
+    }
+    for binding in ["Ctrl+KeyJ", "Alt+KeyJ", "Meta+KeyJ", "Ctrl+Shift+KeyJ"] {
+        assert!(valid_keybindings(&with_binding("search", binding), false), "{binding} must be accepted");
+    }
+}
+
+// [ADR-0030.D3] Launch at login lives in the operating system, so the settings store has no key for it.
+#[test]
+fn launch_at_login_is_not_a_stored_setting() {
+    let store = Store::open(":memory:").unwrap();
+    assert!(store.setting_set_with(REGISTRY, "general.launch_at_login", &json!(true)).is_err());
+    assert!(store.setting_value("general.launch_at_login").is_err());
+    assert!(!store.settings_get_all_with(REGISTRY).unwrap().contains_key("general.launch_at_login"));
+}
+
+// [ADR-0030.D3] The real save path rejects invalid editor commands without overwriting a valid value; empty unsets it.
+#[cfg(unix)]
+#[test]
+fn editor_setting_validates_the_program_before_persisting() {
+    let store = Store::open(":memory:").unwrap();
+    let valid = json!("/bin/echo --wait 'literal argument'");
+    store.setting_set("general.editor", &valid).unwrap();
+    assert_eq!(store.setting_value("general.editor").unwrap(), Some(valid.clone()));
+    for command in ["/definitely-missing-bentobox-editor", " ", "'' --wait", "\"unterminated", "nano", "/usr/bin/vim"] {
+        assert!(store.setting_set("general.editor", &json!(command)).is_err(), "{command:?}");
+        assert_eq!(store.setting_value("general.editor").unwrap(), Some(valid.clone()));
+    }
+    store.setting_set("general.editor", &json!("")).unwrap();
+    assert_eq!(store.setting_value("general.editor").unwrap(), Some(json!("")));
+    assert_eq!(REGISTRY.iter().filter(|def| def.key == "general.editor").count(), 1);
+}
+
+// [ADR-0030.D3] Obsolete activity preferences do not appear in the registry, even if an old database retains the row.
+#[test]
+fn obsolete_activity_setting_is_ignored() {
+    let store = Store::open(":memory:").unwrap();
+    store.connection().unwrap().execute("INSERT INTO settings (key, value_type, value) VALUES ('general.show_activity', 'boolean', 'true')", []).unwrap();
+    assert!(!store.settings_get_all_with(REGISTRY).unwrap().contains_key("general.show_activity"));
+    assert!(store.setting_set("general.show_activity", &json!(false)).is_err());
+}

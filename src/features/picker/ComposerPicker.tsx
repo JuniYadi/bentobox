@@ -7,6 +7,8 @@ import { Switch } from "../../components/ui/switch";
 import type { DetectedHarness, EffortCatalog, ModelCatalog } from "../agent/api";
 import { favoriteAdd, favoriteRemove, favoritesList, type Favorite } from "../favorites/api";
 import { harnessSettingsList, type HarnessSettingsEntry } from "../harness-paths/api";
+import { settingsGetAll } from "../settings/api";
+import { parseModelEfforts, type ModelEffortOverrides } from "../settings/model-efforts";
 import { getModelDisplayName, modelPickerState } from "../session/composer";
 import { computeFlyoutPosition, effortChoices, favoriteRows, pickerRows, retainEffort, searchHarnesses, type FlyoutPosition, type PickerHarness, type PickerRow } from "./logic";
 import { favoriteTarget, type ModelTarget } from "./selection";
@@ -24,6 +26,8 @@ export interface ComposerPickerProps {
   onSelect: (harness: string, model: ModelTarget, effort: string | null) => void;
   onEffort: (harness: string, model: ModelTarget, effort: string | null) => void;
   onSettings: () => void;
+  openPickerSignal?: number;
+  onPickerSignalHandled?: () => void;
 }
 
 /** @adr ADR-0032.D1 */
@@ -32,6 +36,9 @@ export function ComposerPicker(props: ComposerPickerProps) {
   const [browse, setBrowse] = useState(props.selectedHarness ?? "favorites");
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState<Favorite[]>([]);
+  const [disabledHarnesses, setDisabledHarnesses] = useState<Set<string>>(new Set());
+  const [defaultEfforts, setDefaultEfforts] = useState<Record<string, string>>({});
+  const [modelEfforts, setModelEfforts] = useState<ModelEffortOverrides>({});
   const [settings, setSettings] = useState<HarnessSettingsEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<PickerRow | null>(null);
@@ -51,7 +58,7 @@ export function ComposerPicker(props: ComposerPickerProps) {
     const setting = settings.find((item) => item.harnessId === id);
     return setting ? setting.detected && setting.runnable : props.harnesses.some((item) => item.capabilities.harness_id === id && item.runnable);
   };
-  const entries: PickerHarness[] = (settings.length ? settings.map((entry) => ({ id: entry.harnessId, name: entry.displayName })) : props.harnesses.map((h) => ({ id: h.capabilities.harness_id, name: h.capabilities.display_name }))).map((entry) => ({ ...entry, catalog: catalogFor(entry.id) }));
+  const entries: PickerHarness[] = (settings.length ? [...settings.map((entry) => ({ id: entry.harnessId, name: entry.displayName })), ...props.harnesses.filter((h) => h.capabilities.harness_id.startsWith("custom-")).map((h) => ({ id: h.capabilities.harness_id, name: h.capabilities.display_name }))] : props.harnesses.map((h) => ({ id: h.capabilities.harness_id, name: h.capabilities.display_name }))).filter((entry) => !disabledHarnesses.has(entry.id)).map((entry) => ({ ...entry, catalog: catalogFor(entry.id) }));
   const selected = entries.find((entry) => entry.id === props.selectedHarness);
   const browsed = entries.find((entry) => entry.id === browse);
   const groups = searchHarnesses(entries.filter((entry) => canProbe(entry.id) && entry.catalog?.status === "ready"), query);
@@ -63,7 +70,9 @@ export function ComposerPicker(props: ComposerPickerProps) {
     const next = computeFlyoutPosition({ rowRect: rowRef.current.getBoundingClientRect(), listRect: listRef.current.getBoundingClientRect(), popoverRect: popRef.current.getBoundingClientRect(), flyoutSize: { width: flyRef.current?.offsetWidth || 216, height: flyRef.current?.offsetHeight || 180 }, viewport: { width: window.innerWidth, height: window.innerHeight } });
     if (!next.visible) { setHighlight(null); setPosition(null); } else setPosition(next);
   };
-  useEffect(() => { if (!open) return; void favoritesList().then(setFavorites).catch((reason) => setError(String(reason))); void harnessSettingsList().then(setSettings).catch(() => {}); }, [open]);
+  useEffect(() => { if (props.openPickerSignal) setOpen(true); }, [props.openPickerSignal]);
+  useEffect(() => { if (open && props.openPickerSignal) { popRef.current?.querySelector<HTMLInputElement>("input")?.focus(); props.onPickerSignalHandled?.(); } }, [open, props.openPickerSignal]);
+  useEffect(() => { if (!open) return; void favoritesList().then(setFavorites).catch((reason) => setError(String(reason))); void harnessSettingsList().then(setSettings).catch(() => {}); void settingsGetAll().then((values) => { setDisabledHarnesses(new Set(Object.entries(values).filter(([key, value]) => key.startsWith("harness.") && key.endsWith(".enabled") && value === false).map(([key]) => key.slice(8, -8)))); setDefaultEfforts(Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith("harness.") && key.endsWith(".effort") && typeof value === "string" && value !== "default").map(([key, value]) => [key.slice(8, -7), value as string]))); setModelEfforts(parseModelEfforts(values["harness.model_efforts"])); }).catch((reason) => setError(String(reason))); }, [open]);
   useEffect(() => { if (open) searchRef.current?.focus(); else { setHighlight(null); setPosition(null); } }, [open]);
   useEffect(() => { const changes: Record<string, string> = {}; for (const [id, catalog] of Object.entries(props.catalogs)) if (catalog && typeof catalog !== "string" && seenCatalogs.current[id] !== catalog) changes[id] = new Date().toLocaleTimeString(); seenCatalogs.current = props.catalogs; if (Object.keys(changes).length) setUpdated((previous) => ({ ...previous, ...changes })); }, [props.catalogs]);
   useEffect(() => { if (!open || query.trim() || browse === "favorites" || props.catalogs[browse] || !canProbe(browse)) return; props.onProbe(browse); }, [open, query, browse, props.catalogs, props.onProbe, props.harnesses, settings]);
@@ -81,7 +90,9 @@ export function ComposerPicker(props: ComposerPickerProps) {
       const target = favoriteTarget(row.favorite, liveCatalog);
       props.onSelect(row.harness, target.kind === "agent-default" || target.model === null ? { kind: "agent-default" } : target.model, target.effort);
     } else {
-      const effort = row.harness === props.selectedHarness ? retainEffort(props.effort, effortFor(row.harness)) : null;
+      const sameModel = row.harness === props.selectedHarness && row.model === props.model;
+      const requestedEffort = sameModel ? props.effort : (row.model && modelEfforts[row.harness]?.[row.model]) || (row.harness === props.selectedHarness ? props.effort : defaultEfforts[row.harness]) || null;
+      const effort = retainEffort(requestedEffort, effortFor(row.harness));
       props.onSelect(row.harness, row.model === null ? { kind: "agent-default" } : row.model, effort);
     }
     setOpen(false); setHighlight(null); rootRef.current?.closest("form")?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
