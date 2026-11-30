@@ -122,7 +122,8 @@ pub fn run() {
             runner::workspace_prune_candidates,
             workspace::open_worktree_in_editor,
             workspace::worktree_editor_available,
-            runner::runner_reset_model
+            runner::runner_reset_model,
+            runner::runner_retry
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

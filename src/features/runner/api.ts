@@ -26,6 +26,11 @@ export function runnerRespondPermission(sessionId: number, taskId: string, reque
 export function runnerSend(sessionId: number, taskId: string, text: string): Promise<void> {
   return invoke("runner_send", { sessionId, taskId, text });
 }
+/** @adr ADR-0027.D3 */
+export function runnerRetry(sessionId: number, taskId: string): Promise<void> {
+  return invoke("runner_retry", { sessionId, taskId });
+}
+
 
 /** @adr ADR-0018.D3 */
 export function runnerSetMode(sessionId: number, taskId: string, modeId: string): Promise<void> {

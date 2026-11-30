@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
@@ -14,8 +14,13 @@ import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
 import type { Plan, Session } from "./types";
 import type { Team } from "../teams/api";
 import { autocompleteRoutes } from "../routing/suggest";
+import { parseInlineRoute } from "../routing/parser";
 import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
+import { Markdown } from "../../components/markdown/Markdown";
+import { runnerRetry } from "../runner/api";
+import { settingsGet, settingsSet } from "../settings/api";
+import { isMacPlatform } from "../../components/layout/keyboard";
 
 /** @adr ADR-0018.D1 */
 export const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
@@ -55,7 +60,7 @@ export interface ChatProps {
   onStop?: (taskId: string) => void;
 }
 
-function RouteInput({ prompt, onPromptChange, harnesses, plan }: { prompt: string; onPromptChange: (value: string) => void; harnesses: DetectedHarness[]; plan: Plan | null }) {
+function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { prompt: string; onPromptChange: (value: string) => void; onSend?: () => void; harnesses: DetectedHarness[]; plan: Plan | null }) {
   const routing = useContext(RoutingContext);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState<number | null>(null);
@@ -74,20 +79,84 @@ function RouteInput({ prompt, onPromptChange, harnesses, plan }: { prompt: strin
     setCaret(completion.endsWith("/") ? nextCaret : null);
     requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(nextCaret, nextCaret); });
   }
-  return <>
-        <div className="relative">
-          {suggestions.length > 0 && <div role="listbox" aria-label="Route suggestions" className="absolute bottom-full left-0 z-10 max-h-48 w-full overflow-auto rounded border bg-popover p-1 shadow-md">
-            {suggestions.map((item, index) => <button type="button" role="option" aria-selected={index === suggestionIndex % suggestions.length} key={item.value} className="flex w-full justify-between rounded px-2 py-1 text-left text-xs hover:bg-accent" onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(item.value)}><span>{item.value}</span><span className="text-muted-foreground">{item.availability}</span></button>)}
-          </div>}
-          <Textarea ref={textareaRef} aria-label="Prompt" value={prompt} onChange={(event) => { onPromptChange(event.target.value); setCaret(event.target.selectionStart); setSuggestionIndex(0); }} onSelect={(event) => { setCaret(event.currentTarget.selectionStart); setSuggestionIndex(0); }} onKeyDown={(event) => {
+  const candidates = [...prompt.matchAll(/@([^\s/:]+)\/[^\s]+|@team:([^\s]+)/g)];
+  const knownHarnesses = harnesses.map((h) => h.capabilities.harness_id);
+  const knownTeams = routing.teams.map((t) => t.name);
+  const parsed = parseInlineRoute(prompt, [...knownHarnesses, ...candidates.flatMap((m) => m[1] ? [m[1]] : [])], [...knownTeams, ...candidates.flatMap((m) => m[2] ? [m[2]] : [])]);
+  let routeWarning: string | null = null;
+  let routeToken: string | null = null;
+  if (parsed.route?.kind === "harness") {
+    const route = parsed.route;
+    routeToken = `@${route.harness}/${route.model}${route.effort ? `:${route.effort}` : ""}`;
+    const catalog = routing.catalogs[route.harness];
+    if (!knownHarnesses.includes(route.harness)) routeWarning = `Unknown harness: ${route.harness}`;
+    else if (catalog === "loading" || !catalog) routeWarning = "Checking model…";
+    else if (catalog === "error") routeWarning = "Model catalog unavailable";
+    else if (!catalog.models.some((model) => model.id === route.model)) routeWarning = `Unknown model: ${route.model}`;
+    else if (route.effort && !catalog.effort?.options.some((option) => option.id === route.effort) && !(catalog.effort?.kind === "boolean" && ["true", "false"].includes(route.effort))) routeWarning = `Unknown effort: ${route.effort}`;
+  } else if (parsed.route?.kind === "team") {
+    routeToken = `@team:${parsed.route.name}`;
+    if (!knownTeams.includes(parsed.route.name)) routeWarning = `Unknown team: ${parsed.route.name}`;
+  }
+  function removeRoute() {
+    if (parsed.route) onPromptChange(parsed.promptText);
+  }
+  return (
+    <>
+      <div className="relative">
+        {suggestions.length > 0 && (
+          <div role="listbox" aria-label="Route suggestions" className="absolute bottom-full left-0 z-10 max-h-48 w-full overflow-auto rounded border bg-popover p-1 shadow-md">
+            {suggestions.map((item, index) => (
+              <button type="button" role="option" aria-selected={index === suggestionIndex % suggestions.length} key={item.value} className="flex w-full justify-between rounded px-2 py-1 text-left text-xs hover:bg-accent" onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(item.value)}>
+                <span>{item.value}</span>
+                <span className="text-muted-foreground">{item.availability}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <Textarea
+          ref={textareaRef}
+          aria-label="Prompt"
+          value={prompt}
+          onChange={(event) => { onPromptChange(event.target.value); setCaret(event.target.selectionStart); setSuggestionIndex(0); }}
+          onSelect={(event) => { setCaret(event.currentTarget.selectionStart); setSuggestionIndex(0); }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              if (suggestions.length > 0) {
+                event.preventDefault();
+                selectSuggestion(suggestions[suggestionIndex % suggestions.length].value);
+              } else if (onSend) {
+                event.preventDefault();
+                onSend();
+              }
+              return;
+            }
             if (!suggestions.length) return;
             if (event.key === "Escape") { event.preventDefault(); setCaret(null); }
             else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setSuggestionIndex((index) => (index + (event.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length); }
-            else if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); selectSuggestion(suggestions[suggestionIndex % suggestions.length].value); }
-          }} placeholder={showsPlanCard(plan) ? PLAN_COMPOSER_PLACEHOLDER : "Describe the goal…"} className="min-h-16 resize-none border-0 shadow-none focus-visible:ring-0" />
+            else if (event.key === "Tab") { event.preventDefault(); selectSuggestion(suggestions[suggestionIndex % suggestions.length].value); }
+          }}
+          placeholder={showsPlanCard(plan) ? PLAN_COMPOSER_PLACEHOLDER : "Describe the goal…"}
+          className="min-h-16 resize-none border-0 shadow-none focus-visible:ring-0"
+        />
+      </div>
+      {routeToken && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-1 text-xs">
+          <span className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-xs font-mono" id="route" data-feature="CHAT2-5">
+            {routeToken}
+            <button type="button" id="remove-route" aria-label="Remove route" className="text-sm leading-none text-muted-foreground hover:text-foreground" data-feature="CHAT2-5" onClick={removeRoute}>×</button>
+          </span>
+          {routeWarning && (
+            <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
+              <span className="size-2 shrink-0 rounded-full bg-warning" />
+              {routeWarning}
+            </span>
+          )}
         </div>
-        {routing.error && <p role="alert" className="px-3 text-xs text-destructive">{routing.error}</p>}
-  </>;
+      )}
+      {routing.error && <p role="alert" className="px-3 text-xs text-destructive">{routing.error}</p>}
+    </>
+  );
 }
 
 function TeamPicker({ session }: { session: Session | null }) {
@@ -139,7 +208,81 @@ export function Chat({
   stoppingTaskId = null,
   onStop,
 }: ChatProps) {
+  const internalScrollRef = useRef<HTMLElement>(null);
+  const effectiveScrollRef = (element: HTMLElement | null) => {
+    internalScrollRef.current = element;
+    if (typeof scrollRef === "function") scrollRef(element);
+    else if (scrollRef) scrollRef.current = element;
+  };
+  const [showJump, setShowJump] = useState(false);
+  const nearBottom = useRef(true);
+  useEffect(() => { nearBottom.current = true; }, [session?.id]);
+  useEffect(() => {
+    const element = internalScrollRef.current;
+    if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
+  }, [events, session?.id]);
+  const [errorDismissed, setErrorDismissed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryMessage, setRetryMessage] = useState<string | null>(null);
+  const states = new Map<string, DbEvent>();
+  for (const event of events ?? []) {
+    if (event.kind !== "task_state" && event.kind !== "retry") continue;
+    const payload = event.payload;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof payload.plan_task_id !== "string") continue;
+    states.set(payload.plan_task_id, event);
+  }
+  const failure = [...states.entries()].filter(([id, event]) => plan?.tasks.some((item) => item.id === id && item.status === "failed") && event.kind === "task_state" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.status === "failed").sort((a, b) => b[1].id - a[1].id)[0];
+  const failureId = failure?.[1].id;
+  const retryGeneration = useRef(0);
+  useEffect(() => {
+    retryGeneration.current++;
+    setErrorDismissed(false);
+    setRetrying(false);
+    setRetryMessage(null);
+  }, [session?.id, failureId]);
 
+  const handleScroll = (event: React.UIEvent<HTMLElement>) => {
+    const target = event.currentTarget;
+    const fromBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
+    nearBottom.current = fromBottom <= 24;
+    setShowJump(fromBottom > 24);
+  };
+  const jumpToLatest = () => {
+    const el = internalScrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      nearBottom.current = true;
+      setShowJump(false);
+    }
+  };
+  const triggerRetry = () => {
+    if (!session || !failure || retrying) return;
+    const generation = retryGeneration.current;
+    setRetrying(true);
+    setRetryMessage("Retrying the last response…");
+    void runnerRetry(session.id, failure[0]).then(() => {
+      if (generation !== retryGeneration.current) return;
+      setRetryMessage(null);
+      setErrorDismissed(true);
+      setRetrying(false);
+    }).catch((err) => {
+      if (generation !== retryGeneration.current) return;
+      setRetrying(false);
+      setRetryMessage(`Retry failed: ${String(err)}`);
+    });
+  };
+
+
+  const [showActivity, setShowActivity] = useState(false);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const activityWrite = useRef(0);
+  useEffect(() => {
+    let active = true;
+    void settingsGet("chat.show_activity")
+      .then((value) => { if (active && typeof value === "boolean") setShowActivity(value); })
+      .catch((reason: unknown) => { if (active) setActivityError(`Show activity unavailable: ${String(reason)}`); });
+    return () => { active = false; };
+  }, []);
   const currentSendState = sendState({
     text: prompt,
     harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null),
@@ -150,7 +293,24 @@ export function Chat({
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
   const chatItems = parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))).sort((a, b) => a.event.id - b.event.id);
   const chatIds = new Set(chatItems.map(({ event }) => event.id));
-  const activityItems = (events ?? []).filter((event) => !chatIds.has(event.id));
+  const activityItems = (events ?? []).filter((event) => !chatIds.has(event.id) && (event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought"));
+  const [activityNow, setActivityNow] = useState(Date.now);
+  const hasActiveActivity = activityItems.length > 0 && tasks.some((item) => item.status === "running");
+  useEffect(() => {
+    if (!hasActiveActivity) return;
+    setActivityNow(Date.now());
+    const timer = window.setInterval(() => setActivityNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveActivity]);
+  const activityByTurn = new Map<number, DbEvent[]>();
+  for (const event of activityItems) {
+    const preceding = [...chatItems].reverse().find((item) => item.task.id === (event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload.plan_task_id : null) && item.event.kind === "user_message" && item.event.id < event.id);
+    if (!preceding) continue;
+    const group = activityByTurn.get(preceding.event.id) ?? [];
+    group.push(event);
+    activityByTurn.set(preceding.event.id, group);
+  }
+  const permissions = chatItems.filter(({ event }) => event.kind === "permission_request");
   const task = tasks.length === 1 ? tasks[0] : null;
   let modes: { id: string; name: string }[] = [];
   let currentMode: string | null = null;
@@ -187,9 +347,23 @@ export function Chat({
   const selectedPickerCatalog = liveCatalog ?? (modelCatalog && typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog);
 
   return <>
-    <section ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <section ref={effectiveScrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
       <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
         {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
+        {!errorDismissed && (failure || retryMessage) && (
+          <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-2 text-xs" id="error-banner" role="alert">
+            <span className="size-2 shrink-0 rounded-full bg-danger" />
+            <span id="error-message" className="flex-1">{retryMessage ?? "The last response was interrupted."}</span>
+            <Button type="button" variant="outline" size="sm" className="h-7 px-3 text-xs" id="retry" data-feature="CHAT2-8" disabled={retrying} onClick={triggerRetry}>
+              Retry
+            </Button>
+            <button type="button" aria-label="Dismiss error" className="grid size-6 place-items-center text-muted-foreground hover:text-foreground" id="dismiss" onClick={() => setErrorDismissed(true)}>
+              ×
+            </button>
+          </div>
+        )}
+
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession}>New session</Button></div> : <>
           {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} onApprove={onApprove} />}
           {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} />)}
@@ -224,51 +398,110 @@ export function Chat({
           {eventsError && <p role="alert">{eventsError}</p>}
           {eventsTruncated && <p role="status">Showing the first 5,000 events</p>}
           {events === null && !eventsError && <div aria-busy="true" aria-label="Loading chat" className="space-y-4"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div>}
-          {chatItems.map(({ task: itemTask, event }) => {
+          {chatItems.filter(({ event }) => event.kind !== "permission_request").map(({ task: turnTask, event }) => {
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
             if (event.kind === "user_message" || event.kind === "queued_message") {
               const isPending = event.kind === "queued_message";
               return (
                 <div key={event.id} data-chat-role="user" data-pending={isPending ? "true" : undefined} className={`self-end max-w-[80%] rounded-lg px-3 py-2 text-sm text-foreground ${isPending ? "bg-surface-elevated/70 opacity-80" : "bg-surface-elevated"}`}>
-                  <p className="whitespace-pre-wrap">{typeof payload.text === "string" ? payload.text : ""}</p>
+                  <Markdown source={typeof payload.text === "string" ? payload.text : ""} />
+                  {activityByTurn.has(event.id) && (() => {
+                    const turnEvents = activityByTurn.get(event.id)!;
+                    const toolCount = turnEvents.filter((item) => item.kind === "tool_call").length;
+                    const times = turnEvents.map((item) => Date.parse(item.created_at)).filter((time) => !Number.isNaN(time));
+                    const lastActivityId = turnEvents[turnEvents.length - 1].id;
+                    const following = chatItems.filter((item) => item.task.id === turnTask.id && item.event.id > event.id);
+                    const nextUserId = following.find((item) => item.event.kind === "user_message")?.event.id ?? Infinity;
+                    const reply = following.find((item) => item.event.kind === "agent_message" && item.event.id > lastActivityId && item.event.id < nextUserId)?.event;
+                    const replyTime = reply ? Date.parse(reply.created_at) : NaN;
+                    const inProgress = turnTask.status === "running" && !reply && nextUserId === Infinity;
+                    const end = inProgress ? activityNow : !Number.isNaN(replyTime) ? replyTime : Math.max(...times);
+                    const elapsed = times.length ? ` · ${Math.max(0, Math.floor((end - Math.min(...times)) / 1000))}s` : "";
+                    const countLabel = toolCount > 0 ? `Used ${toolCount} ${toolCount === 1 ? "tool" : "tools"}` : `${turnEvents.length} ${turnEvents.length === 1 ? "step" : "steps"}`;
+                    return (
+                      <details open={showActivity || undefined} className="mt-2 text-xs text-muted-foreground" data-feature="CHAT2-3">
+                        <summary className="w-fit cursor-pointer rounded-full border border-border px-2 py-1">
+                          {countLabel}{elapsed}
+                        </summary>
+                        <ul className="list-disc pt-1.5 pl-5 space-y-1">
+                          {turnEvents.map((item) => {
+                            const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
+                            const desc = typeof data.tool === "string" && typeof data.target === "string" ? `${data.tool} ${data.target}` : [data.tool, data.target, data.text, data.status].find((v) => typeof v === "string");
+                            return (
+                              <li key={item.id} className="truncate">
+                                {typeof desc === "string" ? desc : item.kind === "agent_thought" ? "Thinking" : "Tool action"}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </details>
+                    );
+                  })()}
                 </div>
               );
             }
             if (event.kind === "agent_message") {
               return (
                 <div key={event.id} data-chat-role="assistant" className="text-sm text-foreground">
-                  <p className="whitespace-pre-wrap">{typeof payload.text === "string" ? payload.text : ""}</p>
+                  <Markdown source={typeof payload.text === "string" ? payload.text : ""} />
                 </div>
               );
             }
             if (event.kind === "undelivered_message") {
-              return <p key={event.id} role="alert" className="text-sm text-destructive">Message not delivered: “{typeof payload.text === "string" ? payload.text : ""}”</p>;
+              return <div key={event.id} role="alert" className="text-sm text-destructive"><p>Message not delivered:</p><Markdown source={typeof payload.text === "string" ? payload.text : ""} /></div>;
             }
-            const requestId = String(payload.request_id ?? event.id);
-            const operation = typeof payload.operation === "string" ? payload.operation : "";
-            const target = typeof payload.target === "string" ? payload.target : "";
-            return (
-              <div key={event.id} className="rounded-lg border border-warning/45 bg-card p-3 text-sm">
-                <div className="mb-2 text-[11px] font-medium text-warning">PERMISSION REQUIRED</div>
-                <p>{[operation, target].filter(Boolean).join(" ") || "Operation requested"}</p>
-                <div className="flex gap-2 pt-2">
-                  <Button type="button" size="sm" variant="outline" disabled={payload.can_deny === false || Boolean(permissionsInFlight?.has(`${session?.id}:${itemTask.id}:${requestId}`))} onClick={() => onPermission?.(itemTask.id, requestId, "deny")}>Deny</Button>
-                  <Button type="button" size="sm" disabled={payload.can_allow === false || Boolean(permissionsInFlight?.has(`${session?.id}:${itemTask.id}:${requestId}`))} onClick={() => onPermission?.(itemTask.id, requestId, "allow")}>Allow</Button>
-                  {payload.allow_always === true && <Button type="button" size="sm" variant="outline" disabled={Boolean(permissionsInFlight?.has(`${session?.id}:${itemTask.id}:${requestId}`))} onClick={() => onPermission?.(itemTask.id, requestId, "allow_always")}>Always allow</Button>}
-                </div>
-              </div>
-            );
+            return null;
           })}
           {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
           )}
-          {activityItems.length > 0 && <details className="rounded-lg border border-border bg-card p-3 text-sm"><summary className="cursor-pointer">Activity ({activityItems.length})</summary><ul className="mt-2 space-y-1 text-xs text-muted-foreground">{activityItems.map((event) => { const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {}; const detail = [payload.tool, payload.target, payload.text, payload.status].find((value) => typeof value === "string"); return <li key={event.id} className="truncate">{event.kind}{typeof detail === "string" ? `: ${detail}` : ""}</li>; })}</ul></details>}
+
         </>}
       </div>
     </section>
+    {showJump && (
+      <button type="button" className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-input bg-surface px-3 py-1 text-xs whitespace-nowrap shadow-sm" id="jump" data-feature="CHAT2-7" onClick={jumpToLatest}>
+        ↓ &nbsp; Jump to latest
+      </button>
+    )}
+    </div>
     <div className="mx-auto w-full px-6 pb-5 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
-      <form onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && onSend) onSend(); }} className="rounded-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring">
-        <RouteInput prompt={prompt} onPromptChange={onPromptChange} harnesses={harnesses} plan={plan} />
+      {permissions.map(({ task: itemTask, event }) => {
+        const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
+        const requestId = String(payload.request_id ?? event.id);
+        const locked = Boolean(permissionsInFlight?.has(`${session?.id}:${itemTask.id}:${requestId}`));
+        return (
+          <section key={event.id} aria-label="Pending permission" className="rounded-t-lg border border-border bg-surface px-2.5 py-2" data-feature="CHAT2-6">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="size-2 shrink-0 rounded-full bg-warning" />
+              <strong>Permission required</strong>
+              <span className="text-muted-foreground">{[payload.operation, payload.target].filter((v) => typeof v === "string").join(" ") || "Operation requested"}</span>
+              <span className="flex-1" />
+              <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onOpenAgent(itemTask.id)}>
+                Open agent
+              </Button>
+            </div>
+            <div className="mt-1.5 flex items-center gap-1.5" id="permission-actions">
+              <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={locked || payload.can_deny === false} onClick={() => onPermission?.(itemTask.id, requestId, "deny")}>
+                Deny
+              </Button>
+              <Button type="button" size="sm" className="h-7 px-3 text-xs bg-primary text-primary-foreground hover:bg-primary/90" disabled={locked || payload.can_allow === false} onClick={() => onPermission?.(itemTask.id, requestId, "allow")}>
+                Allow
+              </Button>
+              {payload.allow_always === true && (
+                <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={locked} onClick={() => onPermission?.(itemTask.id, requestId, "allow_always")}>
+                  Always allow
+                </Button>
+              )}
+              <span id="permission-state" className="ml-auto text-meta text-muted-foreground" aria-live="polite">
+                {locked ? "Answering…" : "Waiting for your response"}
+              </span>
+            </div>
+          </section>
+        );
+      })}
+      <form onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && onSend) onSend(); }} className="rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring" data-feature="CHAT2-4">
+        <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? onSend : undefined} harnesses={harnesses} plan={plan} />
         {currentSendState.reason && (
           <p
             id="send-disabled-reason"
@@ -277,7 +510,7 @@ export function Chat({
             {currentSendState.reason}
           </p>
         )}
-        <div className="flex items-center gap-3 p-2">
+        <div className="flex flex-wrap items-center gap-2 p-2">
           <TeamPicker session={session} />
           {task && isRunActive && modes.length > 0 ? (
             <DropdownMenu>
@@ -302,11 +535,48 @@ export function Chat({
             </DropdownMenu>
           ) : <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled>Mode unavailable</Button>}
           <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
+          <label className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground cursor-pointer" data-feature="CHAT2-3">
+            <input
+              type="checkbox"
+              id="show-activity"
+              checked={showActivity}
+              onChange={(event) => {
+                const next = event.target.checked;
+                const previous = showActivity;
+                const write = ++activityWrite.current;
+                setShowActivity(next);
+                setActivityError(null);
+                void settingsSet("chat.show_activity", next).catch((reason: unknown) => {
+                  if (write !== activityWrite.current) return;
+                  setShowActivity(previous);
+                  setActivityError(`Could not save Show activity: ${String(reason)}`);
+                });
+              }}
+            />
+            Show activity
+          </label>
+          {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
           <label className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={session?.conciseReplies ?? false} onCheckedChange={onToggleConcise} disabled={!session} />Concise</label>
-          <label title={nonGit ? "Not a git repository: worktree isolation is unavailable" : undefined} className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={!nonGit && (session?.optInWorktree ?? false)} onCheckedChange={onToggleWorktree} disabled={!session || nonGit} />Worktree{nonGit && <span>Not a git repository: worktree isolation is unavailable</span>}</label>
+          {nonGit ? (
+            <span className="group relative inline-flex items-center gap-1.5 text-xs text-muted-foreground opacity-55 cursor-help" tabIndex={0} aria-label="Worktree disabled: this project is not a Git repository" data-feature="CHAT2-9">
+              <Switch checked={false} disabled aria-hidden="true" />
+              Worktree
+              <span className="absolute bottom-full left-0 z-20 mb-1 hidden w-48 rounded-md border border-border bg-popover p-2 text-[11px] text-popover-foreground shadow-lg group-hover:block group-focus:block" role="tooltip">
+                Unavailable: this project is not a Git repository.
+              </span>
+            </span>
+          ) : (
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Switch checked={session?.optInWorktree ?? false} onCheckedChange={onToggleWorktree} disabled={!session} />
+              Worktree
+            </label>
+          )}
           <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>
         </div>
       </form>
+      <div className="pt-1 text-meta text-muted-foreground text-xs">
+        Enter to send · Shift+Enter newline · {isMacPlatform() ? "⌘" : "Ctrl+"}/ shortcuts
+      </div>
     </div>
   </>;
 }

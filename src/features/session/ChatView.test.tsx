@@ -19,8 +19,7 @@ test("[ADR-0026.D1] an undelivered queued message is visible in chat", () => {
   const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
   const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "undelivered_message", payload: { plan_task_id: "t1", text: "Please continue" }, created_at: "2026-11-28" }];
   const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
-  expect(html).toContain("Message not delivered: “Please continue”");
-  expect(html).toContain('role="alert"');
+  expect(html).toMatch(/role="alert"[^>]*>.*Message not delivered:.*Please continue/s);
 });
 
 test("[ADR-0026.D1] a queued message is visible in chat as pending", () => {
