@@ -114,7 +114,7 @@ fn check_status() -> Result<GhStatus, String> {
             });
         }
         Err(e) if e.contains("timed out") => return Err(e),
-        Err(_) => {
+        Err(e) if e.contains("os error 2") || e.to_lowercase().contains("not found") || e.to_lowercase().contains("no such file") => {
             return Ok(GhStatus {
                 installed: false,
                 authenticated: false,
@@ -122,6 +122,7 @@ fn check_status() -> Result<GhStatus, String> {
                 message: "GitHub CLI (`gh`) is not installed or not in PATH.".into(),
             });
         }
+        Err(e) => return Err(e),
     };
 
     let auth_cmd = run_bounded(Command::new("gh").args(["auth", "status", "--hostname", "github.com"]), GH_TIMEOUT);

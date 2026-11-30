@@ -103,16 +103,51 @@ export interface GhItemDetail {
 }
 
 /** @adr ADR-0008.D1 */
-export async function checkGitHubStatus(): Promise<GhStatus> {
-  try {
-    return await invoke<GhStatus>("gh_check_status");
-  } catch (error) {
-    return {
-      installed: false,
-      authenticated: false,
-      message: error instanceof Error ? error.message : "GitHub CLI bridge unavailable",
-    };
+export function checkGitHubStatus(): Promise<GhStatus> {
+  return invoke<GhStatus>("gh_check_status");
+}
+
+/** @adr ADR-0036.D2 */
+export type GhCiState = "passing" | "pending" | "failing";
+
+/** @adr ADR-0036.D2 */
+export function classifyGhCheck(check: GhStatusCheck): GhCiState {
+  const state = (check.conclusion || check.state || check.status || "").toLowerCase();
+  if (
+    [
+      "failure",
+      "failing",
+      "error",
+      "timed_out",
+      "action_required",
+      "cancelled",
+      "canceled",
+      "startup_failure",
+      "stale",
+    ].includes(state)
+  ) {
+    return "failing";
   }
+  if (["pending", "in_progress", "queued", "expected", "waiting", "requested"].includes(state)) {
+    return "pending";
+  }
+  if (["success", "passed", "neutral", "skipped"].includes(state)) {
+    return "passing";
+  }
+  return "pending";
+}
+
+/** @adr ADR-0036.D2 */
+export function getCiRollupStatus(checks?: GhStatusCheck[] | null): GhCiState | null {
+  if (!checks || checks.length === 0) return null;
+  const classified = checks.map(classifyGhCheck);
+  if (classified.some((s) => s === "failing")) {
+    return "failing";
+  }
+  if (classified.some((s) => s === "pending")) {
+    return "pending";
+  }
+  return "passing";
 }
 
 /** @adr ADR-0036.D1 */

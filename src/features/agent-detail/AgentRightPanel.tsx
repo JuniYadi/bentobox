@@ -78,7 +78,8 @@ export function AgentRightPanel({
   const [fetchedUsage, setFetchedUsage] = useState<SessionUsage | null>(null);
   const [usageError, setUsageError] = useState<string | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
-  const [stopOpen, setStopOpen] = useState(false);
+  const [stopOpen, setStopOpen] = useState<object | null>(null);
+  const [stopPending, setStopPending] = useState<object | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [editorStatus, setEditorStatus] = useState<EditorStatus | null>(null);
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
@@ -88,6 +89,12 @@ export function AgentRightPanel({
   const rawTriggerRef = useRef<HTMLButtonElement | null>(null);
   const stopTriggerRef = useRef<HTMLButtonElement | null>(null);
   const rawModalRef = useRef<HTMLDivElement | null>(null);
+  const stoppable = task.status === "running" || task.status === "review";
+  const stopIdentity = useRef({ taskId: task.id, stoppable });
+  if (stopIdentity.current.taskId !== task.id || stopIdentity.current.stoppable !== stoppable) {
+    stopIdentity.current = { taskId: task.id, stoppable };
+  }
+  const currentStopIdentity = stopIdentity.current;
 
 
   // Keep the previous snapshot while refetching; only a different session clears it.
@@ -280,12 +287,19 @@ export function AgentRightPanel({
   };
 
   const stopAgent = async () => {
-    if (onStopAgent) await onStopAgent(task.id);
-    else await runnerStop(session.id, task.id);
+    setStopPending(currentStopIdentity);
+    try {
+      if (onStopAgent) await onStopAgent(task.id);
+      else await runnerStop(session.id, task.id);
+    } catch (error) {
+      setStopPending((pending) => pending === currentStopIdentity ? null : pending);
+      throw error;
+    }
   };
 
   const closeStop = () => {
-    setStopOpen(false);
+    setStopOpen((open) => open === currentStopIdentity ? null : open);
+    if (stopIdentity.current !== currentStopIdentity) return;
     const trigger = stopTriggerRef.current;
     if (trigger && !trigger.disabled) trigger.focus();
     else rawTriggerRef.current?.focus();
@@ -294,7 +308,7 @@ export function AgentRightPanel({
   const completedPlanCount = latestPlanEntries ? latestPlanEntries.filter((e) => e.status === "completed").length : 0;
   const totalPlanCount = latestPlanEntries ? latestPlanEntries.length : 0;
 
-  const canStop = task.status === "running" || task.status === "review";
+  const canStop = stoppable && stopPending !== currentStopIdentity;
 
   return (
     <aside aria-label="Agent progress" className="flex h-full w-full flex-col overflow-hidden border-l border-border bg-background text-foreground text-xs">
@@ -551,7 +565,7 @@ export function AgentRightPanel({
               variant="outline"
               size="sm"
               disabled={!canStop}
-              onClick={() => setStopOpen(true)}
+              onClick={() => setStopOpen(currentStopIdentity)}
               className="h-7 px-3 text-xs"
             >
               Stop
@@ -588,18 +602,23 @@ export function AgentRightPanel({
               Raw log
             </h2>
             <p className="mb-4 text-xs text-muted-foreground">Recorded events for this agent.</p>
-            {relevantEvents.length > 1000 && <p role="status" className="mb-2 text-muted-foreground">Showing the first 1,000 events.</p>}
-            <pre className="max-h-64 overflow-auto rounded border border-border bg-background p-2 font-mono text-meta whitespace-pre">
-              {relevantEvents.length === 0
-                ? "No recorded events"
-                : relevantEvents
-                    .slice(0, 1000)
-                    .map((e) => {
-                      const payload = JSON.stringify(e.payload);
-                      return `${e.created_at || ""} ${e.kind}: ${payload.length > 16384 ? `${payload.slice(0, 16384)}… [truncated]` : payload}`;
-                    })
-                    .join("\n")}
-            </pre>
+            {eventsError && <p role="alert" className="mb-2 text-muted-foreground">Failed to load events: {eventsError}</p>}
+            {events !== null && relevantEvents.length > 1000 && <p role="status" className="mb-2 text-muted-foreground">Showing the first 1,000 events.</p>}
+            {(events === null ? !eventsError : relevantEvents.length > 0 || !eventsError) && (
+              <pre className="max-h-64 overflow-auto rounded border border-border bg-background p-2 font-mono text-meta whitespace-pre">
+                {events === null
+                  ? "Loading events…"
+                  : relevantEvents.length === 0
+                  ? "No recorded events"
+                  : relevantEvents
+                      .slice(0, 1000)
+                      .map((e) => {
+                        const payload = JSON.stringify(e.payload);
+                        return `${e.created_at || ""} ${e.kind}: ${payload.length > 16384 ? `${payload.slice(0, 16384)}… [truncated]` : payload}`;
+                      })
+                      .join("\n")}
+              </pre>
+            )}
             <div className="mt-4 flex justify-end">
               <Button
                 type="button"
@@ -615,7 +634,7 @@ export function AgentRightPanel({
       )}
 
       {/* PROG-7: Confirm stop dialog */}
-      {stopOpen && <StopDialog onConfirm={stopAgent} onClose={closeStop} />}
+      {stopOpen === currentStopIdentity && <StopDialog onConfirm={stopAgent} onClose={closeStop} />}
     </aside>
   );
 }

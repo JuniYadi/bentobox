@@ -19,6 +19,17 @@ export const settingsSections = ["General", "Harnesses", "Teams", "Routing", "Up
 
 type Section = (typeof settingsSections)[number];
 
+const SECTION_DESCRIPTIONS: Record<Section, string> = {
+  General: "Personalize your workspace and app preferences.",
+  Harnesses: "Agent CLIs BentoBox can start. Detection runs on the login-shell PATH; set a path when a binary lives elsewhere.",
+  Teams: "Configure roles and ordered model fallbacks for your agents.",
+  Routing: "Set routing and approval preferences for your agents.",
+  Updates: "Manage application updates.",
+  GitHub: "Connect your workflow using the GitHub CLI.",
+  Worktrees: "Control isolated working directories and cleanup.",
+  Keybindings: "Find and customize keyboard shortcuts.",
+};
+
 let sectionWrites = Promise.resolve();
 function persistSection(section: Section): Promise<void> {
   const write = sectionWrites.then(() => settingsSet("settings.section", section));
@@ -109,7 +120,7 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
           <div className="mx-auto max-w-[calc(880*var(--fw))]">
             {navigationError && <p role="alert">Could not save settings navigation: {navigationError}</p>}
             <div className="mb-6 flex items-start justify-between gap-4">
-              <div><h1 className="text-xl font-medium">{section}</h1><p className="mt-1 text-sm text-muted-foreground">{section === "Harnesses" ? "Agent CLIs BentoBox can start. Detection runs on the login-shell PATH; set a path when a binary lives elsewhere." : section === "Teams" ? "Configure roles and ordered model fallbacks for your agents." : "Connect your workflow using the GitHub CLI."}</p></div>
+              <div><h1 className="text-xl font-medium">{section}</h1><p className="mt-1 text-sm text-muted-foreground">{SECTION_DESCRIPTIONS[section]}</p></div>
               <Button variant="outline" size="sm" onClick={onClose} disabled={!hasPreviousSession} title={hasPreviousSession ? undefined : "No previous session"}>Back to session</Button>
             </div>
             {section === "General" && <GeneralSection />}

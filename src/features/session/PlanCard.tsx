@@ -40,7 +40,7 @@ export interface PlanCardProps {
 
 /** @adr ADR-0018.D1 */
 export function showsPlanCard(plan: Plan | null | undefined): boolean {
-  return !!plan && plan.tasks.length > 1 && (plan.phase === "Plan" || plan.phase === "Approve");
+  return !!plan && (plan.tasks.length > 1 || !!plan.goal && plan.tasks.length === 1) && (plan.phase === "Plan" || plan.phase === "Approve");
 }
 
 /** @adr ADR-0016.D3 */
