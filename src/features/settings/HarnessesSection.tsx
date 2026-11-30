@@ -174,8 +174,10 @@ function PathFieldControl({
         setDraft(selected);
         await handleCommit(selected);
       }
-    } catch {
-      // User canceled browse or dialog error
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatusKind("err");
+      setStatusText(message ? `Unable to open file browser: ${message}` : "Unable to open file browser");
     }
   }
 

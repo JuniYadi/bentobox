@@ -3,7 +3,7 @@ import { CommandPalette } from "./features/session/CommandPalette";
 import { sessionArchive, sessionDelete, sessionRename } from "./features/session/api";
 import { projectRemove } from "./features/project/api";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, GitBranch, PanelRight, Search, Settings2 } from "lucide-react";
 import { Skeleton } from "./components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
@@ -15,6 +15,7 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarProvider 
 import { geometry, regionWidthCss, regionWidths, storedFraction } from "./components/layout/geometry";
 import { defaultShortcuts, formatShortcut, isMacPlatform, resizedFraction, shortcut, type ShortcutBindings } from "./components/layout/keyboard";
 import { ProjectTree } from "./components/layout/ProjectTree";
+import { CollapsedSidebarRail } from "./components/layout/Shell";
 import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
@@ -90,6 +91,13 @@ export default function App() {
   activeSessionIdRef.current = activeSessionId;
   const [view, setView] = useState<{ kind: "main" } | { kind: "settings" } | { kind: "agent"; taskId: string }>({ kind: "main" });
   const [reopenPickerOnReturn, setReopenPickerOnReturn] = useState(false);
+  const focusComposerOnReturn = useRef(false);
+  useLayoutEffect(() => {
+    if (view.kind === "main" && focusComposerOnReturn.current) {
+      focusComposerOnReturn.current = false;
+      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus();
+    }
+  }, [view.kind]);
   function openPickerSettings() {
     window.history.replaceState(null, "", "#harnesses");
     setReopenPickerOnReturn(true);
@@ -101,6 +109,7 @@ export default function App() {
     setView({ kind: "settings" });
   }
   function closeSettings() {
+    focusComposerOnReturn.current = !reopenPickerOnReturn;
     setView({ kind: "main" });
     setOpenPickerSignal((value) => reopenPickerOnReturn ? value + 1 : 0);
     setReopenPickerOnReturn(false);
@@ -149,6 +158,20 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [leftCollapsed, setLeftCollapsed] = useState(() => storedBool(storage.leftCollapsed, false));
+  const pendingRailFocusProjectId = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!leftCollapsed && pendingRailFocusProjectId.current !== null) {
+      const targetId = pendingRailFocusProjectId.current;
+      pendingRailFocusProjectId.current = null;
+      const projectRow = document.querySelector<HTMLButtonElement>(`[data-region="left"] button[data-project-id="${targetId}"]`);
+      if (projectRow) {
+        projectRow.focus();
+      } else {
+        const fallback = document.querySelector<HTMLButtonElement>('[data-region="left"] button[aria-label="Search sessions"]') ?? document.querySelector<HTMLButtonElement>('[data-region="left"] button');
+        fallback?.focus();
+      }
+    }
+  }, [leftCollapsed, expanded]);
   const [shortcuts, setShortcuts] = useState<Partial<ShortcutBindings>>({});
   useEffect(() => {
     let active = true;
@@ -811,7 +834,7 @@ export default function App() {
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
             <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <div className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</div> : <><div className="flex h-8 items-center gap-2 px-1"><span className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</span><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions {hint("search")}</Button></>}</SidebarHeader>
-            <SidebarContent className="min-h-0 overflow-auto px-2">{!leftCollapsed && (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
+            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onSearch={() => setPaletteOpen(true)} onTeams={openTeamSettings} onSettings={openHarnessSettings} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
             <SidebarFooter className="border-t p-2">{!leftCollapsed && <><div className="px-2 text-xs text-muted-foreground">Teams</div>{teams.map((team) => <Button key={team.id} variant="ghost" className="justify-start" onClick={openTeamSettings}>{team.name}</Button>)}<Button variant="ghost" className="justify-start" onClick={openTeamSettings}>Manage teams</Button><Button variant="ghost" className="justify-start" onClick={openHarnessSettings}><Settings2 /><span>Settings {hint("settings")}</span></Button></>}<Tooltip><TooltipTrigger asChild><Button variant="ghost" className="justify-start" aria-label={`${leftCollapsed ? "Expand" : "Collapse"} sidebar ${hint("left")}`} onClick={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }}><PanelRight />{!leftCollapsed && <span>Collapse {hint("left")}</span>}</Button></TooltipTrigger><TooltipContent>{leftCollapsed ? "Expand" : "Collapse"} sidebar {hint("left")}</TooltipContent></Tooltip></SidebarFooter>
             {!leftCollapsed && <SidebarFooter className="px-2"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="justify-start">Help</Button></DropdownMenuTrigger><DropdownMenuContent side="top"><DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>Keyboard shortcuts</DropdownMenuItem></DropdownMenuContent></DropdownMenu></SidebarFooter>}
           </Sidebar>
