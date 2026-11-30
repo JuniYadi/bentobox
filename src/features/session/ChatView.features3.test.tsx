@@ -49,7 +49,20 @@ test("[ADR-0034.D4] nonGit renders disabled worktree with tooltip and shortcuts 
   const span = container.querySelector('[aria-label="Worktree disabled: this project is not a Git repository"]');
   expect(span).toBeTruthy();
   expect(container.textContent).toContain("Unavailable: this project is not a Git repository.");
-  expect(container.textContent).toContain("Enter to send · Shift+Enter newline · ⌘/ shortcuts");
+  expect(container.textContent).toContain("Enter to send · Shift+Enter newline");
+});
+
+test("[ADR-0034.D1] the composer shortcut hint shows the platform modifier", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  try {
+    for (const [platform, hint] of [["MacIntel", "⌘/ shortcuts"], ["iPhone", "⌘/ shortcuts"], ["Win32", "Ctrl+/ shortcuts"], ["Linux x86_64", "Ctrl+/ shortcuts"]]) {
+      Object.defineProperty(navigator, "platform", { configurable: true, value: platform });
+      await act(async () => { root!.render(<TooltipProvider><Chat session={session} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+      expect(container.textContent).toContain(`Shift+Enter newline · ${hint}`);
+      expect(container.textContent).not.toContain(hint.startsWith("⌘") ? "Ctrl+/" : "⌘/");
+    }
+  } finally { Reflect.deleteProperty(navigator, "platform"); }
 });
 
 test("[ADR-0034.D6] status bar exposes usage popover with currency grouping", async () => {

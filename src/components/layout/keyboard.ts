@@ -1,5 +1,10 @@
 import { geometry, regionWidths } from "./geometry";
 
+/** @adr ADR-0034.D1 */
+export function isMacPlatform(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.platform);
+}
+
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0037.D4 */
 /** @adr ADR-0027.D2 */

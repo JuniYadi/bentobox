@@ -20,6 +20,7 @@ import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
 import { runnerRetry } from "../runner/api";
 import { settingsGet, settingsSet } from "../settings/api";
+import { isMacPlatform } from "../../components/layout/keyboard";
 
 /** @adr ADR-0018.D1 */
 export const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
@@ -570,7 +571,7 @@ export function Chat({
         </div>
       </form>
       <div className="pt-1 text-meta text-muted-foreground text-xs">
-        Enter to send · Shift+Enter newline · ⌘/ shortcuts
+        Enter to send · Shift+Enter newline · {isMacPlatform() ? "⌘" : "Ctrl+"}/ shortcuts
       </div>
     </div>
   </>;
