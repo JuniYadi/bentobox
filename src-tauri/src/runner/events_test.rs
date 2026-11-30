@@ -44,6 +44,7 @@ fn tool_call_and_diffs_carry_parent_tool_call_id() {
     let mut meta = serde_json::Map::new();
     meta.insert("claudeCode".into(), serde_json::json!({ "parentToolUseId": "parent-123" }));
     let mut call = ToolCall::new(ToolCallId::new("subtool-1"), "Edit file");
+    call.status = agent_client_protocol::v1::schema::ToolCallStatus::Completed;
     call.content = vec![ToolCallContent::Diff(Diff::new("src/main.rs", "+hello"))];
     call.meta = Some(meta);
     writer.update(SessionUpdate::ToolCall(call)).unwrap();
@@ -198,6 +199,7 @@ fn emits_unified_diff_with_additions_and_deletions_counts() {
     let mut writer = EventWriter::new(store.clone(), session_id, "task-diff".into(), Arc::new(|_, _| {}));
 
     let mut call = ToolCall::new(ToolCallId::new("diff-tool-1"), "apply_patch");
+    call.status = agent_client_protocol::v1::schema::ToolCallStatus::Completed;
     let diff = Diff::new("src/lib.rs", "line 1\nline 2 modified\nline 3\nline 4\n")
         .old_text(Some("line 1\nline 2\nline 3\n".to_string()));
     call.content = vec![ToolCallContent::Diff(diff)];
@@ -254,10 +256,13 @@ fn deduplicates_identical_diff_events_and_bounds_oversized_diff() {
     call.content = vec![ToolCallContent::Diff(diff.clone())];
     writer.update(SessionUpdate::ToolCall(call)).unwrap();
 
-    // Repeat same diff via ToolCallUpdate
-    let mut update = ToolCallUpdate::new(ToolCallId::new("call-1"), ToolCallUpdateFields::default());
-    update.fields.content = Some(vec![ToolCallContent::Diff(diff)]);
-    writer.update(SessionUpdate::ToolCallUpdate(update)).unwrap();
+    // The same diff repeated while completing the call is recorded once.
+    for _ in 0..2 {
+        let mut update_fields = ToolCallUpdateFields::default();
+        update_fields.status = Some(agent_client_protocol::v1::schema::ToolCallStatus::Completed);
+        update_fields.content = Some(vec![ToolCallContent::Diff(diff.clone())]);
+        writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("call-1"), update_fields))).unwrap();
+    }
 
     let events = store.events(session_id, 0, 100).unwrap();
     let file_events: Vec<_> = events.iter().filter(|e| e.kind == "file_changed").collect();
@@ -270,4 +275,56 @@ fn deduplicates_identical_diff_events_and_bounds_oversized_diff() {
     assert!(diff_text.contains("size limit"));
     assert_eq!(add, None);
     assert_eq!(del, None);
+}
+
+#[test]
+fn proposed_and_failed_edits_are_not_recorded_as_file_changes() {
+    // [ADR-0035.D2] A diff is a change only once its tool call completed; pending, denied and failed edits are not listed.
+    use agent_client_protocol::v1::schema::{Diff, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-pending-diff".into(), Arc::new(|_, _| {}));
+    let changes = |store: &Store| store.events(session_id, 0, 100).unwrap().into_iter().filter(|e| e.kind == "file_changed").collect::<Vec<_>>();
+
+    // Proposed while pending (before permission): nothing recorded.
+    let mut denied = ToolCall::new(ToolCallId::new("denied"), "edit");
+    denied.status = ToolCallStatus::Pending;
+    denied.content = vec![ToolCallContent::Diff(Diff::new("denied.rs", "new\n"))];
+    writer.update(SessionUpdate::ToolCall(denied)).unwrap();
+    assert!(changes(&store).is_empty());
+
+    // Failed update: the proposed diff is discarded, even if the tool is reported again.
+    let mut failed = ToolCallUpdateFields::default();
+    failed.status = Some(ToolCallStatus::Failed);
+    writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("denied"), failed))).unwrap();
+    assert!(changes(&store).is_empty());
+
+    // A call that completes through an update without repeating its content records the earlier proposal.
+    let mut accepted = ToolCall::new(ToolCallId::new("accepted"), "edit");
+    accepted.status = ToolCallStatus::InProgress;
+    accepted.content = vec![ToolCallContent::Diff(Diff::new("accepted.rs", "new\n"))];
+    writer.update(SessionUpdate::ToolCall(accepted)).unwrap();
+    assert!(changes(&store).is_empty());
+    let mut done = ToolCallUpdateFields::default();
+    done.status = Some(ToolCallStatus::Completed);
+    writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("accepted"), done))).unwrap();
+    let recorded = changes(&store);
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].payload["path"], "accepted.rs");
+}
+
+#[test]
+fn acp_update_without_cost_keeps_the_last_known_cost() {
+    // [ADR-0035.D3] An omitted ACP cost is unchanged, not reset to unknown.
+    use agent_client_protocol::v1::schema::{Cost, UsageUpdate};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-cost".into(), Arc::new(|_, _| {}));
+    writer.update(SessionUpdate::UsageUpdate(UsageUpdate::new(100, 1000).cost(Cost::new(0.012, "USD")))).unwrap();
+    writer.update(SessionUpdate::UsageUpdate(UsageUpdate::new(200, 1000))).unwrap();
+    let snapshots: Vec<_> = store.events(session_id, 0, 100).unwrap().into_iter().filter(|e| e.kind == "acp_usage_snapshot").collect();
+    assert!(snapshots[1].payload.get("cost").is_none(), "an omitted cost must not be stored as null");
+    let usage = crate::usage::aggregate(&store, session_id).unwrap();
+    assert_eq!(usage.tasks_by_plan_id["task-cost"].costs["USD"], 0.012);
+    assert_eq!(usage.total.costs["USD"], 0.012);
 }

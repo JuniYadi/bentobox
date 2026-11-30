@@ -125,7 +125,9 @@ pub(crate) fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, 
                 let key = event.payload.get("plan_task_id").and_then(|v| v.as_str()).map(str::to_owned);
                 let cost = event.payload.get("cost").and_then(|v| serde_json::from_value::<ReportedCost>(v.clone()).ok());
                 if cost.as_ref().is_some_and(|c| !c.amount.is_finite() || c.amount < 0.0 || c.currency.trim().is_empty()) { result.skipped_events += 1; continue; }
-                acp_task_snapshots.insert(key, cost);
+                let snapshot = acp_task_snapshots.entry(key).or_insert(None);
+                // A snapshot without a cost leaves the last known cost unchanged.
+                if cost.is_some() { *snapshot = cost; }
                 result.reported_events += 1;
                 continue;
             }
@@ -144,7 +146,8 @@ pub(crate) fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, 
 
             let plan_task = event.payload.get("task").or_else(|| event.payload.get("plan_task_id")).and_then(|v| v.as_str());
             if usage.provenance == "acp_usage_update" {
-                acp_task_snapshots.insert(plan_task.map(str::to_owned), usage.cost);
+                let snapshot = acp_task_snapshots.entry(plan_task.map(str::to_owned)).or_insert(None);
+                if usage.cost.is_some() { *snapshot = usage.cost; }
             } else {
                 result.total.add(&usage)?;
                 if let Some(task_id) = event.task_id {

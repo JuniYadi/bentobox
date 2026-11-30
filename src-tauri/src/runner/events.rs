@@ -31,13 +31,15 @@ pub(crate) struct EventWriter {
     tools: HashMap<String, Value>,
     recent_tools: VecDeque<(String, Value)>,
     diff_hashes: std::collections::HashSet<u64>,
+    /// Diffs proposed by tool calls that have not completed yet, bounded; emitted as file_changed on completion.
+    pending_diffs: Vec<(String, Vec<(u64, Value)>)>,
     output_count: std::cell::Cell<u64>,
 }
 
 impl EventWriter {
     /// @adr ADR-0017.D3
     pub(crate) fn new(store: Store, session_id: i64, task_id: String, emit: Emit) -> Self {
-        Self { store, session_id, task_id, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), diff_hashes: std::collections::HashSet::new(), output_count: std::cell::Cell::new(0) }
+        Self { store, session_id, task_id, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), diff_hashes: std::collections::HashSet::new(), pending_diffs: Vec::new(), output_count: std::cell::Cell::new(0) }
     }
 
     fn remember_tool(&mut self, id: String, fields: &Value) {
@@ -118,11 +120,12 @@ impl EventWriter {
                 let id = call.tool_call_id.0.to_string();
                 let mut fields = serde_json::to_value(&call).map_err(|e| e.to_string())?;
                 let parent = extract_parent_tool_call_id(&call.meta);
-                self.emit_diffs(&id, &call.content, parent.as_deref())?;
                 let object = fields.as_object_mut().ok_or("invalid ACP tool call")?;
                 if let Some(parent_id) = &parent { object.insert("parent_tool_call_id".into(), json!(parent_id)); }
                 object.insert("kind".into(), json!(call.kind));
                 object.insert("status".into(), json!(call.status));
+                let status = object.get("status").and_then(Value::as_str).map(str::to_owned);
+                self.record_diffs(&id, &call.content, parent.as_deref(), status.as_deref())?;
                 if !matches!(object.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
                     object.insert("started_at_ms".into(), json!(timestamp_ms()));
                 }
@@ -148,7 +151,8 @@ impl EventWriter {
                 }
                 if let Some(parent_id) = update_meta { object.insert("parent_tool_call_id".into(), json!(parent_id)); }
                 let parent = object.get("parent_tool_call_id").and_then(Value::as_str);
-                if let Some(content) = &call.fields.content { self.emit_diffs(&id, content, parent)?; }
+                let status = object.get("status").and_then(Value::as_str).map(str::to_owned);
+                self.record_diffs(&id, call.fields.content.as_deref().unwrap_or(&[]), parent, status.as_deref())?;
                 if let Some(name) = object.get("name").or_else(|| object.get("title")).cloned() { object.insert("tool".into(), name); }
                 if !object.contains_key("started_at_ms") && !matches!(object.get("status").and_then(Value::as_str), Some("completed" | "failed")) { object.insert("started_at_ms".into(), json!(timestamp_ms())); }
                 if matches!(object.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
@@ -163,35 +167,60 @@ impl EventWriter {
             },
             SessionUpdate::UsageUpdate(usage) => {
                 self.flush()?;
-                self.append("acp_usage_snapshot", json!({"used": usage.used, "size": usage.size, "cost": usage.cost}))?;
+                let mut snapshot = json!({"used": usage.used, "size": usage.size});
+                // An omitted cost means "unchanged", so it is not written as null.
+                if let Some(cost) = usage.cost { snapshot["cost"] = json!(cost); }
+                self.append("acp_usage_snapshot", snapshot)?;
             },
             _ => {}
         }
         Ok(())
     }
 
-    fn emit_diffs(&mut self, tool_id: &str, contents: &[ToolCallContent], parent: Option<&str>) -> Result<(), String> {
+    fn record_diffs(&mut self, tool_id: &str, contents: &[ToolCallContent], parent: Option<&str>, status: Option<&str>) -> Result<(), String> {
         for content in contents {
-            if let ToolCallContent::Diff(diff) = content {
-                let path_str = diff.path.to_string_lossy();
-                let old_ref = diff.old_text.as_deref();
-                let new_ref = &diff.new_text;
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                (tool_id, &diff.path, old_ref, new_ref).hash(&mut hasher);
-                let content_key = hasher.finish();
-                if self.diff_hashes.contains(&content_key) { continue; }
-                if self.diff_hashes.len() >= 4096 { self.diff_hashes.clear(); }
-                self.diff_hashes.insert(content_key);
-                let (diff_text, additions, deletions) = compute_unified_diff(&path_str, old_ref, new_ref);
-                let mut payload = json!({
-                    "path": diff.path,
-                    "diff": diff_text,
-                    "additions": additions,
-                    "deletions": deletions,
-                });
-                if let Some(parent) = parent { payload["parent_tool_call_id"] = json!(parent); }
-                self.append("file_changed", payload)?;
+            let ToolCallContent::Diff(diff) = content else { continue };
+            let path_str = diff.path.to_string_lossy();
+            let old_ref = diff.old_text.as_deref();
+            let new_ref = &diff.new_text;
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (tool_id, &diff.path, old_ref, new_ref).hash(&mut hasher);
+            let key = hasher.finish();
+            let already_pending = self.pending_diffs.iter().any(|(id, diffs)| id == tool_id && diffs.iter().any(|(existing, _)| *existing == key));
+            if self.diff_hashes.contains(&key) || already_pending { continue; }
+            let (diff_text, additions, deletions) = compute_unified_diff(&path_str, old_ref, new_ref);
+            let mut payload = json!({
+                "path": diff.path,
+                "diff": diff_text,
+                "additions": additions,
+                "deletions": deletions,
+            });
+            if let Some(parent) = parent { payload["parent_tool_call_id"] = json!(parent); }
+            if !self.pending_diffs.iter().any(|(id, _)| id == tool_id) {
+                if self.pending_diffs.len() >= 64 { self.pending_diffs.remove(0); }
+                self.pending_diffs.push((tool_id.to_owned(), Vec::new()));
             }
+            if let Some((_, diffs)) = self.pending_diffs.iter_mut().find(|(id, _)| id == tool_id) {
+                if diffs.len() < 32 { diffs.push((key, payload)); }
+            }
+        }
+        match status {
+            Some("completed") => self.emit_pending_diffs(tool_id)?,
+            // A failed or denied edit never changed the file.
+            Some("failed") => self.pending_diffs.retain(|(id, _)| id != tool_id),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn emit_pending_diffs(&mut self, tool_id: &str) -> Result<(), String> {
+        let Some(index) = self.pending_diffs.iter().position(|(id, _)| id == tool_id) else { return Ok(()) };
+        let (_, diffs) = self.pending_diffs.remove(index);
+        for (key, payload) in diffs {
+            if self.diff_hashes.contains(&key) { continue; }
+            if self.diff_hashes.len() >= 4096 { self.diff_hashes.clear(); }
+            self.diff_hashes.insert(key);
+            self.append("file_changed", payload)?;
         }
         Ok(())
     }
