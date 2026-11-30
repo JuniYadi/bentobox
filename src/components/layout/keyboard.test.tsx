@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { shortcut, resizedFraction } from "./keyboard";
+import { formatShortcut, shortcut, resizedFraction } from "./keyboard";
 
 describe("[ADR-0016.D2] shell keyboard controls", () => {
   test("uses physical keys and ignores shifted shortcuts", () => {
@@ -47,4 +47,21 @@ test("[ADR-0027.D2] shell toggles use distinct platform shortcuts", () => {
   const event = { code: "KeyB", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
   expect(shortcut(event, true)).toBe("left");
   expect(shortcut({ ...event, altKey: true }, true)).toBe("right");
+});
+
+test("[ADR-0030.D4] recorded Ctrl and Meta combinations take precedence over legacy extra-modifier matching", () => {
+  const event = { code: "KeyB", metaKey: true, ctrlKey: true, altKey: false, shiftKey: false };
+  const bindings = { left: "Ctrl+KeyB", right: "Meta+Ctrl+KeyB", search: "Ctrl+KeyK", "new-session": "Ctrl+KeyN", settings: "Ctrl+Comma", shortcuts: "Ctrl+Slash" };
+  expect(shortcut(event, false, bindings)).toBe("right");
+  expect(shortcut(event, true, bindings)).toBe("right");
+  expect(shortcut(event, false, { ...bindings, right: "Alt+KeyB" })).toBe("left");
+  const nativeLike = Object.create(event) as typeof event;
+  expect(shortcut(nativeLike, false, { ...bindings, right: "Alt+KeyB" })).toBe("left");
+});
+
+test("[ADR-0037.D4] shortcut formatting displays physical keys and platform modifiers", () => {
+  expect(formatShortcut("Meta+Ctrl+Alt+Shift+KeyJ", true)).toBe("⌃⌥⇧⌘J");
+  expect(formatShortcut("Ctrl+Alt+KeyB", false)).toBe("Ctrl+Alt+B");
+  expect(formatShortcut("Meta+Slash", true)).toBe("⌘/");
+  expect(formatShortcut("Ctrl+Numpad1", false)).toBe("Ctrl+Numpad1");
 });

@@ -137,7 +137,7 @@ pub(crate) fn parse_plan_reply(reply: &str, previous: &[PlanTask], harnesses: &[
             Some(pinned) => PlanTask {
                 id: item.id, title: item.title, team: pinned.team.clone(), harness: pinned.harness.clone(), model: pinned.model.clone(), effort: pinned.effort.clone(),
                 worktree: item.worktree.unwrap_or(pinned.worktree), files: item.files, dependencies: item.dependencies, estimated_tokens: item.estimated_tokens,
-                pinned: true, prompt, base_branch, status: "queued".into(),
+                pinned: true, prompt, base_branch, start_commit: None, status: "queued".into(),
             },
             None => {
                 if !harnesses.contains(&item.harness) { return Err(format!("orchestrator assigned unknown harness '{}' to task {}", item.harness, item.id)); }
@@ -149,7 +149,7 @@ pub(crate) fn parse_plan_reply(reply: &str, previous: &[PlanTask], harnesses: &[
                 PlanTask {
                     worktree: item.worktree.or(prior.map(|task| task.worktree)).unwrap_or(default_worktree),
                     id: item.id, title: item.title, team, harness: item.harness, model: item.model, effort: item.effort,
-                    files: item.files, dependencies: item.dependencies, estimated_tokens: item.estimated_tokens, pinned: false, prompt, base_branch, status: "queued".into(),
+                    files: item.files, dependencies: item.dependencies, estimated_tokens: item.estimated_tokens, pinned: false, prompt, base_branch, start_commit: None, status: "queued".into(),
                 }
             }
         })

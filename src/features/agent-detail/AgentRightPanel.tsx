@@ -35,12 +35,14 @@ interface GroupedStep {
   status: "in_progress" | "completed" | "failed";
   durationMs: number | null;
   output: string | null;
+  outputUnavailable: boolean;
   count?: number;
 }
 
 interface FileChange {
   path: string;
   diff: string;
+  diffUnavailable: boolean;
   additions: number | null;
   deletions: number | null;
 }
@@ -183,18 +185,18 @@ export function AgentRightPanel({
         statusStr === "completed" ? "completed" : statusStr === "failed" ? "failed" : "in_progress";
       const started = typeof p.started_at_ms === "number" ? p.started_at_ms : null;
       const finished = typeof p.finished_at_ms === "number" ? p.finished_at_ms : null;
-      const durationMs = started && finished ? Math.max(0, finished - started) : null;
-      const output = p.output ? String(p.output) : null;
+      const durationMs = started !== null && finished !== null ? Math.max(0, finished - started) : null;
+      const output = typeof p.output === "string" ? p.output : null;
 
       if (!toolMap.has(id)) {
-        const step: GroupedStep = { id, title, status, durationMs, output };
+        const step: GroupedStep = { id, title, status, durationMs, output, outputUnavailable: output === null };
         toolMap.set(id, step);
         steps.push(step);
       } else {
         const step = toolMap.get(id)!;
         step.status = status;
         if (durationMs !== null) step.durationMs = durationMs;
-        if (output) step.output = output;
+        if (output !== null) { step.output = output; step.outputUnavailable = false; }
       }
     }
   }
@@ -203,8 +205,9 @@ export function AgentRightPanel({
     const previous = groupedSteps[groupedSteps.length - 1];
     if (previous && previous.title === step.title && previous.status === step.status) {
       previous.count = (previous.count ?? 1) + 1;
-      previous.output = [previous.output, step.output].filter(Boolean).join("\n\n") || null;
-      previous.durationMs = null;
+      previous.output = [previous.output, step.output].filter((output): output is string => output !== null).join("\n\n") || null;
+      previous.outputUnavailable ||= step.outputUnavailable;
+      previous.durationMs = previous.durationMs === null || step.durationMs === null ? null : previous.durationMs + step.durationMs;
     } else {
       groupedSteps.push({ ...step });
     }
@@ -222,13 +225,14 @@ export function AgentRightPanel({
         const additions = typeof p.additions === "number" ? p.additions : null;
         const deletions = typeof p.deletions === "number" ? p.deletions : null;
         if (!fileMap.has(path)) {
-          const fc: FileChange = { path, diff, additions, deletions };
+          const fc: FileChange = { path, diff, diffUnavailable: typeof p.diff !== "string", additions, deletions };
           fileMap.set(path, fc);
           fileChanges.push(fc);
         } else {
           const fc = fileMap.get(path)!;
           fc.additions = fc.additions === null || additions === null ? null : fc.additions + additions;
           fc.deletions = fc.deletions === null || deletions === null ? null : fc.deletions + deletions;
+          fc.diffUnavailable ||= typeof p.diff !== "string";
           if (diff) {
             fc.diff = fc.diff ? `${fc.diff}\n${diff}` : diff;
           }
@@ -449,14 +453,11 @@ export function AgentRightPanel({
                         {step.status === "completed" ? "✓" : step.status === "failed" ? "⊗" : "◷"}
                       </span>
                       <span className="min-w-0 flex-1 truncate">{step.title}{step.count ? ` (${step.count} calls)` : ""}</span>
-                      {step.durationMs !== null && (
-                        <span className="font-mono text-meta text-muted-foreground">
-                          {formatDuration(step.durationMs)}
-                        </span>
-                      )}
+                      {step.durationMs !== null ? <span className="font-mono text-meta text-muted-foreground">{formatDuration(step.durationMs)}</span> : step.status !== "in_progress" && <span className="font-mono text-meta text-muted-foreground">Duration unavailable</span>}
                       <span className="text-muted-foreground">›</span>
                     </summary>
-                    {step.output && (
+                    {step.status !== "in_progress" && step.outputUnavailable && <div className="mb-2 ml-6 text-muted-foreground italic">Output unavailable</div>}
+                    {step.output !== null && (
                       <div className="mb-2 ml-6 rounded-md border border-border bg-background p-2">
                         <pre
                           className={`whitespace-pre font-mono text-meta ${
@@ -511,9 +512,10 @@ export function AgentRightPanel({
                   </summary>
                   {openFiles[file.path] === true && (
                     <div className="mb-2 rounded-md border border-border bg-background p-2">
-                      <pre className="overflow-x-auto whitespace-pre font-mono text-meta">
+                      {file.diffUnavailable && <div className="text-muted-foreground italic">Diff unavailable</div>}
+                      {(file.diff || !file.diffUnavailable) && <pre className="overflow-x-auto whitespace-pre font-mono text-meta">
                         {file.diff ? numberDiff(file.diff) : "No diff content"}
-                      </pre>
+                      </pre>}
                     </div>
                   )}
                 </details>

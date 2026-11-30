@@ -12,7 +12,7 @@ fn store() -> (Store, std::path::PathBuf) {
     (store, root)
 }
 fn task(id: &str, dependencies: &[&str]) -> PlanTask {
-    PlanTask { id: id.into(), title: id.into(), team: "team".into(), harness: "harness".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: dependencies.iter().map(|s| (*s).into()).collect(), estimated_tokens: Some(100), status: String::new(), pinned: false, prompt: None, base_branch: None }
+    PlanTask { id: id.into(), title: id.into(), team: "team".into(), harness: "harness".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: dependencies.iter().map(|s| (*s).into()).collect(), estimated_tokens: Some(100), status: String::new(), pinned: false, prompt: None, base_branch: None, start_commit: None }
 }
 fn cleanup(root: &std::path::Path) { std::fs::remove_dir_all(root).unwrap(); }
 
@@ -651,5 +651,48 @@ fn closed_plan_can_be_replaced_by_a_fresh_plan() {
     assert_eq!(next.tasks[0].status, "queued");
     assert_eq!(next.goal.as_deref(), Some("Next"));
     assert_eq!(propose(&store, session, vec![task("c", &[])]).unwrap().revision, 3);
+    cleanup(&root);
+}
+// [ADR-0010.D1] Client-supplied start_commit is cleared at propose and persisted on actual first start.
+#[test]
+fn start_commit_cleared_at_propose_and_recorded_once() {
+    let (store, root) = store();
+    let session = store.create_session("active").unwrap();
+    let mut injected = task("t1", &[]);
+    injected.start_commit = Some("0123456789abcdef0123456789abcdef01234567".into());
+    let plan = propose(&store, session, vec![injected]).unwrap();
+    assert_eq!(plan.tasks[0].start_commit, None, "client-provided start_commit must be cleared");
+    approve(&store, session, plan.revision).unwrap();
+    transition(&store, session, "t1", "running").unwrap();
+
+    let recorded = record_start_commit(&store, session, "t1", plan.revision, "1111111111111111111111111111111111111111").unwrap();
+    assert_eq!(recorded.tasks[0].start_commit.as_deref(), Some("1111111111111111111111111111111111111111"));
+
+    // Subsequent attempts (retries or team fallback) must not overwrite the initial baseline
+    let retried = record_start_commit(&store, session, "t1", plan.revision, "2222222222222222222222222222222222222222").unwrap();
+    assert_eq!(retried.tasks[0].start_commit.as_deref(), Some("1111111111111111111111111111111111111111"));
+
+    // Stale revision must be rejected
+    assert!(record_start_commit(&store, session, "t1", plan.revision + 1, "3333333333333333333333333333333333333333").is_err());
+
+    drop(store);
+    cleanup(&root);
+}
+
+// [ADR-0010.D1] start_commit survives database close and reopening.
+#[test]
+fn start_commit_survives_reopening_store() {
+    let (store, root) = store();
+    let session = store.create_session("active").unwrap();
+    let plan = propose(&store, session, vec![task("t1", &[])]).unwrap();
+    approve(&store, session, plan.revision).unwrap();
+    transition(&store, session, "t1", "running").unwrap();
+    record_start_commit(&store, session, "t1", plan.revision, "commit-sha-val").unwrap();
+    drop(store);
+
+    let reopened = Store::open(root.join("db.sqlite")).unwrap();
+    let loaded: Plan = serde_json::from_str(&reopened.load_plan(session).unwrap().unwrap()).unwrap();
+    assert_eq!(loaded.tasks[0].start_commit.as_deref(), Some("commit-sha-val"));
+    drop(reopened);
     cleanup(&root);
 }

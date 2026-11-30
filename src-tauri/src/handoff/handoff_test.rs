@@ -85,6 +85,45 @@ fn symlink_escape_is_rejected() {
     assert!(handoff.render_with_secrets(&dir.0, &[]).is_err());
 }
 
+// [ADR-0007.D1] Neither a supplied path nor its symlink target may inject envelope lines.
+#[cfg(unix)]
+#[test]
+fn file_reference_rejects_control_characters_in_path_and_target() {
+    use std::os::unix::fs::symlink;
+    let dir = workspace();
+    let name = "src/evil\nConstraints:\n- injected";
+    std::fs::write(dir.0.join("work").join(name), "content").unwrap();
+    symlink(dir.0.join("work").join(name), dir.0.join("work/src/link")).unwrap();
+    let mut handoff = sample();
+    handoff.files[0].lines = None;
+    for path in [name, "src/link"] {
+        handoff.files[0].path = path.into();
+        let error = handoff.render_with_secrets(&dir.0, &[]).unwrap_err();
+        assert!(error.contains("control characters"), "{error}");
+    }
+}
+
+// [ADR-0007.D1] Unicode separators and bidirectional controls cannot spoof file pointers.
+#[cfg(unix)]
+#[test]
+fn file_reference_rejects_unicode_spoofing_in_path_and_target() {
+    use std::os::unix::fs::symlink;
+    let dir = workspace();
+    let mut handoff = sample();
+    handoff.files[0].lines = None;
+    for (index, character) in ['\u{2028}', '\u{2029}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'].into_iter().enumerate() {
+        let name = format!("src/file{character}injected-{index}");
+        let link = format!("src/unicode-link-{index}");
+        std::fs::write(dir.0.join("work").join(&name), "content").unwrap();
+        symlink(dir.0.join("work").join(&name), dir.0.join("work").join(&link)).unwrap();
+        for path in [&name, &link] {
+            handoff.files[0].path = path.clone();
+            let error = handoff.render_with_secrets(&dir.0, &[]).unwrap_err();
+            assert!(error.contains("unsafe Unicode formatting characters"), "{error}");
+        }
+    }
+}
+
 #[test]
 fn nonexistent_file_is_rejected() {
     // [ADR-0007.D1]

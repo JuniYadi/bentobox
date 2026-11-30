@@ -38,6 +38,8 @@ pub struct MergeWorktreeResult {
 pub struct CreateWorktreeResult {
     pub worktree: Worktree,
     pub warnings: Vec<String>,
+    #[serde(skip)]
+    pub(crate) created_branch: bool,
 }
 
 // Read both pipes concurrently so a verbose Git process cannot block on a full pipe.
@@ -158,7 +160,7 @@ pub(crate) fn create_configured(repo: &Path, task_id: &str, base_branch: &str, e
     if branch_exists {
         if let Some(item) = worktrees.iter().find(|item| item.branch.as_deref() == Some(&branch)) {
             if is_managed(&default_root, item) {
-                return Ok(Some(CreateWorktreeResult { worktree: item.clone(), warnings: Vec::new() }));
+                return Ok(Some(CreateWorktreeResult { worktree: item.clone(), warnings: Vec::new(), created_branch: false }));
             }
             return Err(format!("Branch {branch} is already checked out at {}", item.path));
         }
@@ -190,7 +192,7 @@ pub(crate) fn create_configured(repo: &Path, task_id: &str, base_branch: &str, e
     }
     if branch_exists { git(repo, &["worktree", "add", "--", path_str, &branch])?; }
     else { git(repo, &["worktree", "add", "-b", &branch, "--", path_str, base_branch])?; }
-    Ok(Some(CreateWorktreeResult { worktree: Worktree { path: path_str.to_owned(), branch: Some(branch), task_id: Some(task_id.to_string()), updated_at_secs: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()) }, warnings }))
+    Ok(Some(CreateWorktreeResult { worktree: Worktree { path: path_str.to_owned(), branch: Some(branch), task_id: Some(task_id.to_string()), updated_at_secs: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()) }, warnings, created_branch: !branch_exists }))
 }
 
 #[cfg(test)]
@@ -358,12 +360,30 @@ pub(crate) fn uncommitted(dir: &Path) -> Result<bool, String> {
     Ok(!git(dir, &["status", "--porcelain", "--untracked-files=all"])?.trim().is_empty())
 }
 
-/// Files the task branch changed since it forked from the repository HEAD.
+/// Resolve a validated revision to an immutable commit ID.
 /// @adr ADR-0003.D1
-pub(crate) fn branch_changed_files(repo: &Path, task_id: &str) -> Result<Vec<String>, String> {
-    validate_task_id(task_id)?;
-    let range = format!("HEAD...bentobox/{task_id}");
-    Ok(git(repo, &["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", &range])?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
+pub(crate) fn resolve_commit(repo: &Path, revision: &str) -> Result<String, String> {
+    validate_branch(revision)?;
+    Ok(git(repo, &["rev-parse", "--verify", &format!("{revision}^{{commit}}")])?.trim().to_owned())
+}
+
+/// Return paths changed between an ancestor and a resolved tip.
+/// @adr ADR-0003.D1
+pub(crate) fn changed_since(repo: &Path, start: &str, tip: &str) -> Result<Vec<String>, String> {
+    validate_branch(start)?;
+    validate_branch(tip)?;
+    if git_output(repo, &["merge-base", "--is-ancestor", start, tip], true)?.is_none() {
+        return Err("task starting commit is not an ancestor of the source tip".into());
+    }
+    let range = format!("{start}..{tip}");
+    let prefix = git(repo, &["rev-parse", "--show-prefix"])?;
+    let prefix = prefix.strip_suffix('\n').ok_or("cannot determine workspace path within repository")?;
+    let output = git(repo, &["diff", "--no-relative", "--name-only", "-z", "--no-renames", "--diff-filter=d", &range])?;
+    output.split('\0').filter(|path| !path.is_empty()).map(|path| {
+        let relative = path.strip_prefix(prefix).filter(|path| !path.is_empty())
+            .ok_or("changed file is outside the session workspace and cannot be handed off safely")?;
+        Ok(relative.to_owned())
+    }).collect()
 }
 
 /// Fingerprint of a repository's HEAD, status and the content of every changed or untracked regular file

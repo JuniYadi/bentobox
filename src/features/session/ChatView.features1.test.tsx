@@ -216,3 +216,133 @@ test("[ADR-0034.D3] Show activity shows save and load failures instead of swallo
     expect(failing.box().checked).toBe(false);
   } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
+
+test("[ADR-0038.D5] single-task chat shows Hand off button for review and completed, but not running or queued, preserving Open agent and Stop", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  for (const status of ["review" as const, "completed" as const]) {
+    const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status };
+    const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+    let agentOpened = false;
+    let stopped = false;
+
+    await act(async () => {
+      root!.render(
+        <TooltipProvider>
+          <Chat
+            session={session}
+            plan={plan}
+            events={[]}
+            busy={false}
+            onApprove={() => {}}
+            onOpenAgent={() => { agentOpened = true; }}
+            onStop={() => { stopped = true; }}
+            onToggleWorktree={() => {}}
+            onCreateSession={() => {}}
+            prompt=""
+            onPromptChange={() => {}}
+            error={null}
+            loading={false}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const handoffBtn = container.querySelector('[data-feature="WT-11"]') as HTMLButtonElement | null;
+    expect(handoffBtn).not.toBeNull();
+    expect(handoffBtn?.textContent).toContain("Hand off…");
+
+    const buttons = Array.from(container.querySelectorAll("button"));
+    const openBtn = buttons.find((b) => b.textContent?.includes("Open agent"));
+    expect(openBtn).toBeDefined();
+    await act(async () => { openBtn?.click(); });
+    expect(agentOpened).toBe(true);
+
+    if (status === "review") {
+      const stopBtn = buttons.find((b) => b.textContent?.trim() === "Stop");
+      expect(stopBtn).toBeDefined();
+      await act(async () => { stopBtn?.click(); });
+      expect(stopped).toBe(true);
+    }
+  }
+
+  for (const status of ["running" as const, "queued" as const]) {
+    const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status };
+    const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+
+    await act(async () => {
+      root!.render(
+        <TooltipProvider>
+          <Chat
+            session={session}
+            plan={plan}
+            events={[]}
+            busy={false}
+            onApprove={() => {}}
+            onOpenAgent={() => {}}
+            onToggleWorktree={() => {}}
+            onCreateSession={() => {}}
+            prompt=""
+            onPromptChange={() => {}}
+            error={null}
+            loading={false}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const handoffBtn = container.querySelector('[data-feature="WT-11"]');
+    expect(handoffBtn).toBeNull();
+  }
+});
+
+test("[ADR-0038.D5] single-task chat handoff button opens modal and wires onSubmitHandoff", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Single task", team: "Core", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "review" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+
+  const handleSubmitHandoff = async (_taskId: string) => {};
+
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  await act(async () => {
+    root!.render(
+      <TooltipProvider>
+        <Chat
+          session={session}
+          plan={plan}
+          events={[]}
+          busy={false}
+          onApprove={() => {}}
+          onOpenAgent={() => {}}
+          onToggleWorktree={() => {}}
+          onCreateSession={() => {}}
+          prompt=""
+          onPromptChange={() => {}}
+          error={null}
+          loading={false}
+          onSubmitHandoff={handleSubmitHandoff}
+        />
+      </TooltipProvider>
+    );
+  });
+
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+  const handoffBtn = container.querySelector('[data-feature="WT-11"]') as HTMLButtonElement;
+  expect(handoffBtn).not.toBeNull();
+
+  await act(async () => {
+    handoffBtn.click();
+  });
+
+  const dialog = container.querySelector('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  expect(dialog?.textContent).toContain("Hand off completed task");
+  expect(dialog?.textContent).toContain("Single task");
+});

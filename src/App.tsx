@@ -13,7 +13,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Dialog } from "radix-ui";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarProvider } from "./components/ui/sidebar";
 import { geometry, regionWidthCss, regionWidths, storedFraction } from "./components/layout/geometry";
-import { defaultShortcuts, isMacPlatform, resizedFraction, shortcut, type ShortcutBindings } from "./components/layout/keyboard";
+import { defaultShortcuts, formatShortcut, isMacPlatform, resizedFraction, shortcut, type ShortcutBindings } from "./components/layout/keyboard";
 import { ProjectTree } from "./components/layout/ProjectTree";
 import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
@@ -128,6 +128,7 @@ export default function App() {
   const [selectedHarness, setSelectedHarness] = useState<string | null>(null);
   const catalogGeneration = useRef(0);
   const catalogRequests = useRef<Record<string, number>>({});
+  const catalogInFlight = useRef<Record<string, { generation: number; promise: Promise<ModelCatalog | "error"> }>>({});
   const [modelCatalogs, setModelCatalogs] = useState<Record<string, ModelCatalog | "loading" | "error">>({});
   const [teams, setTeams] = useState<Team[]>([]);
   const [routeError, setRouteError] = useState<string | null>(null);
@@ -151,12 +152,14 @@ export default function App() {
   const [shortcuts, setShortcuts] = useState<Partial<ShortcutBindings>>({});
   useEffect(() => {
     let active = true;
-    const changed = (event: Event) => setShortcuts((event as CustomEvent<Partial<ShortcutBindings>>).detail);
+    let changedSinceLoad = false;
+    const changed = (event: Event) => { changedSinceLoad = true; setShortcuts((event as CustomEvent<Partial<ShortcutBindings>>).detail); };
     window.addEventListener("bentobox-shortcuts", changed);
-    void settingsGet("keyboard.bindings").then((value) => { if (active && typeof value === "string") setShortcuts(JSON.parse(value) as Partial<ShortcutBindings>); }).catch(() => {});
+    void settingsGet("keyboard.bindings").then((value) => { if (active && !changedSinceLoad && typeof value === "string") setShortcuts(JSON.parse(value) as Partial<ShortcutBindings>); }).catch(() => {});
     return () => { active = false; window.removeEventListener("bentobox-shortcuts", changed); };
   }, []);
   const [rightCollapsed, setRightCollapsed] = useState(() => storedBool(storage.rightCollapsed, window.innerWidth < 1200));
+  const [agentRightCollapsed, setAgentRightCollapsed] = useState(false);
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   const [leftFraction, setLeftFraction] = useState(() => readFraction(storage.left));
   const [rightFraction, setRightFraction] = useState(() => readFraction(storage.right));
@@ -187,7 +190,7 @@ export default function App() {
   const activePlan = plan?.session_id === activeSessionId ? plan : null;
   const promptDisabled = !activeSession || !sendState({ text: "prompt", harness: selectedHarness ?? (activeSession.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan: activePlan }).enabled || !!activePlan?.tasks.some((task) => task.status === "running");
   const activeTask = view.kind === "agent" ? activePlan?.tasks.find((task) => task.id === view.taskId) : undefined;
-  const effectiveRightCollapsed = rightCollapsed;
+  const effectiveRightCollapsed = view.kind === "agent" ? agentRightCollapsed : rightCollapsed;
   const widths = regionWidths(windowWidth, { leftFraction, rightFraction, leftCollapsed, rightCollapsed: effectiveRightCollapsed });
   const refreshWidths = () => { setLeftFraction(readFraction(storage.left)); setRightFraction(readFraction(storage.right)); };
 
@@ -247,17 +250,24 @@ export default function App() {
     void teamsList().then((items) => { if (!cancelled) setTeams(items); }).catch((reason) => { if (!cancelled) setError(`Could not load teams: ${String(reason)}`); });
     return () => { cancelled = true; };
   }, [view.kind]);
-  const fetchCatalog = useCallback(async (harnessId: string, refresh = false) => {
+  const fetchCatalog = useCallback((harnessId: string, refresh = false): Promise<ModelCatalog | "error"> => {
     const generation = catalogGeneration.current;
+    const pending = catalogInFlight.current[harnessId];
+    if (!refresh && pending?.generation === generation) return pending.promise;
     const request = (catalogRequests.current[harnessId] ?? 0) + 1;
     catalogRequests.current[harnessId] = request;
     setModelCatalogs((prev) => ({ ...prev, [harnessId]: "loading" }));
-    try {
-      const catalog = await agentListModels(harnessId, refresh);
+    const promise = agentListModels(harnessId, refresh).then((catalog) => {
       if (generation === catalogGeneration.current && catalogRequests.current[harnessId] === request) setModelCatalogs((prev) => ({ ...prev, [harnessId]: catalog }));
-    } catch {
+      return catalog;
+    }, () => {
       if (generation === catalogGeneration.current && catalogRequests.current[harnessId] === request) setModelCatalogs((prev) => ({ ...prev, [harnessId]: "error" }));
-    }
+      return "error" as const;
+    }).finally(() => {
+      if (catalogInFlight.current[harnessId]?.promise === promise) delete catalogInFlight.current[harnessId];
+    });
+    catalogInFlight.current[harnessId] = { generation, promise };
+    return promise;
   }, []);
 
   useEffect(() => {
@@ -412,7 +422,11 @@ export default function App() {
       if (modalOpen && !(shortcutsOpen && action === "shortcuts")) return;
       event.preventDefault();
       if (action === "search") setPaletteOpen(true);
-      else if (action === "right") { event.stopImmediatePropagation(); setRightCollapsed(!rightCollapsed); localStorage.setItem(storage.rightCollapsed, String(!rightCollapsed)); }
+      else if (action === "right") {
+        event.stopImmediatePropagation();
+        if (view.kind === "agent") setAgentRightCollapsed((collapsed) => !collapsed);
+        else { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }
+      }
       else if (action === "left") { event.stopImmediatePropagation(); const next = !leftCollapsed; setLeftCollapsed(next); localStorage.setItem(storage.leftCollapsed, String(next)); }
       else if (action === "settings") openSettings();
       else if (action === "shortcuts") setShortcutsOpen((open) => !open);
@@ -607,7 +621,12 @@ export default function App() {
     const generation = planGeneration.current;
     setApprovingSessionId(sessionId);
     try {
-      await approvePlan(sessionId, revision);
+      if (!activePlan?.approved) {
+        const approved = await approvePlan(sessionId, revision);
+        if (planGeneration.current === generation) setPlan(approved);
+      } else if (activePlan.phase !== "Approve" || activePlan.tasks_started || activePlan.revision !== revision) {
+        return;
+      }
       await runnerStart(sessionId);
       const updated = await getPlan(sessionId);
       if (planGeneration.current === generation) { setPlan(updated); setError(null); }
@@ -722,13 +741,11 @@ export default function App() {
       if (decision.error !== null) { setRouteError(decision.error); return; }
       if (parsed.route?.kind === "harness" && decision.pinned) {
         let catalog = modelCatalogs[parsed.route.harness];
-        if (!catalog) {
+        if (!catalog || catalog === "loading" || catalog === "error") {
           const catalogVersion = catalogGeneration.current;
-          catalog = await agentListModels(parsed.route.harness);
+          catalog = await fetchCatalog(parsed.route.harness);
           if (activeSessionIdRef.current !== activeSession.id) return;
           if (catalogVersion !== catalogGeneration.current) { setRouteError("Harness settings changed while loading models. Please send again."); return; }
-          const harness = parsed.route.harness;
-          setModelCatalogs((current) => ({ ...current, [harness]: catalog as ModelCatalog }));
         }
         const validation = validateHarnessRoute(parsed.route, catalog);
         if (validation) { setRouteError(validation); return; }
@@ -783,8 +800,9 @@ export default function App() {
     }
   }
   const macShortcuts = isMacPlatform();
-  const shortcutModifier = macShortcuts ? "⌘" : "Ctrl+";
-  const shortcutRows = [["Search", `${shortcutModifier}K`], ["New session", `${shortcutModifier}N`], ["Toggle sidebar", `${shortcutModifier}B`], ["Toggle agent panel", macShortcuts ? "⌥⌘B" : "Ctrl+Alt+B"], ["Settings", `${shortcutModifier},`], ["Keyboard shortcuts", `${shortcutModifier}/`]];
+  const effectiveShortcuts = { ...defaultShortcuts(macShortcuts), ...shortcuts };
+  const hint = (action: keyof ShortcutBindings) => formatShortcut(effectiveShortcuts[action], macShortcuts);
+  const shortcutRows = [["Search", hint("search")], ["New session", hint("new-session")], ["Toggle sidebar", hint("left")], ["Toggle agent panel", hint("right")], ["Settings", hint("settings")], ["Keyboard shortcuts", hint("shortcuts")]];
 
 
   return (
@@ -792,22 +810,22 @@ export default function App() {
       <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
-            <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <div className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</div> : <><div className="flex h-8 items-center gap-2 px-1"><span className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</span><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions ⌘K</Button></>}</SidebarHeader>
+            <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <div className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</div> : <><div className="flex h-8 items-center gap-2 px-1"><span className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</span><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions {hint("search")}</Button></>}</SidebarHeader>
             <SidebarContent className="min-h-0 overflow-auto px-2">{!leftCollapsed && (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
-            <SidebarFooter className="border-t p-2">{!leftCollapsed && <><div className="px-2 text-xs text-muted-foreground">Teams</div>{teams.map((team) => <Button key={team.id} variant="ghost" className="justify-start" onClick={openTeamSettings}>{team.name}</Button>)}<Button variant="ghost" className="justify-start" onClick={openTeamSettings}>Manage teams</Button><Button variant="ghost" className="justify-start" onClick={openHarnessSettings}><Settings2 /><span>Settings ⌘,</span></Button></>}<Tooltip><TooltipTrigger asChild><Button variant="ghost" className="justify-start" aria-label={leftCollapsed ? "Expand sidebar ⌘B" : "Collapse sidebar ⌘B"} onClick={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }}><PanelRight />{!leftCollapsed && <span>Collapse ⌘B</span>}</Button></TooltipTrigger><TooltipContent>{leftCollapsed ? "Expand sidebar ⌘B" : "Collapse sidebar ⌘B"}</TooltipContent></Tooltip></SidebarFooter>
+            <SidebarFooter className="border-t p-2">{!leftCollapsed && <><div className="px-2 text-xs text-muted-foreground">Teams</div>{teams.map((team) => <Button key={team.id} variant="ghost" className="justify-start" onClick={openTeamSettings}>{team.name}</Button>)}<Button variant="ghost" className="justify-start" onClick={openTeamSettings}>Manage teams</Button><Button variant="ghost" className="justify-start" onClick={openHarnessSettings}><Settings2 /><span>Settings {hint("settings")}</span></Button></>}<Tooltip><TooltipTrigger asChild><Button variant="ghost" className="justify-start" aria-label={`${leftCollapsed ? "Expand" : "Collapse"} sidebar ${hint("left")}`} onClick={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }}><PanelRight />{!leftCollapsed && <span>Collapse {hint("left")}</span>}</Button></TooltipTrigger><TooltipContent>{leftCollapsed ? "Expand" : "Collapse"} sidebar {hint("left")}</TooltipContent></Tooltip></SidebarFooter>
             {!leftCollapsed && <SidebarFooter className="px-2"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="justify-start">Help</Button></DropdownMenuTrigger><DropdownMenuContent side="top"><DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>Keyboard shortcuts</DropdownMenuItem></DropdownMenuContent></DropdownMenu></SidebarFooter>}
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
-          <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, onSelectTeam: (id) => void handleSelectTeam(id) }}>
+          <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, ensureCatalog: (id) => { void fetchCatalog(id); }, onSelectTeam: (id) => void handleSelectTeam(id) }}>
           <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
             {view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} />
               : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div>
               : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} />
               : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} />
               : <>
-                <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} />
+                <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPlanGoal={() => void handlePlanGoal()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
+                <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPlanGoal={() => void handlePlanGoal()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>
@@ -859,6 +877,7 @@ export function TopBar({
   onToggle,
   onNotice,
   harnesses,
+  shortcutHint = formatShortcut(defaultShortcuts(isMacPlatform()).right, isMacPlatform()),
   teams,
 }: {
   session: (Session & { worktreeBranch?: string | null }) | null;
@@ -868,6 +887,7 @@ export function TopBar({
   onToggle: () => void;
   onNotice?: (message: string) => void;
   harnesses?: DetectedHarness[];
+  shortcutHint?: string;
   teams?: Team[];
 }) {
   const phase = plan && plan.session_id === session?.id ? plan.phase : null;
@@ -968,14 +988,14 @@ export function TopBar({
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Toggle right panel ⌥⌘B"
+              aria-label={`Toggle right panel ${shortcutHint}`}
               aria-pressed={!collapsed}
               onClick={onToggle}
             >
               <PanelRight />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Toggle right panel ⌥⌘B</TooltipContent>
+          <TooltipContent>Toggle right panel {shortcutHint}</TooltipContent>
         </Tooltip>
       </div>
     </header>

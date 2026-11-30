@@ -21,12 +21,29 @@ export function defaultShortcuts(mac: boolean): ShortcutBindings {
   return { left: `${mod}+KeyB`, right: `${mod}+Alt+KeyB`, search: `${mod}+KeyK`, "new-session": `${mod}+KeyN`, settings: `${mod}+Comma`, shortcuts: `${mod}+Slash` };
 }
 
+/** @adr ADR-0037.D4 */
+export function formatShortcut(binding: string, mac: boolean): string {
+  const parts = binding.split("+");
+  const key = parts.pop() ?? "";
+  const names: Record<string, string> = { Comma: ",", Slash: "/", Period: ".", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`", Space: "Space" };
+  const displayKey = names[key] ?? key.replace(/^(Key|Digit)(?=.)/, "");
+  if (mac) {
+    const modifiers: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Meta: "⌘" };
+    return ["Ctrl", "Alt", "Shift", "Meta"].filter((part) => parts.includes(part)).map((part) => modifiers[part]).join("") + displayKey;
+  }
+  return [...parts, displayKey].join("+");
+}
+
 /** @adr ADR-0027.D2 */
 export function shortcut(event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, mac: boolean, bindings: ShortcutBindings = defaultShortcuts(mac)): ShortcutAction | null {
-  // The platform's primary modifier decides; the other one is ignored, as before bindings were configurable.
+  const exact = shortcutCode(event);
+  const actions = Object.keys(bindings) as ShortcutAction[];
+  const match = actions.find((action) => bindings[action] === exact);
+  if (match) return match;
+  // Retain the legacy extra-modifier behavior when no exact binding exists.
   const primary = mac ? event.metaKey : event.ctrlKey;
-  const code = shortcutCode(primary ? { ...event, metaKey: mac, ctrlKey: !mac } : event);
-  return (Object.keys(bindings) as ShortcutAction[]).find((action) => bindings[action] === code) ?? null;
+  const code = shortcutCode(primary ? { code: event.code, metaKey: mac, ctrlKey: !mac, altKey: event.altKey, shiftKey: event.shiftKey } : event);
+  return actions.find((action) => bindings[action] === code) ?? null;
 }
 
 /** @adr ADR-0016.D2 */

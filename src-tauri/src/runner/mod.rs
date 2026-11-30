@@ -877,11 +877,17 @@ impl Runner {
             return Err("task files must be relative to the worktree".into());
         }
         let first_attempt = workspace.is_none();
-        let (cwd, branch) = if let Some(existing) = workspace.as_ref() { existing.clone() } else if task.worktree && crate::project::is_git_repo(&root) {
-            let (base, limit, projects) = self.store.worktree_config()?;
-            let worktree = workspace::create_configured(&root, &task.id, task.base_branch.as_deref().unwrap_or("HEAD"), true, base.as_deref(), limit, &projects)?.ok_or("worktree creation disabled")?.worktree;
-            (PathBuf::from(worktree.path).canonicalize().map_err(|e| e.to_string())?, worktree.branch)
-        } else { (root, None) };
+        let git = crate::project::is_git_repo(&root);
+        let (cwd, branch) = if let Some(existing) = workspace.as_ref() { existing.clone() } else if task.worktree && git {
+            let base = workspace::resolve_commit(&root, task.base_branch.as_deref().unwrap_or("HEAD"))?;
+            let (base_dir, limit, projects) = self.store.worktree_config()?;
+            let created = workspace::create_configured(&root, &task.id, &base, true, base_dir.as_deref(), limit, &projects)?.ok_or("worktree creation disabled")?;
+            if created.created_branch { session::record_start_commit(&self.store, session_id, &task.id, control.revision, &base)?; }
+            (PathBuf::from(created.worktree.path).canonicalize().map_err(|e| e.to_string())?, created.worktree.branch)
+        } else {
+            if git { let base = workspace::resolve_commit(&root, "HEAD")?; session::record_start_commit(&self.store, session_id, &task.id, control.revision, &base)?; }
+            (root, None)
+        };
         *workspace = Some((cwd.clone(), branch.clone()));
         let placeholder = clean_title(&task.title);
         if !placeholder.is_empty() {

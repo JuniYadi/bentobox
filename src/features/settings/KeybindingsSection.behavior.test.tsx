@@ -76,3 +76,18 @@ test("[ADR-0030.D4] shortcut recording remains disabled after a load error until
   expect(writes).toEqual([]);
   await act(async () => root.unmount()); node.remove();
 });
+
+test("[ADR-0030.D4] a recorded Ctrl and Meta shortcut remains dispatchable", async () => {
+  let value = "";
+  ipc.handler = async (command, args) => { if (command === "settings_set") value = String(args?.value); return null; };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  await act(async () => { Array.from(node.querySelectorAll("button")).find((button) => button.textContent === "Record")!.click(); });
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyJ", key: "j", metaKey: true, ctrlKey: true })); });
+  const bindings = JSON.parse(value) as ShortcutBindings;
+  expect(bindings.left).toBe("Meta+Ctrl+KeyJ");
+  for (const mac of [true, false]) {
+    expect(shortcut({ code: "KeyJ", metaKey: true, ctrlKey: true, altKey: false, shiftKey: false }, mac, bindings)).toBe("left");
+  }
+  await act(async () => root.unmount()); node.remove();
+});

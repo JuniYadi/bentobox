@@ -100,12 +100,9 @@ export function PlanCard({
     taskIdToNumber.set(task.id, index + 1);
   });
 
-  const canApprove =
-    plan.phase === "Plan" &&
-    !plan.approved &&
-    !busy &&
-    !reviseLoading &&
-    tasks.length > 0;
+  const canStartApproved = plan.phase === "Approve" && plan.approved && !plan.tasks_started && plan.tasks.length > 0;
+  const canApprove = !busy && !reviseLoading && (canStartApproved ||
+    (plan.phase === "Plan" && !plan.approved && tasks.length > 0));
   const updateTask = (index: number, partial: Partial<PlanTask>) => {
     const next = tasks.map((t, i) => (i === index ? { ...t, ...partial } : t));
     setTasks(next);
@@ -166,6 +163,7 @@ export function PlanCard({
   };
 
   const handleApprove = async () => {
+    if (canStartApproved) { onApprove(plan.revision); return; }
     if (tasks.length === 0) return;
     setReviseError(null);
     const tasksDiffer = JSON.stringify(tasks) !== JSON.stringify(plan.tasks);
@@ -420,7 +418,7 @@ export function PlanCard({
               onClick={handleApprove}
               data-revision={plan.revision}
             >
-              Approve &amp; build
+              {canStartApproved ? "Start build" : "Approve & build"}
             </Button>
           </div>
         </div>

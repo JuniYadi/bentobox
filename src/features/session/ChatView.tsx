@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
 import { modelPickerState, sendState } from "./composer";
 import { SubAgentCard } from "../agent-detail";
-import type { HandoffSelection } from "../handoff/HandoffModal";
+import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
 import { revisePlan } from "./api";
 import { partitionChatTimeline } from "../agent-detail/timeline";
 import type { DetectedHarness, EffortCatalog, ModelCatalog, ModelOption } from "../agent/api";
@@ -22,10 +22,10 @@ import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
 import { runnerRetry } from "../runner/api";
 import { projectSettingsGet, settingsGet, settingsSet, type ProjectSettings } from "../settings/api";
-import { isMacPlatform } from "../../components/layout/keyboard";
+import { defaultShortcuts, formatShortcut, isMacPlatform } from "../../components/layout/keyboard";
 
 /** @adr ADR-0018.D1 */
-export const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
+export const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; ensureCatalog?: (harnessId: string) => void; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
 /** @adr ADR-0018.D1 */
 export interface ChatProps {
   session: Session | null;
@@ -67,6 +67,7 @@ export interface ChatProps {
   defaultTeam?: string;
   onSubmitHandoff?: (taskId: string, selection: HandoffSelection) => Promise<void>;
   handoffSessions?: { id: number; title: string }[];
+  shortcutHint?: string;
 }
 
 function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { prompt: string; onPromptChange: (value: string) => void; onSend?: () => void; harnesses: DetectedHarness[]; plan: Plan | null }) {
@@ -92,6 +93,12 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
   const knownHarnesses = harnesses.map((h) => h.capabilities.harness_id);
   const knownTeams = routing.teams.map((t) => t.name);
   const parsed = parseInlineRoute(prompt, [...knownHarnesses, ...candidates.flatMap((m) => m[1] ? [m[1]] : [])], [...knownTeams, ...candidates.flatMap((m) => m[2] ? [m[2]] : [])]);
+  const typedHarness = /(?:^|\s)@([^\s/:]+)\//.exec(prompt)?.[1];
+  const catalogState = typedHarness ? routing.catalogs[typedHarness] : undefined;
+  const knownTypedHarness = typedHarness && knownHarnesses.includes(typedHarness) ? typedHarness : null;
+  useEffect(() => {
+    if (knownTypedHarness && !catalogState) routing.ensureCatalog?.(knownTypedHarness);
+  }, [knownTypedHarness, catalogState, routing.ensureCatalog]);
   let routeWarning: string | null = null;
   let routeToken: string | null = null;
   if (parsed.route?.kind === "harness") {
@@ -159,6 +166,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
             <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
               <span className="size-2 shrink-0 rounded-full bg-warning" />
               {routeWarning}
+              {catalogState === "error" && knownTypedHarness && routing.ensureCatalog && <button type="button" onClick={() => routing.ensureCatalog?.(knownTypedHarness)}>Retry model catalog</button>}
             </span>
           )}
         </div>
@@ -223,9 +231,11 @@ export function Chat({
   defaultTeam,
   onSubmitHandoff,
   handoffSessions = [],
+  shortcutHint = formatShortcut(defaultShortcuts(isMacPlatform()).shortcuts, isMacPlatform()),
 }: ChatProps) {
   const { teams } = useContext(RoutingContext);
   const [editedTasks, setEditedTasks] = useState<PlanTask[]>(plan?.tasks ?? []);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [planFeedback, setPlanFeedback] = useState<string>("");
   const [revisionBusy, setRevisionBusy] = useState(false);
   const [revisionError, setRevisionError] = useState<string | null>(null);
@@ -371,6 +381,7 @@ export function Chat({
   }
   const permissions = chatItems.filter(({ event }) => event.kind === "permission_request");
   const task = tasks.length === 1 ? tasks[0] : null;
+  useEffect(() => { setHandoffOpen(false); }, [session?.id, task?.id, task?.status]);
   let modes: { id: string; name: string }[] = [];
   let currentMode: string | null = null;
   let liveModels: ModelOption[] | null = null;
@@ -436,6 +447,11 @@ export function Chat({
                 )}
               </div>
               <div className="flex items-center gap-2">
+                {(task.status === "review" || task.status === "completed") && (
+                  <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" data-feature="WT-11" onClick={() => setHandoffOpen(true)}>
+                    Hand off…
+                  </Button>
+                )}
                 <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onOpenAgent(task.id)}>
                   Open agent
                 </Button>
@@ -452,6 +468,7 @@ export function Chat({
                   </Button>
                 )}
               </div>
+              {handoffOpen && (task.status === "review" || task.status === "completed") && <HandoffModal task={task} isOpen onClose={() => setHandoffOpen(false)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmit={onSubmitHandoff ? (selection) => onSubmitHandoff(task.id, selection) : undefined} />}
             </div>
           )}
           {eventsError && <p role="alert">{eventsError}</p>}
@@ -647,7 +664,7 @@ export function Chat({
         </div>
       </form>
       <div className="pt-1 text-meta text-muted-foreground text-xs">
-        Enter to send · Shift+Enter newline · {isMacPlatform() ? "⌘" : "Ctrl+"}/ shortcuts
+        Enter to send · Shift+Enter newline · {shortcutHint} shortcuts
       </div>
     </div>
   </>;
