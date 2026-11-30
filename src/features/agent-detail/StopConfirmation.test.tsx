@@ -26,10 +26,15 @@ test("[ADR-0037.D2] stopping an agent requires confirmation and cancel does not 
   await act(async () => cancel.click());
   expect(invoke).toHaveBeenCalledTimes(0);
   await act(async () => stop.click());
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(invoke).toHaveBeenCalledTimes(0);
+  await act(async () => stop.click());
   const confirm = [...document.querySelectorAll("button")].find((button) => button.textContent === "Stop agent")!;
   await act(async () => { confirm.click(); confirm.click(); });
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(confirm.disabled).toBe(true);
+  expect(stop.disabled).toBe(true);
   await act(async () => { response.resolve(); await response.promise; });
   await act(async () => root.unmount());
   container.remove();
