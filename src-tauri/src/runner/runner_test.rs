@@ -330,7 +330,7 @@ fn setup() -> (Runner, i64, Arc<TaskControl>, watch::Receiver<bool>, PlanTask) {
         stop,
     });
     runner.registry.lock().unwrap().running.insert((session, "task".into()), control.clone());
-    let task = PlanTask { id: "task".into(), title: "Do the task".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "running".into() };
+    let task = PlanTask { id: "task".into(), title: "Do the task".into(), team: "".into(), pinned: false, prompt: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "running".into() };
     (runner, session, control, receiver, task)
 }
 
@@ -505,7 +505,7 @@ fn real_agent_omp_smoke() {
         let session_id = store.create_session("active").unwrap();
         store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), session_id]).unwrap();
         let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
-        let task = PlanTask { id: "task-1".into(), title: "Reply with OK without making changes".into(), team: "".into(), pinned: false, harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task-1".into(), title: "Reply with OK without making changes".into(), team: "".into(), pinned: false, prompt: None, harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         let plan = session::propose(&store, session_id, vec![task]).unwrap();
         session::approve(&store, session_id, plan.revision).unwrap();
         assert_eq!(runner.start(session_id).unwrap(), ["task-1"]);
@@ -2070,7 +2070,7 @@ fn title_model_selection_per_harness_with_fallback() {
                 *cap.lock().unwrap() = Some(title.to_string());
             }));
             runner.launch = Arc::new(|_| Some(launch("models")));
-            let task = PlanTask { id: "task".into(), title: "Write an algorithm".into(), team: "".into(), pinned: false, harness: harness.into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+            let task = PlanTask { id: "task".into(), title: "Write an algorithm".into(), team: "".into(), pinned: false, prompt: None, harness: harness.into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
             session::propose(&runner.store, session_id, vec![task]).unwrap();
             session::approve(&runner.store, session_id, 1).unwrap();
             runner.start(session_id).unwrap();
@@ -2122,7 +2122,7 @@ fn typed_title_not_overwritten_by_generated_title() {
         let session = store.create_named_session("User Typed Title", proj.id, &root, false).unwrap();
         let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
         runner.launch = Arc::new(|_| Some(launch("models")));
-        let task = PlanTask { id: "task".into(), title: "Do work".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task".into(), title: "Do work".into(), team: "".into(), pinned: false, prompt: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         session::propose(&runner.store, session.id, vec![task]).unwrap();
         session::approve(&runner.store, session.id, 1).unwrap();
         runner.start(session.id).unwrap();
@@ -2148,7 +2148,7 @@ fn failed_or_timed_out_title_keeps_truncated_first_message() {
         let session = store.create_named_session("New session", proj.id, &root, false).unwrap();
         let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
         runner.launch = Arc::new(|_| Some(launch("title_fail")));
-        let task = PlanTask { id: "task".into(), title: "Investigate and solve the issue with concurrency in runner".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let task = PlanTask { id: "task".into(), title: "Investigate and solve the issue with concurrency in runner".into(), team: "".into(), pinned: false, prompt: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         session::propose(&runner.store, session.id, vec![task]).unwrap();
         session::approve(&runner.store, session.id, 1).unwrap();
         runner.start(session.id).unwrap();
@@ -2236,7 +2236,7 @@ fn recover_marks_orphaned_review_tasks_interrupted() {
     let store = Store::open(":memory:").unwrap();
     let session_id = store.create_session("active").unwrap();
     let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
-    let task = PlanTask { id: "task-r".into(), title: "Review task".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+    let task = PlanTask { id: "task-r".into(), title: "Review task".into(), team: "".into(), pinned: false, prompt: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
     session::propose(&store, session_id, vec![task]).unwrap();
     session::approve(&store, session_id, 1).unwrap();
     session::transition(&store, session_id, "task-r", "running").unwrap();
@@ -2294,7 +2294,7 @@ fn session_transition_allows_review_to_running() {
     // [ADR-0018.D2] Task transition must allow review -> running for a subsequent turn
     let store = Store::open(":memory:").unwrap();
     let session = store.create_session("active").unwrap();
-    let task = PlanTask { id: "task-1".into(), title: "Work".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+    let task = PlanTask { id: "task-1".into(), title: "Work".into(), team: "".into(), pinned: false, prompt: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
     session::propose(&store, session, vec![task]).unwrap();
     session::approve(&store, session, 1).unwrap();
     session::transition(&store, session, "task-1", "running").unwrap();
@@ -2332,7 +2332,7 @@ fn adr0020_multi_task_and_task_with_files_keep_wrapper() {
         // Case 1: Multi-task plan (2 tasks) without files still uses wrapper
         {
             let (runner, session_id, control, stop, task1) = setup();
-            let task2 = PlanTask { id: "task2".into(), title: "Second".into(), team: "".into(), pinned: false, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+            let task2 = PlanTask { id: "task2".into(), title: "Second".into(), team: "".into(), pinned: false, prompt: None, harness: "fake".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
             session::propose(&runner.store, session_id, vec![task1.clone(), task2]).unwrap();
             session::approve(&runner.store, session_id, 1).unwrap();
             let worker = runner.clone();
@@ -2805,7 +2805,7 @@ fn adr0021_title_session_unaffected_by_sessions_model() {
             id: "task".into(),
             title: "Write an algorithm".into(),
             team: "".into(),
-            pinned: false,
+            pinned: false, prompt: None,
             harness: "claude-code".into(),
             model: Some("gpt-4o".into()),
             effort: None,

@@ -14,7 +14,7 @@ fn setup(enabled: bool, max_tasks: &str, max_files: &str) -> (Store, i64) {
 }
 
 fn task(id: &str, files: &[&str]) -> PlanTask {
-    PlanTask { id: id.into(), title: id.into(), team: String::new(), harness: "claude".into(), model: None, effort: None, worktree: false, files: files.iter().map(|f| (*f).to_string()).collect(), dependencies: Vec::new(), estimated_tokens: None, pinned: false, status: "queued".into() }
+    PlanTask { id: id.into(), title: id.into(), team: String::new(), harness: "claude".into(), model: None, effort: None, worktree: false, files: files.iter().map(|f| (*f).to_string()).collect(), dependencies: Vec::new(), estimated_tokens: None, pinned: false, prompt: None, status: "queued".into() }
 }
 
 fn evaluate(store: &Store, session: i64, tasks: Vec<PlanTask>) -> Plan {
