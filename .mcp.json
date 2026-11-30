@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "tauri": {
+      "command": "npx",
+      "args": ["-y", "@hypothesi/tauri-mcp-server@0.13.2"]
+    },
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@0.0.86",
+        "--browser=webkit",
+        "--viewport-size=1440x900"
+      ]
+    }
+  }
+}

@@ -10,6 +10,7 @@
     "updater:allow-check",
     "updater:allow-download-and-install",
     "process:allow-restart",
-    "autostart:default"
+    "autostart:default",
+    "mcp-bridge:default"
   ]
 }
