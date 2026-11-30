@@ -127,7 +127,9 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const props = { session, plan, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false };
     const render = (events: DbEvent[]) => renderToStaticMarkup(<TooltipProvider><Chat {...props} events={events} /></TooltipProvider>);
     expect(render([request])).not.toContain("Always allow");
-    expect(render([request])).not.toContain("Mode:");
+    // PICK-9: the control is always present and reads Auto until the agent advertises modes; it never names an unadvertised mode.
+    expect(render([request])).toContain("Mode: Auto");
+    expect(render([request])).not.toContain("Mode: Automatic");
     const events: DbEvent[] = [{ ...request, payload: { plan_task_id: "t1", request_id: "r1", allow_always: true } }, { ...request, id: 2, kind: "session_modes", payload: { plan_task_id: "t1", available: [{ id: "auto", name: "Automatic" }], current: "auto" } }];
     const html = render(events);
     expect(html).toContain("Always allow");
