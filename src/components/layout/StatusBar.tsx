@@ -45,7 +45,9 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
 
   useEffect(() => {
     let current = true;
-    void (async () => {
+    let generation = 0;
+    const refresh = async () => {
+      const request = ++generation;
       const detected = await listDetectedHarnesses().catch(() => []);
       if (!current) return;
       const states = await Promise.all(detected.map(async (harness): Promise<HarnessState> => {
@@ -57,9 +59,11 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
         catch (error) { return { harnessId: harness.capabilities.harness_id, quota: null, reason: error instanceof Error ? error.message : String(error) }; }
       }));
       const gh = await checkGitHubStatus().catch(() => null);
-      if (current) { setHarnesses(states); setQuotaStates(quotas); setGithub(gh); }
-    })();
-    return () => { current = false; };
+      if (current && request === generation) { setHarnesses(states); setQuotaStates(quotas); setGithub(gh); }
+    };
+    void refresh();
+    window.addEventListener("bentobox-harnesses-changed", refresh);
+    return () => { current = false; window.removeEventListener("bentobox-harnesses-changed", refresh); };
   }, []);
 
   useEffect(() => {
