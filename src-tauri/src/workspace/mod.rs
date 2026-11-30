@@ -277,9 +277,14 @@ pub(crate) fn resolve_editor_with(store: &Store, visual_env: Option<&str>, edito
     let command = configured.as_ref().and_then(|value| value.as_str()).filter(|value| !value.trim().is_empty())
         .or_else(|| visual_env.filter(|value| !value.trim().is_empty()))
         .or_else(|| editor_env.filter(|value| !value.trim().is_empty()))?;
+    parse_editor_command(command)
+}
+
+fn parse_editor_command(command: &str) -> Option<(String, Vec<String>)> {
     let command = command.trim();
     let parts = if Path::new(command).is_file() { vec![command.to_string()] } else { shell_words::split(command).ok()? };
     let (program, args) = parts.split_first()?;
+    if program.is_empty() { return None; }
     let name = Path::new(program).file_name()?.to_str()?;
     if matches!(name, "vi" | "vim" | "nvim" | "nano" | "emacs" | "ed") { return None; }
     Some((program.clone(), args.to_vec()))
@@ -291,6 +296,12 @@ fn editor_program_available(program: &str) -> bool {
     } else {
         crate::agent::find_executable(program, &std::env::var_os("PATH").unwrap_or_default()).is_some()
     }
+}
+
+/// Empty means unset; otherwise the same command the launcher parses must name an available GUI editor.
+pub(crate) fn valid_editor_setting(command: &str) -> bool {
+    !command.contains('\0') && command.len() <= 4096
+        && (command.is_empty() || parse_editor_command(command).is_some_and(|(program, _)| editor_program_available(&program)))
 }
 
 pub(crate) fn validate_editor_path(store: &Store, path_str: &str) -> Result<PathBuf, String> {

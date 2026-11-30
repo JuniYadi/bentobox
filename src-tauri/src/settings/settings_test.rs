@@ -208,3 +208,20 @@ fn launch_at_login_is_not_a_stored_setting() {
     assert!(store.setting_value("general.launch_at_login").is_err());
     assert!(!store.settings_get_all_with(REGISTRY).unwrap().contains_key("general.launch_at_login"));
 }
+
+// [ADR-0030.D3] The real save path rejects invalid editor commands without overwriting a valid value; empty unsets it.
+#[cfg(unix)]
+#[test]
+fn editor_setting_validates_the_program_before_persisting() {
+    let store = Store::open(":memory:").unwrap();
+    let valid = json!("/bin/echo --wait 'literal argument'");
+    store.setting_set("general.editor", &valid).unwrap();
+    assert_eq!(store.setting_value("general.editor").unwrap(), Some(valid.clone()));
+    for command in ["/definitely-missing-bentobox-editor", " ", "'' --wait", "\"unterminated", "nano", "/usr/bin/vim"] {
+        assert!(store.setting_set("general.editor", &json!(command)).is_err(), "{command:?}");
+        assert_eq!(store.setting_value("general.editor").unwrap(), Some(valid.clone()));
+    }
+    store.setting_set("general.editor", &json!("")).unwrap();
+    assert_eq!(store.setting_value("general.editor").unwrap(), Some(json!("")));
+    assert_eq!(REGISTRY.iter().filter(|def| def.key == "general.editor").count(), 1);
+}

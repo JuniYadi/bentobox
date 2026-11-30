@@ -16,7 +16,6 @@ enum SettingType { Boolean, String }
 struct SettingDef { key: &'static str, value_type: SettingType }
 
 const REGISTRY: &[SettingDef] = &[
-    SettingDef { key: "general.editor", value_type: SettingType::String },
     SettingDef { key: "routing.default_effort", value_type: SettingType::String },
     SettingDef { key: "routing.unavailable_action", value_type: SettingType::String },
     SettingDef { key: "settings.section", value_type: SettingType::String },
@@ -173,7 +172,7 @@ impl Store {
             "general.project_folder" => value.as_str().is_some_and(|s| !s.contains('\0') && s.len() <= 4096),
             key if key.starts_with("harness.") && key.ends_with(".effort") => matches!(value.as_str(), Some("default" | "low" | "medium" | "high")),
             "general.telemetry" => value.as_bool() == Some(false),
-            "general.editor" => value.as_str().is_some_and(|s| !s.contains('\0') && s.len() <= 4096),
+            "general.editor" => value.as_str().is_some_and(crate::workspace::valid_editor_setting),
             "routing.auto_approve_max_tasks" | "routing.auto_approve_max_files" => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),
             "general.update_channel" => matches!(value.as_str(), Some("stable" | "beta")),
             key if key.starts_with("harness.") && key.ends_with(".concurrency") => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),
