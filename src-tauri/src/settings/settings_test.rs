@@ -225,3 +225,12 @@ fn editor_setting_validates_the_program_before_persisting() {
     assert_eq!(store.setting_value("general.editor").unwrap(), Some(json!("")));
     assert_eq!(REGISTRY.iter().filter(|def| def.key == "general.editor").count(), 1);
 }
+
+// [ADR-0030.D3] Obsolete activity preferences do not appear in the registry, even if an old database retains the row.
+#[test]
+fn obsolete_activity_setting_is_ignored() {
+    let store = Store::open(":memory:").unwrap();
+    store.connection().unwrap().execute("INSERT INTO settings (key, value_type, value) VALUES ('general.show_activity', 'boolean', 'true')", []).unwrap();
+    assert!(!store.settings_get_all_with(REGISTRY).unwrap().contains_key("general.show_activity"));
+    assert!(store.setting_set("general.show_activity", &json!(false)).is_err());
+}

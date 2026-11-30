@@ -41,7 +41,7 @@ test("[ADR-0030.D3] theme is saved before being applied and beta check uses the 
 test("[ADR-0030.D3] a failed preferences load cannot overwrite saved values and can retry", async () => {
   let reads = 0; const writes: unknown[] = [];
   ipc.handler = async (command, args) => {
-    if (command === "settings_get_all") { if (++reads === 1) throw new Error("preferences unavailable"); return { "general.theme": "light", "general.editor": "code", "general.show_activity": true }; }
+    if (command === "settings_get_all") { if (++reads === 1) throw new Error("preferences unavailable"); return { "general.theme": "light", "general.editor": "code" }; }
     if (command === "plugin:autostart|is_enabled") return false;
     if (command === "settings_set") { writes.push(args); return null; }
     throw new Error(`Unexpected command ${command}`);
@@ -75,5 +75,18 @@ test("[ADR-0030.D3] toggling launch at login changes the OS registration and sto
   expect(calls).toContain("plugin:autostart|enable");
   expect(writes).toEqual([]);
   expect(box.checked).toBe(true);
+  await act(async () => root.unmount()); node.remove();
+});
+
+test("[ADR-0030.D3] General does not offer an activity default that has no consumer", async () => {
+  ipc.handler = async (command) => {
+    if (command === "settings_get_all") return {};
+    if (command === "plugin:autostart|is_enabled") return false;
+    throw new Error(`Unexpected command ${command}`);
+  };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  expect(node.textContent).not.toContain("Show activity by default");
+  expect(node.querySelector('select[aria-label="Theme"]')).not.toBeNull();
   await act(async () => root.unmount()); node.remove();
 });

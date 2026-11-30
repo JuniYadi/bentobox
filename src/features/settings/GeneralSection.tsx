@@ -10,7 +10,6 @@ import { UpdatesSection } from "../updater/UpdatesSection";
 export function GeneralSection() {
   const [theme, setTheme] = useState("system");
   const [editor, setEditor] = useState("");
-  const [showActivity, setShowActivity] = useState(false);
   const [fontSize, setFontSize] = useState("medium");
   const [projectFolder, setProjectFolder] = useState("");
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
@@ -28,7 +27,6 @@ export function GeneralSection() {
     setLoading(true);
     settingsGetAll().then((settings) => {
       if (!active) return;
-      setShowActivity(settings["general.show_activity"] === true);
       if (typeof settings["general.font_size"] === "string") setFontSize(settings["general.font_size"]);
       if (typeof settings["general.project_folder"] === "string") setProjectFolder(settings["general.project_folder"]);
       if (typeof settings["general.theme"] === "string") setTheme(settings["general.theme"]);
@@ -61,10 +59,6 @@ export function GeneralSection() {
     } catch (cause) { setError(String(cause)); }
   }
 
-  async function saveActivity(value: boolean) {
-    try { await settingsSet("general.show_activity", value); setShowActivity(value); setError(null); }
-    catch (cause) { setError(String(cause)); }
-  }
 
   async function saveFontSize(value: string) {
     try { await settingsSet("general.font_size", value); setFontSize(value); setError(null); window.dispatchEvent(new CustomEvent("bentobox-font-size", { detail: value })); }
@@ -107,7 +101,6 @@ export function GeneralSection() {
     <label className="block">Editor command
       <Input aria-label="Editor command" disabled={loading} value={editor} onChange={(event) => setEditor(event.target.value)} onBlur={() => void saveEditor()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} placeholder="System default" />
     </label>
-    <label className="block"><input type="checkbox" checked={showActivity} disabled={loading} onChange={(event) => void saveActivity(event.target.checked)} /> Show activity by default</label>
     </fieldset>
     <UpdatesSection />
   </div>;

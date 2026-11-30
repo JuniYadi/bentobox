@@ -23,7 +23,6 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "general.editor", value_type: SettingType::String },
     SettingDef { key: "worktrees.default_opt_in", value_type: SettingType::Boolean },
     SettingDef { key: "keyboard.bindings", value_type: SettingType::String },
-    SettingDef { key: "general.show_activity", value_type: SettingType::Boolean },
     SettingDef { key: "github.default_state", value_type: SettingType::String },
     SettingDef { key: "github.assigned_to_me", value_type: SettingType::Boolean },
     SettingDef { key: "github.default_repository", value_type: SettingType::String },
