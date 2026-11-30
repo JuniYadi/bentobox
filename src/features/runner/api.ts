@@ -31,6 +31,11 @@ export function runnerSetModel(sessionId: number, taskId: string, modelId: strin
   return invoke("runner_set_model", { sessionId, taskId, modelId });
 }
 
+/** @adr ADR-0032.D2 */
+export function runnerResetModel(sessionId: number, taskId: string): Promise<void> {
+  return invoke("runner_reset_model", { sessionId, taskId });
+}
+
 /** @adr ADR-0022.D1 */
 export function runnerSetEffort(sessionId: number, taskId: string, effortId: string | null): Promise<void> {
   return invoke("runner_set_effort", { sessionId, taskId, effortId });
