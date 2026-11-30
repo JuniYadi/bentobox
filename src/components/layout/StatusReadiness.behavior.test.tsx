@@ -93,3 +93,32 @@ test("[ADR-0027.D5] failed harness detection is distinguished from an empty inve
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0027.D5] GitHub probe failures are reported and clear after a successful refresh", async () => {
+  let failed = true;
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+    invoke: async (command: string) => {
+      if (command === "list_detected_harnesses") return [];
+      if (command === "gh_check_status") {
+        if (failed) throw new Error("GitHub probe failed");
+        return { installed: true, authenticated: true, username: "alice", message: "Signed in" };
+      }
+      return null;
+    },
+  } });
+  const { createRoot } = await import("react-dom/client");
+  const { StatusBar } = await import("./StatusBar");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<StatusBar />));
+  const error = container.querySelector('[title="GitHub probe failed"]');
+  expect(error?.textContent).toBe("gh Unavailable");
+  expect(error?.getAttribute("title")).toContain("GitHub probe failed");
+  expect(error?.getAttribute("aria-label")).toBe("gh unavailable: GitHub probe failed");
+  failed = false;
+  await act(async () => window.dispatchEvent(new Event("bentobox-harnesses-changed")));
+  expect(container.querySelector('[title="GitHub probe failed"]')).toBeNull();
+  expect(container.textContent).toContain("gh @alice");
+  await act(async () => root.unmount());
+  container.remove();
+});
