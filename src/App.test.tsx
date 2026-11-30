@@ -15,15 +15,25 @@ let modelGate = Promise.withResolvers<void>();
 let sendGate = Promise.withResolvers<never>();
 let persistedModel: string | null = null;
 let calls: string[] = [];
+let requests: Array<{ command: string; args: Record<string, unknown> | undefined }> = [];
+let storedEffort: string | null = null;
+let failEffort = false;
+let failTeam = false;
+let createdSession = false;
 Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
   transformCallback: () => 1,
-  invoke: async (command: string) => {
-    calls.push(command);
+  invoke: async (command: string, args?: Record<string, unknown>) => {
+    calls.push(command); requests.push({ command, args });
     switch (command) {
-      case "project_tree": return [{ project, sessions: summaries }];
-      case "project_unassigned_sessions": case "teams_list": case "db_events": case "favorites_list": case "harness_settings_list": return [];
+      case "project_tree": return [{ project, sessions: createdSession ? [...summaries, { id: 3, title: "New session", phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }] : summaries }];
+      case "project_unassigned_sessions": case "db_events": case "favorites_list": case "harness_settings_list": return [];
+      case "teams_list": return failTeam ? [{ id: "t1", name: "Default", role: "orchestrator", isDefault: true, steps: [] }] : [];
+      case "session_set_effort": if (failEffort) throw new Error("effort unsupported"); return null;
+      case "session_set_team": throw new Error("team unavailable");
       case "session_list": return sessions.map((session) => ({ ...session, model: session.id === 1 ? persistedModel : null }));
+      case "session_create": createdSession = true; return { ...sessions[0], id: 3, title: "New session" };
+      case "settings_get": return args?.key === "routing.default_effort" ? storedEffort : null;
       case "session_get_plan": return null;
       case "list_detected_harnesses": return [harness];
       case "agent_list_models": return { models: [{ id: "model-a", name: "Model A" }], currentModel: null, effort: null, status: "ready", note: null };
@@ -47,7 +57,7 @@ beforeAll(async () => {
 afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); });
 afterAll(async () => { delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown }).__TAURI_EVENT_PLUGIN_INTERNALS__; await GlobalRegistrator.unregister(); });
 async function mount() {
-  calls = []; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  calls = []; requests = []; createdSession = false; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });
 }
 async function click(element: Element | null | undefined) {
@@ -96,4 +106,45 @@ test("[ADR-0026.D1] a failed send cannot show an error in a newly selected sessi
   await act(async () => { sendGate.reject(new Error("send failed")); await sendGate.promise.catch(() => {}); });
   expect(container.textContent).not.toContain("send failed");
   expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
+});
+
+test("[ADR-0030.D4] a new session writes no effort when no default is saved", async () => {
+  await mount();
+  const button = [...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session"));
+  await click(button);
+  expect(calls).toContain("session_create");
+  expect(calls).not.toContain("session_set_effort");
+});
+
+test("[ADR-0030.D4] a failed default effort still activates the new session and reports the partial failure", async () => {
+  storedEffort = "high"; failEffort = true;
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    expect(calls).toContain("session_set_effort");
+    expect(container.textContent).toContain("Session created, but could not apply the default effort");
+    expect(container.textContent).not.toContain("Could not create session");
+    expect(container.querySelector('button[title="New session"]')?.getAttribute("data-active")).toBe("true");
+  } finally { storedEffort = null; failEffort = false; }
+});
+
+test("[ADR-0030.D4] a failed default team still activates the new session and reports the partial failure", async () => {
+  failTeam = true;
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    expect(calls).toContain("session_set_team");
+    expect(container.textContent).toContain("Session created, but could not apply the default team");
+    expect(container.textContent).not.toContain("Could not create session");
+    expect(container.querySelector('button[title="New session"]')?.getAttribute("data-active")).toBe("true");
+  } finally { failTeam = false; }
+});
+
+test("[ADR-0030.D4] a new session uses the saved effort preference", async () => {
+  storedEffort = "high";
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    expect(requests.find(({ command }) => command === "session_set_effort")?.args).toEqual({ sessionId: 3, effort: "high" });
+  } finally { storedEffort = null; }
 });

@@ -43,6 +43,8 @@ export interface ChatProps {
   onSelectPicker?: (harnessId: string, modelId: ModelTarget, effort: string | null) => void;
   onProbePicker?: (harnessId: string, refresh?: boolean) => void;
   onPickerSettings?: () => void;
+  openPickerSignal?: number;
+  onPickerSignalHandled?: () => void;
   pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
   modelCatalog?: ModelCatalog | "loading" | "error";
   onSend?: () => void;
@@ -191,6 +193,8 @@ export function Chat({
   onSelectPicker,
   onProbePicker,
   onPickerSettings,
+  openPickerSignal,
+  onPickerSignalHandled,
   pickerCatalogs,
   onSend,
   events = null,
@@ -530,7 +534,7 @@ export function Chat({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled>Mode unavailable</Button>}
-          <ComposerPicker harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
+          <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
           <label className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground cursor-pointer" data-feature="CHAT2-3">
             <input
               type="checkbox"

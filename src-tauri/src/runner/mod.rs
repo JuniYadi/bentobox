@@ -8,6 +8,7 @@
 // @adr ADR-0022.D1
 // @adr ADR-0037.D6
 mod notify;
+// @adr ADR-0013.D4
 // @adr ADR-0022.D3
 mod events;
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
@@ -29,8 +30,9 @@ use events::{Emit, EventWriter};
 use serde::Serialize;
 use serde_json::json;
 use std::{collections::{HashMap, HashSet, VecDeque}, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::Duration};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 use tokio::sync::{mpsc, oneshot, watch};
+use tauri_plugin_updater::UpdaterExt;
 
 const MAX_RUNNING: usize = 3;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -113,6 +115,19 @@ struct Registry {
     shutting_down: bool,
 }
 
+#[derive(Default)]
+struct HarnessSlots { active: Mutex<HashMap<String, usize>>, changed: tokio::sync::Notify }
+
+struct HarnessPermit { slots: Arc<HarnessSlots>, id: String }
+impl Drop for HarnessPermit {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.slots.active.lock() {
+            if let Some(count) = active.get_mut(&self.id) { *count -= 1; }
+        }
+        self.slots.changed.notify_waiters();
+    }
+}
+
 enum Incoming {
     Update(SessionNotification),
     Permission(RequestPermissionRequest, Box<dyn FnOnce(RequestPermissionOutcome) + Send>),
@@ -128,6 +143,7 @@ pub struct Runner {
     title_emit: Arc<dyn Fn(i64, &str) + Send + Sync>,
     registry: Arc<Mutex<Registry>>,
     app: Option<tauri::AppHandle>,
+    harness_slots: Arc<HarnessSlots>,
     launch: Arc<dyn Fn(&str) -> Option<agent::LaunchSpec> + Send + Sync>,
     handshake_timeout: Duration,
 }
@@ -188,11 +204,14 @@ impl Runner {
             title_emit,
             app: None,
             registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), shutting_down: false })),
+            harness_slots: Arc::new(HarnessSlots::default()),
             launch: {
                 let launch_store = store.clone();
                 Arc::new(move |id| {
+                    if !launch_store.harness_enabled(id).ok()? { return None; }
                     let overrides = launch_store.harness_overrides().ok()?;
-                    std::env::var_os("PATH").and_then(|path| agent::launch_spec(id, &path, &overrides))
+                    let path = std::env::var_os("PATH").unwrap_or_default();
+                    agent::launch_spec(id, &path, &overrides).or_else(|| agent::custom_launch_for(&launch_store, id, &path).ok().flatten())
                 })
             },
             handshake_timeout: HANDSHAKE_TIMEOUT,
@@ -219,9 +238,49 @@ impl Runner {
         Ok(())
     }
 
+    async fn reserve_harness(&self, id: &str, mut stop: watch::Receiver<bool>) -> Result<Option<HarnessPermit>, String> {
+        loop {
+            if *stop.borrow() { return Ok(None); }
+            let limit = if matches!(id, "claude" | "codex" | "omp" | "opencode" | "pi") {
+                self.store.setting_value(&format!("harness.{id}.concurrency"))?.and_then(|value| value.as_str().and_then(|s| s.parse::<usize>().ok())).filter(|n| *n > 0).unwrap_or(MAX_RUNNING)
+            } else { MAX_RUNNING };
+            let notified = self.harness_slots.changed.notified();
+            {
+                let mut active = self.harness_slots.active.lock().map_err(|_| "harness concurrency state unavailable")?;
+                let count = active.entry(id.to_owned()).or_insert(0);
+                if *count < limit { *count += 1; return Ok(Some(HarnessPermit { slots: self.harness_slots.clone(), id: id.to_owned() })); }
+            }
+            tokio::select! { _ = notified => {}, _ = stop.changed() => {}, _ = tokio::time::sleep(Duration::from_secs(1)) => {} }
+        }
+    }
+
     fn plan(&self, id: i64) -> Result<Option<Plan>, String> {
         self.store.load_plan(id)?.map(|raw| serde_json::from_str(&raw).map_err(|e| e.to_string())).transpose()
     }
+    fn protected_worktrees(&self, registry: &Registry) -> Result<HashSet<String>, String> {
+        let mut protected: HashSet<String> = registry.running.keys().map(|(_, id)| id.clone()).collect();
+        for session in self.store.list_sessions()? {
+            if let Some(plan) = self.plan(session.id)? {
+                protected.extend(plan.tasks.into_iter().filter(|task| matches!(task.status.as_str(), "running" | "review")).map(|task| task.id));
+            }
+        }
+        Ok(protected)
+    }
+
+    fn prune_candidates(&self, repo_path: &str) -> Result<Vec<workspace::Worktree>, String> {
+        let registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+        workspace::prune_candidates(std::path::Path::new(repo_path), &self.protected_worktrees(&registry)?)
+    }
+
+    fn prune_worktrees(&self, repo_path: &str) -> Result<workspace::PruneResult, String> {
+        // Keep the registry locked until removal finishes so scheduling cannot start a task in a pruned worktree.
+        let registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+        let protected = self.protected_worktrees(&registry)?;
+        let database: String = self.store.connection()?.query_row("PRAGMA database_list", [], |row| row.get(2)).map_err(|e| e.to_string())?;
+        let data_dir = std::path::Path::new(&database).parent().filter(|path| !path.as_os_str().is_empty()).ok_or("Cannot determine app data directory for worktree backup")?;
+        workspace::prune(std::path::Path::new(repo_path), &protected, data_dir)
+    }
+
 
     /// @adr ADR-0017.D1
     pub(crate) fn start(&self, session_id: i64) -> Result<Vec<String>, String> {
@@ -716,10 +775,10 @@ impl Runner {
     async fn run_task_attempts(&self, session_id: i64, task: &PlanTask, workspace_path: &str, control: Arc<TaskControl>, stop: watch::Receiver<bool>) -> Result<(&'static str, Option<String>), String> {
         let team = if task.pinned { None } else if task.team.trim().is_empty() { self.store.session_team(session_id)? } else { Some(task.team.clone()) };
         let Some(team) = team.filter(|key| !key.trim().is_empty()) else {
-            return match (self.launch)(&task.harness) {
-                Some(spec) => self.execute(session_id, task, workspace_path, control, stop, spec, self.handshake_timeout).await,
-                None => Err("harness is not runnable".into()),
-            };
+            let generation = agent::catalog_generation(&self.store, &task.harness)?;
+            let Some(spec) = (self.launch)(&task.harness) else { return Err("harness is not runnable".into()); };
+            let Some(_permit) = self.reserve_harness(&task.harness, stop.clone()).await? else { return Ok(("cancelled", None)); };
+            return self.execute_attempt(session_id, task, workspace_path, control, stop, spec, self.handshake_timeout, &mut None, false, generation).await;
         };
         let chain = self.store.team_chain_for(&team)?.ok_or_else(|| format!("unknown team: {team}"))?;
         let mut workspace = None;
@@ -733,6 +792,7 @@ impl Runner {
                     "reason": reason,
                 }))?;
             }
+            let generation = agent::catalog_generation(&self.store, &step.harness)?;
             let Some(spec) = (self.launch)(&step.harness) else {
                 previous = Some((step, "harness is not runnable".into()));
                 continue;
@@ -746,12 +806,13 @@ impl Runner {
                 continue;
             }
             if *stop.borrow() { return Ok(("cancelled", None)); }
+            let Some(_permit) = self.reserve_harness(&step.harness, stop.clone()).await? else { return Ok(("cancelled", None)); };
             let before = control.events.lock().map_err(|_| "event lock poisoned")?.output_count();
             let mut attempt = task.clone();
             attempt.harness = step.harness.clone();
             attempt.model = step.model.clone();
             attempt.effort = step.effort.clone();
-            let result = self.execute_attempt(session_id, &attempt, workspace_path, control.clone(), stop.clone(), spec, self.handshake_timeout, &mut workspace, true).await;
+            let result = self.execute_attempt(session_id, &attempt, workspace_path, control.clone(), stop.clone(), spec, self.handshake_timeout, &mut workspace, true, generation).await;
             let after = control.events.lock().map_err(|_| "event lock poisoned")?.output_count();
             let reason = match &result {
                 Err(reason) => Some(reason.as_str()),
@@ -768,18 +829,21 @@ impl Runner {
         Err(previous.map(|(_, reason)| reason).unwrap_or_else(|| format!("team has no steps: {team}")))
     }
 
+    #[cfg(test)]
     async fn execute(&self, session_id: i64, task: &PlanTask, workspace_path: &str, control: Arc<TaskControl>, stop: watch::Receiver<bool>, spec: agent::LaunchSpec, handshake_timeout: Duration) -> Result<(&'static str, Option<String>), String> {
-        self.execute_attempt(session_id, task, workspace_path, control, stop, spec, handshake_timeout, &mut None, false).await
+        let generation = agent::catalog_generation(&self.store, &task.harness)?;
+        self.execute_attempt(session_id, task, workspace_path, control, stop, spec, handshake_timeout, &mut None, false, generation).await
     }
 
-    async fn execute_attempt(&self, session_id: i64, task: &PlanTask, workspace_path: &str, control: Arc<TaskControl>, mut stop: watch::Receiver<bool>, spec: agent::LaunchSpec, handshake_timeout: Duration, workspace: &mut Option<(PathBuf, Option<String>)>, team_route: bool) -> Result<(&'static str, Option<String>), String> {
+    async fn execute_attempt(&self, session_id: i64, task: &PlanTask, workspace_path: &str, control: Arc<TaskControl>, mut stop: watch::Receiver<bool>, spec: agent::LaunchSpec, handshake_timeout: Duration, workspace: &mut Option<(PathBuf, Option<String>)>, team_route: bool, catalog_generation: u64) -> Result<(&'static str, Option<String>), String> {
         let root = PathBuf::from(workspace_path).canonicalize().map_err(|e| e.to_string())?;
         if task.files.iter().any(|file| std::path::Path::new(file).components().any(|part| matches!(part, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))) {
             return Err("task files must be relative to the worktree".into());
         }
         let first_attempt = workspace.is_none();
         let (cwd, branch) = if let Some(existing) = workspace.as_ref() { existing.clone() } else if task.worktree && crate::project::is_git_repo(&root) {
-            let worktree = workspace::create(&root, &task.id, "HEAD", true)?.ok_or("worktree creation disabled")?.worktree;
+            let (base, limit, projects) = self.store.worktree_config()?;
+            let worktree = workspace::create_configured(&root, &task.id, "HEAD", true, base.as_deref(), limit, &projects)?.ok_or("worktree creation disabled")?.worktree;
             (PathBuf::from(worktree.path).canonicalize().map_err(|e| e.to_string())?, worktree.branch)
         } else { (root, None) };
         *workspace = Some((cwd.clone(), branch.clone()));
@@ -1067,7 +1131,7 @@ impl Runner {
                                 status: "ready".into(),
                                 note: None,
                             };
-                            agent::write_cached_model_catalog(&capability_store, &harness, harness_version.as_deref(), &catalog);
+                            let _ = agent::cache_probe_if_current(&capability_store, &harness, harness_version.as_deref(), catalog_generation, &catalog);
                         } else {
                             let catalog = agent::ModelCatalog {
                                 models: Vec::new(),
@@ -1076,7 +1140,7 @@ impl Runner {
                                 status: "unadvertised".into(),
                                 note: None,
                             };
-                            agent::write_cached_model_catalog(&capability_store, &harness, harness_version.as_deref(), &catalog);
+                            let _ = agent::cache_probe_if_current(&capability_store, &harness, harness_version.as_deref(), catalog_generation, &catalog);
                         }
 
                         let model_list: Vec<_> = models.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect();
@@ -1093,7 +1157,7 @@ impl Runner {
                             status: "unadvertised".into(),
                             note: None,
                         };
-                        agent::write_cached_model_catalog(&capability_store, &harness, harness_version.as_deref(), &catalog);
+                        let _ = agent::cache_probe_if_current(&capability_store, &harness, harness_version.as_deref(), catalog_generation, &catalog);
                         (None, Vec::new(), None)
                     }
                 } else {
@@ -1377,6 +1441,31 @@ pub fn runner_stop(runner: State<'_, Runner>, session_id: i64, task_id: String) 
 /// @adr ADR-0013.D4
 #[tauri::command]
 pub fn runner_running_count(runner: State<'_, Runner>) -> Result<usize, String> { runner.running_count() }
+/// @adr ADR-0026.D1
+#[tauri::command]
+pub async fn workspace_prune_worktrees(runner: State<'_, Runner>, repo_path: String) -> Result<workspace::PruneResult, String> {
+    let runner = runner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || runner.prune_worktrees(&repo_path)).await.map_err(|error| error.to_string())?
+}
+
+/// @adr ADR-0026.D1
+#[tauri::command]
+pub async fn workspace_prune_candidates(runner: State<'_, Runner>, repo_path: String) -> Result<Vec<workspace::Worktree>, String> {
+    let runner = runner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || runner.prune_candidates(&repo_path)).await.map_err(|error| error.to_string())?
+}
+
+/// @adr ADR-0013.D4
+#[tauri::command]
+pub async fn updater_check_beta(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
+    let url = "https://github.com/JuniYadi/bentobox/releases/download/beta/latest.json".parse().map_err(|_| "Invalid beta update endpoint")?;
+    let updater = webview.updater_builder().endpoints(vec![url]).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else { return Ok(None); };
+    let mut metadata = json!({ "currentVersion": &update.current_version, "version": &update.version, "rawJson": &update.raw_json });
+    if let Some(body) = &update.body { metadata["body"] = json!(body); }
+    metadata["rid"] = json!(webview.resources_table().add(update));
+    Ok(Some(metadata))
+}
 /// @adr ADR-0017.D2
 /// @adr ADR-0018.D3
 #[tauri::command]
@@ -1575,3 +1664,11 @@ async fn apply_effort(control: &TaskControl, store: &Store, session_id: i64, req
 #[cfg(test)]
 #[path = "runner_test.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "prune_test.rs"]
+mod prune_tests;
+
+#[cfg(test)]
+#[path = "harness_concurrency_test.rs"]
+mod harness_concurrency_tests;

@@ -20,7 +20,7 @@ permissions:
 jobs:
   verify-version:
     name: Verify tag matches app version
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && github.event.release.tag_name != 'beta'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -42,7 +42,7 @@ jobs:
     name: Build (${{ matrix.name }})
     needs: verify-version
     # Run on dispatch too, where verify-version is skipped.
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && (github.event_name != 'release' || github.event.release.tag_name != 'beta') }}
     permissions:
       contents: write
     strategy:
@@ -206,3 +206,21 @@ jobs:
             echo "::error::latest.json is incomplete ($problems). Re-run the build job of the affected platform from the Actions UI; this check re-runs with it."
             exit 1
           fi
+
+  # @adr ADR-0013.D4
+  publish-beta-manifest:
+    name: Publish beta update manifest
+    needs: verify-updater-manifest
+    if: github.event_name == 'release' && github.event.release.prerelease && github.event.release.tag_name != 'beta'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Update rolling beta manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --output latest.json
+          gh release view beta --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create beta --repo "$GITHUB_REPOSITORY" --prerelease --title 'Beta updates' --notes 'Rolling beta update manifest.'
+          gh release upload beta latest.json --repo "$GITHUB_REPOSITORY" --clobber

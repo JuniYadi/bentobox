@@ -13,7 +13,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Dialog } from "radix-ui";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarProvider } from "./components/ui/sidebar";
 import { geometry, regionWidthCss, regionWidths, storedFraction } from "./components/layout/geometry";
-import { isMacPlatform, resizedFraction, shortcut } from "./components/layout/keyboard";
+import { defaultShortcuts, isMacPlatform, resizedFraction, shortcut, type ShortcutBindings } from "./components/layout/keyboard";
 import { ProjectTree } from "./components/layout/ProjectTree";
 import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
@@ -84,6 +84,23 @@ export default function App() {
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
   const [view, setView] = useState<{ kind: "main" } | { kind: "settings" } | { kind: "agent"; taskId: string }>({ kind: "main" });
+  const [reopenPickerOnReturn, setReopenPickerOnReturn] = useState(false);
+  function openPickerSettings() {
+    window.history.replaceState(null, "", "#harnesses");
+    setReopenPickerOnReturn(true);
+    setView({ kind: "settings" });
+  }
+  function openSettings() {
+    setReopenPickerOnReturn(false);
+    setOpenPickerSignal(0);
+    setView({ kind: "settings" });
+  }
+  function closeSettings() {
+    setView({ kind: "main" });
+    setOpenPickerSignal((value) => reopenPickerOnReturn ? value + 1 : 0);
+    setReopenPickerOnReturn(false);
+  }
+  const [openPickerSignal, setOpenPickerSignal] = useState(0);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [events, setEvents] = useState<DbEvent[] | null>(null);
   const [eventsError, setEventsError] = useState<string | null>(null);
@@ -120,11 +137,39 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [leftCollapsed, setLeftCollapsed] = useState(() => storedBool(storage.leftCollapsed, false));
+  const [shortcuts, setShortcuts] = useState<Partial<ShortcutBindings>>({});
+  useEffect(() => {
+    let active = true;
+    const changed = (event: Event) => setShortcuts((event as CustomEvent<Partial<ShortcutBindings>>).detail);
+    window.addEventListener("bentobox-shortcuts", changed);
+    void settingsGet("keyboard.bindings").then((value) => { if (active && typeof value === "string") setShortcuts(JSON.parse(value) as Partial<ShortcutBindings>); }).catch(() => {});
+    return () => { active = false; window.removeEventListener("bentobox-shortcuts", changed); };
+  }, []);
   const [rightCollapsed, setRightCollapsed] = useState(() => storedBool(storage.rightCollapsed, window.innerWidth < 1200));
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   const [leftFraction, setLeftFraction] = useState(() => readFraction(storage.left));
   const [rightFraction, setRightFraction] = useState(() => readFraction(storage.right));
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    let preference = "system";
+    let active = true;
+    const apply = () => { document.documentElement.dataset.theme = preference === "system" ? (media.matches ? "dark" : "light") : preference; };
+    const changed = (event: Event) => { preference = (event as CustomEvent<string>).detail; apply(); };
+    apply();
+    void settingsGet("general.theme").then((value) => { if (active && typeof value === "string") { preference = value; apply(); } }).catch(() => {});
+    media.addEventListener("change", apply);
+    window.addEventListener("bentobox-theme", changed);
+    return () => { active = false; media.removeEventListener("change", apply); window.removeEventListener("bentobox-theme", changed); };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const apply = (value: string) => document.documentElement.style.setProperty("--body-size", value === "small" ? "12px" : value === "large" ? "16px" : "14px");
+    const changed = (event: Event) => apply((event as CustomEvent<string>).detail);
+    void settingsGet("general.font_size").then((value) => { if (active && typeof value === "string") apply(value); }).catch(() => {});
+    window.addEventListener("bentobox-font-size", changed);
+    return () => { active = false; window.removeEventListener("bentobox-font-size", changed); };
+  }, []);
   const activeSessionProjectId = projects.find((project) => (tree[project.id] ?? []).some((item) => item.id === activeSessionId))?.id ?? null;
   const activeProject = projects.find((project) => project.id === activeSessionProjectId);
   const chatScrollRef = useRef<HTMLElement>(null);
@@ -343,7 +388,9 @@ export default function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      const action = shortcut(event, isMacPlatform());
+      if (document.documentElement.dataset.recordingShortcut) return;
+      const mac = isMacPlatform();
+      const action = shortcut(event, mac, { ...defaultShortcuts(mac), ...shortcuts });
       if (!action) return;
       if (action === "shortcuts" && event.target instanceof HTMLElement && (event.target.isContentEditable || !!event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"))) return;
       const modalOpen = document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
@@ -352,7 +399,7 @@ export default function App() {
       if (action === "search") setPaletteOpen(true);
       else if (action === "right") { event.stopImmediatePropagation(); setRightCollapsed(!rightCollapsed); localStorage.setItem(storage.rightCollapsed, String(!rightCollapsed)); }
       else if (action === "left") { event.stopImmediatePropagation(); const next = !leftCollapsed; setLeftCollapsed(next); localStorage.setItem(storage.leftCollapsed, String(next)); }
-      else if (action === "settings") openHarnessSettings();
+      else if (action === "settings") openSettings();
       else if (action === "shortcuts") setShortcutsOpen((open) => !open);
       else { const project = projects.find((item) => item.id === activeSessionProjectId) ?? projects[0]; if (project) void createNewSession(project); }
     };
@@ -375,10 +422,24 @@ export default function App() {
     creatingSessionRef.current = true;
     setCreatingSession(true);
     try {
-      const created = await createSession("New session", project.id, false, project.rootPath);
+      const [defaultWorktree, defaultEffort, currentTeams] = await Promise.all([settingsGet("worktrees.default_opt_in"), settingsGet("routing.default_effort"), teamsList()]);
+      const created = await createSession("New session", project.id, project.isGit && defaultWorktree === true, project.rootPath);
+      // The session exists from here on, so a failed default is reported next to the new session and never hides it.
+      const partial: string[] = [];
+      if (typeof defaultEffort === "string") {
+        try { await sessionSetEffort(created.id, defaultEffort); created.effort = defaultEffort; }
+        catch (reason) { partial.push(`default effort (${String(reason)})`); }
+      }
+      const defaultTeam = currentTeams.find((team) => team.role === "orchestrator" && team.isDefault);
+      if (defaultTeam) {
+        try { await sessionSetTeam(created.id, defaultTeam.id); created.team = defaultTeam.id; }
+        catch (reason) { partial.push(`default team (${String(reason)})`); }
+      }
+      setTeams(currentTeams);
       const session = { ...created, subAgents: [] };
+      setReopenPickerOnReturn(false); setOpenPickerSignal(0);
       setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); setView({ kind: "main" });
-      await reloadProjects(); setError(null);
+      await reloadProjects(); setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
     } catch (reason) { setError(`Could not create session: ${String(reason)}`); }
     finally { creatingSessionRef.current = false; setCreatingSession(false); }
   }
@@ -606,13 +667,13 @@ export default function App() {
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
             <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <div className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</div> : <><div className="flex h-8 items-center gap-2 px-1"><span className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</span><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions ⌘K</Button></>}</SidebarHeader>
-            <SidebarContent className="min-h-0 overflow-auto px-2">{!leftCollapsed && (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
+            <SidebarContent className="min-h-0 overflow-auto px-2">{!leftCollapsed && (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
             <SidebarFooter className="border-t p-2">{!leftCollapsed && <><div className="px-2 text-xs text-muted-foreground">Teams</div>{teams.map((team) => <Button key={team.id} variant="ghost" className="justify-start" onClick={openTeamSettings}>{team.name}</Button>)}<Button variant="ghost" className="justify-start" onClick={openTeamSettings}>Manage teams</Button><Button variant="ghost" className="justify-start" onClick={openHarnessSettings}><Settings2 /><span>Settings ⌘,</span></Button></>}<Tooltip><TooltipTrigger asChild><Button variant="ghost" className="justify-start" aria-label={leftCollapsed ? "Expand sidebar ⌘B" : "Collapse sidebar ⌘B"} onClick={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }}><PanelRight />{!leftCollapsed && <span>Collapse ⌘B</span>}</Button></TooltipTrigger><TooltipContent>{leftCollapsed ? "Expand sidebar ⌘B" : "Collapse sidebar ⌘B"}</TooltipContent></Tooltip></SidebarFooter>
             {!leftCollapsed && <SidebarFooter className="px-2"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="justify-start">Help</Button></DropdownMenuTrigger><DropdownMenuContent side="top"><DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>Keyboard shortcuts</DropdownMenuItem></DropdownMenuContent></DropdownMenu></SidebarFooter>}
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, onSelectTeam: (id) => void handleSelectTeam(id) }}>
-          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{view.kind === "settings" ? <SettingsView onClose={() => setView({ kind: "main" })} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} /> : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div> : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} /> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /> : <><TopBar session={activeSession} plan={activePlan} project={activeProject} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} /><Chat session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openHarnessSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} /></>}</main>
+          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} /> : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div> : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} /> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /> : <><TopBar session={activeSession} plan={activePlan} project={activeProject} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} /><Chat openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} /></>}</main>
           </RoutingContext.Provider>
           {view.kind !== "settings" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || view.kind === "agent" && events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : <RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} />}</div></>}

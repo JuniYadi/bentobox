@@ -4,19 +4,29 @@ import { geometry, regionWidths } from "./geometry";
 export function isMacPlatform(): boolean {
   return /Mac|iPhone|iPad/.test(navigator.platform);
 }
-
-/** @adr ADR-0016.D2 */
-/** @adr ADR-0037.D4 */
 /** @adr ADR-0027.D2 */
-export function shortcut(event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, mac: boolean): "left" | "right" | "search" | "new-session" | "settings" | "shortcuts" | null {
-  if (!(mac ? event.metaKey : event.ctrlKey) || event.shiftKey) return null;
-  if (event.code === "KeyB") return event.altKey ? "right" : "left";
-  if (event.altKey) return null;
-  if (event.code === "KeyK") return "search";
-  if (event.code === "KeyN") return "new-session";
-  if (event.code === "Comma") return "settings";
-  if (event.code === "Slash") return "shortcuts";
-  return null;
+export type ShortcutAction = "left" | "right" | "search" | "new-session" | "settings" | "shortcuts";
+
+/** @adr ADR-0027.D2 */
+export type ShortcutBindings = Record<ShortcutAction, string>;
+
+/** @adr ADR-0027.D2 */
+export function shortcutCode(event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): string {
+  return [event.metaKey ? "Meta" : "", event.ctrlKey ? "Ctrl" : "", event.altKey ? "Alt" : "", event.shiftKey ? "Shift" : "", event.code].filter(Boolean).join("+");
+}
+
+/** @adr ADR-0027.D2 */
+export function defaultShortcuts(mac: boolean): ShortcutBindings {
+  const mod = mac ? "Meta" : "Ctrl";
+  return { left: `${mod}+KeyB`, right: `${mod}+Alt+KeyB`, search: `${mod}+KeyK`, "new-session": `${mod}+KeyN`, settings: `${mod}+Comma`, shortcuts: `${mod}+Slash` };
+}
+
+/** @adr ADR-0027.D2 */
+export function shortcut(event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, mac: boolean, bindings: ShortcutBindings = defaultShortcuts(mac)): ShortcutAction | null {
+  // The platform's primary modifier decides; the other one is ignored, as before bindings were configurable.
+  const primary = mac ? event.metaKey : event.ctrlKey;
+  const code = shortcutCode(primary ? { ...event, metaKey: mac, ctrlKey: !mac } : event);
+  return (Object.keys(bindings) as ShortcutAction[]).find((action) => bindings[action] === code) ?? null;
 }
 
 /** @adr ADR-0016.D2 */

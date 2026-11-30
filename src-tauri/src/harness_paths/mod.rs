@@ -1,4 +1,5 @@
 // @adr ADR-0025.D1
+// @adr ADR-0033.D2
 use crate::agent::{self, CapabilityRegistry, TransportKind};
 use crate::db::Store;
 use rusqlite::{params, OptionalExtension};
@@ -47,19 +48,35 @@ impl Store {
         validate_harness_kind(id, kind)?;
         validate_path(path, kind)?;
         let path = path.to_str().ok_or("path is not valid UTF-8")?;
-        self.connection()?.execute("INSERT INTO harness_paths (harness_id, kind, path) VALUES (?1, ?2, ?3) ON CONFLICT(harness_id, kind) DO UPDATE SET path = excluded.path", params![id, kind.as_str(), path]).map_err(|e| e.to_string())?;
+        let mut conn = self.connection()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("INSERT INTO harness_paths (harness_id, kind, path) VALUES (?1, ?2, ?3) ON CONFLICT(harness_id, kind) DO UPDATE SET path = excluded.path", params![id, kind.as_str(), path]).map_err(|e| e.to_string())?;
+        invalidate_catalog(&tx, id)?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
     pub fn harness_path_clear(&self, id: &str, kind: PathKind) -> Result<(), String> {
         validate_harness_kind(id, kind)?;
-        self.connection()?.execute("DELETE FROM harness_paths WHERE harness_id = ?1 AND kind = ?2", params![id, kind.as_str()]).map_err(|e| e.to_string())?;
+        let mut conn = self.connection()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM harness_paths WHERE harness_id = ?1 AND kind = ?2", params![id, kind.as_str()]).map_err(|e| e.to_string())?;
+        invalidate_catalog(&tx, id)?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
     pub fn harness_overrides(&self) -> Result<HarnessOverrides, String> {
         Ok(HarnessOverrides(self.harness_paths_list()?.into_iter().map(|(id, kind, path)| ((id, kind), path)).collect()))
     }
+}
+
+pub(crate) fn invalidate_catalog(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<(), String> {
+    let prefix = format!("acp_models_v2:{id}:");
+    tx.execute("DELETE FROM capability_cache WHERE substr(key, 1, length(?1)) = ?1", [&prefix]).map_err(|e| e.to_string())?;
+    let key = format!("acp_models_generation:{id}");
+    tx.execute("INSERT INTO capability_cache (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1", [&key]).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn validate_harness_kind(id: &str, kind: PathKind) -> Result<(), String> {
