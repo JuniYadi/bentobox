@@ -29,6 +29,7 @@ test("[ADR-0037.D2] deleting a team requires confirmation and cannot be submitte
   await act(async () => { confirm.click(); confirm.click(); });
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(confirm.disabled).toBe(true);
+  expect(trigger.disabled).toBe(true);
   await act(async () => { response.resolve(); await response.promise; });
   expect(container.textContent).not.toContain("reviewers");
   await act(async () => root.unmount());

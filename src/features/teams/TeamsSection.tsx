@@ -592,6 +592,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
                     <Button
                       variant="ghost"
                       size="sm"
+                      disabled={deleting}
                       className="text-muted-foreground hover:text-foreground"
                       onClick={() => setDeleteCandidate(team)}
                       aria-label={`Delete team ${team.name}`}
