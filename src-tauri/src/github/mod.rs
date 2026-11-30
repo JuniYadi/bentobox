@@ -10,6 +10,21 @@ use std::io::Read;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+fn read_bounded(mut reader: impl Read) -> Result<Vec<u8>, String> {
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let mut data = Vec::new();
+    let mut buffer = [0_u8; 8192];
+    let mut oversized = false;
+    loop {
+        let count = reader.read(&mut buffer).map_err(|e| e.to_string())?;
+        if count == 0 { break; }
+        let remaining = LIMIT.saturating_sub(data.len());
+        data.extend_from_slice(&buffer[..count.min(remaining)]);
+        oversized |= count > remaining;
+    }
+    if oversized { Err("GitHub CLI output exceeded the 8 MiB limit".into()) } else { Ok(data) }
+}
+
 fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, String> {
     let mut child = command.env("GH_PROMPT_DISABLED", "1").stdin(Stdio::null())
         .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
@@ -17,8 +32,8 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, Strin
     let stderr = child.stderr.take().ok_or("missing stderr")?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(2);
     let out_sender = sender.clone();
-    std::thread::spawn(move || { let mut data = Vec::new(); let result = stdout.take(8 * 1024 * 1024).read_to_end(&mut data).map(|_| data); let _ = out_sender.send((true, result)); });
-    std::thread::spawn(move || { let mut data = Vec::new(); let result = stderr.take(8 * 1024 * 1024).read_to_end(&mut data).map(|_| data); let _ = sender.send((false, result)); });
+    std::thread::spawn(move || { let _ = out_sender.send((true, read_bounded(stdout))); });
+    std::thread::spawn(move || { let _ = sender.send((false, read_bounded(stderr))); });
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -27,7 +42,7 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, Strin
                 let mut stderr = None;
                 for _ in 0..2 {
                     let (is_stdout, result) = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| "GitHub CLI timed out")?;
-                    let data = result.map_err(|e| e.to_string())?;
+                    let data = result?;
                     if is_stdout { stdout = Some(data); } else { stderr = Some(data); }
                 }
                 return Ok(Output { status, stdout: stdout.unwrap_or_default(), stderr: stderr.unwrap_or_default() });
@@ -39,6 +54,7 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, Strin
 }
 
 const GH_TIMEOUT: Duration = Duration::from_secs(5);
+const GH_MUTATION_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[tauri::command]
 pub async fn gh_check_status() -> Result<GhStatus, String> {
@@ -148,19 +164,28 @@ fn check_status() -> Result<GhStatus, String> {
 }
 
 fn execute_gh(path: Option<&str>, args: &[String]) -> Result<Vec<u8>, String> {
+    execute_gh_with_timeout(path, args, GH_TIMEOUT)
+}
+
+fn execute_gh_with_timeout(path: Option<&str>, args: &[String], timeout: Duration) -> Result<Vec<u8>, String> {
     let mut command = Command::new("gh");
     command.args(args);
     if let Some(path) = path { command.current_dir(path); }
-    let output = run_bounded(&mut command, GH_TIMEOUT)?;
+    let output = run_bounded(&mut command, timeout)?;
     if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_string()); }
     Ok(output.stdout)
 }
 
-fn list_items(kind: &str, path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+fn list_args(kind: &str, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Vec<String> {
     let fields = if kind == "pr" { "number,title,state,url,author,createdAt,comments,headRefName,isDraft,statusCheckRollup" } else { "number,title,state,url,author,createdAt,comments" };
-    let mut args: Vec<String> = [kind, "list", "--limit", "100", "--json", fields, "--state", state.as_deref().unwrap_or("open")].iter().map(|s| s.to_string()).collect();
+    let mut args: Vec<String> = [kind, "list", "--limit", "100", "--json", fields, "--jq", "map(.comments |= length)", "--state", state.as_deref().unwrap_or("open")].iter().map(|s| s.to_string()).collect();
     if let Some(q) = query.filter(|q| !q.trim().is_empty()) { args.extend(["--search".into(), q]); }
     if assigned.unwrap_or(false) { args.extend(["--assignee".into(), "@me".into()]); }
+    args
+}
+
+fn list_items(kind: &str, path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+    let args = list_args(kind, query, state, assigned);
     let output = execute_gh(path.as_deref(), &args)?;
     serde_json::from_slice(&output).map_err(|e| format!("Failed to parse GitHub list: {e}"))
 }
@@ -187,7 +212,21 @@ pub async fn gh_item_action(project_path: String, kind: String, number: u64, act
         };
         let mut args: Vec<String> = args.into_iter().map(String::from).collect();
         args.push(number.to_string());
-        execute_gh(Some(&project_path), &args).map(|_| ())
+        execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT).map(|_| ())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn gh_workspace_status(project_path: String) -> Result<(String, bool), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let run = |args: &[&str]| -> Result<String, String> {
+            let mut command = Command::new("git");
+            command.current_dir(&project_path).args(args);
+            let output = run_bounded(&mut command, GH_TIMEOUT)?;
+            if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_string()); }
+            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        };
+        Ok((run(&["branch", "--show-current"])?, !run(&["status", "--porcelain"])?.is_empty()))
     }).await.map_err(|e| e.to_string())?
 }
 

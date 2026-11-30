@@ -8,10 +8,12 @@ import {
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Markdown } from "../../components/markdown/Markdown";
+import { listWorktrees, removeWorktree, type Worktree } from "../workspace/api";
 import {
   checkGitHubStatus,
   executeGitHubItemAction,
   getGitHubDetail,
+  getGitHubWorkspaceStatus,
   listGitHubIssues,
   listGitHubPullRequests,
   openGitHubUrl,
@@ -30,12 +32,14 @@ export interface GitHubPanelProps {
   projectName?: string;
   projectId?: number;
   onUseAsPrompt?: (prompt: string) => void;
+  promptDisabled?: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
   onBranchCheckout?: () => Promise<void> | void;
 }
 
 function getCommentCount(item: GitHubItem): number {
   if (!item.comments) return 0;
+  if (typeof item.comments === "number") return item.comments;
   if (Array.isArray(item.comments)) return item.comments.length;
   if (typeof item.comments === "object" && "totalCount" in item.comments) {
     return item.comments.totalCount ?? 0;
@@ -81,6 +85,7 @@ export function GitHubPanel({
   projectName,
   projectId: _projectId,
   onUseAsPrompt,
+  promptDisabled = false,
   onStartSession,
   onBranchCheckout,
 }: GitHubPanelProps) {
@@ -106,6 +111,7 @@ export function GitHubPanel({
 
   const [assignedToMe, setAssignedToMe] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
   const [status, setStatus] = useState<GhStatus | null>(null);
   const [items, setItems] = useState<GitHubItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -115,13 +121,19 @@ export function GitHubPanel({
   const [detail, setDetail] = useState<GhItemDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailRevision, setDetailRevision] = useState(0);
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [dirty, setDirty] = useState<boolean | null>(null);
+  const [worktrees, setWorktrees] = useState<Worktree[]>([]);
 
   const listContainerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const listRequestRef = useRef(0);
+  const statusRequestRef = useRef<Promise<GhStatus> | null>(null);
+  const currentLoadRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     try {
@@ -135,56 +147,68 @@ export function GitHubPanel({
     } catch {}
   }, [stateFilter, storageKey]);
 
-  const loadData = async (query = searchQuery) => {
+  useEffect(() => {
+    if (!projectPath || tab !== "pr" || !selectedNumber) return;
+    let active = true;
+    setDirty(null);
+    void getGitHubWorkspaceStatus(projectPath).then(([, isDirty]) => { if (active) setDirty(isDirty); }).catch((err) => { if (active) setError(String(err)); });
+    void listWorktrees(projectPath, true).then((entries) => { if (active) setWorktrees(entries); }).catch((err) => { if (active) setError(String(err)); });
+    return () => { active = false; };
+  }, [projectPath, tab, selectedNumber]);
+
+  const loadData = async (query = submittedQuery) => {
+    const request = ++listRequestRef.current;
     setLoading(true);
     setError(null);
     try {
-      const st = await checkGitHubStatus();
+      const statusRequest = statusRequestRef.current ?? checkGitHubStatus();
+      statusRequestRef.current = statusRequest;
+      const st = await statusRequest.catch((err) => {
+        if (statusRequestRef.current === statusRequest) statusRequestRef.current = null;
+        throw err;
+      });
+      if (request !== listRequestRef.current) return;
       setStatus(st);
       if (!st.installed || !st.authenticated) {
         setItems([]);
-        setLoading(false);
         return;
       }
-
-      if (tab === "issue") {
+      const number = query.trim().match(/^#?(\d+)$/);
+      if (number && projectPath) {
+        const item = await getGitHubDetail(projectPath, tab, Number(number[1]));
+        const itemState = item.state.toLowerCase();
+        const matchesState = stateFilter === "all" || (stateFilter === "open" ? itemState === "open" : itemState === "closed" || itemState === "merged");
+        const matchesAssignee = !assignedToMe || !!st.username && !!item.assignees?.some((assignee) => assignee.login?.toLowerCase() === st.username?.toLowerCase());
+        if (request === listRequestRef.current) setItems(matchesState && matchesAssignee ? [{ ...item, kind: tab }] : []);
+      } else if (tab === "issue") {
         const issues = await listGitHubIssues(projectPath, query, stateFilter, assignedToMe);
-        setItems(issues.map((i) => ({ ...i, kind: "issue" })));
+        if (request === listRequestRef.current) setItems(issues.map((i) => ({ ...i, kind: "issue" })));
       } else {
         const prs = await listGitHubPullRequests(projectPath, query, stateFilter, assignedToMe);
-        setItems(prs.map((p) => ({ ...p, kind: "pr" })));
+        if (request === listRequestRef.current) setItems(prs.map((p) => ({ ...p, kind: "pr" })));
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (request === listRequestRef.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (request === listRequestRef.current) setLoading(false);
     }
   };
+  currentLoadRef.current = loadData;
 
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        await loadData();
-      } catch (err) {
-        if (active) setError(String(err));
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [tab, stateFilter, assignedToMe, projectPath]);
+    void loadData();
+    return () => { listRequestRef.current++; };
+  }, [tab, stateFilter, assignedToMe, projectPath, submittedQuery]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void loadData(searchQuery);
+    if (submittedQuery === searchQuery) void loadData(searchQuery);
+    else setSubmittedQuery(searchQuery);
   };
 
   const handleSearchChange = (val: string) => {
     setSearchQuery(val);
-    if (!val.trim()) {
-      void loadData("");
-    }
+    if (!val.trim()) setSubmittedQuery("");
   };
 
   useEffect(() => {
@@ -208,54 +232,73 @@ export function GitHubPanel({
     return () => {
       active = false;
     };
-  }, [selectedNumber, tab, projectPath]);
+  }, [selectedNumber, tab, projectPath, detailRevision]);
 
   const selectedItem = items.find((i) => i.number === selectedNumber) ?? null;
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (previewOpen && e.key === "Escape") {
-        e.preventDefault();
-        setPreviewOpen(false);
-        return;
-      }
-      if (selectedNumber && e.key === "Escape") {
-        e.preventDefault();
-        setSelectedNumber(null);
-        return;
-      }
-      if (document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "TEXTAREA") {
-        return;
-      }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const currentIndex = items.findIndex((i) => i.number === selectedNumber);
-        let nextIndex = currentIndex;
-        if (e.key === "ArrowDown") {
-          nextIndex = currentIndex < items.length - 1 ? currentIndex + 1 : 0;
-        } else {
-          nextIndex = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
-        }
-        if (items[nextIndex]) {
-          setSelectedNumber(items[nextIndex].number);
-        }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [previewOpen, selectedNumber, items]);
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (previewOpen && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setPreviewOpen(false);
+      return;
+    }
+    if (selectedNumber && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      const number = selectedNumber;
+      setSelectedNumber(null);
+      requestAnimationFrame(() => listContainerRef.current?.querySelector<HTMLButtonElement>(`[data-item-number="${number}"]`)?.focus());
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const target = e.target as HTMLElement;
+    if (!target.matches("[data-item-number]")) return;
+    const rows = Array.from(listContainerRef.current?.querySelectorAll<HTMLButtonElement>("[data-item-number]") ?? []);
+    const index = rows.indexOf(target as HTMLButtonElement);
+    if (index < 0 || !rows.length) return;
+    e.preventDefault();
+    rows[(index + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+  };
+
+  const matchingWorktree = tab === "pr" ? worktrees.find((entry) => entry.branch && entry.branch === (detail?.headRefName ?? (selectedItem as GhPullRequest | null)?.headRefName)) : undefined;
+  const handleRemoveWorktree = async () => {
+    if (!projectPath || !matchingWorktree || !window.confirm(`Remove the managed worktree ${matchingWorktree.path}?`)) return;
+    const taskId = matchingWorktree.path.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+    if (!taskId) return;
+    setActionLoading("remove");
+    setError(null);
+    try {
+      await removeWorktree(projectPath, taskId, false, true);
+      setWorktrees((entries) => entries.filter((entry) => entry.path !== matchingWorktree.path));
+    } catch (err) { setError(`Could not remove worktree: ${String(err)}. If it has uncommitted changes, open the worktree before removing it.`); }
+    finally { setActionLoading(null); }
+  };
+
+  const handleAgentAction = async (action: "review" | "resolve") => {
+    if (!selectedItem || !onStartSession || !projectPath) return;
+    const context = buildAgentPrompt(tab, selectedItem, detail);
+    const instruction = action === "review"
+      ? "Review this pull request's diff thoroughly, including changed files and checks. Report actionable findings."
+      : tab === "pr"
+        ? "Address the pull request's review comments and failing checks, making the necessary changes."
+        : "Resolve this issue, making the necessary changes and verifying the result.";
+    setActionLoading(action);
+    setError(null);
+    try { await onStartSession(`${action === "review" ? "Review" : "Resolve"} #${selectedItem.number}: ${selectedItem.title}`, `${instruction}\n\n${context}`); }
+    catch (err) { setError(`Failed to start session: ${String(err)}`); }
+    finally { setActionLoading(null); }
+  };
 
   const handleStartSession = async () => {
     if (!selectedItem) return;
     const prompt = buildAgentPrompt(tab, selectedItem, detail);
     const sessionTitle = `${tab === "pr" ? "PR" : "Issue"} #${selectedItem.number}: ${selectedItem.title}`;
     setActionLoading("session");
+    setError(null);
     try {
-      if (onStartSession) {
-        await onStartSession(sessionTitle, prompt);
-      } else if (onUseAsPrompt) {
-        onUseAsPrompt(prompt);
-      }
+      if (!onStartSession || !projectPath) return;
+      await onStartSession(sessionTitle, prompt);
     } catch (err) {
       setError(`Failed to start session: ${String(err)}`);
     } finally {
@@ -276,17 +319,19 @@ export function GitHubPanel({
     setActionLoading(action);
     setError(null);
     try {
+      if (action === "checkout") {
+        const [, isDirty] = await getGitHubWorkspaceStatus(projectPath);
+        setDirty(isDirty);
+        if (isDirty) throw new Error("Cannot check out a branch while the working tree has uncommitted changes.");
+      }
       await executeGitHubItemAction(projectPath, tab, selectedItem.number, action);
       if (action === "checkout") {
         await onBranchCheckout?.();
         setActionSuccess("checkout");
         setTimeout(() => setActionSuccess(null), 2000);
       }
-      if (selectedNumber) {
-        const d = await getGitHubDetail(projectPath, tab, selectedNumber);
-        setDetail(d);
-      }
-      await loadData();
+      setDetailRevision((revision) => revision + 1);
+      await currentLoadRef.current?.();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -295,7 +340,7 @@ export function GitHubPanel({
   };
 
   return (
-    <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+    <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       {selectedNumber && (
         <div className="flex h-10 shrink-0 items-center justify-between border-b px-3 text-xs">
           <Button
@@ -312,8 +357,10 @@ export function GitHubPanel({
         </div>
       )}
 
+      <div className="flex min-h-0 flex-1 lg:flex-row">
       {selectedNumber && selectedItem ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 text-xs">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 text-xs lg:order-2 lg:border-l">
+          {error && <div role="alert" className="mb-2 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-destructive">{error}</div>}
           {detailLoading ? (
             <div className="space-y-3">
               <div className="h-4 w-3/4 animate-pulse rounded bg-muted" />
@@ -324,7 +371,7 @@ export function GitHubPanel({
             <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-destructive">
               <p className="font-semibold">Failed to load details</p>
               <p className="mt-1 text-meta">{detailError}</p>
-              <Button size="sm" variant="outline" className="mt-2" onClick={() => setSelectedNumber(selectedNumber)}>
+              <Button size="sm" variant="outline" className="mt-2" onClick={() => setDetailRevision((revision) => revision + 1)}>
                 Retry
               </Button>
             </div>
@@ -539,7 +586,7 @@ export function GitHubPanel({
                   size="sm"
                   className="h-7 text-xs"
                   onClick={handleStartSession}
-                  disabled={actionLoading === "session"}
+                  disabled={!projectPath || !onStartSession || actionLoading === "session"}
                   data-feature="GH-8"
                 >
                   {actionLoading === "session" ? "Starting…" : "Start session from this"}
@@ -558,6 +605,7 @@ export function GitHubPanel({
                   variant="outline"
                   className="h-7 text-xs"
                   onClick={handleUseAsPrompt}
+                  disabled={promptDisabled || !onUseAsPrompt}
                   data-feature="GH-9"
                 >
                   {actionSuccess === "prompt" ? "Inserted!" : "Use as prompt"}
@@ -568,7 +616,7 @@ export function GitHubPanel({
                     variant="outline"
                     className="h-7 text-xs"
                     onClick={() => handleExecuteAction("checkout")}
-                    disabled={actionLoading === "checkout"}
+                    disabled={actionLoading === "checkout" || dirty !== false}
                     data-feature="GH-10"
                   >
                     {actionLoading === "checkout" ? "Checking out…" : actionSuccess === "checkout" ? "Checked out!" : "Check out branch"}
@@ -596,11 +644,15 @@ export function GitHubPanel({
                     {actionLoading === "reopen" ? "Reopening…" : "Reopen"}
                   </Button>
                 )}
+                {tab === "pr" && <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("review")}>Review with agent</Button>}
+                <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("resolve")}>Resolve with agent</Button>
+                {matchingWorktree && <Button size="sm" variant="outline" disabled={!!actionLoading} onClick={() => void handleRemoveWorktree()}>Remove worktree</Button>}
                 <Button
                   size="sm"
                   variant="outline"
                   className="h-7 text-xs"
-                  onClick={() => openGitHubUrl(selectedItem.url)}
+                  onClick={() => void openGitHubUrl(selectedItem.url)}
+                  disabled={!selectedItem.url}
                   data-feature="GH-11"
                 >
                   Open in browser ↗
@@ -609,8 +661,8 @@ export function GitHubPanel({
             </div>
           )}
         </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      ) : <div className="hidden min-w-0 flex-1 items-center justify-center p-4 text-center text-xs text-muted-foreground lg:order-2 lg:flex lg:border-l">Select an issue or pull request to inspect details</div>}
+        <div className={`${selectedNumber && selectedItem ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:order-1`}>
           <div className="flex h-12 shrink-0 items-center justify-between border-b px-4 text-xs">
             <strong className="font-medium">GitHub</strong>
             <span className="text-muted-foreground">{projectName || "bentobox"}</span>
@@ -712,7 +764,7 @@ export function GitHubPanel({
                   size="sm"
                   variant="outline"
                   className="h-6 px-2 text-xs"
-                  onClick={() => void loadData()}
+                  onClick={() => { statusRequestRef.current = null; void loadData(); }}
                   data-feature="GH-5"
                 >
                   <RefreshCw className="mr-1 size-3" />
@@ -763,6 +815,7 @@ export function GitHubPanel({
                       <button
                         key={`${item.kind}-${item.number}`}
                         type="button"
+                        data-item-number={item.number}
                         className={`flex h-8 w-full items-center gap-1.5 px-2.5 text-left text-meta transition-colors whitespace-nowrap hover:bg-accent hover:text-accent-foreground ${
                           isSelected ? "bg-accent font-medium text-accent-foreground" : ""
                         }`}
@@ -802,7 +855,7 @@ export function GitHubPanel({
             </div>
           </div>
         </div>
-      )}
+      </div>
 
       {previewOpen && selectedItem && (
         <div

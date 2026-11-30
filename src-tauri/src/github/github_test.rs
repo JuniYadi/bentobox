@@ -23,11 +23,25 @@ fn gh_timeout_aborts_cleanly() {
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
-// [ADR-0036.D1] list_items builds correct args and fails with informative message on missing directory
+// [ADR-0036.D4] Oversized output is drained and reported rather than parsed as truncated JSON.
+#[test]
+fn gh_output_limit_reports_error() {
+    let output = vec![b'x'; 8 * 1024 * 1024 + 1];
+    assert!(read_bounded(output.as_slice()).unwrap_err().contains("exceeded"));
+    assert_eq!(read_bounded(&b"ok"[..]).unwrap(), b"ok");
+}
+
+// [ADR-0036.D1] list arguments preserve the selected filters.
 #[test]
 fn gh_list_items_handles_arguments() {
-    let res = list_items("issue", Some("/nonexistent-path-for-bentobox-test".into()), Some("query".into()), Some("closed".into()), Some(true));
-    assert!(res.is_err());
+    for kind in ["issue", "pr"] {
+        let args = list_args(kind, Some("some query".into()), Some("closed".into()), Some(true));
+        assert_eq!(&args[..2], [kind, "list"]);
+        assert!(args.windows(2).any(|pair| pair == ["--search", "some query"]));
+        assert!(args.windows(2).any(|pair| pair == ["--state", "closed"]));
+        assert!(args.windows(2).any(|pair| pair == ["--assignee", "@me"]));
+        assert!(args.windows(2).any(|pair| pair == ["--jq", "map(.comments |= length)"]));
+    }
 }
 
 // [ADR-0027.D4] Unsupported actions fail fast with informative error

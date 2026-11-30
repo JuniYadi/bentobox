@@ -110,7 +110,8 @@ pub fn run() {
             usage::get_account_quota,
             db::db_capability,
             github::gh_get_detail,
-            github::gh_item_action
+            github::gh_item_action,
+            github::gh_workspace_status
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

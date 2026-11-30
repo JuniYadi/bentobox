@@ -60,7 +60,7 @@ export interface GhIssue {
   url: string;
   author?: { login?: string } | string;
   createdAt?: string;
-  comments?: GhComment[] | { totalCount?: number };
+  comments?: number | GhComment[] | { totalCount?: number };
 }
 
 /** @adr ADR-0008.D1 */
@@ -73,7 +73,7 @@ export interface GhPullRequest {
   createdAt?: string;
   headRefName?: string;
   isDraft?: boolean;
-  comments?: GhComment[] | { totalCount?: number };
+  comments?: number | GhComment[] | { totalCount?: number };
   statusCheckRollup?: GhStatusCheck[];
 }
 
@@ -133,6 +133,11 @@ export function getGitHubDetail(projectPath: string, kind: "issue" | "pr", numbe
 /** @adr ADR-0036.D3 */
 export function executeGitHubItemAction(projectPath: string, kind: "issue" | "pr", number: number, action: "checkout" | "ready" | "reopen"): Promise<void> {
   return invoke<void>("gh_item_action", { projectPath, kind, number, action });
+}
+
+/** @adr ADR-0036.D3 */
+export function getGitHubWorkspaceStatus(projectPath: string): Promise<[string, boolean]> {
+  return invoke("gh_workspace_status", { projectPath });
 }
 
 /** @adr ADR-0008.D1 */
