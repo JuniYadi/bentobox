@@ -39,15 +39,18 @@ export function QuotaIndicators({ states }: { states: QuotaState[] }) {
 export function StatusBar({ selectedSessionId }: StatusBarProps) {
   const [harnesses, setHarnesses] = useState<HarnessState[]>([]);
   const [usage, setUsage] = useState<SessionUsage | null>(null);
+  const [usageLoading, setUsageLoading] = useState(selectedSessionId != null);
   const [usageReason, setUsageReason] = useState("");
   const [quotaStates, setQuotaStates] = useState<QuotaState[]>([]);
   const [github, setGithub] = useState<GhStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
 
   useEffect(() => {
     let current = true;
     let generation = 0;
     const refresh = async () => {
       const request = ++generation;
+      setStatusLoading(true);
       const detected = await listDetectedHarnesses().catch(() => []);
       if (!current) return;
       const states = await Promise.all(detected.map(async (harness): Promise<HarnessState> => {
@@ -59,7 +62,7 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
         catch (error) { return { harnessId: harness.capabilities.harness_id, quota: null, reason: error instanceof Error ? error.message : String(error) }; }
       }));
       const gh = await checkGitHubStatus().catch(() => null);
-      if (current && request === generation) { setHarnesses(states); setQuotaStates(quotas); setGithub(gh); }
+      if (current && request === generation) { setHarnesses(states); setQuotaStates(quotas); setGithub(gh); setStatusLoading(false); }
     };
     void refresh();
     window.addEventListener("bentobox-harnesses-changed", refresh);
@@ -69,11 +72,13 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
   useEffect(() => {
     let current = true;
     setUsage(null);
-    if (selectedSessionId == null) { setUsageReason("No session selected"); return () => { current = false; }; }
+    if (selectedSessionId == null) { setUsageLoading(false); setUsageReason("No session selected"); return () => { current = false; }; }
+    setUsageLoading(true);
+    setUsageReason("");
     const refresh = () => { void getSessionUsage(selectedSessionId).then((result) => {
-      if (current) { setUsage(result); setUsageReason(""); }
+      if (current) { setUsage(result); setUsageReason(""); setUsageLoading(false); }
     }).catch((error: unknown) => {
-      if (current) setUsageReason(error instanceof Error ? error.message : String(error));
+      if (current) { setUsageReason(error instanceof Error ? error.message : String(error)); setUsageLoading(false); }
     }); };
     refresh();
     let unlisten: (() => void) | undefined;
@@ -84,7 +89,7 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
 
 
   return <TooltipProvider><footer data-region="status" aria-label="Workspace status" tabIndex={0} className="flex h-7 shrink-0 items-center gap-4 overflow-x-auto whitespace-nowrap border-t px-3 text-[11px] text-muted-foreground">
-    {harnesses.length === 0 ? <Tooltip><TooltipTrigger asChild><span className="truncate">Harnesses unavailable</span></TooltipTrigger><TooltipContent>No harnesses detected</TooltipContent></Tooltip> : harnesses.map(({ harness, auth, reason }) => {
+    {statusLoading ? <span role="status" className="shrink-0">Loading harnesses…</span> : harnesses.length === 0 ? <Tooltip><TooltipTrigger asChild><span className="truncate">Harnesses unavailable</span></TooltipTrigger><TooltipContent>No harnesses detected</TooltipContent></Tooltip> : harnesses.map(({ harness, auth, reason }) => {
       const state = auth?.state;
       const dot = !harness.runnable ? "bg-warning" : state === "authenticated" ? "bg-success" : state === "unauthenticated" ? "bg-warning" : "bg-muted-foreground";
       const message = !harness.runnable ? harness.launch_note ?? "Harness unavailable" : reason || (state === "authenticated" ? "Ready · signed in" : state === "unauthenticated" ? "Not signed in" : "Authentication status unavailable");
@@ -92,8 +97,8 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
       return <Tooltip key={harness.capabilities.harness_id}><TooltipTrigger asChild><span className="flex shrink-0 items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 rounded-full ${dot}`} />{harness.capabilities.display_name} {readiness}</span></TooltipTrigger><TooltipContent>{message}</TooltipContent></Tooltip>;
     })}
     <span className="flex-1" />
-    <Tooltip><TooltipTrigger asChild><span className="shrink-0">{selectedSessionId == null ? "No session · Context unavailable" : usage && usage.reported_events > 0 ? `${usage.total.input_tokens + usage.total.output_tokens} tokens · Context unavailable` : "Usage unavailable · Context unavailable"}</span></TooltipTrigger><TooltipContent>{selectedSessionId == null ? "No session selected" : usageReason || "Context window size is not reported"}</TooltipContent></Tooltip>
-    <QuotaIndicators states={quotaStates} />
-    <Tooltip><TooltipTrigger asChild><span className="shrink-0">{github?.authenticated ? `gh @${github.username ?? "signed in"}` : "gh Unavailable"}</span></TooltipTrigger><TooltipContent>{github?.message ?? "GitHub status unavailable"}</TooltipContent></Tooltip>
+    <Tooltip><TooltipTrigger asChild><span className="shrink-0">{selectedSessionId == null ? "No session · Context unavailable" : usageLoading ? "Loading usage… · Context unavailable" : usage?.session_id === selectedSessionId && usage.reported_events > 0 ? `${usage.total.input_tokens + usage.total.output_tokens} tokens · Context unavailable` : "Usage unavailable · Context unavailable"}</span></TooltipTrigger><TooltipContent>{selectedSessionId == null ? "No session selected" : usageReason || "Context window size is not reported"}</TooltipContent></Tooltip>
+    {statusLoading ? <span role="status" className="shrink-0">Loading quota…</span> : <QuotaIndicators states={quotaStates} />}
+    {statusLoading ? <span role="status" className="shrink-0">Checking gh…</span> : <Tooltip><TooltipTrigger asChild><span className="shrink-0">{github?.authenticated ? `gh @${github.username ?? "signed in"}` : "gh Unavailable"}</span></TooltipTrigger><TooltipContent>{github?.message ?? "GitHub status unavailable"}</TooltipContent></Tooltip>}
   </footer></TooltipProvider>;
 }

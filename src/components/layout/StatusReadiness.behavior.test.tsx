@@ -38,3 +38,36 @@ test("[ADR-0027.D5] harness readiness and unavailable status are labeled without
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0027.D5] status values show loading until probes resolve", async () => {
+  const harnesses = Promise.withResolvers<unknown>();
+  const usage = Promise.withResolvers<unknown>();
+  Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+    transformCallback: () => 1,
+    invoke: async (command: string) => {
+      if (command === "list_detected_harnesses") return harnesses.promise;
+      if (command === "get_session_usage") return usage.promise;
+      if (command === "plugin:event|listen") return 1;
+      if (command === "gh_check_status") return { installed: false, authenticated: false, message: "Unavailable" };
+      return null;
+    },
+  } });
+  // React DOM and Radix must load after the test document is registered.
+  const { createRoot } = await import("react-dom/client");
+  const { StatusBar } = await import("./StatusBar");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<StatusBar selectedSessionId={42} />));
+  expect(container.textContent).toContain("Loading harnesses…");
+  expect(container.textContent).toContain("Loading usage…");
+  expect(container.textContent).toContain("Loading quota…");
+  expect(container.textContent).toContain("Checking gh…");
+  await act(async () => { harnesses.resolve([]); usage.resolve({ session_id: 42, total: { input_tokens: 0, output_tokens: 0, costs: {} }, tasks: {}, skipped_events: 0, reported_events: 0 }); await Promise.all([harnesses.promise, usage.promise]); });
+  expect(container.textContent).toContain("Harnesses unavailable");
+  expect(container.textContent).toContain("Usage unavailable");
+  expect(container.textContent).toContain("quota Unavailable");
+  expect(container.textContent).toContain("gh Unavailable");
+  await act(async () => root.unmount());
+  container.remove();
+});
