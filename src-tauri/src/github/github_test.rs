@@ -35,7 +35,7 @@ fn gh_output_limit_reports_error() {
 #[test]
 fn gh_list_items_handles_arguments() {
     for kind in ["issue", "pr"] {
-        let args = list_args(&ListDefaults { repository: None, state: None, assigned: false }, kind, Some("some query".into()), Some("closed".into()), Some(true));
+        let args = list_args(&ListDefaults { repository: None, state: None, assigned: false }, kind, false, Some("some query".into()), Some("closed".into()), Some(true));
         assert_eq!(&args[..2], [kind, "list"]);
         assert!(args.windows(2).any(|pair| pair == ["--search", "some query"]));
         assert!(args.windows(2).any(|pair| pair == ["--state", "closed"]));
@@ -57,7 +57,7 @@ fn gh_unsupported_action_rejected() {
 fn saved_github_defaults_are_used_for_issue_and_pr_lists() { // [ADR-0036.D1]
     let store = Store::open(":memory:").unwrap();
     let defaults = list_defaults(&store).unwrap();
-    let args = list_args(&defaults, "issue", None, None, None);
+    let args = list_args(&defaults, "issue", false, None, None, None);
     assert!(args.windows(2).any(|pair| pair == ["--state", "open"]));
     assert!(!args.contains(&"--repo".to_string()) && !args.contains(&"--assignee".to_string()));
     let conn = store.connection().unwrap();
@@ -67,13 +67,28 @@ fn saved_github_defaults_are_used_for_issue_and_pr_lists() { // [ADR-0036.D1]
     drop(conn);
     let defaults = list_defaults(&store).unwrap();
     for kind in ["issue", "pr"] {
-        let args = list_args(&defaults, kind, None, None, None);
-        assert!(args.windows(2).any(|pair| pair == ["--repo", "owner/repository"]));
+        let args = list_args(&defaults, kind, false, None, None, None);
+        assert!(args.windows(2).any(|pair| pair == ["--repo", "owner/repository"]), "no project: the saved repository applies");
         assert!(args.windows(2).any(|pair| pair == ["--state", "closed"]));
         assert!(args.windows(2).any(|pair| pair == ["--assignee", "@me"]));
         // An explicit caller choice wins over the saved default.
-        let args = list_args(&defaults, kind, None, Some("all".into()), Some(false));
+        let args = list_args(&defaults, kind, false, None, Some("all".into()), Some(false));
         assert!(args.windows(2).any(|pair| pair == ["--state", "all"]));
         assert!(!args.contains(&"--assignee".to_string()));
+        // A project's own repository is never overridden by the saved one; the other defaults still apply.
+        let args = list_args(&defaults, kind, true, None, None, None);
+        assert!(!args.contains(&"--repo".to_string()), "project list must not pass --repo");
+        assert!(args.windows(2).any(|pair| pair == ["--state", "closed"]));
+        assert!(args.windows(2).any(|pair| pair == ["--assignee", "@me"]));
+    }
+}
+
+// [ADR-0036.D1] A list for a project never receives the saved default repository, so the project's own repository is listed.
+#[test]
+fn project_lists_do_not_override_the_project_repository() {
+    let defaults = ListDefaults { repository: Some("owner/default".into()), state: None, assigned: false };
+    for kind in ["issue", "pr"] {
+        assert!(!list_args(&defaults, kind, true, None, None, None).contains(&"--repo".to_string()));
+        assert!(list_args(&defaults, kind, false, None, None, None).windows(2).any(|pair| pair == ["--repo", "owner/default"]));
     }
 }

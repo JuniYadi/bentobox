@@ -171,7 +171,7 @@ fn execute_gh(path: Option<&str>, args: &[String]) -> Result<Vec<u8>, String> {
     execute_gh_with_timeout(path, args, GH_TIMEOUT)
 }
 
-/// Saved GitHub list preferences (Settings, GitHub). The repository applies as `--repo`; state and assignee apply when the caller sends none.
+/// Saved GitHub list preferences (Settings, GitHub). The repository applies as `--repo` only when the caller gave no project path; state and assignee apply when the caller sends none.
 struct ListDefaults { repository: Option<String>, state: Option<String>, assigned: bool }
 
 fn list_defaults(store: &Store) -> Result<ListDefaults, String> {
@@ -191,18 +191,19 @@ fn execute_gh_with_timeout(path: Option<&str>, args: &[String], timeout: Duratio
     Ok(output.stdout)
 }
 
-fn list_args(defaults: &ListDefaults, kind: &str, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Vec<String> {
+fn list_args(defaults: &ListDefaults, kind: &str, has_project: bool, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Vec<String> {
     let fields = if kind == "pr" { "number,title,state,url,author,createdAt,comments,headRefName,isDraft,statusCheckRollup" } else { "number,title,state,url,author,createdAt,comments" };
     let state = state.or_else(|| defaults.state.clone()).unwrap_or_else(|| "open".into());
     let mut args: Vec<String> = [kind, "list", "--limit", "100", "--json", fields, "--jq", "map(.comments |= length)", "--state", state.as_str()].iter().map(|s| s.to_string()).collect();
-    if let Some(repository) = defaults.repository.as_deref() { args.extend(["--repo".into(), repository.into()]); }
+    // The saved repository is a fallback for lists with no project; a project's own repository is never overridden.
+    if let Some(repository) = defaults.repository.as_deref().filter(|_| !has_project) { args.extend(["--repo".into(), repository.into()]); }
     if let Some(q) = query.filter(|q| !q.trim().is_empty()) { args.extend(["--search".into(), q]); }
     if assigned.unwrap_or(defaults.assigned) { args.extend(["--assignee".into(), "@me".into()]); }
     args
 }
 
 fn list_items(defaults: &ListDefaults, kind: &str, path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
-    let args = list_args(defaults, kind, query, state, assigned);
+    let args = list_args(defaults, kind, path.as_deref().is_some_and(|path| !path.is_empty()), query, state, assigned);
     let output = execute_gh(path.as_deref(), &args)?;
     serde_json::from_slice(&output).map_err(|e| format!("Failed to parse GitHub list: {e}"))
 }
