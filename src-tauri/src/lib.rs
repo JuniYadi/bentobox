@@ -133,7 +133,8 @@ pub fn run() {
             runner::runner_retry,
             session::session_plan_goal,
             handoff::dispatch::handoff_preview,
-            handoff::dispatch::handoff_dispatch
+            handoff::dispatch::handoff_dispatch,
+            handoff::dispatch::handoff_changed_files
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

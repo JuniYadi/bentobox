@@ -8,6 +8,10 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::State;
 
+#[cfg(test)]
+#[path = "dispatch_test.rs"]
+mod tests;
+
 /// Where a handoff reads from: the source task's directory and the branch a receiving task starts from.
 pub(crate) struct Source { pub dir: PathBuf, pub base_branch: Option<String>, pub session: session::SessionSummary }
 
@@ -31,16 +35,42 @@ pub(crate) fn resolve_source(store: &Store, session_id: i64, task_id: &str) -> R
     Ok(Source { dir, base_branch, session })
 }
 
-/// Renders the envelope against the resolved source. Without client files, the files the source branch changed are used.
+fn changed_files(source: &Source, task_id: &str) -> Result<Vec<String>, String> {
+    if source.base_branch.is_none() { return Ok(Vec::new()); }
+    workspace::branch_changed_files(&PathBuf::from(&source.session.workspace_path), task_id)
+}
+
+/// Renders only files that the backend resolved as changed by the source task.
 /// @adr ADR-0038.D5
 pub(crate) fn render_for(store: &Store, session_id: i64, task_id: &str, mut handoff: Handoff) -> Result<(String, Source), String> {
     let source = resolve_source(store, session_id, task_id)?;
-    if handoff.files.is_empty() && source.base_branch.is_some() {
-        let root = PathBuf::from(&source.session.workspace_path);
-        handoff.files = workspace::branch_changed_files(&root, task_id)?.into_iter().map(|path| super::FileReference { path, lines: None }).collect();
+    let changed = changed_files(&source, task_id)?;
+    if handoff.files.is_empty() {
+        handoff.files = changed.into_iter().map(|path| super::FileReference { path, lines: None }).collect();
+    } else if let Some(file) = handoff.files.iter().find(|file| !changed.contains(&file.path)) {
+        return Err(format!("handoff file is not a changed source file: {}", file.path));
     }
     handoff.worktree_path = ".".into();
     Ok((handoff.render(&source.dir)?, source))
+}
+
+fn rollback_plan(store: &Store, session_id: i64, revision: u64) -> Result<(), String> {
+    store.mutate_plan(session_id, |raw| {
+        let mut plan: Plan = serde_json::from_str(&raw.ok_or("plan does not exist")?).map_err(|e| e.to_string())?;
+        if plan.revision != revision { return Err("handoff plan changed before rollback".into()); }
+        match plan.phase.as_str() {
+            "Plan" if !plan.approved => plan.phase = "Rejected".into(),
+            "Approve" | "Build" | "Review" if plan.approved => {
+                for task in &mut plan.tasks {
+                    if !matches!(task.status.as_str(), "completed" | "failed" | "cancelled") { task.status = "cancelled".into(); }
+                }
+                plan.approved = false;
+                plan.phase = "Cancelled".into();
+            }
+            _ => return Err("handoff plan changed before rollback".into()),
+        }
+        Ok((serde_json::to_string(&plan).map_err(|e| e.to_string())?, ()))
+    })
 }
 
 /// @adr ADR-0038.D5
@@ -55,24 +85,59 @@ pub(crate) fn dispatch(store: &Store, runner: &crate::runner::Runner, source_ses
     let goal = handoff.goal.clone();
     let (envelope, source) = render_for(store, source_session_id, task_id, handoff)?;
     let target = match target_session_id {
-        Some(id) => store.list_sessions()?.into_iter().find(|item| item.id == id).ok_or("unknown target session")?.id,
+        Some(id) => {
+            let target = store.list_sessions()?.into_iter().find(|item| item.id == id).ok_or("unknown target session")?;
+            if source.base_branch.is_some() {
+                let source_root = workspace::managed_root(&PathBuf::from(&source.session.workspace_path))?;
+                let target_root = workspace::managed_root(&PathBuf::from(&target.workspace_path)).map_err(|e| format!("target workspace does not share the source managed root: {e}"))?;
+                if source_root != target_root { return Err("target workspace does not share the source managed root".into()); }
+            }
+            target.id
+        }
         None => {
             let project_id: Option<i64> = store.connection()?.query_row("SELECT project_id FROM sessions WHERE id = ?1", [source_session_id], |row| row.get(0)).optional().map_err(|e| e.to_string())?.flatten();
             let project_id = project_id.ok_or("the source session belongs to no project")?;
             store.create_named_session(&format!("Handoff: {task_id}"), project_id, &source.session.workspace_path, source.session.opt_in_worktree)?.id
         }
     };
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis();
-    let task = PlanTask {
-        id: format!("handoff-{task_id}-{stamp}"), title: goal, team: String::new(), harness: harness.to_owned(), model, effort: None,
-        worktree: source.base_branch.is_some(), files: Vec::new(), dependencies: Vec::new(), estimated_tokens: None, pinned: true,
-        prompt: Some(envelope), base_branch: source.base_branch, status: "queued".into(),
-    };
-    let task_id = task.id.clone();
-    let plan = session::propose_with(store, target, vec![task], ProposeGuard::Fresh, None)?;
-    session::approve(store, target, plan.revision)?;
-    runner.start(target)?;
-    Ok(Dispatched { session_id: target, task_id })
+    let mut revision = None;
+    let result = (|| {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis();
+        let task = PlanTask {
+            id: format!("handoff-{task_id}-{stamp}"), title: goal, team: String::new(), harness: harness.to_owned(), model, effort: None,
+            worktree: source.base_branch.is_some(), files: Vec::new(), dependencies: Vec::new(), estimated_tokens: None, pinned: true,
+            prompt: Some(envelope), base_branch: source.base_branch, status: "queued".into(),
+        };
+        let task_id = task.id.clone();
+        let plan = session::propose_with(store, target, vec![task], ProposeGuard::Fresh, None)?;
+        revision = Some(plan.revision);
+        session::approve(store, target, plan.revision)?;
+        runner.start(target)?;
+        Ok(Dispatched { session_id: target, task_id })
+    })();
+    match result {
+        Ok(dispatched) => Ok(dispatched),
+        Err(mut error) => {
+            if let Some(revision) = revision {
+                if let Err(rollback) = rollback_plan(store, target, revision) { error.push_str(&format!("; failed to roll back handoff plan: {rollback}")); }
+            }
+            if target_session_id.is_none() {
+                if let Err(rollback) = session::delete(store, target) { error.push_str(&format!("; failed to delete handoff session: {rollback}")); }
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Returns the source task's backend-resolved changed files.
+/// @adr ADR-0038.D5
+#[tauri::command]
+pub async fn handoff_changed_files(store: State<'_, Store>, source_session_id: i64, task_id: String) -> Result<Vec<String>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = resolve_source(&store, source_session_id, &task_id)?;
+        changed_files(&source, &task_id)
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0038.D5

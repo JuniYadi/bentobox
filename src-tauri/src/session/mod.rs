@@ -478,7 +478,7 @@ fn archive(store: &Store, id: i64, archived: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn delete(store: &Store, id: i64) -> Result<(), String> {
+pub(crate) fn delete(store: &Store, id: i64) -> Result<(), String> {
     use rusqlite::OptionalExtension;
     let mut conn = store.connection()?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
