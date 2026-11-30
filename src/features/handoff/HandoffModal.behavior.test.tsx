@@ -8,9 +8,14 @@ import type { PlanTask } from "@/features/session/types";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+let changedFiles = Promise.resolve(["src/changed.ts", "src/extra.ts"]);
+const changedFileRequests: { sourceSessionId: number; taskId: string }[] = [];
 mock.module("@tauri-apps/api/core", () => ({
   transformCallback: () => 1,
-  invoke: (cmd: string, args: { handoff: { goal: string; files: { path: string }[]; constraints: string[] } }) => cmd === "handoff_preview" ? Promise.resolve(`${args.handoff.goal}\n${args.handoff.files.map((f) => f.path).join("\n") || "No files selected"}\n${args.handoff.constraints.join("\n")}`) : Promise.resolve(),
+  invoke: (cmd: string, args: { sourceSessionId: number; taskId: string; handoff: { goal: string; files: { path: string }[]; constraints: string[] } }) => {
+    if (cmd === "handoff_changed_files") { changedFileRequests.push({ sourceSessionId: args.sourceSessionId, taskId: args.taskId }); return changedFiles; }
+    return cmd === "handoff_preview" ? Promise.resolve(`${args.handoff.goal}\n${args.handoff.files.map((f) => f.path).join("\n") || "No files selected"}\n${args.handoff.constraints.join("\n")}`) : Promise.resolve();
+  },
 }));
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -18,7 +23,7 @@ let HandoffModal: typeof HandoffModalType;
 let createRoot: typeof CreateRootType;
 // Load React DOM and the modal after DOM registration and IPC mocking.
 beforeAll(async () => { ({ createRoot } = await import("react-dom/client")); ({ HandoffModal } = await import("./HandoffModal")); });
-afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); });
+afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); changedFiles = Promise.resolve(["src/changed.ts", "src/extra.ts"]); changedFileRequests.length = 0; });
 afterAll(async () => { await GlobalRegistrator.unregister(); });
 const task: PlanTask = { id: "task-1", title: "Detect agent binaries", team: "Core", harness: "omp", worktree: true, files: ["src/runner.ts"], dependencies: [], estimated_tokens: 1500, status: "completed" };
 const harnesses = [{ executable_path: "omp", runnable: true, launch_note: null, capabilities: { harness_id: "omp", display_name: "Omp", executable: "omp", transport: "acp" as const, transport_args: [], binary_version: null, models: [], effort_levels: null, features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null }, known_limitations: [] } }];
@@ -34,8 +39,10 @@ async function fill() {
 }
 test("[ADR-0038.D5] preview reacts to file selection and constraints", async () => {
   await mount(async () => {});
-  expect(container.querySelector("#preview")?.textContent).toContain("src/runner.ts");
-  await act(async () => (container.querySelector('#files-list input') as HTMLInputElement).click());
+  expect(changedFileRequests).toEqual([{ sourceSessionId: 1, taskId: "task-1" }]);
+  expect(container.querySelector("#preview")?.textContent).toContain("src/changed.ts");
+  expect(container.querySelector("#files-list")?.textContent).not.toContain("src/runner.ts");
+  for (const checkbox of container.querySelectorAll<HTMLInputElement>('#files-list input')) await act(async () => checkbox.click());
   expect(container.querySelector("#preview")?.textContent).toContain("No files selected");
   await act(async () => { const area = container.querySelector<HTMLTextAreaElement>("#constraints")!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "Strict testing"); area.dispatchEvent(new Event("input", { bubbles: true })); });
   expect(container.querySelector("#preview")?.textContent).toContain("Strict testing");
@@ -47,10 +54,12 @@ test("[ADR-0038.D5] submits selected target and structured context then closes",
   expect(target.textContent).not.toContain("Source");
   expect(target.textContent).toContain("New session");
   await act(async () => { target.value = "2"; target.dispatchEvent(new Event("change", { bubbles: true })); });
+  await act(async () => container.querySelectorAll<HTMLInputElement>('#files-list input')[1].click());
   await fill();
   await act(async () => container.querySelector<HTMLButtonElement>("#handoff-submit")!.click());
   expect(submit).toHaveBeenCalledTimes(1);
-  expect(submit.mock.calls[0][0]).toMatchObject({ targetSessionId: 2, harness: "omp", model: null, handoff: { non_goals: ["No redesign"], constraints: ["Keep focused"], acceptance_commands: ["bun test"], files: [{ path: "src/runner.ts" }] } });
+  expect(submit.mock.calls[0][0]).toMatchObject({ targetSessionId: 2, harness: "omp", model: null, handoff: { non_goals: ["No redesign"], constraints: ["Keep focused"], acceptance_commands: ["bun test"], files: [{ path: "src/changed.ts" }] } });
+  expect(submit.mock.calls[0][0].handoff.files).toEqual([{ path: "src/changed.ts", lines: null }]);
   expect(closed).toBe(true);
 });
 test("[ADR-0038.D5] backend failure remains visible inside open modal", async () => {
@@ -60,4 +69,29 @@ test("[ADR-0038.D5] backend failure remains visible inside open modal", async ()
   await act(async () => container.querySelector<HTMLButtonElement>("#handoff-submit")!.click());
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("source has uncommitted changes");
   expect(closed).toBe(false);
+});
+
+test("[ADR-0038.D5] loading and failed changed-file requests prevent submission", async () => {
+  const gate = Promise.withResolvers<string[]>();
+  changedFiles = gate.promise;
+  await mount(async () => {});
+  await fill();
+  expect(container.textContent).toContain("Loading changed files");
+  expect(container.querySelector<HTMLButtonElement>("#handoff-submit")!.disabled).toBe(true);
+  await act(async () => { gate.reject(new Error("diff unavailable")); await gate.promise.catch(() => {}); });
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("diff unavailable");
+  expect(container.querySelector<HTMLButtonElement>("#handoff-submit")!.disabled).toBe(true);
+  expect(container.querySelectorAll('#files-list input')).toHaveLength(0);
+});
+
+test("[ADR-0038.D5] stale file results cannot replace the reopened modal list", async () => {
+  const gate = Promise.withResolvers<string[]>();
+  changedFiles = gate.promise;
+  await mount(async () => {});
+  await act(async () => root!.render(<HandoffModal task={task} sourceSessionId={1} isOpen={false} onClose={() => {}} />));
+  changedFiles = Promise.resolve(["src/fresh.ts"]);
+  await act(async () => root!.render(<HandoffModal task={task} sourceSessionId={1} isOpen onClose={() => {}} />));
+  await act(async () => { gate.resolve(["src/stale.ts"]); await gate.promise; });
+  expect(container.querySelector("#files-list")?.textContent).toContain("src/fresh.ts");
+  expect(container.querySelector("#files-list")?.textContent).not.toContain("src/stale.ts");
 });

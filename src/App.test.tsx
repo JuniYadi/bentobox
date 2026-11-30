@@ -24,6 +24,7 @@ let projectDefaults: { harness: string | null; model: string | null; effort: str
 let createdSession = false;
 let handoffPlan = false;
 let revisionPlan = false;
+let failHandoffRefresh = false;
 Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
   transformCallback: () => 1,
@@ -35,13 +36,14 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "teams_list": return failTeam ? [{ id: "t1", name: "Default", role: "orchestrator", isDefault: true, steps: [] }] : [];
       case "session_set_effort": if (failEffort) throw new Error("effort unsupported"); return null;
       case "session_set_team": throw new Error("team unavailable");
-      case "session_list": return sessions.map((session) => ({ ...session, model: session.id === 1 ? persistedModel : null }));
+      case "session_list": if (failHandoffRefresh && calls.includes("handoff_dispatch")) throw new Error("session refresh failed"); return sessions.map((session) => ({ ...session, model: session.id === 1 ? persistedModel : null }));
       case "session_create": createdSession = true; return { ...sessions[0], id: 3, title: "New session" };
       case "project_settings_get": return projectDefaults;
       case "settings_get": return args?.key === "routing.default_effort" ? storedEffort : args?.key === "worktrees.default_opt_in" ? globalWorktree : null;
       case "session_get_plan": return (handoffPlan || revisionPlan) && args?.sessionId === 1 ? { session_id: 1, revision: 7, phase: revisionPlan ? "Plan" : "Review", approved: !revisionPlan, estimated_tokens: null, tasks_started: !revisionPlan, tasks: [{ id: "t1", title: "Completed work", team: "", harness: "omp", worktree: true, files: ["src/a.ts"], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }, { id: "t2", title: "Other work", team: "", harness: "omp", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }] } : null;
       case "session_revise_plan": return { session_id: 1, revision: 8, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: args?.tasks };
       case "handoff_preview": return "Rendered handoff";
+      case "handoff_changed_files": return ["src/changed.ts"];
       case "handoff_dispatch": return { session_id: 2, task_id: "new-task" };
       case "list_detected_harnesses": return [harness];
       case "agent_list_models": return { models: [{ id: "model-a", name: "Model A" }], currentModel: null, effort: null, status: "ready", note: null };
@@ -223,4 +225,21 @@ test("[ADR-0028.D2] composer submits plan feedback with displayed revision", asy
     expect(requests.find((item) => item.command === "session_revise_plan")?.args).toMatchObject({ sessionId: 1, expectedRevision: 7, feedback: "Add integration tests" });
     expect(calls).not.toContain("session_propose_plan");
   } finally { revisionPlan = false; }
+});
+
+test("[ADR-0038.D5] refresh failure after handoff still navigates without duplicate dispatch", async () => {
+  handoffPlan = true; failHandoffRefresh = true;
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Hand off")));
+    const target = container.querySelector<HTMLSelectElement>('[aria-label="Target session"]')!;
+    await act(async () => { target.value = "2"; target.dispatchEvent(new Event("change", { bubbles: true })); });
+    const fields = [container.querySelectorAll("#handoff-dialog textarea")[0], container.querySelectorAll("#handoff-dialog textarea")[1], container.querySelector<HTMLInputElement>("#acceptance")!];
+    for (const field of fields) await act(async () => { const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, "test"); field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await click(container.querySelector("#handoff-submit"));
+    expect(calls.filter((command) => command === "handoff_dispatch")).toHaveLength(1);
+    expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.textContent).toContain("Handoff created, but sessions could not be refreshed");
+  } finally { handoffPlan = false; failHandoffRefresh = false; }
 });

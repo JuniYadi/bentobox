@@ -651,11 +651,15 @@ export default function App() {
   async function submitHandoff(taskId: string, selection: HandoffSelection) {
     if (!activeSession) throw new Error("No source session selected.");
     const result = await handoffDispatch(activeSession.id, taskId, selection.targetSessionId, selection.harness, selection.model, selection.handoff);
-    const allSessions = await listSessions();
-    setConversation((current) => ({ ...current, sessions: allSessions.map((item) => ({ ...item, subAgents: current.sessions.find((s) => s.id === item.id)?.subAgents ?? [] })) }));
     setActiveSessionId(result.session_id);
     setView({ kind: "main" });
-    void reloadProjects().catch(() => {});
+    try {
+      const allSessions = await listSessions();
+      setConversation((current) => ({ ...current, sessions: allSessions.map((item) => ({ ...item, subAgents: current.sessions.find((s) => s.id === item.id)?.subAgents ?? [] })) }));
+    } catch (reason) {
+      setNotice(`Handoff created, but sessions could not be refreshed: ${String(reason)}`);
+    }
+    void reloadProjects().catch((reason) => setNotice(`Handoff created, but projects could not be refreshed: ${String(reason)}`));
   }
   async function handleSend() {
     if (!activeSession || !prompt.trim() || sendingRef.current) return;
