@@ -33,6 +33,20 @@ test("[ADR-0030.D4] conflict leaves the binding untouched and a replacement is p
   await act(async () => root.unmount()); node.remove();
 });
 
+test("[ADR-0030.D4] a key pressed without Ctrl, Alt or ⌘ is refused and nothing is saved", async () => {
+  const writes: unknown[] = [];
+  ipc.handler = async (command, args) => { if (command === "settings_set") writes.push(args); return null; };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  for (const init of [{ code: "KeyJ", key: "j" }, { code: "KeyJ", key: "J", shiftKey: true }]) {
+    await act(async () => { Array.from(node.querySelectorAll("button")).find((button) => button.textContent === "Record")!.click(); });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", init)); });
+    expect(node.querySelector('[role="alert"]')?.textContent).toContain("needs Ctrl, Alt or ⌘");
+  }
+  expect(writes).toEqual([]);
+  await act(async () => root.unmount()); node.remove();
+});
+
 test("[ADR-0030.D4] searching shortcut text filters actions and reports no matches", async () => {
   ipc.handler = async () => null;
   const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);

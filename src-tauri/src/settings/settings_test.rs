@@ -158,3 +158,44 @@ fn keyboard_bindings_reject_missing_and_unknown_actions() {
     assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(extra.to_string())).is_err());
     assert_eq!(store.setting_value("keyboard.bindings").unwrap(), None);
 }
+
+fn with_binding(action: &str, binding: &str) -> String {
+    let mut bindings = default_bindings("Ctrl");
+    bindings[action] = json!(binding);
+    bindings.to_string()
+}
+
+// [ADR-0030.D4] Combinations the operating system keeps for itself are rejected on that platform.
+#[test]
+fn keyboard_bindings_reject_os_reserved_combinations() {
+    let mac = ["Meta+KeyQ", "Meta+KeyW", "Meta+KeyH", "Meta+KeyM", "Meta+Tab", "Meta+Shift+KeyQ"];
+    let other = ["Alt+F4", "Alt+Tab", "Ctrl+Alt+Delete", "Ctrl+Alt+Tab"];
+    for binding in mac { assert!(!valid_keybindings(&with_binding("search", binding), true), "{binding} is reserved on macOS"); }
+    for binding in other { assert!(!valid_keybindings(&with_binding("search", binding), false), "{binding} is reserved on Windows and Linux"); }
+    // Each list is specific to its platform, so a binding that is free on the other one is kept.
+    assert!(valid_keybindings(&with_binding("search", "Meta+KeyW"), false));
+    assert!(valid_keybindings(&with_binding("search", "Ctrl+Alt+KeyM"), true));
+    for binding in ["Meta+KeyJ", "Meta+Alt+KeyJ", "Ctrl+Alt+KeyJ"] { assert!(valid_keybindings(&with_binding("search", binding), true), "{binding} is free on macOS"); }
+}
+
+// [ADR-0030.D4] The reserved check runs in the real save path for the host platform.
+#[test]
+fn keyboard_bindings_save_rejects_the_host_reserved_combination() {
+    let store = Store::open(":memory:").unwrap();
+    let reserved = if cfg!(target_os = "macos") { "Meta+KeyQ" } else { "Alt+F4" };
+    assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(with_binding("search", reserved))).is_err());
+    assert_eq!(store.setting_value("keyboard.bindings").unwrap(), None);
+    store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(with_binding("search", "Ctrl+Alt+KeyJ"))).unwrap();
+}
+
+// [ADR-0030.D4] A binding must carry Meta, Ctrl or Alt; Shift alone and malformed strings are rejected.
+#[test]
+fn keyboard_bindings_require_a_modifier_and_a_well_formed_code() {
+    let store = Store::open(":memory:").unwrap();
+    for binding in ["KeyJ", "Shift+KeyJ", "Tab", "Ctrl", "Ctrl+", "+KeyJ", "Ctrl+Ctrl+KeyJ", "Hyper+KeyJ", "Ctrl+Shift", "Ctrl++KeyJ"] {
+        assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(with_binding("search", binding))).is_err(), "{binding} must be rejected");
+    }
+    for binding in ["Ctrl+KeyJ", "Alt+KeyJ", "Meta+KeyJ", "Ctrl+Shift+KeyJ"] {
+        assert!(valid_keybindings(&with_binding("search", binding), false), "{binding} must be accepted");
+    }
+}

@@ -28,6 +28,7 @@ export function KeybindingsSection() {
       event.preventDefault(); event.stopImmediatePropagation();
       if (event.key === "Escape") { setRecording(null); return; }
       if (["Shift", "Control", "Meta", "Alt"].includes(event.key)) return;
+      if (!event.metaKey && !event.ctrlKey && !event.altKey) { setError("A shortcut needs Ctrl, Alt or ⌘ together with a key."); setRecording(null); return; }
       const reserved = /Mac|iPhone|iPad/.test(navigator.platform)
         ? event.metaKey && ["KeyQ", "KeyW", "KeyH", "KeyM", "Tab"].includes(event.code)
         : (event.altKey && ["F4", "Tab"].includes(event.code)) || (event.ctrlKey && event.altKey && event.code === "Delete");

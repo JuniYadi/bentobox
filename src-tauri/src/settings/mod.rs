@@ -68,10 +68,34 @@ fn validate<'a>(registry: &'a [SettingDef], key: &str, value: Option<&Value>) ->
 /// Actions the frontend registers in `ShortcutAction`; a stored binding set names exactly these.
 const SHORTCUT_ACTIONS: [&str; 6] = ["left", "right", "search", "new-session", "settings", "shortcuts"];
 
-fn valid_keybindings(raw: &str) -> bool {
+const BINDING_MODIFIERS: [&str; 4] = ["Meta", "Ctrl", "Alt", "Shift"];
+
+/// Splits a binding such as `Meta+Alt+KeyB` into its modifiers and key code; `None` when it is not in that format.
+fn parse_binding(binding: &str) -> Option<(Vec<&str>, &str)> {
+    let mut parts: Vec<&str> = binding.split('+').collect();
+    let code = parts.pop().filter(|code| !code.is_empty() && !BINDING_MODIFIERS.contains(code))?;
+    let distinct = parts.iter().collect::<std::collections::HashSet<_>>().len() == parts.len();
+    (distinct && parts.iter().all(|part| BINDING_MODIFIERS.contains(part))).then_some((parts, code))
+}
+
+/// Combinations the operating system keeps for itself; the capture UI rejects the same set.
+fn reserved_binding(modifiers: &[&str], code: &str, mac: bool) -> bool {
+    let has = |modifier: &str| modifiers.contains(&modifier);
+    if mac { has("Meta") && matches!(code, "KeyQ" | "KeyW" | "KeyH" | "KeyM" | "Tab") }
+    else { (has("Alt") && matches!(code, "F4" | "Tab")) || (has("Ctrl") && has("Alt") && code == "Delete") }
+}
+
+/// A usable binding has a Meta, Ctrl or Alt modifier (Shift alone would fire while typing) and is not OS-reserved.
+fn valid_binding(binding: &str, mac: bool) -> bool {
+    binding.len() <= 128 && parse_binding(binding).is_some_and(|(modifiers, code)| {
+        ["Meta", "Ctrl", "Alt"].iter().any(|modifier| modifiers.contains(modifier)) && !reserved_binding(&modifiers, code, mac)
+    })
+}
+
+fn valid_keybindings(raw: &str, mac: bool) -> bool {
     let Ok(bindings) = serde_json::from_str::<serde_json::Map<String, Value>>(raw) else { return false };
     bindings.len() == SHORTCUT_ACTIONS.len()
-        && SHORTCUT_ACTIONS.iter().all(|action| bindings.get(*action).and_then(Value::as_str).is_some_and(|binding| !binding.is_empty() && binding.len() <= 128))
+        && SHORTCUT_ACTIONS.iter().all(|action| bindings.get(*action).and_then(Value::as_str).is_some_and(|binding| valid_binding(binding, mac)))
         && bindings.values().filter_map(Value::as_str).collect::<std::collections::HashSet<_>>().len() == SHORTCUT_ACTIONS.len()
 }
 
@@ -123,7 +147,7 @@ impl Store {
             "routing.default_effort" => matches!(value.as_str(), Some("low" | "medium" | "high")),
             "routing.unavailable_action" => matches!(value.as_str(), Some("ask" | "fallback")),
             "settings.section" => matches!(value.as_str(), Some("General" | "Harnesses" | "Teams" | "Updates" | "GitHub" | "Worktrees" | "Keybindings" | "Routing")),
-            "keyboard.bindings" => value.as_str().is_some_and(valid_keybindings),
+            "keyboard.bindings" => value.as_str().is_some_and(|raw| valid_keybindings(raw, cfg!(target_os = "macos"))),
             "general.theme" => matches!(value.as_str(), Some("system" | "dark" | "light")),
             "github.default_state" => matches!(value.as_str(), Some("open" | "closed" | "all")),
             "github.default_repository" => value.as_str().is_some_and(|s| s.is_empty() || s.len() <= 160 && s.split_once('/').is_some_and(|(owner, repo)| owner.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) && !repo.is_empty() && !matches!(repo, "." | "..") && owner.bytes().chain(repo.bytes()).all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))),
