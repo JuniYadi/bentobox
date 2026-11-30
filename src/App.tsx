@@ -346,6 +346,8 @@ export default function App() {
       if (target instanceof HTMLElement && (target.isContentEditable || !!target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"))) return;
       const action = shortcut(event, /Mac|iPhone|iPad/.test(navigator.platform));
       if (!action) return;
+      const modalOpen = document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
+      if (modalOpen && !(shortcutsOpen && action === "shortcuts")) return;
       event.preventDefault();
       if (action === "search") setPaletteOpen(true);
       else if (action === "right") { event.stopImmediatePropagation(); setRightCollapsed(!rightCollapsed); localStorage.setItem(storage.rightCollapsed, String(!rightCollapsed)); }
