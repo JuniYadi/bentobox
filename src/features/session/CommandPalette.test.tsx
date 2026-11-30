@@ -51,3 +51,24 @@ test("[ADR-0037.D5] search highlights matching text and Escape dismisses the pal
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0037.D5] matching actions can be selected by keyboard", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async () => [] } });
+  // React DOM and Radix must load after the test document is registered.
+  const { createRoot } = await import("react-dom/client");
+  const { CommandPalette } = await import("./CommandPalette");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  let settingsOpened = false;
+  let open = true;
+  await act(async () => root.render(<CommandPalette open onOpenChange={(value) => { open = value; }} onSelect={() => {}} actions={[{ label: "Open settings", run: () => { settingsOpened = true; } }, { label: "Add project", run: () => {} }]} />));
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Search BentoBox"]')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "settings"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  expect(document.body.textContent).toContain("Open settings");
+  expect(document.body.textContent).not.toContain("Add project");
+  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(settingsOpened).toBe(true);
+  expect(open).toBe(false);
+  await act(async () => root.unmount());
+  container.remove();
+});
