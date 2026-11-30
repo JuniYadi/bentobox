@@ -6,7 +6,9 @@ import { act } from "react";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 afterAll(() => GlobalRegistrator.unregister());
 
-test("[ADR-0037.D4] navigation shortcuts ignore editable controls and the shortcut sheet closes with Escape", async () => {
+test("[ADR-0037.D4] shortcuts ignore editable controls, display platform labels, and close with Escape", async () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(navigator, "platform");
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "Linux x86_64" });
   const project = { id: 1, name: "Repo", rootPath: "/repo", isGit: true, createdAt: "2026-01-01" };
   const session = { id: 7, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
@@ -35,8 +37,13 @@ test("[ADR-0037.D4] navigation shortcuts ignore editable controls and the shortc
   expect(container.querySelector('button[aria-label="Collapse sidebar ⌘B"]')).not.toBeNull();
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", metaKey: true, ctrlKey: true, bubbles: true })));
   expect(document.body.textContent).toContain("Keyboard shortcuts");
+  expect(document.body.textContent).toContain("Ctrl+Alt+B");
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", metaKey: true, bubbles: true })));
+  expect(document.body.textContent).toContain("⌥⌘B");
   await act(async () => root.unmount());
   container.remove();
+  if (originalPlatform) Object.defineProperty(navigator, "platform", originalPlatform); else Reflect.deleteProperty(navigator, "platform");
 });
