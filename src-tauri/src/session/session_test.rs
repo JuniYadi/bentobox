@@ -37,6 +37,21 @@ fn full_text_search_indexes_project_session_and_message() {
     cleanup(&root);
 }
 
+// [ADR-0037.D5] Literal user queries support Unicode and cannot inject FTS operators.
+#[test]
+fn full_text_search_handles_unicode_and_literal_punctuation() {
+    let (store, root) = store();
+    let id = store.create_session("active").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET title = 'naïve 東京 alpha' WHERE id = ?1", [id]).unwrap();
+    assert_eq!(search(&store, "naive").unwrap()[0].session_id, Some(id));
+    assert_eq!(search(&store, "東京").unwrap()[0].session_id, Some(id));
+    for query in ["\"", "*", "-", "💥", "(", "alpha OR missing"] {
+        assert!(search(&store, query).unwrap().is_empty(), "query should not broaden results: {query}");
+    }
+    drop(store);
+    cleanup(&root);
+}
+
 // [ADR-0037.D5] Search tracks edits and removals without retaining stale matches.
 #[test]
 fn search_index_tracks_project_session_and_event_mutations() {
