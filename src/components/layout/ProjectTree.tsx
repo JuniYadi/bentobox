@@ -16,6 +16,7 @@ export interface ProjectTreeProps {
   activeSessionId: number | null;
   filter: string;
   loading: boolean;
+  creatingSession?: boolean;
   expanded: Record<number, boolean>;
   onAddProject: () => void;
   onToggleProject: (id: number, expanded: boolean) => void;
@@ -54,7 +55,8 @@ function SessionRow({ item, active, onSelect, onRename, onArchive, onDelete }: {
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0019.D1 */
 /** @adr ADR-0019.D2 */
-export function ProjectTree({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, onAddProject, onToggleProject, onSelectSession, onCreateSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject }: ProjectTreeProps) {
+/** @adr ADR-0027.D1 */
+export function ProjectTree({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, creatingSession = false, onAddProject, onToggleProject, onSelectSession, onCreateSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject }: ProjectTreeProps) {
   const [showArchived, setShowArchived] = useState(false);
   const search = filter.toLowerCase();
   const matches = projects.filter((project) => (project.name + " " + (sessionsByProject[project.id] ?? []).map((session) => session.title).join(" ")).toLowerCase().includes(search));
@@ -70,10 +72,10 @@ export function ProjectTree({ projects, sessionsByProject, unassignedSessions = 
         return <SidebarMenu key={project.id}>
           <SidebarMenuItem>
             <ContextMenu.Root><ContextMenu.Trigger asChild><SidebarMenuButton onClick={() => onToggleProject(project.id, !isOpen)} aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span>{project.name}</span>{!project.isGit && <span title="Not a git repository: worktree isolation is unavailable" aria-label="Not a git repository: worktree isolation is unavailable"><TriangleAlert className="text-warning" /></span>}</SidebarMenuButton></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
-            {isOpen && <div className="my-0.5 mb-1.5 ml-[17px] border-l border-border pl-2">
+            {isOpen && <ul className="my-0.5 mb-1.5 ml-[17px] border-l border-border pl-2">
               {sessions.map((item) => <SidebarMenuItem key={item.id}><SessionRow item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onDelete={onDeleteSession} /></SidebarMenuItem>)}
-              <SidebarMenuItem><SidebarMenuButton className="h-7" onClick={() => onCreateSession(project)}><Plus /><span>New session</span></SidebarMenuButton></SidebarMenuItem>
-            </div>}
+              <SidebarMenuItem><SidebarMenuButton disabled={creatingSession} className="h-7" onClick={() => onCreateSession(project)}><Plus /><span>New session</span></SidebarMenuButton></SidebarMenuItem>
+            </ul>}
           </SidebarMenuItem>
         </SidebarMenu>;
       })}

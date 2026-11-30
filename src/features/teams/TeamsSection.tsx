@@ -70,6 +70,7 @@ function validateTeamName(name: string): string | null {
 
 
 /** @adr ADR-0011.D1 */
+/** @adr ADR-0037.D2 */
 export function TeamsSection(props?: TeamsSectionProps) {
   const [teams, setTeams] = useState<Team[] | null>(props?.initialTeams ?? null);
   const [teamsError, setTeamsError] = useState<string | null>(null);

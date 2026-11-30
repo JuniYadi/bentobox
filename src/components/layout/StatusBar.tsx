@@ -35,6 +35,7 @@ export function QuotaIndicators({ states }: { states: QuotaState[] }) {
 }
 
 /** @adr ADR-0016.D2 */
+/** @adr ADR-0027.D5 */
 export function StatusBar({ selectedSessionId }: StatusBarProps) {
   const [harnesses, setHarnesses] = useState<HarnessState[]>([]);
   const [usage, setUsage] = useState<SessionUsage | null>(null);

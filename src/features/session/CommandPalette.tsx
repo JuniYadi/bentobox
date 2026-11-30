@@ -6,12 +6,11 @@ import { Input } from "../../components/ui/input";
 interface SearchResult { kind: "project" | "session" | "message"; sessionId: number | null; projectId: number | null; text: string; projectName: string | null }
 
 function Highlight({ text, query }: { text: string; query: string }) {
-  const term = query.trim();
-  if (!term) return <>{text}</>;
-  const index = text.toLocaleLowerCase().indexOf(term.toLocaleLowerCase());
-  return index < 0 ? <>{text}</> : <>{text.slice(0, index)}<mark>{text.slice(index, index + term.length)}</mark>{text.slice(index + term.length)}</>;
+  const terms = query.trim().split(/\s+/).filter(Boolean).map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!terms.length) return <>{text}</>;
+  const pattern = new RegExp(`(${terms.join("|")})`, "giu");
+  return <>{text.split(pattern).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : part)}</>;
 }
-
 /** @adr ADR-0037.D5 */
 export function CommandPalette({ open, onOpenChange, onSelect }: { open: boolean; onOpenChange: (open: boolean) => void; onSelect: (result: SearchResult) => void }) {
   const [query, setQuery] = useState("");
@@ -23,6 +22,7 @@ export function CommandPalette({ open, onOpenChange, onSelect }: { open: boolean
     if (!open) return;
     let cancelled = false;
     setLoading(true);
+    setResults([]);
     const timer = setTimeout(() => { void invoke<SearchResult[]>("session_search", { query }).then((items) => { if (!cancelled) { setResults(items); setActive(0); setError(null); } }).catch((reason) => { if (!cancelled) setError(String(reason)); }).finally(() => { if (!cancelled) setLoading(false); }); }, 100);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [open, query]);

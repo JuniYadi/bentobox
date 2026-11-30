@@ -101,6 +101,7 @@ function TeamPicker({ session }: { session: Session | null }) {
 }
 
 /** @adr ADR-0031.D1 */
+/** @adr ADR-0037.D3 */
 export function Chat({
   session,
   plan,
@@ -215,6 +216,7 @@ export function Chat({
           )}
           {eventsError && <p role="alert">{eventsError}</p>}
           {eventsTruncated && <p role="status">Showing the first 5,000 events</p>}
+          {events === null && !eventsError && <div aria-busy="true" aria-label="Loading chat" className="space-y-4"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div>}
           {chatItems.map(({ task: itemTask, event }) => {
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
             if (event.kind === "user_message") {
