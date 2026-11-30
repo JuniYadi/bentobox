@@ -109,6 +109,50 @@ describe("GitHub panel behavior", () => {
     await click(button("Retry"));
     expect(container.textContent).toContain("Example issue");
   });
+  test("[ADR-0036.D1] retry remains disabled until the list request settles", async () => {
+    list = async () => { throw new Error("network unavailable"); };
+    await render();
+    const pending = Promise.withResolvers<unknown>();
+    list = () => pending.promise;
+    await click(button("Retry"));
+    expect(button("Retry").disabled).toBe(true);
+    expect(listCalls).toHaveLength(2);
+    await click(button("Retry"));
+    expect(listCalls).toHaveLength(2);
+    await act(async () => { pending.resolve([issue]); await flush(); });
+    expect(container.textContent).toContain("Example issue");
+    expect(container.textContent).not.toContain("network unavailable");
+  });
+  test("[ADR-0036.D1] settings retry remains disabled while settings load", async () => {
+    settingsRequest = async () => { throw new Error("settings unavailable"); };
+    await render();
+    const pending = Promise.withResolvers<Record<string, string | boolean>>();
+    settingsRequest = () => pending.promise;
+    await click(button("Retry"));
+    expect(button("Retry").disabled).toBe(true);
+    await act(async () => { pending.resolve({}); await flush(); });
+    expect(container.textContent).toContain("Example issue");
+  });
+  test("[ADR-0036.D1] closed number search excludes merged pull requests", async () => {
+    list = async () => [];
+    detailRequest = async () => ({ ...detail, state: "MERGED", title: "Merged PR" });
+    await render();
+    await click(button("PRs"));
+    await click(button("Closed"));
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Search issues and pull requests"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "42");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await flush();
+    });
+    await act(async () => {
+      input.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await flush();
+    });
+    expect(container.textContent).not.toContain("Merged PR");
+    await click(button("All"));
+    expect(container.textContent).toContain("Merged PR");
+  });
   test("[ADR-0036.D1] filter changes reuse status and retry probes again", async () => {
     await render();
     await click(button("Closed"));
@@ -164,6 +208,29 @@ describe("GitHub panel behavior", () => {
     expect(container.textContent).toContain("CI build");
     expect(container.textContent).toContain("src/example.ts");
     expect(container.textContent).toContain("bug");
+  });
+  test("[ADR-0036.D2] pull request mergeability distinguishes unknown, mergeable and conflicting", async () => {
+    list = async () => [
+      { ...issue, number: 41, title: "Unknown PR" },
+      { ...issue, number: 42, title: "Mergeable PR" },
+      { ...issue, number: 43, title: "Conflicting PR" },
+    ];
+    let mergeable = "UNKNOWN";
+    detailRequest = async () => ({ ...detail, mergeable });
+    await render();
+    await click(button("PRs"));
+    for (const [title, value, label, color] of [
+      ["Unknown PR", "UNKNOWN", "Unknown", "bg-warning"],
+      ["Mergeable PR", "MERGEABLE", "No conflicts", "bg-success"],
+      ["Conflicting PR", "CONFLICTING", "Conflicting", "bg-danger"],
+    ]) {
+      mergeable = value;
+      await click(button(title));
+      const term = Array.from(container.querySelectorAll("dt")).find((element) => element.textContent === "Mergeable")!;
+      expect(term.nextElementSibling?.textContent).toBe(label);
+      expect(term.nextElementSibling?.querySelector(`.${color}`)).not.toBeNull();
+      await click(container.querySelector('[aria-label="Back to GitHub list"]')!);
+    }
   });
   test("[ADR-0027.D4] review and resolve actions start sessions with actionable PR context", async () => {
     list = async () => [{ ...issue, title: "Example PR" }];

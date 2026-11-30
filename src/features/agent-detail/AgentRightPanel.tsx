@@ -7,7 +7,7 @@ import { runnerStop } from "../runner/api";
 import { openWorktreeInEditor, worktreeEditorAvailable, type EditorBlock, type EditorStatus } from "../workspace/api";
 import { Button } from "../../components/ui/button";
 import { numberDiff } from "./diff";
-import { progressElapsed, taskEvents } from "./timeline";
+import { buildTimeline, progressElapsed, taskEvents } from "./timeline";
 import { StopDialog } from "./StopDialog";
 import { useModalTrap } from "./useModalTrap";
 
@@ -51,6 +51,11 @@ const EDITOR_REASONS: Record<EditorBlock, string> = {
   editor_missing: "The configured editor was not found. Check Settings, General",
   invalid_worktree: "This worktree can no longer be opened",
 };
+
+function toolEventKey(event: DbEvent): string {
+  const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload : null;
+  return typeof payload?.tool_call_id === "string" && payload.tool_call_id ? `call:${payload.tool_call_id}` : `event:${event.id}`;
+}
 
 /** Delay before refetching usage after new events, so a burst of events causes one request. @adr ADR-0035.D3 */
 const USAGE_DEBOUNCE_MS = 500;
@@ -139,6 +144,11 @@ export function AgentRightPanel({
 
   const allEvents = events ?? [];
   const relevantEvents = taskEvents(allEvents, task);
+  const timeline = buildTimeline(allEvents, task);
+  const mergedTools = new Map(timeline.filter(({ event }) => event.kind === "tool_call").map(({ event }) => {
+    const payload = (event.payload || {}) as Record<string, unknown>;
+    return [toolEventKey(event), payload] as const;
+  }));
   const elapsed = progressElapsed(allEvents, task, Date.now()) ?? "Unavailable";
 
   // PROG-1: Latest in-progress tool call as Now
@@ -147,11 +157,11 @@ export function AgentRightPanel({
   if (task.status === "running") for (let i = relevantEvents.length - 1; i >= 0; i--) {
     const e = relevantEvents[i];
     if (e.kind !== "tool_call") continue;
-    const payload = e.payload as Record<string, unknown> | null;
-    if (!payload) continue;
-    const id = String(payload.tool_call_id ?? e.id);
+    const id = toolEventKey(e);
     if (seenTools.has(id)) continue;
     seenTools.add(id);
+    const payload = mergedTools.get(id);
+    if (!payload) continue;
     if (payload.status === "in_progress") {
       const tool = (payload.tool as string) || (payload.name as string) || "Tool";
       const target = (payload.target as string) || "";
@@ -174,11 +184,10 @@ export function AgentRightPanel({
 
   // PROG-3: Grouped tool calls
   const steps: GroupedStep[] = [];
-  const toolMap = new Map<string, GroupedStep>();
-  for (const e of relevantEvents) {
+  for (const { event: e } of timeline) {
     if (e.kind === "tool_call") {
       const p = (e.payload || {}) as Record<string, unknown>;
-      const id = String(p.tool_call_id || e.id);
+      const id = toolEventKey(e);
       const title = String(p.tool || p.name || "Tool call");
       const statusStr = String(p.status || "in_progress");
       const status: "in_progress" | "completed" | "failed" =
@@ -188,16 +197,7 @@ export function AgentRightPanel({
       const durationMs = started !== null && finished !== null ? Math.max(0, finished - started) : null;
       const output = typeof p.output === "string" ? p.output : null;
 
-      if (!toolMap.has(id)) {
-        const step: GroupedStep = { id, title, status, durationMs, output, outputUnavailable: output === null };
-        toolMap.set(id, step);
-        steps.push(step);
-      } else {
-        const step = toolMap.get(id)!;
-        step.status = status;
-        if (durationMs !== null) step.durationMs = durationMs;
-        if (output !== null) { step.output = output; step.outputUnavailable = false; }
-      }
+      steps.push({ id, title, status, durationMs, output, outputUnavailable: output === null });
     }
   }
   const groupedSteps: GroupedStep[] = [];

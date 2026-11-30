@@ -22,11 +22,16 @@ mock.module("@tauri-apps/api/event", () => ({
   },
 }));
 // Exception: dynamic import is required after mock.module to bind the mocked Tauri modules.
-const { runnerStart, runnerStop, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerSetEffort, onRunnerEvent, onSessionTitle } = await import("./api");
+const { runnerStart, runnerStop, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerSetEffort, runnerRunningTeamStatus, onRunnerEvent, onSessionTitle } = await import("./api");
 // Exception: session API must bind the mocked Tauri invoke implementation after mock.module.
 const { startDirectRun, sessionSetConcise, sessionSetModel, sessionSetEffort } = await import("../session/api");
 
 describe("[ADR-0017.D3] runner api wrappers", () => {
+  test("[ADR-0017.D3] requests the scoped runtime snapshot", async () => {
+    await runnerRunningTeamStatus();
+    expect(invoked[invoked.length - 1]).toEqual({ cmd: "runner_running_team_status", args: undefined });
+  });
+
   test("[ADR-0018.D1] direct Send proposes, approves the returned revision, and starts", async () => {
     const tasks = buildOneTaskPlan("Fix it", "omp", false, "direct");
     const before = invoked.length;

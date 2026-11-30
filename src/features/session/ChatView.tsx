@@ -546,17 +546,39 @@ export function Chat({
         const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
         const requestId = String(payload.request_id ?? event.id);
         const locked = Boolean(permissionsInFlight?.has(`${session?.id}:${itemTask.id}:${requestId}`));
+        const diffs = Array.isArray(payload.proposed_diffs) ? payload.proposed_diffs.flatMap((item) =>
+          item && typeof item === "object" && !Array.isArray(item) && typeof item.path === "string" && typeof item.diff === "string"
+            ? [{ path: item.path, diff: item.diff, pathEscaped: item.path_escaped === true, lineEndingsIncomplete: item.line_endings_incomplete === true }] : []) : [];
+        const hasDiff = diffs.some((diff) => diff.diff !== "Diff unavailable: size limit exceeded");
+        const escapeDiffControls = (text: string) => text.replace(/[\\\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+        const escapePathControls = (text: string) => text.replace(/[\\\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+        const escapedDiffControls = diffs.some((diff) => diff.pathEscaped || escapePathControls(diff.path) !== diff.path || escapeDiffControls(diff.diff) !== diff.diff);
         return (
           <section key={event.id} aria-label="Pending permission" className="rounded-t-lg border border-border bg-surface px-2.5 py-2" data-feature="CHAT2-6">
             <div className="flex items-center gap-2 text-xs">
               <span className="size-2 shrink-0 rounded-full bg-warning" />
               <strong>Permission required</strong>
-              <span className="text-muted-foreground">{[payload.operation, payload.target].filter((v) => typeof v === "string").join(" ") || "Operation requested"}</span>
+              <span className="text-muted-foreground">{[payload.operation, payload.target].filter((v): v is string => typeof v === "string").map(escapePathControls).join(" ") || "Operation requested"}</span>
               <span className="flex-1" />
               <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onOpenAgent(itemTask.id)}>
                 Open agent
               </Button>
             </div>
+            {payload.proposed_diffs_truncated === true && <p className="mt-1.5 text-xs text-warning">Preview incomplete: some proposed changes were omitted due to size limits.</p>}
+            {diffs.some((diff) => diff.lineEndingsIncomplete) && <p className="mt-1.5 text-xs text-warning">Preview incomplete: line endings or the final newline are not represented exactly.</p>}
+            {escapedDiffControls && <p className="mt-1.5 text-xs text-warning">Special characters in the preview are shown using escapes.</p>}
+            {diffs.length > 0 && <p className="mt-1.5 text-xs text-warning">{diffs.some((diff) => diff.path.includes("[REDACTED]") || diff.diff.includes("[REDACTED]")) ? "Preview contains redacted content and cannot be fully reviewed here." : "Preview content may be redacted and cannot necessarily be fully reviewed here."} Inspect the original proposed changes before allowing.</p>}
+            {hasDiff ? (
+              <details className="mt-1.5 text-xs">
+                <summary className="cursor-pointer">View diff</summary>
+                {diffs.map((diff, index) => (
+                  <div key={index} className="mt-2">
+                    <strong>{diff.pathEscaped ? diff.path : escapePathControls(diff.path)}</strong>
+                    <pre className="max-h-64 overflow-auto whitespace-pre font-mono">{escapeDiffControls(diff.diff)}</pre>
+                  </div>
+                ))}
+              </details>
+            ) : <p className="mt-1.5 text-xs text-muted-foreground">{diffs.length ? "Proposed diff unavailable: size limit exceeded." : payload.proposed_diffs_truncated === true ? "No proposed diff could be displayed." : payload.proposed_diffs_unavailable === true ? "Proposed diff unavailable: the permission request did not include content." : "No proposed diff provided by the agent."}</p>}
             <div className="mt-1.5 flex items-center gap-1.5" id="permission-actions">
               <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={locked || payload.can_deny === false} onClick={() => onPermission?.(itemTask.id, requestId, "deny")}>
                 Deny

@@ -103,7 +103,7 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
       return <Tooltip key={harness.capabilities.harness_id}><TooltipTrigger asChild><span className="flex shrink-0 items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 rounded-full ${dot}`} />{harness.capabilities.display_name} {readiness}</span></TooltipTrigger><TooltipContent>{message}</TooltipContent></Tooltip>;
     })}
     <span className="flex-1" />
-    {selectedSessionId != null && !usageLoading && usage?.session_id === selectedSessionId && usage.reported_events > 0 ? (() => {
+    {selectedSessionId != null && !usageLoading && usage?.session_id === selectedSessionId && (usage.reported_events > 0 || usage.context != null) ? (() => {
       const tasksByPlan = usage.tasksByPlanId ?? usage.tasks_by_plan_id;
       const unreported = (totals: object) => (totals as { tokens_reported?: boolean }).tokens_reported === false;
       const money = (amount: number) => amount > 0 && amount < 0.01 ? "<0.01" : amount.toFixed(2);
@@ -111,10 +111,14 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
       const tokenSummary = tokensUnavailable ? "Tokens unavailable" : `${(usage.total.input_tokens + usage.total.output_tokens).toLocaleString()} tokens`;
       const costs = Object.entries(usage.total.costs ?? {});
       const costSummary = costs.length > 0 ? ` · ${costs.map(([curr, val]) => `${curr} ${money(val)}`).join(", ")}` : "";
+      const context = usage.context;
+      const contextSummary = context && Number.isFinite(context.used) && Number.isFinite(context.size) && context.used >= 0 && context.size > 0
+        ? `Context ${context.used.toLocaleString()} / ${context.size.toLocaleString()} (${Math.round(context.used / context.size * 100)}%) · latest snapshot${context.plan_task_id ? ` · task ${context.plan_task_id}` : " · task unknown"}`
+        : "Context unavailable";
       return (
         <details className="relative shrink-0" data-feature="CHAT2-11">
           <summary className="cursor-pointer select-none">
-            {tokenSummary}{costSummary} · Context unavailable ⌃
+            {tokenSummary}{costSummary} · {contextSummary} ⌃
           </summary>
           <div className="absolute right-0 bottom-6 z-20 w-72 rounded-lg border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg">
             <h2 className="mb-2 font-medium">Usage</h2>

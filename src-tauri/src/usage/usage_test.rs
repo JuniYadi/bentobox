@@ -224,3 +224,44 @@ fn acp_usage_updates_take_latest_snapshot_per_task_without_overstating() {
     assert!(!task_totals.tokens_reported);
     assert_eq!(task_totals.costs.get("USD"), Some(&0.25));
 }
+
+// [ADR-0027.D5] Context is the latest actual ACP snapshot, not a sum of task windows.
+#[test]
+fn context_tracks_latest_acp_snapshot_and_missing_data() {
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    assert_eq!(aggregate(&store, session).unwrap().context, None);
+    store.append_event(session, None, "acp_usage_snapshot", json!({"plan_task_id": "a", "used": 100, "size": 1000})).unwrap();
+    store.append_event(session, None, "acp_usage_snapshot", json!({"plan_task_id": "b", "used": 0, "size": 2000})).unwrap();
+    let result = aggregate(&store, session).unwrap();
+    assert_eq!(serde_json::to_value(&result).unwrap()["context"], json!({"used": 0, "size": 2000, "plan_task_id": "b"}));
+    store.append_event(session, None, "acp_usage_snapshot", json!({"plan_task_id": "b", "used": 50})).unwrap();
+    assert_eq!(aggregate(&store, session).unwrap().context, None);
+    store.append_event(session, None, "acp_usage_snapshot", json!({"used": 0, "size": 0})).unwrap();
+    assert_eq!(aggregate(&store, session).unwrap().context.unwrap().size, 0);
+}
+
+// [ADR-0027.D5] Context remains available independently of absent or invalid cost.
+#[test]
+fn context_survives_missing_and_invalid_cost_without_inventing_usage() {
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    store.append_event(session, None, "acp_usage_snapshot", json!({"plan_task_id": "a", "used": 100, "size": 1000})).unwrap();
+    let without_cost = aggregate(&store, session).unwrap();
+    assert_eq!(without_cost.context.unwrap().plan_task_id.as_deref(), Some("a"));
+    assert!(!without_cost.total.tokens_reported);
+    assert!(without_cost.total.costs.is_empty());
+
+    store.append_event(session, None, "acp_usage_snapshot", json!({"plan_task_id": "b", "used": 250, "size": 2000, "cost": {"amount": -1, "currency": "USD"}})).unwrap();
+    let invalid_cost = aggregate(&store, session).unwrap();
+    assert_eq!(serde_json::to_value(&invalid_cost.context).unwrap(), json!({"used": 250, "size": 2000, "plan_task_id": "b"}));
+    assert_eq!(invalid_cost.skipped_events, 1);
+    assert!(!invalid_cost.total.tokens_reported);
+    assert!(invalid_cost.total.costs.is_empty());
+
+    store.append_event(session, None, "acp_usage_snapshot", json!({"used": 300, "size": 3000, "cost": {"amount": "invalid", "currency": "USD"}})).unwrap();
+    let malformed_cost = aggregate(&store, session).unwrap();
+    assert_eq!(serde_json::to_value(&malformed_cost.context).unwrap(), json!({"used": 300, "size": 3000, "plan_task_id": null}));
+    assert_eq!(malformed_cost.skipped_events, 2);
+    assert!(malformed_cost.total.costs.is_empty());
+}

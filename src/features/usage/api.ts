@@ -28,8 +28,16 @@ export interface UsageTotals {
 }
 
 /** @adr ADR-0002.D1 */
+export interface ContextUsage {
+  used: number;
+  size: number;
+  plan_task_id: string | null;
+}
+
+/** @adr ADR-0002.D1 */
 export interface SessionUsage {
   session_id: number;
+  context?: ContextUsage | null;
   total: UsageTotals;
   tasks: Record<number, UsageTotals>;
   tasks_by_plan_id?: Record<string, UsageTotals>;

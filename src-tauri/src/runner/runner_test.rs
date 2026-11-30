@@ -21,7 +21,27 @@ def permission(id, sess_id):
     options = [{'optionId':'no','name':'Deny','kind':'reject_once'}]
     if scenario != 'deny_only': options.insert(0, {'optionId':'yes','name':'Allow','kind':'allow_once'})
     if scenario == 'allow_always': options.insert(0, {'optionId':'always','name':'Always Allow','kind':'allow_always'})
-    send({'jsonrpc':'2.0','id':id,'method':'session/request_permission','params':{'sessionId':sess_id,'toolCall':{'toolCallId':'tool','title':'Write file'},'options':options}})
+    call = {'toolCallId':'tool','title':'Write file'}
+    diff = {'type':'diff','path':'src/example.txt','oldText':'old\n','newText':'new\npassword=supersecretvalue\n'}
+    if scenario in ('permission_diff', 'permission_denied'): call['content'] = [diff]
+    if scenario == 'permission_path': call['content'] = [dict(diff, path='src/file\nname')]
+    if scenario == 'permission_large': call['content'] = [{'type':'diff','path':'large.txt','oldText':'','newText':'x' * (256 * 1024 + 1)}]
+    if scenario == 'permission_many': call['content'] = [dict(diff, path=f'file-{i}.txt') for i in range(40)]
+    if scenario == 'permission_duplicate': call['content'] = [diff, dict(diff, newText='latest\n')]
+    if scenario == 'permission_change_after_allow': call['content'] = [diff]
+    if scenario.startswith('supersede_'): call['content'] = [diff]
+    if scenario == 'supersede_unknown': call.pop('content', None)
+    if scenario in ('terminal_request_completed', 'terminal_request_failed'): call['status'] = scenario[len('terminal_request_'):]
+    if scenario == 'supersede_request' and id == 10: call['content'] = [dict(diff, newText='newer\n')]
+    if scenario in ('permission_buffered', 'permission_other', 'permission_empty'):
+        update(sess_id, {'sessionUpdate':'tool_call_update','toolCallId':'other' if scenario == 'permission_other' else 'tool','status':'pending','content':[diff]})
+    if scenario == 'permission_revised':
+        update(sess_id, {'sessionUpdate':'tool_call_update','toolCallId':'tool','status':'pending','content':[diff]})
+        update(sess_id, {'sessionUpdate':'tool_call_update','toolCallId':'tool','status':'pending','content':[dict(diff, newText='revised\n')]})
+        call['content'] = [dict(diff, newText='revised\n')]
+    if scenario == 'permission_aggregate': call['content'] = [dict(diff, path=f'file-{i}.txt', newText='z' * 40000) for i in range(10)]
+    if scenario == 'permission_empty': call['content'] = []
+    send({'jsonrpc':'2.0','id':id,'method':'session/request_permission','params':{'sessionId':sess_id,'toolCall':call,'options':options}})
 answers = {}
 turn = 0
 cwd = ''
@@ -103,7 +123,7 @@ for line in sys.stdin:
                     {'value': 'gpt-4o', 'name': 'Standard Model'}
                 ]
             }]
-        if scenario in ('effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default', 'effort_title', 'model_reset_empty', 'effort_response_rewrite', 'effort_response_removed') and (session_counter == 1 or scenario == 'effort_title'):
+        if scenario in ('effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default', 'effort_title', 'model_reset_empty', 'effort_response_rewrite', 'effort_response_removed', 'effort_removed_update') and (session_counter == 1 or scenario == 'effort_title'):
             res['configOptions'] = [{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'minimal','options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}]
             if scenario in ('effort_model', 'effort_model_remove', 'effort_model_default', 'model_reset_empty'):
                 res['configOptions'].append({'id':'model-select','name':'Model','category':'model','type':'select','currentValue':'old','options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]})
@@ -112,6 +132,12 @@ for line in sys.stdin:
         if scenario in ('model_modes_response', 'model_native_modes_response', 'model_same_update', 'model_response_rewrite') and session_counter == 1:
             res['configOptions'] = [{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':'old','options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]}, {'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'auto','options':[{'value':'auto','name':'Auto'}]}]
             if scenario == 'model_native_modes_response': res['modes'] = {'currentModeId':'native','availableModes':[{'id':'native','name':'Native'}]}
+        if scenario == 'reject_runtime_config' and session_counter == 1:
+            res['configOptions'] = [
+                {'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'auto','options':[{'value':'auto','name':'Auto'},{'value':'other','name':'Other'}]},
+                {'id':'model-select','name':'Model','category':'model','type':'select','currentValue':'old','options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]},
+                {'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'minimal','options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]},
+            ]
         if scenario == 'boolean_mode_only' and session_counter == 1:
             res['configOptions'] = [{'id':'flag','name':'Mode flag','category':'mode','type':'boolean','currentValue':True}]
         if scenario in ('initial_mode_snapshot', 'manual_mode_snapshot', 'manual_mode_removed') and session_counter == 1:
@@ -135,6 +161,9 @@ for line in sys.stdin:
             time.sleep(0.05)
         reply(msg['id'], {})
     elif method == 'session/set_config_option':
+        if scenario == 'reject_runtime_config':
+            send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32000,'message':'configuration rejected'}})
+            continue
         if scenario in ('config_modes_with_session', 'native_modes_update'):
             send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32601,'message':'Use session mode'}})
             continue
@@ -283,9 +312,13 @@ for line in sys.stdin:
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':json.dumps({'cwd':cwd,'prompt':prompt_text,'turn':turn})}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
-        if scenario == 'model_removed_update':
+        if scenario in ('model_removed_update', 'effort_removed_update'):
             update(prompt_session, {'sessionUpdate':'config_option_update','configOptions':[]})
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'updated'}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
+        if scenario == 'reject_runtime_config':
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Ready'}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
         if scenario in ('model_inspect', 'effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default', 'model_reset_empty', 'config_modes_response', 'config_modes_initial_response', 'config_modes_removed', 'model_modes_response', 'model_native_modes_response', 'effort_modes_response', 'boolean_mode_only', 'initial_mode_snapshot', 'manual_mode_snapshot', 'manual_mode_removed', 'effort_response_rewrite', 'effort_response_removed', 'model_response_rewrite', 'model_update_before_response', 'mode_update_before_response'):
@@ -310,8 +343,19 @@ for line in sys.stdin:
         for i in range(50): update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'x'}})
         update(prompt_session, {'sessionUpdate':'tool_call','toolCallId':'tool','title':'Write file','kind':'edit','status':'pending'})
         if scenario == 'collision': permission(1, prompt_session); permission('1', prompt_session)
-        elif scenario in ('allow', 'deny', 'deny_only', 'stop', 'stubborn', 'group', 'steer', 'allow_always'): permission(9, prompt_session)
+        elif scenario.startswith(('supersede_', 'terminal_request_')) or scenario in ('permission_duplicate', 'permission_change_after_allow', 'allow', 'deny', 'deny_only', 'stop', 'stubborn', 'group', 'steer', 'allow_always', 'permission_diff', 'permission_path', 'permission_denied', 'permission_large', 'permission_many', 'permission_buffered', 'permission_other', 'permission_empty', 'permission_revised', 'permission_aggregate'): permission(9, prompt_session)
         else: reply(prompt_id, {'stopReason':'end_turn'})
+        if scenario == 'supersede_request': permission(10, prompt_session)
+        if scenario.startswith('supersede_') and scenario != 'supersede_request':
+            diff = {'type':'diff','path':'src/example.txt','oldText':'old\n','newText':'new\npassword=supersecretvalue\n'}
+            upd = {'sessionUpdate':'tool_call_update','toolCallId':'other' if scenario == 'supersede_other' else 'tool'}
+            if scenario in ('supersede_completed', 'supersede_failed'): upd['status'] = scenario[len('supersede_'):]
+            elif scenario == 'supersede_empty': upd['content'] = []
+            elif scenario == 'supersede_metadata': upd['status'] = 'in_progress'
+            else: upd['content'] = [dict(diff, newText='changed\n') if scenario in ('supersede_changed', 'supersede_other', 'supersede_full') else diff]
+            if scenario == 'supersede_full': upd.update({'sessionUpdate':'tool_call','title':'Write file','kind':'edit','status':'in_progress'})
+            if scenario == 'supersede_full_completed': upd.update({'sessionUpdate':'tool_call','title':'Write file','kind':'edit','status':'completed'})
+            update(prompt_session, upd)
         if scenario in ('stop', 'stubborn', 'group'): update(prompt_session, {'sessionUpdate':'agent_thought_chunk','content':{'type':'text','text':str(os.getpid())}})
         if scenario in ('collision', 'allow', 'deny', 'deny_only', 'stop', 'stubborn', 'group', 'steer', 'allow_always'):
             update(prompt_session, {'sessionUpdate':'tool_call_update','toolCallId':'tool','status':'in_progress'})
@@ -333,10 +377,19 @@ for line in sys.stdin:
             if msg['result']['outcome'].get('optionId') != 'no': sys.exit(8)
             update(orch_pending[1], {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Edit was denied.\n' + orch_pending[2]}})
             reply(orch_pending[0], {'stopReason':'end_turn'})
-        elif scenario in ('allow','deny','deny_only','steer','allow_always'):
+        elif scenario == 'supersede_request':
+            outcome = msg['result']['outcome']
+            update(sess_id, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'response-'+req_id+'='+outcome.get('optionId', outcome['outcome'])}})
+            update(sess_id, {'sessionUpdate':'tool_call_update','toolCallId':'other','status':'in_progress'})
+        elif scenario in ('supersede_changed', 'supersede_completed', 'supersede_failed', 'supersede_unknown', 'supersede_empty', 'supersede_full', 'supersede_full_completed', 'terminal_request_completed', 'terminal_request_failed'):
+            update(sess_id, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'outcome='+msg['result']['outcome']['outcome']}})
+            update(sess_id, {'sessionUpdate':'tool_call_update','toolCallId':'other','status':'in_progress'})
+        elif scenario in ('supersede_same', 'supersede_other', 'supersede_metadata', 'permission_duplicate', 'permission_change_after_allow', 'allow','deny','deny_only','steer','allow_always', 'permission_diff', 'permission_path', 'permission_denied', 'permission_large', 'permission_many', 'permission_buffered', 'permission_other', 'permission_empty', 'permission_revised', 'permission_aggregate'):
             opt = msg['result']['outcome'].get('optionId')
-            expected = 'no' if scenario in ('deny','deny_only') else ('always' if scenario == 'allow_always' else 'yes')
+            expected = 'no' if scenario in ('deny','deny_only','permission_other','permission_denied') else ('always' if scenario == 'allow_always' else 'yes')
             if opt != expected: sys.exit(8)
+            if scenario.startswith('permission_') or scenario in ('supersede_same', 'supersede_other', 'supersede_metadata'): update(sess_id, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'answer='+str(opt)}})
+            if scenario == 'permission_change_after_allow': update(sess_id, {'sessionUpdate':'tool_call_update','toolCallId':'tool','content':[{'type':'diff','path':'src/example.txt','oldText':'old\n','newText':'after\n'}]})
             update(sess_id, {'sessionUpdate':'tool_call_update','toolCallId':'tool','status':'completed'})
             if p_id: reply(p_id, {'stopReason':'end_turn'})
 if scenario in ('stubborn', 'group'): time.sleep(30)
@@ -377,6 +430,237 @@ async fn wait_for(store: &Store, session: i64, kind: &str, count: usize) -> Vec<
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }).await.expect("agent did not produce the expected events")
+}
+
+#[test]
+fn duplicate_path_preview_discloses_omitted_versions() {
+    // [ADR-0017.D3] An incomplete preview must disclose omitted versions.
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("permission_duplicate"), Duration::from_secs(5)).await });
+        let events = wait_for(&runner.store, session, "permission_request", 1).await;
+        let request = events.iter().find(|event| event.kind == "permission_request").unwrap();
+        let diffs = request.payload["proposed_diffs"].as_array().unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert!(diffs[0]["diff"].as_str().unwrap().contains("+latest"));
+        assert_eq!(request.payload["proposed_diffs_truncated"], true);
+        runner.respond(session, "task", request.payload["request_id"].as_str().unwrap(), "allow").unwrap();
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn terminal_permission_snapshots_cannot_be_approved() {
+    // [ADR-0017.D2] A terminal tool cannot leave an actionable permission request.
+    tauri::async_runtime::block_on(async {
+        for scenario in ["terminal_request_completed", "terminal_request_failed"] {
+            let (runner, session, control, stop, task) = setup();
+            let worker = runner.clone();
+            let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+            let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch(scenario), Duration::from_secs(5)).await });
+            let events = wait_for(&runner.store, session, "permission_resolved", 1).await;
+            let request = events.iter().find(|event| event.kind == "permission_request").unwrap();
+            let id = request.payload["request_id"].as_str().unwrap();
+            assert_eq!(runner.respond(session, "task", id, "allow").unwrap_err(), "permission request is not pending");
+            assert!(events.iter().any(|event| event.kind == "permission_resolved" && event.payload["request_id"] == id && event.payload["decision"] == "cancelled"));
+            let events = wait_for(&runner.store, session, "agent_message", 2).await;
+            assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "outcome=cancelled"));
+            runner.stop(session, "task").unwrap();
+            handle.await.unwrap().unwrap();
+        }
+    });
+}
+
+#[test]
+fn queued_permission_markers_invalidate_only_the_changed_tool() {
+    // [ADR-0017.D2] Updates received before worker registration still cancel stale requests.
+    let first = Arc::new(AtomicBool::new(false));
+    let second = Arc::new(AtomicBool::new(false));
+    let other = Arc::new(AtomicBool::new(false));
+    let other_session = Arc::new(AtomicBool::new(false));
+    let tool = events::scoped_tool_id("session-a", "tool");
+    let other_tool = events::scoped_tool_id("session-a", "other");
+    let content = json!([{"type": "diff", "newText": "original"}]);
+    let mut queued = vec![
+        QueuedPermission { tool_id: tool.clone(), content: Some(content.clone()), superseded: first.clone() },
+        QueuedPermission { tool_id: tool.clone(), content: Some(content.clone()), superseded: second.clone() },
+        QueuedPermission { tool_id: other_tool.clone(), content: Some(content.clone()), superseded: other.clone() },
+        QueuedPermission { tool_id: events::scoped_tool_id("session-b", "tool"), content: Some(content.clone()), superseded: other_session.clone() },
+    ];
+    supersede_queued(&mut queued, &tool, Some(&content), false);
+    let matching = Arc::new(AtomicBool::new(false));
+    queued.push(QueuedPermission { tool_id: tool.clone(), content: Some(json!([])), superseded: matching.clone() });
+    assert!(!first.load(Ordering::Relaxed));
+    supersede_queued(&mut queued, &tool, Some(&json!([])), false);
+    assert!(!matching.load(Ordering::Relaxed));
+    assert!(first.load(Ordering::Relaxed));
+    assert!(second.load(Ordering::Relaxed));
+    assert!(!other.load(Ordering::Relaxed));
+    assert!(!other_session.load(Ordering::Relaxed));
+    supersede_queued(&mut queued, &other_tool, None, true);
+    assert!(other.load(Ordering::Relaxed));
+}
+
+#[test]
+fn later_tool_updates_do_not_revoke_an_answered_permission() {
+    // [ADR-0017.D2] An update after the selected response is not a pending request.
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("permission_change_after_allow"), Duration::from_secs(5)).await });
+        let events = wait_for(&runner.store, session, "permission_request", 1).await;
+        let id = events.iter().find(|event| event.kind == "permission_request").unwrap().payload["request_id"].as_str().unwrap();
+        runner.respond(session, "task", id, "allow").unwrap();
+        let events = wait_for(&runner.store, session, "tool_call", 3).await;
+        assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "answer=yes"));
+        assert_eq!(events.iter().filter(|event| event.kind == "permission_resolved" && event.payload["request_id"] == id).count(), 1);
+        assert!(events.iter().any(|event| event.kind == "permission_resolved" && event.payload["request_id"] == id && event.payload["decision"] == "allow"));
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn response_waiting_on_supersession_cannot_approve() {
+    // [ADR-0017.D2] The pending lock linearizes a concurrent response after invalidation.
+    let (runner, session, control, _, _) = setup();
+    let (answer, mut receiver) = oneshot::channel();
+    let content = json!([{"type": "diff", "newText": "old"}]);
+    let mut pending = control.pending.lock().unwrap();
+    pending.insert("request".into(), PendingPermission {
+        allow: Some(PermissionOptionId::new("yes")), deny: None, allow_always: None,
+        tool_id: "tool".into(), content: Some(content), answer,
+    });
+    std::thread::scope(|scope| {
+        let (started, ready) = std::sync::mpsc::channel();
+        let response = scope.spawn(move || {
+            started.send(()).unwrap();
+            runner.respond(session, "task", "request", "allow")
+        });
+        ready.recv().unwrap();
+        supersede_permissions(&mut pending, &mut control.events.lock().unwrap(), "tool", Some(&json!([])), false).unwrap();
+        drop(pending);
+        assert_eq!(response.join().unwrap().unwrap_err(), "permission request is not pending");
+    });
+    assert_eq!(receiver.try_recv().unwrap(), RequestPermissionOutcome::Cancelled);
+}
+
+#[test]
+fn newer_permission_supersedes_the_older_proposal() {
+    // [ADR-0017.D2] A later proposal invalidates only the older pending request.
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("supersede_request"), Duration::from_secs(5)).await });
+        let events = wait_for(&runner.store, session, "permission_request", 2).await;
+        let requests: Vec<_> = events.iter().filter(|event| event.kind == "permission_request").collect();
+        let old = requests[0].payload["request_id"].as_str().unwrap();
+        let new = requests[1].payload["request_id"].as_str().unwrap();
+        assert_eq!(runner.respond(session, "task", old, "allow").unwrap_err(), "permission request is not pending");
+        runner.respond(session, "task", new, "allow").unwrap();
+        let events = wait_for(&runner.store, session, "agent_message", 3).await;
+        assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "response-9=cancelled"));
+        assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "response-10=yes"));
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn superseded_permissions_cancel_without_affecting_other_or_unchanged_tools() {
+    // [ADR-0017.D2] Changes and terminal updates cannot approve an outdated request.
+    tauri::async_runtime::block_on(async {
+        for scenario in ["supersede_changed", "supersede_completed", "supersede_failed", "supersede_same", "supersede_other", "supersede_metadata", "supersede_unknown", "supersede_empty", "supersede_full", "supersede_full_completed"] {
+            let (runner, session, control, stop, task) = setup();
+            let worker = runner.clone();
+            let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+            let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch(scenario), Duration::from_secs(5)).await });
+            let events = wait_for(&runner.store, session, "tool_call", 2).await;
+            let id = events.iter().find(|event| event.kind == "permission_request").unwrap().payload["request_id"].as_str().unwrap();
+            if matches!(scenario, "supersede_same" | "supersede_other" | "supersede_metadata") {
+                runner.respond(session, "task", id, "allow").unwrap();
+                let events = wait_for(&runner.store, session, "agent_message", 2).await;
+                assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "answer=yes"));
+            } else {
+                assert_eq!(runner.respond(session, "task", id, "allow").unwrap_err(), "permission request is not pending");
+                let events = wait_for(&runner.store, session, "agent_message", 2).await;
+                assert!(events.iter().any(|event| event.kind == "permission_resolved" && event.payload["request_id"] == id && event.payload["decision"] == "cancelled"));
+                assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "outcome=cancelled"));
+                assert!(!events.iter().any(|event| event.kind == "permission_resolved" && event.payload["decision"] == "allow"));
+            }
+            runner.stop(session, "task").unwrap();
+            handle.await.unwrap().unwrap();
+        }
+    });
+}
+
+#[test]
+fn permission_proposed_diffs_are_bounded_correlated_and_answerable() {
+    // [ADR-0027.D3] Preview only ACP-provided proposed changes and preserve permission responses.
+    tauri::async_runtime::block_on(async {
+        for scenario in ["permission_diff", "permission_path", "permission_denied", "permission_buffered", "permission_other", "permission_empty", "permission_large", "permission_many", "permission_revised", "permission_aggregate"] {
+            let (runner, session, control, stop, task) = setup();
+            let worker = runner.clone();
+            let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+            let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch(scenario), Duration::from_secs(5)).await });
+            let events = wait_for(&runner.store, session, "permission_request", 1).await;
+            let request = events.iter().find(|event| event.kind == "permission_request").unwrap();
+            let diffs = request.payload.get("proposed_diffs");
+            match scenario {
+                "permission_diff" | "permission_denied" => {
+                    let diff = &diffs.unwrap()[0];
+                    assert_eq!(diff["path"], "src/example.txt");
+                    assert!(diff["diff"].as_str().unwrap().contains("+new"));
+                    assert!(!diff["diff"].as_str().unwrap().contains("supersecretvalue"));
+                    assert!(diff["diff"].as_str().unwrap().contains("[REDACTED]"));
+                }
+                "permission_path" => {
+                    let diff = &diffs.unwrap()[0];
+                    assert_eq!(diff["path"], "src/file\\nname");
+                    assert_eq!(diff["path_escaped"], true);
+                    assert!(!diff["diff"].as_str().unwrap().contains("file\nname"));
+                }
+                "permission_large" => assert_eq!(diffs.unwrap()[0]["diff"], "Diff unavailable: size limit exceeded"),
+                "permission_many" => {
+                    assert_eq!(diffs.unwrap().as_array().unwrap().len(), 32);
+                    assert_eq!(request.payload["proposed_diffs_truncated"], true);
+                }
+                "permission_revised" => {
+                    let diffs = diffs.unwrap().as_array().unwrap();
+                    assert_eq!(diffs.len(), 1);
+                    assert!(diffs[0]["diff"].as_str().unwrap().contains("+revised"));
+                    assert!(!diffs[0]["diff"].as_str().unwrap().contains("+new"));
+                }
+                "permission_buffered" | "permission_other" => {
+                    assert!(diffs.is_none());
+                    assert_eq!(request.payload["proposed_diffs_unavailable"], true);
+                }
+                "permission_aggregate" => {
+                    assert_eq!(request.payload["proposed_diffs_truncated"], true);
+                    assert!(diffs.unwrap().to_string().len() <= 256 * 1024);
+                }
+                _ => assert!(diffs.is_none()),
+            }
+            let id = request.payload["request_id"].as_str().unwrap();
+            let decision = if matches!(scenario, "permission_other" | "permission_denied") { "deny" } else { "allow" };
+            runner.respond(session, "task", id, decision).unwrap();
+            let events = wait_for(&runner.store, session, "agent_message", 2).await;
+            let answer = if decision == "deny" { "answer=no" } else { "answer=yes" };
+            assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == answer));
+            if matches!(scenario, "permission_denied" | "permission_empty") {
+                let count = if scenario == "permission_empty" { 3 } else { 2 };
+                let events = wait_for(&runner.store, session, "tool_call", count).await;
+                assert!(!events.iter().any(|event| event.kind == "file_changed"));
+            }
+            runner.stop(session, "task").unwrap();
+            handle.await.unwrap().unwrap();
+        }
+    });
 }
 
 #[test]
@@ -1312,14 +1596,71 @@ fn stop_answers_all_pending_permissions_even_if_event_storage_fails() {
         let (second_tx, second_rx) = oneshot::channel();
         {
             let mut pending = control.pending.lock().unwrap();
-            pending.insert("first".into(), PendingPermission { allow: None, deny: None, allow_always: None, answer: first_tx });
-            pending.insert("second".into(), PendingPermission { allow: None, deny: None, allow_always: None, answer: second_tx });
+            pending.insert("first".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id: "first".into(), content: None, answer: first_tx });
+            pending.insert("second".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id: "second".into(), content: None, answer: second_tx });
         }
         runner.store.connection().unwrap().execute_batch("PRAGMA query_only = ON;").unwrap();
         assert!(runner.stop(session_id, "task").is_err());
         assert_eq!(first_rx.await.unwrap(), RequestPermissionOutcome::Cancelled);
         assert_eq!(second_rx.await.unwrap(), RequestPermissionOutcome::Cancelled);
     });
+}
+
+#[test]
+fn unanswered_permission_does_not_leave_a_buffered_change() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, SessionUpdate, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
+    let (runner, session, control, _, _) = setup();
+    let tool_id = events::scoped_tool_id("acp-session", "tool");
+    control.events.lock().unwrap().proposed_diffs(&tool_id, &[ToolCallContent::Diff(Diff::new("file", "new\n"))]);
+    let (tx, rx) = oneshot::channel();
+    drop(rx);
+    control.pending.lock().unwrap().insert("request".into(), PendingPermission {
+        allow: Some(PermissionOptionId::new("yes")), deny: None, allow_always: None, tool_id, content: None, answer: tx,
+    });
+    assert_eq!(runner.respond(session, "task", "request", "allow").unwrap_err(), "agent no longer awaits permission");
+    let mut fields = ToolCallUpdateFields::default();
+    fields.status = Some(ToolCallStatus::Completed);
+    control.events.lock().unwrap().update_scoped(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("tool"), fields)), "acp-session").unwrap();
+    assert!(!runner.store.events(session, 0, 100).unwrap().iter().any(|event| event.kind == "file_changed"));
+}
+
+#[test]
+fn stop_clears_cancelled_permission_proposal() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, SessionUpdate, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
+    let (runner, session, control, _, _) = setup();
+    let tool_id = events::scoped_tool_id("acp-session", "tool");
+    control.events.lock().unwrap().proposed_diffs(&tool_id, &[ToolCallContent::Diff(Diff::new("file", "new\n"))]);
+    let (tx, mut rx) = oneshot::channel();
+    control.pending.lock().unwrap().insert("request".into(), PendingPermission {
+        allow: None, deny: None, allow_always: None, tool_id, content: None, answer: tx,
+    });
+    runner.stop(session, "task").unwrap();
+    assert_eq!(rx.try_recv().unwrap(), RequestPermissionOutcome::Cancelled);
+    let mut fields = ToolCallUpdateFields::default();
+    fields.status = Some(ToolCallStatus::Completed);
+    control.events.lock().unwrap().update_scoped(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("tool"), fields)), "acp-session").unwrap();
+    assert!(!runner.store.events(session, 0, 100).unwrap().iter().any(|event| event.kind == "file_changed"));
+}
+
+#[test]
+fn denying_one_overlapping_permission_keeps_the_other_proposal() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, SessionUpdate, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
+    let (runner, session, control, _, _) = setup();
+    let tool_id = events::scoped_tool_id("acp-session", "tool");
+    control.events.lock().unwrap().proposed_diffs(&tool_id, &[ToolCallContent::Diff(Diff::new("file", "new\n"))]);
+    let (first_tx, mut first_rx) = oneshot::channel();
+    let (second_tx, _second_rx) = oneshot::channel();
+    {
+        let mut pending = control.pending.lock().unwrap();
+        pending.insert("first".into(), PendingPermission { allow: None, deny: Some(PermissionOptionId::new("no")), allow_always: None, tool_id: tool_id.clone(), content: None, answer: first_tx });
+        pending.insert("second".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id, content: None, answer: second_tx });
+    }
+    runner.respond(session, "task", "first", "deny").unwrap();
+    assert!(first_rx.try_recv().is_ok());
+    let mut fields = ToolCallUpdateFields::default();
+    fields.status = Some(ToolCallStatus::Completed);
+    control.events.lock().unwrap().update_scoped(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("tool"), fields)), "acp-session").unwrap();
+    assert!(runner.store.events(session, 0, 100).unwrap().iter().any(|event| event.kind == "file_changed"));
 }
 
 #[test]
@@ -2986,6 +3327,13 @@ fn team_chain_exhaustion_returns_last_reason() {
         runner.launch = Arc::new(|id| if id == "first" { Some(launch("auth_required")) } else { None });
         let error = runner.run_task_attempts(session, &task, std::env::temp_dir().to_str().unwrap(), control, stop).await.unwrap_err();
         assert_eq!(error, "harness is not runnable");
+        // [ADR-0030.D2] The final skipped step is recorded even with no subsequent fallback.
+        let events = runner.store.events(session, 0, 1000).unwrap();
+        let last = events.iter().filter(|event| event.kind == "team_step").last().unwrap();
+        assert_eq!(last.payload["team_id"], "exhausted");
+        assert_eq!(last.payload["step_index"], 1);
+        assert_eq!(last.payload["status"], "skipped");
+        assert_eq!(last.payload["reason"], "harness is not runnable");
     });
 }
 
@@ -3024,6 +3372,10 @@ fn pinned_route_ignores_session_team() {
         assert_eq!(runner.run_task_attempts(session, &task, std::env::temp_dir().to_str().unwrap(), control, stop).await.unwrap(), ("failed", Some("max_tokens".into())));
         assert_eq!(*calls.lock().unwrap(), ["fake"]);
         assert!(!runner.store.events(session, 0, 1000).unwrap().iter().any(|event| event.kind == "team_fallback"));
+        // [ADR-0030.D2] A pinned route does not fabricate team activity.
+        let snapshot = runner.running_team_status().unwrap();
+        assert!(snapshot.tasks.is_empty());
+        assert!(snapshot.unattributed_tasks);
     });
 }
 
@@ -3560,4 +3912,325 @@ fn orchestrator_reply_limits_are_enforced() {
     let long = "a".repeat(65);
     assert!(orchestrator::parse_plan_reply(&orch_reply(json!([{"id": long, "title": "T", "harness": "codex"}])), &[], &harnesses, false).unwrap_err().contains("invalid task id"));
     assert!(orchestrator::parse_plan_reply(&orch_reply(json!([{"id": "orchestrator", "title": "T", "harness": "codex"}])), &[], &harnesses, false).unwrap_err().contains("invalid task id"));
+}
+
+// [ADR-0030.D2] Runtime attribution follows the canonical team and observed fallback lifecycle.
+#[test]
+fn adr0030_team_runtime_tracks_canonical_route_and_fallback_until_cancelled() {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session, control, stop, mut task) = setup();
+        insert_team(&runner.store, "canonical", &[("missing", None), ("fake", Some("model"))]);
+        runner.store.connection().unwrap().execute("UPDATE teams SET name = 'friendly' WHERE id = 'canonical'", []).unwrap();
+        task.team = "friendly".into();
+        runner.launch = Arc::new(|id| if id == "fake" { Some(launch("stop")) } else { None });
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.run_task(session, task, cwd, control, stop).await });
+        wait_for(&runner.store, session, "permission_request", 1).await;
+        let statuses = runner.running_team_status().unwrap().tasks;
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].team_id, "canonical");
+        assert_eq!(statuses[0].team_name, "friendly");
+        assert_eq!(statuses[0].active.as_ref().unwrap().step_index, 1);
+        assert_eq!(statuses[0].skipped[0].step_index, 0);
+        assert_eq!(statuses[0].skipped[0].reason.as_deref(), Some("harness is not runnable"));
+        let events = runner.store.events(session, 0, 1000).unwrap();
+        let fallback = events.iter().find(|event| event.kind == "team_fallback").unwrap();
+        assert_eq!(fallback.payload["team_id"], "canonical");
+        assert_eq!(fallback.payload["from_index"], 0);
+        assert_eq!(fallback.payload["to_index"], 1);
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap();
+        assert!(runner.running_team_status().unwrap().tasks.is_empty());
+    });
+}
+
+// [ADR-0030.D2] Registry attribution is independent per running task.
+#[test]
+fn adr0030_team_runtime_keeps_concurrent_tasks_independent() {
+    let (runner, session, control, _, _) = setup();
+    assert!(runner.running_team_status().unwrap().unattributed_tasks);
+    let first = (session, "task".to_string());
+    let second = (session, "other".to_string());
+    let step = crate::teams::TeamStep { harness: "fake".into(), model: None, effort: None };
+    {
+        let mut registry = runner.registry.lock().unwrap();
+        registry.running.insert(second.clone(), control);
+        for key in [&first, &second] {
+            registry.team_status.insert(key.clone(), RunningTeamStatus { session_id: session, task_id: key.1.clone(), team_id: "team".into(), team_name: "team".into(), active: None, skipped: Vec::new() });
+        }
+    }
+    assert!(!runner.running_team_status().unwrap().unattributed_tasks);
+    runner.team_status_update(&first, |status| status.active = Some(TeamStepStatus { step_index: 0, step: step.clone(), reason: None })).unwrap();
+    runner.team_status_update(&second, |status| status.active = Some(TeamStepStatus { step_index: 1, step, reason: None })).unwrap();
+    let statuses = runner.running_team_status().unwrap().tasks;
+    assert_eq!(statuses.len(), 2);
+    assert!(statuses.iter().any(|status| status.task_id == "task" && status.active.as_ref().unwrap().step_index == 0));
+    assert!(statuses.iter().any(|status| status.task_id == "other" && status.active.as_ref().unwrap().step_index == 1));
+    runner.registry.lock().unwrap().running.remove(&first);
+    assert_eq!(runner.running_team_status().unwrap().tasks.len(), 1);
+}
+
+// [ADR-0030.D2] A start notice is emitted after registration without holding the registry lock.
+#[test]
+fn adr0030_team_runtime_start_notice_observes_registered_task() {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session, _, _, task) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session]).unwrap();
+        runner.launch = Arc::new(|_| Some(launch("stop")));
+        let registry = runner.registry.clone();
+        let observed = Arc::new(AtomicBool::new(false));
+        let seen = observed.clone();
+        runner.emit = Arc::new(move |_, _| {
+            if let Ok(registry) = registry.try_lock() {
+                if registry.running.contains_key(&(session, "task".into())) { seen.store(true, Ordering::Relaxed); }
+            }
+        });
+        session::propose(&runner.store, session, vec![task]).unwrap();
+        session::approve(&runner.store, session, 1).unwrap();
+        runner.start(session).unwrap();
+        assert!(observed.load(Ordering::Relaxed));
+        runner.shutdown();
+    });
+}
+
+// [ADR-0030.D2] Concurrent real attempts on one team retain independent live attribution.
+#[test]
+fn adr0030_team_runtime_concurrent_live_attempts() {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session, first_control, first_stop, mut first) = setup();
+        insert_team(&runner.store, "parallel", &[("fake", None)]);
+        first.team = "parallel".into();
+        let mut second = first.clone();
+        second.id = "other".into();
+        let (stop, second_stop) = watch::channel(false);
+        let second_control = Arc::new(TaskControl {
+            events: Arc::new(Mutex::new(EventWriter::new(runner.store.clone(), session, second.id.clone(), runner.emit.clone()))),
+            pending: Mutex::new(HashMap::new()), active_session: Mutex::new(None),
+            send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
+            dequeue_hook: Mutex::new(None), prompt_notify: Arc::new(tokio::sync::Notify::new()),
+            abort: Mutex::new(None), preserve_worktree: AtomicBool::new(false), keep_worktree: AtomicBool::new(false), revision: 1, stop,
+        });
+        runner.registry.lock().unwrap().running.insert((session, second.id.clone()), second_control.clone());
+        runner.launch = Arc::new(|_| Some(launch("stop")));
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let a = runner.clone();
+        let first_cwd = cwd.clone();
+        let first_handle = tauri::async_runtime::spawn(async move { a.run_task(session, first, first_cwd, first_control, first_stop).await });
+        let b = runner.clone();
+        let second_handle = tauri::async_runtime::spawn(async move { b.run_task(session, second, cwd, second_control, second_stop).await });
+        wait_for(&runner.store, session, "permission_request", 2).await;
+        let snapshot = runner.running_team_status().unwrap();
+        assert_eq!(snapshot.tasks.len(), 2);
+        assert!(snapshot.tasks.iter().all(|status| status.team_id == "parallel" && status.active.as_ref().is_some_and(|active| active.step_index == 0)));
+        runner.stop(session, "task").unwrap();
+        first_handle.await.unwrap();
+        let remaining = runner.running_team_status().unwrap().tasks;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].task_id, "other");
+        runner.stop(session, "other").unwrap();
+        second_handle.await.unwrap();
+        assert!(runner.running_team_status().unwrap().tasks.is_empty());
+    });
+}
+
+// [ADR-0030.D2] Neither user changes nor agent-originated changes leave stale team attribution.
+#[test]
+fn adr0030_team_runtime_invalidates_changed_model() {
+    tauri::async_runtime::block_on(async {
+        for agent_change in [false, true] {
+            let (runner, session, control, stop, task) = setup();
+            let key = (session, task.id.clone());
+            let status = RunningTeamStatus { session_id: session, task_id: task.id.clone(), team_id: "team".into(), team_name: "team".into(), active: Some(TeamStepStatus { step_index: 0, step: crate::teams::TeamStep { harness: "fake".into(), model: None, effort: None }, reason: None }), skipped: Vec::new() };
+            if agent_change { runner.registry.lock().unwrap().team_status.insert(key.clone(), status.clone()); }
+            let worker = runner.clone();
+            let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+            let scenario = if agent_change { "model_removed_update" } else { "model_response_rewrite" };
+            let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch(scenario), Duration::from_secs(5)).await });
+            wait_for(&runner.store, session, "agent_message", 1).await;
+            if !agent_change {
+                runner.registry.lock().unwrap().team_status.insert(key, status);
+                runner.set_model(session, "task", "new").await.unwrap();
+            }
+            let snapshot = runner.running_team_status().unwrap();
+            assert!(snapshot.tasks.is_empty());
+            assert!(snapshot.unattributed_tasks);
+            runner.stop(session, "task").unwrap();
+            handle.await.unwrap().unwrap();
+        }
+    });
+}
+
+// [ADR-0030.D2] A live effort change invalidates the selected team-step snapshot.
+#[test]
+fn adr0030_team_runtime_invalidates_changed_effort() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("effort_inspect"), Duration::from_secs(5)).await });
+        wait_for(&runner.store, session, "agent_message", 1).await;
+        runner.registry.lock().unwrap().team_status.insert((session, "task".into()), RunningTeamStatus {
+            session_id: session, task_id: "task".into(), team_id: "team".into(), team_name: "team".into(),
+            active: Some(TeamStepStatus { step_index: 0, step: crate::teams::TeamStep { harness: "fake".into(), model: None, effort: Some("minimal".into()) }, reason: None }), skipped: Vec::new(),
+        });
+        runner.set_effort(session, "task", Some("xhigh")).await.unwrap();
+        let snapshot = runner.running_team_status().unwrap();
+        assert!(snapshot.tasks.is_empty());
+        assert!(snapshot.unattributed_tasks);
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+// [ADR-0030.D2] Orchestration uncertainty is published on both entry and early exit.
+#[test]
+fn adr0030_team_runtime_orchestration_notifies_on_early_failure() {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session, _, _, _) = setup();
+        let registry = runner.registry.clone();
+        let notices = Arc::new(Mutex::new(Vec::new()));
+        let recorded = notices.clone();
+        runner.emit = Arc::new(move |_, _| {
+            if let Ok(registry) = registry.try_lock() { recorded.lock().unwrap().push(!registry.orchestrating.is_empty()); }
+        });
+        assert!(runner.orchestrate(session, "plan".into()).await.is_err());
+        assert_eq!(*notices.lock().unwrap(), [true, false]);
+        assert!(!runner.running_team_status().unwrap().orchestrating);
+    });
+}
+
+// [ADR-0030.D2] An agent-originated mode change cannot leave stale team attribution.
+#[test]
+fn adr0030_team_runtime_invalidates_agent_mode_change() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        runner.registry.lock().unwrap().team_status.insert((session, task.id.clone()), RunningTeamStatus {
+            session_id: session, task_id: task.id.clone(), team_id: "team".into(), team_name: "team".into(),
+            active: Some(TeamStepStatus { step_index: 0, step: crate::teams::TeamStep { harness: "fake".into(), model: None, effort: None }, reason: None }), skipped: Vec::new(),
+        });
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("native_mode_notification"), Duration::from_secs(5)).await });
+        wait_for(&runner.store, session, "agent_message", 1).await;
+        let snapshot = runner.running_team_status().unwrap();
+        assert!(snapshot.tasks.is_empty());
+        assert!(snapshot.unattributed_tasks);
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+// [ADR-0030.D2] An unsolicited effort catalog removal invalidates live attribution.
+#[test]
+fn adr0030_team_runtime_invalidates_agent_effort_update() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        runner.registry.lock().unwrap().team_status.insert((session, task.id.clone()), RunningTeamStatus {
+            session_id: session, task_id: task.id.clone(), team_id: "team".into(), team_name: "team".into(),
+            active: Some(TeamStepStatus { step_index: 0, step: crate::teams::TeamStep { harness: "fake".into(), model: None, effort: Some("minimal".into()) }, reason: None }), skipped: Vec::new(),
+        });
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("effort_removed_update"), Duration::from_secs(5)).await });
+        wait_for(&runner.store, session, "agent_message", 1).await;
+        let snapshot = runner.running_team_status().unwrap();
+        assert!(snapshot.tasks.is_empty());
+        assert!(snapshot.unattributed_tasks);
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+// [ADR-0030.D2] A catalog refresh that preserves the selected values does not erase live attribution.
+#[test]
+fn adr0030_team_runtime_preserves_unchanged_agent_config() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        runner.registry.lock().unwrap().team_status.insert((session, task.id.clone()), RunningTeamStatus {
+            session_id: session, task_id: task.id.clone(), team_id: "team".into(), team_name: "team".into(),
+            active: Some(TeamStepStatus { step_index: 0, step: crate::teams::TeamStep { harness: "fake".into(), model: Some("old".into()), effort: None }, reason: None }), skipped: Vec::new(),
+        });
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("model_same_update"), Duration::from_secs(5)).await });
+        wait_for(&runner.store, session, "agent_message", 1).await;
+        let snapshot = runner.running_team_status().unwrap();
+        assert_eq!(snapshot.tasks.len(), 1);
+        assert!(snapshot.tasks[0].active.is_some());
+        assert!(!snapshot.unattributed_tasks);
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+// [ADR-0030.D2] A config-based mode change invalidates live team attribution.
+#[test]
+fn adr0030_team_runtime_invalidates_agent_config_mode_change() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        runner.registry.lock().unwrap().team_status.insert((session, task.id.clone()), RunningTeamStatus {
+            session_id: session, task_id: task.id.clone(), team_id: "team".into(), team_name: "team".into(),
+            active: Some(TeamStepStatus { step_index: 0, step: crate::teams::TeamStep { harness: "fake".into(), model: None, effort: None }, reason: None }), skipped: Vec::new(),
+        });
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("config_modes_update"), Duration::from_secs(5)).await });
+        wait_for(&runner.store, session, "agent_message", 1).await;
+        let snapshot = runner.running_team_status().unwrap();
+        assert!(snapshot.tasks.is_empty());
+        assert!(snapshot.unattributed_tasks);
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+// [ADR-0030.D2] Rejected mode, model and effort requests preserve observed team attribution.
+#[test]
+fn adr0030_team_runtime_preserves_attribution_after_rejected_changes() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("reject_runtime_config"), Duration::from_secs(5)).await });
+        wait_for(&runner.store, session, "agent_message", 1).await;
+        runner.registry.lock().unwrap().team_status.insert((session, "task".into()), RunningTeamStatus {
+            session_id: session, task_id: "task".into(), team_id: "team".into(), team_name: "team".into(),
+            active: Some(TeamStepStatus { step_index: 0, step: crate::teams::TeamStep { harness: "fake".into(), model: Some("old".into()), effort: Some("minimal".into()) }, reason: None }), skipped: Vec::new(),
+        });
+        assert!(runner.set_mode(session, "task", "other").await.is_err());
+        assert!(runner.set_model(session, "task", "new").await.is_err());
+        assert!(runner.set_effort(session, "task", Some("not-advertised")).await.is_err());
+        assert!(runner.set_effort(session, "task", Some("xhigh")).await.is_err());
+        let snapshot = runner.running_team_status().unwrap();
+        assert_eq!(snapshot.tasks.len(), 1);
+        assert!(snapshot.tasks[0].active.is_some());
+        assert!(!snapshot.unattributed_tasks);
+        assert!(!runner.store.events(session, 0, 1000).unwrap().iter().any(|event| event.kind == "team_runtime_changed"));
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+// [ADR-0030.D2] A successful user mode change clears team attribution.
+#[test]
+fn adr0030_team_runtime_invalidates_successful_mode_change() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, launch("config_modes_update"), Duration::from_secs(5)).await });
+        wait_for(&runner.store, session, "agent_message", 1).await;
+        runner.registry.lock().unwrap().team_status.insert((session, "task".into()), RunningTeamStatus {
+            session_id: session, task_id: "task".into(), team_id: "team".into(), team_name: "team".into(),
+            active: Some(TeamStepStatus { step_index: 0, step: crate::teams::TeamStep { harness: "fake".into(), model: None, effort: None }, reason: None }), skipped: Vec::new(),
+        });
+        runner.set_mode(session, "task", "code").await.unwrap();
+        let snapshot = runner.running_team_status().unwrap();
+        assert!(snapshot.tasks.is_empty());
+        assert!(snapshot.unattributed_tasks);
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
 }

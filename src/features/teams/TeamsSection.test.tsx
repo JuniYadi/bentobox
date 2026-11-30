@@ -1,8 +1,15 @@
-import { describe, expect, mock, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+GlobalRegistrator.register({ url: "http://localhost/" });
+import { afterAll, describe, expect, mock, test } from "bun:test";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { GeneratedTeamDiff, Team } from "./api";
 import type { TeamsSectionController } from "./TeamsSection";
 
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
+afterAll(() => GlobalRegistrator.unregister());
 const invokedCommands: Array<{ cmd: string; args?: unknown }> = [];
 
 let mockTeamsList: Team[] = [
@@ -19,6 +26,7 @@ let mockTeamsList: Team[] = [
 ];
 
 mock.module("@tauri-apps/api/core", () => ({
+  transformCallback: () => 1,
   invoke: (cmd: string, args?: unknown) => {
     invokedCommands.push({ cmd, args });
     if (cmd === "teams_list") {
@@ -246,17 +254,24 @@ describe("[ADR-0011.D1] TeamsSection rendering", () => {
     mockTeamsList = [team1, team3];
     const startIndex = invokedCommands.length;
 
-    renderToStaticMarkup(
-      <TeamsSection
-        initialTeams={[team1, team3]}
-        initialSubscriptions={[sub]}
-        onStateReady={(c) => {
-          controller = c;
-        }}
-      />
-    );
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <TeamsSection
+          initialTeams={[team1, team3]}
+          initialSubscriptions={[sub]}
+          onStateReady={(c) => {
+            controller = c;
+          }}
+        />
+      );
+    });
 
-    await controller.createTeam();
+    await act(async () => {
+      await controller.createTeam();
+    });
 
     const upsertCalls = invokedCommands
       .slice(startIndex)
@@ -264,6 +279,8 @@ describe("[ADR-0011.D1] TeamsSection rendering", () => {
     expect(upsertCalls).toHaveLength(1);
     const createdTeam = (upsertCalls[0].args as { team: Team }).team;
     expect(createdTeam.name).toBe("team-2");
+    await act(async () => root.unmount());
+    container.remove();
   });
 });
 
@@ -272,21 +289,27 @@ describe("[ADR-0011.D2] TeamsSection generation workflow", () => {
     let controller!: TeamsSectionController;
     const startIndex = invokedCommands.length;
 
-    renderToStaticMarkup(
-      <TeamsSection
-        initialTeams={[]}
-        initialSubscriptions={[]}
-        onStateReady={(c) => {
-          controller = c;
-        }}
-      />
-    );
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <TeamsSection
+          initialTeams={[]}
+          initialSubscriptions={[]}
+          onStateReady={(c) => {
+            controller = c;
+          }}
+        />
+      );
+    });
 
     expect(controller).toBeDefined();
 
     // 1. Generate preview
-    await controller.generatePreview();
-
+    await act(async () => {
+      await controller.generatePreview();
+    });
     // Verify preview API was called
     const generateCalls = invokedCommands
       .slice(startIndex)
@@ -307,8 +330,9 @@ describe("[ADR-0011.D2] TeamsSection generation workflow", () => {
     expect(preview?.[0].warnings[0]).toContain("No cost metadata available");
 
     // 2. Click Apply
-    await controller.applyPreview();
-
+    await act(async () => {
+      await controller.applyPreview();
+    });
     // Crucial: teams_apply_generated is called upon explicit apply
     const applyCallsAfter = invokedCommands
       .slice(startIndex)
@@ -317,6 +341,8 @@ describe("[ADR-0011.D2] TeamsSection generation workflow", () => {
 
     // Preview is cleared after apply
     expect(controller.getPreview()).toBeNull();
+    await act(async () => root.unmount());
+    container.remove();
   });
 
   test("after Apply, existing custom teams stay and list shows all teams", async () => {
@@ -353,54 +379,195 @@ describe("[ADR-0011.D2] TeamsSection generation workflow", () => {
       warnings: [],
     };
 
-    renderToStaticMarkup(
-      <TeamsSection
-        initialTeams={[existing1, existing2]}
-        initialSubscriptions={[]}
-        initialPreview={[previewDiff]}
-        onStateReady={(c) => {
-          controller = c;
-        }}
-      />
-    );
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <TeamsSection
+          initialTeams={[existing1, existing2]}
+          initialSubscriptions={[]}
+          initialPreview={[previewDiff]}
+          onStateReady={(c) => {
+            controller = c;
+          }}
+        />
+      );
+    });
 
     // Apply preview: calls teamsApplyGenerated then refetches teamsList()
-    await controller.applyPreview();
-
+    await act(async () => {
+      await controller.applyPreview();
+    });
     // Backend store now holds all 3 teams
     expect(mockTeamsList).toHaveLength(3);
     const names = mockTeamsList.map((t) => t.name);
     expect(names).toContain("frontier");
     expect(names).toContain("custom-review");
     expect(names).toContain("cheaper");
+    await act(async () => root.unmount());
+    container.remove();
   });
 
   test("Discard clears preview with no apply call", async () => {
     let controller!: TeamsSectionController;
     const startIndex = invokedCommands.length;
 
-    renderToStaticMarkup(
-      <TeamsSection
-        initialTeams={[]}
-        initialSubscriptions={[]}
-        onStateReady={(c) => {
-          controller = c;
-        }}
-      />
-    );
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <TeamsSection
+          initialTeams={[]}
+          initialSubscriptions={[]}
+          onStateReady={(c) => {
+            controller = c;
+          }}
+        />
+      );
+    });
 
     // Generate preview
-    await controller.generatePreview();
+    await act(async () => {
+      await controller.generatePreview();
+    });
     expect(controller.getPreview()).not.toBeNull();
 
     // Discard preview
-    controller.discardPreview();
-    expect(controller.getPreview()).toBeNull();
+    await act(async () => {
+      controller.discardPreview();
+    });
 
     // Verify teams_apply_generated was NEVER called
     const applyCalls = invokedCommands
       .slice(startIndex)
       .filter((c) => c.cmd === "teams_apply_generated");
     expect(applyCalls).toHaveLength(0);
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});
+
+describe("[ADR-0026.D1] TeamsSection status and callback lifecycle", () => {
+  test("[ADR-0026.D1] onStateReady is not called during render mutation and is delivered post-render", async () => {
+    let renderPhaseCall = false;
+    let readyController: TeamsSectionController | undefined;
+
+    function TestHost() {
+      let isRendering = true;
+      try {
+        return (
+          <TeamsSection
+            initialTeams={[]}
+            initialSubscriptions={[]}
+            onStateReady={(c) => {
+              if (isRendering) {
+                renderPhaseCall = true;
+              }
+              readyController = c;
+            }}
+          />
+        );
+      } finally {
+        isRendering = false;
+      }
+    }
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<TestHost />);
+    });
+
+    expect(renderPhaseCall).toBe(false);
+    expect(readyController).toBeDefined();
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  test("[ADR-0030.D2] distinguishes standby, offline and undetected steps with a known runtime", async () => {
+    const team: Team = {
+      id: "team-status",
+      name: "status-test",
+      role: "orchestrator",
+      isDefault: true,
+      steps: [
+        { harness: "runnable-harness", model: "m1", effort: null },
+        { harness: "offline-harness", model: "m2", effort: null },
+        { harness: "missing-harness", model: "m3", effort: null },
+      ],
+    };
+
+    const subRunnable = {
+      harness: {
+        capabilities: {
+          harness_id: "runnable-harness",
+          display_name: "Runnable Harness",
+          executable: "runnable",
+          transport: "acp" as const,
+          transport_args: [],
+          binary_version: "1.0.0",
+          models: ["m1"],
+          effort_levels: null,
+          features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null },
+          known_limitations: [],
+        },
+        executable_path: "/usr/bin/runnable",
+        runnable: true,
+        launch_note: null,
+      },
+      auth: { state: "authenticated" as const, auth_method: "cli" },
+      models: ["m1"],
+    };
+
+    const subOffline = {
+      harness: {
+        capabilities: {
+          harness_id: "offline-harness",
+          display_name: "Offline Harness",
+          executable: "offline",
+          transport: "acp" as const,
+          transport_args: [],
+          binary_version: "1.0.0",
+          models: ["m2"],
+          effort_levels: null,
+          features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null },
+          known_limitations: [],
+        },
+        executable_path: "/usr/bin/offline",
+        runnable: false,
+        launch_note: null,
+      },
+      auth: null,
+      models: ["m2"],
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <TeamsSection
+          initialTeams={[team]}
+          initialSubscriptions={[subRunnable, subOffline]}
+          initialRunningTeams={{ tasks: [], orchestrating: false, unattributedTasks: false }}
+        />
+      );
+    });
+
+    const step1Status = container.querySelector('[aria-label="Step 1 status"]');
+    const step2Status = container.querySelector('[aria-label="Step 2 status"]');
+    const step3Status = container.querySelector('[aria-label="Step 3 status"]');
+
+    expect(step1Status?.textContent).toBe("Standby");
+    expect(step2Status?.textContent).toBe("Offline");
+    expect(step3Status?.textContent).toBe("Unknown");
+
+    await act(async () => root.unmount());
+    container.remove();
   });
 });

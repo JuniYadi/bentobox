@@ -70,7 +70,7 @@ test("[ADR-0030.D2] saved missing harness and model stay selected without invent
   const unknownModel = node.querySelector('select[aria-label="Step 1 model"]') as HTMLSelectElement;
   const missingModel = node.querySelector('select[aria-label="Step 2 model"]') as HTMLSelectElement;
   expect(harnessSelect.value).toBe("missing-harness");
-  expect(harnessSelect.selectedOptions[0].textContent).toContain("unavailable");
+  expect(harnessSelect.selectedOptions[0].textContent).toContain("not detected");
   expect(unknownModel.value).toBe("saved-model");
   expect(unknownModel.selectedOptions[0].textContent).toContain("availability unknown");
   expect(missingModel.value).toBe("missing-model");

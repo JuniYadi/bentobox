@@ -1,6 +1,7 @@
 // @adr ADR-0011.D1
 // @adr ADR-0026.D1
 // @adr ADR-0011.D2
+// @adr ADR-0030.D2
 use crate::agent::{read_cached_model_catalog, CapabilityRegistry, DetectedHarness, TransportKind};
 use crate::auth::AuthState;
 use crate::db::Store;
@@ -79,17 +80,21 @@ fn validate_team(team: &Team) -> Result<(), String> {
 impl Store {
     /// key = team id or exact team name. Ok(None) when no such team. Steps ordered by position, never empty.
     pub(crate) fn team_chain_for(&self, key: &str) -> Result<Option<Vec<TeamStep>>, String> {
+        Ok(self.team_route_for(key)?.map(|(_, _, steps)| steps))
+    }
+
+    pub(crate) fn team_route_for(&self, key: &str) -> Result<Option<(String, String, Vec<TeamStep>)>, String> {
         let conn = self.connection()?;
-        let team_id: Option<String> = conn
+        let team: Option<(String, String)> = conn
             .query_row(
-                "SELECT id FROM teams WHERE id = ?1 OR name = ?1 ORDER BY (id = ?1) DESC LIMIT 1",
+                "SELECT id, name FROM teams WHERE id = ?1 OR name = ?1 ORDER BY (id = ?1) DESC LIMIT 1",
                 params![key],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?;
 
-        let Some(team_id) = team_id else {
+        let Some((team_id, name)) = team else {
             return Ok(None);
         };
 
@@ -97,7 +102,7 @@ impl Store {
             .prepare("SELECT harness, model, effort FROM team_steps WHERE team_id = ?1 ORDER BY position ASC")
             .map_err(|e| e.to_string())?;
         let steps = stmt
-            .query_map(params![team_id], |row| {
+            .query_map(params![&team_id], |row| {
                 Ok(TeamStep {
                     harness: row.get(0)?,
                     model: row.get(1)?,
@@ -111,7 +116,7 @@ impl Store {
         if steps.is_empty() {
             Ok(None)
         } else {
-            Ok(Some(steps))
+            Ok(Some((team_id, name, steps)))
         }
     }
 

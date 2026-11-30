@@ -7,6 +7,7 @@
 // @adr ADR-0011.D1
 // @adr ADR-0022.D1
 // @adr ADR-0037.D6
+// @adr ADR-0030.D2
 mod notify;
 // @adr ADR-0013.D4
 // @adr ADR-0022.D3
@@ -46,7 +47,36 @@ struct PendingPermission {
     allow: Option<PermissionOptionId>,
     deny: Option<PermissionOptionId>,
     allow_always: Option<PermissionOptionId>,
+    tool_id: String,
+    content: Option<serde_json::Value>,
     answer: oneshot::Sender<RequestPermissionOutcome>,
+}
+
+// Call with pending locked before events, matching respond and cleanup.
+fn supersede_permissions(pending: &mut HashMap<String, PendingPermission>, events: &mut EventWriter, tool_id: &str, content: Option<&serde_json::Value>, terminal: bool) -> Result<(), String> {
+    let ids: Vec<_> = pending.iter().filter(|(_, permission)| permission.tool_id == tool_id && (terminal || content.is_some_and(|content| permission.content.as_ref() != Some(content))))
+        .map(|(id, _)| id.clone()).collect();
+    let superseded = !ids.is_empty();
+    let mut failure = None;
+    for id in ids {
+        let permission = pending.remove(&id).expect("permission remains pending under lock");
+        if let Err(error) = events.append("permission_resolved", json!({"request_id": id, "decision": "cancelled"})) { if failure.is_none() { failure = Some(error); } }
+        let _ = permission.answer.send(RequestPermissionOutcome::Cancelled);
+    }
+    if superseded && !pending.values().any(|permission| permission.tool_id == tool_id) { events.discard_diffs(tool_id); }
+    failure.map_or(Ok(()), Err)
+}
+
+struct QueuedPermission {
+    tool_id: String,
+    content: Option<serde_json::Value>,
+    superseded: Arc<AtomicBool>,
+}
+
+fn supersede_queued(queued: &mut [QueuedPermission], tool_id: &str, content: Option<&serde_json::Value>, terminal: bool) {
+    for permission in queued.iter().filter(|permission| permission.tool_id == tool_id && (terminal || content.is_some_and(|value| permission.content.as_ref() != Some(value)))) {
+        permission.superseded.store(true, Ordering::Relaxed);
+    }
 }
 struct TitleSessionGuard {
     session_id: Option<SessionId>,
@@ -111,8 +141,36 @@ struct TaskControl {
     stop: watch::Sender<bool>,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamStepStatus {
+    step_index: usize,
+    step: crate::teams::TeamStep,
+    reason: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningTeamStatus {
+    session_id: i64,
+    task_id: String,
+    team_id: String,
+    team_name: String,
+    active: Option<TeamStepStatus>,
+    skipped: Vec<TeamStepStatus>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamRuntimeSnapshot {
+    tasks: Vec<RunningTeamStatus>,
+    orchestrating: bool,
+    unattributed_tasks: bool,
+}
+
 struct Registry {
     running: HashMap<TaskKey, Arc<TaskControl>>,
+    team_status: HashMap<TaskKey, RunningTeamStatus>,
     sessions: HashSet<i64>,
     /// Sessions with an orchestrator call in flight; at most one per session.
     orchestrating: HashMap<i64, Arc<tokio::sync::Notify>>,
@@ -134,7 +192,7 @@ impl Drop for HarnessPermit {
 
 enum Incoming {
     Update(SessionNotification),
-    Permission(RequestPermissionRequest, Box<dyn FnOnce(RequestPermissionOutcome) + Send>),
+    Permission(RequestPermissionRequest, Box<dyn FnOnce(RequestPermissionOutcome) + Send>, Arc<AtomicBool>),
     Stderr(String),
     Flush(oneshot::Sender<()>),
 }
@@ -208,7 +266,7 @@ impl Runner {
             emit,
             title_emit,
             app: None,
-            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), shutting_down: false })),
+            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), team_status: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), shutting_down: false })),
             harness_slots: Arc::new(HarnessSlots::default()),
             launch: {
                 let launch_store = store.clone();
@@ -306,6 +364,8 @@ impl Runner {
         let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
         if !plan.approved { return Ok(Vec::new()); }
         let workspace_path = self.store.list_sessions()?.into_iter().find(|s| s.id == session_id).ok_or("unknown session")?.workspace_path;
+        let mut registered_notices = Vec::new();
+        let result = (|| -> Result<Vec<String>, String> {
         let mut started = Vec::new();
         for task in plan.tasks.iter().filter(|task| task.status == "queued") {
             if registry.running.len() >= MAX_RUNNING { break; }
@@ -313,7 +373,7 @@ impl Runner {
             if task.dependencies.iter().any(|id| !plan.tasks.iter().any(|item| item.id == *id && item.status == "completed")) { continue; }
             session::transition_at_revision(&self.store, session_id, &task.id, "running", plan.revision)?;
             let events = Arc::new(Mutex::new(EventWriter::new(self.store.clone(), session_id, task.id.clone(), self.emit.clone())));
-            events.lock().map_err(|_| "event lock poisoned")?.append("task_state", json!({"status": "running"}))?;
+            let event_id = self.store.append_event(session_id, None, "task_state", json!({"plan_task_id": task.id, "status": "running"}))?;
             let (stop, receiver) = watch::channel(false);
             let control = Arc::new(TaskControl {
                 events,
@@ -330,6 +390,7 @@ impl Runner {
                 stop,
             });
             registry.running.insert((session_id, task.id.clone()), control.clone());
+            registered_notices.push(event_id);
             started.push(task.id.clone());
             let runner = self.clone();
             let task = task.clone();
@@ -339,6 +400,10 @@ impl Runner {
             *control.abort.lock().map_err(|_| "runner task lock poisoned")? = Some(handle.inner().abort_handle());
         }
         Ok(started)
+        })();
+        drop(registry);
+        for event_id in registered_notices { (self.emit)(session_id, event_id); }
+        result
     }
 
     fn control(&self, session_id: i64, task_id: &str) -> Result<Arc<TaskControl>, String> {
@@ -388,7 +453,7 @@ impl Runner {
         let pending = std::mem::take(&mut *control.pending.lock().map_err(|_| "permission lock poisoned")?);
         let mut failure = None;
         for (request_id, permission) in pending {
-            let result = control.events.lock().map_err(|_| "event lock poisoned".to_string()).and_then(|events| events.append("permission_resolved", json!({"request_id": request_id, "decision": "cancelled"})).map(|_| ()));
+            let result = control.events.lock().map_err(|_| "event lock poisoned".to_string()).and_then(|mut events| { events.discard_diffs(&permission.tool_id); events.append("permission_resolved", json!({"request_id": request_id, "decision": "cancelled"})).map(|_| ()) });
             if let Err(error) = result { if failure.is_none() { failure = Some(error); } }
             let _ = permission.answer.send(RequestPermissionOutcome::Cancelled);
         }
@@ -501,9 +566,21 @@ impl Runner {
             "allow_always" => permission.allow_always.clone(),
             _ => return Err("decision must be allow, deny, or allow_always".into()),
         }.ok_or("decision was not offered")?;
-        control.events.lock().map_err(|_| "event lock poisoned")?.append("permission_resolved", json!({"request_id": request_id, "decision": decision}))?;
+        {
+            let mut events = control.events.lock().map_err(|_| "event lock poisoned")?;
+            events.append("permission_resolved", json!({"request_id": request_id, "decision": decision}))?;
+            if decision == "deny" && !pending.iter().any(|(id, other)| id != request_id && other.tool_id == permission.tool_id) {
+                events.discard_diffs(&permission.tool_id);
+            }
+        }
         let permission = pending.remove(request_id).expect("permission remains pending under lock");
-        permission.answer.send(RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option))).map_err(|_| "agent no longer awaits permission".into())
+        if permission.answer.send(RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option))).is_err() {
+            if !pending.values().any(|other| other.tool_id == permission.tool_id) {
+                if let Ok(mut events) = control.events.lock() { events.discard_diffs(&permission.tool_id); }
+            }
+            return Err("agent no longer awaits permission".into());
+        }
+        Ok(())
     }
 
     fn send(&self, session_id: i64, task_id: &str, text: String) -> Result<(), String> {
@@ -618,6 +695,7 @@ impl Runner {
             connection.send_request(SetSessionModeRequest::new(acp_session_id, SessionModeId::new(mode_id))).block_task().await.map_err(|e| e.to_string())?;
             None
         };
+        self.invalidate_team_status(session_id, task_id, &control);
         if let Some(configs) = updated.as_ref() {
             if !refresh_config_models(&control, configs, Some(model_revision))? { return Ok(()); }
         }
@@ -676,6 +754,7 @@ impl Runner {
             config_id,
             SessionConfigOptionValue::from(SessionConfigValueId::new(model_id)),
         )).block_task().await.map_err(|e| e.to_string())?;
+        self.invalidate_team_status(session_id, task_id, &control);
         let applied = refresh_config_models(&control, &resp.config_options, Some(model_revision))?;
         let actual_model = if applied { find_model_config(&resp.config_options).and_then(|(_, _, current)| current) } else {
             control.active_session.lock().map_err(|_| "active session lock poisoned")?.as_ref().and_then(|active| active.current_model.clone())
@@ -710,7 +789,10 @@ impl Runner {
     /// @adr ADR-0022.D1
     async fn set_effort(&self, session_id: i64, task_id: &str, effort_id: Option<&str>) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
-        let actual = apply_effort(&control, &self.store, session_id, effort_id).await?;
+        let mut changed = false;
+        let result = apply_effort(&control, &self.store, session_id, effort_id, &mut changed).await;
+        if changed { self.invalidate_team_status(session_id, task_id, &control); }
+        let actual = result?;
         self.store.set_session_effort(session_id, actual.as_deref())?;
         Ok(())
     }
@@ -719,6 +801,25 @@ impl Runner {
     /// @adr ADR-0013.D4
     pub fn running_count(&self) -> Result<usize, String> {
         self.registry.lock().map(|registry| registry.running.len() + registry.orchestrating.len()).map_err(|_| "runner state is unavailable".to_string())
+    }
+
+    fn invalidate_team_status(&self, session_id: i64, task_id: &str, control: &TaskControl) {
+        let removed = self.registry.lock().map(|mut registry| registry.team_status.remove(&(session_id, task_id.to_owned())).is_some()).unwrap_or(false);
+        if removed {
+            if let Ok(events) = control.events.lock() { let _ = events.append("team_runtime_changed", json!({})); }
+        }
+    }
+
+    fn team_status_update(&self, key: &TaskKey, update: impl FnOnce(&mut RunningTeamStatus)) -> Result<(), String> {
+        let mut registry = self.registry.lock().map_err(|_| "runner state is unavailable")?;
+        if let Some(status) = registry.team_status.get_mut(key) { update(status); }
+        Ok(())
+    }
+
+    /// @adr ADR-0030.D2
+    pub fn running_team_status(&self) -> Result<TeamRuntimeSnapshot, String> {
+        let registry = self.registry.lock().map_err(|_| "runner state is unavailable")?;
+        Ok(TeamRuntimeSnapshot { tasks: registry.team_status.iter().filter(|(key, _)| registry.running.contains_key(*key)).map(|(_, status)| status.clone()).collect(), orchestrating: !registry.orchestrating.is_empty(), unattributed_tasks: registry.running.keys().any(|key| !registry.team_status.contains_key(key)) })
     }
 
     /// @adr ADR-0017.D1
@@ -762,6 +863,9 @@ impl Runner {
 
     async fn run_task(&self, session_id: i64, task: PlanTask, workspace_path: String, control: Arc<TaskControl>, stop: watch::Receiver<bool>) {
         let result = self.run_task_attempts(session_id, &task, &workspace_path, control.clone(), stop).await;
+        let key = (session_id, task.id.clone());
+        if let Ok(mut registry) = self.registry.lock() { registry.team_status.remove(&key); }
+        if let Ok(events) = control.events.lock() { let _ = events.append("team_runtime_changed", json!({})); }
         if *control.stop.borrow() && !control.keep_worktree.load(Ordering::Relaxed) {
             let runner = self.clone();
             let mut cleanup_task = task.clone();
@@ -786,7 +890,8 @@ impl Runner {
         }
         if let Ok(mut pending) = control.pending.lock() {
             for (request_id, permission) in std::mem::take(&mut *pending) {
-                if let Ok(events) = control.events.lock() {
+                if let Ok(mut events) = control.events.lock() {
+                    events.discard_diffs(&permission.tool_id);
                     let _ = events.append("permission_resolved", json!({"request_id": request_id, "decision": "cancelled"}));
                 }
                 let _ = permission.answer.send(RequestPermissionOutcome::Cancelled);
@@ -805,6 +910,7 @@ impl Runner {
             registry.running.remove(&(session_id, task.id));
             registry.sessions.iter().copied().collect::<Vec<_>>()
         } else { Vec::new() };
+        if let Ok(events) = control.events.lock() { let _ = events.append("team_runtime_changed", json!({})); }
         for id in sessions { let _ = self.schedule(id); }
     }
 
@@ -816,20 +922,30 @@ impl Runner {
             let Some(_permit) = self.reserve_harness(&task.harness, stop.clone()).await? else { return Ok(("cancelled", None)); };
             return self.execute_attempt(session_id, task, workspace_path, control, stop, spec, self.handshake_timeout, &mut None, false, generation).await;
         };
-        let chain = self.store.team_chain_for(&team)?.ok_or_else(|| format!("unknown team: {team}"))?;
+        let (team_id, team_name, chain) = self.store.team_route_for(&team)?.ok_or_else(|| format!("unknown team: {team}"))?;
+        let key = (session_id, task.id.clone());
+        {
+            let mut registry = self.registry.lock().map_err(|_| "runner state is unavailable")?;
+            if registry.running.contains_key(&key) {
+                registry.team_status.insert(key.clone(), RunningTeamStatus { session_id, task_id: task.id.clone(), team_id: team_id.clone(), team_name: team_name.clone(), active: None, skipped: Vec::new() });
+            }
+        }
         let mut workspace = None;
         let mut previous: Option<(&crate::teams::TeamStep, String)> = None;
-        for step in &chain {
+        for (index, step) in chain.iter().enumerate() {
             if *stop.borrow() { return Ok(("cancelled", None)); }
             if let Some((from, reason)) = previous.take() {
                 control.events.lock().map_err(|_| "event lock poisoned")?.append("team_fallback", json!({
                     "from": from.model.as_ref().map_or_else(|| from.harness.clone(), |model| format!("{}/{model}", from.harness)),
                     "to": step.model.as_ref().map_or_else(|| step.harness.clone(), |model| format!("{}/{model}", step.harness)),
                     "reason": reason,
+                    "team_id": team_id, "from_index": index - 1, "to_index": index,
                 }))?;
             }
             let generation = agent::catalog_generation(&self.store, &step.harness)?;
             let Some(spec) = (self.launch)(&step.harness) else {
+                self.team_status_update(&key, |status| { status.active = None; status.skipped.push(TeamStepStatus { step_index: index, step: step.clone(), reason: Some("harness is not runnable".into()) }); })?;
+                if let Ok(events) = control.events.lock() { let _ = events.append("team_step", json!({"team_id": team_id, "step_index": index, "step": step, "status": "skipped", "reason": "harness is not runnable"})); }
                 previous = Some((step, "harness is not runnable".into()));
                 continue;
             };
@@ -838,11 +954,15 @@ impl Runner {
             let auth = tauri::async_runtime::spawn_blocking(move || crate::auth::status_with_path(&harness_id, &std::env::var_os("PATH").unwrap_or_default(), &overrides, Duration::from_secs(2)))
                 .await.map_err(|e| e.to_string())?;
             if auth.state == crate::auth::AuthState::Unauthenticated {
+                self.team_status_update(&key, |status| { status.active = None; status.skipped.push(TeamStepStatus { step_index: index, step: step.clone(), reason: Some("authentication_required".into()) }); })?;
+                if let Ok(events) = control.events.lock() { let _ = events.append("team_step", json!({"team_id": team_id, "step_index": index, "step": step, "status": "skipped", "reason": "authentication_required"})); }
                 previous = Some((step, "authentication_required".into()));
                 continue;
             }
             if *stop.borrow() { return Ok(("cancelled", None)); }
             let Some(_permit) = self.reserve_harness(&step.harness, stop.clone()).await? else { return Ok(("cancelled", None)); };
+            self.team_status_update(&key, |status| status.active = Some(TeamStepStatus { step_index: index, step: step.clone(), reason: None }))?;
+            if let Ok(events) = control.events.lock() { let _ = events.append("team_step", json!({"team_id": team_id, "team_name": team_name, "step_index": index, "step": step, "status": "active"})); }
             let before = control.events.lock().map_err(|_| "event lock poisoned")?.output_count();
             let mut attempt = task.clone();
             attempt.harness = step.harness.clone();
@@ -856,6 +976,8 @@ impl Runner {
                 _ => None,
             };
             if before == after && reason.is_some_and(|reason| matches!(reason, "harness is not runnable" | "authentication_required" | "handshake_timeout" | "process_exited")) {
+                self.team_status_update(&key, |status| { status.active = None; status.skipped.push(TeamStepStatus { step_index: index, step: step.clone(), reason: reason.map(str::to_owned) }); })?;
+                if let Ok(events) = control.events.lock() { let _ = events.append("team_step", json!({"team_id": team_id, "step_index": index, "step": step, "status": "skipped", "reason": reason})); }
                 previous = Some((step, reason.unwrap().to_owned()));
                 if let Ok(mut active) = control.active_session.lock() { *active = None; }
                 continue;
@@ -939,6 +1061,8 @@ impl Runner {
             }
         }
         let (incoming, mut receiver) = mpsc::unbounded_channel::<Incoming>();
+        let queued_permissions = Arc::new(Mutex::new(Vec::<QueuedPermission>::new()));
+        let worker_queued = queued_permissions.clone();
         let worker_control = control.clone();
         let worker_store = self.store.clone();
         let worker_runner = self.clone();
@@ -949,6 +1073,15 @@ impl Runner {
                 match message {
                     Incoming::Update(notification) => {
                         if let agent_client_protocol::v1::schema::SessionUpdate::ConfigOptionUpdate(cfg_update) = &notification.update {
+                            let changed = worker_control.active_session.lock().ok().and_then(|active| active.as_ref().map(|active| {
+                                let model = find_model_config(&cfg_update.config_options).and_then(|(_, _, current)| current);
+                                let effort = agent::parse_effort_catalog(Some(&cfg_update.config_options)).and_then(|catalog| catalog.current);
+                                let mode = find_mode_config(&cfg_update.config_options).map(|(_, _, current)| current);
+                                active.current_model != model
+                                    || active.effort.as_ref().and_then(|catalog| catalog.current.as_ref()) != effort.as_ref()
+                                    || (!active.native_modes && active.current_mode != mode)
+                            })).unwrap_or(true);
+                            if changed { worker_runner.invalidate_team_status(session_id, &worker_task_id, &worker_control); }
                             refresh_config_models(&worker_control, &cfg_update.config_options, None)?;
                             if let Err(error) = refresh_effort(&worker_control, &worker_store, session_id, &cfg_update.config_options) {
                                 if let Ok(events) = worker_control.events.lock() {
@@ -990,14 +1123,29 @@ impl Runner {
                                 }
                             };
                             if let Some(current) = changed {
+                                worker_runner.invalidate_team_status(session_id, &worker_task_id, &worker_control);
                                 worker_control.events.lock().map_err(|_| "event lock poisoned")?.append("session_mode_changed", json!({"current": current}))?;
                             }
                         }
-                        worker_control.events.lock().map_err(|_| "event lock poisoned")?.update(notification.update)?;
+                        let proposal = match &notification.update {
+                            agent_client_protocol::v1::schema::SessionUpdate::ToolCall(call) => Some((events::scoped_tool_id(&notification.session_id.0, &call.tool_call_id.0), Some(serde_json::to_value(&call.content).map_err(|e| e.to_string())?), matches!(call.status, agent_client_protocol::v1::schema::ToolCallStatus::Completed | agent_client_protocol::v1::schema::ToolCallStatus::Failed))),
+                            agent_client_protocol::v1::schema::SessionUpdate::ToolCallUpdate(call) => Some((events::scoped_tool_id(&notification.session_id.0, &call.tool_call_id.0), call.fields.content.as_ref().map(serde_json::to_value).transpose().map_err(|e| e.to_string())?, matches!(call.fields.status, Some(agent_client_protocol::v1::schema::ToolCallStatus::Completed | agent_client_protocol::v1::schema::ToolCallStatus::Failed)))),
+                            _ => None,
+                        };
+                        if let Some((tool_id, content, terminal)) = proposal {
+                            {
+                                let mut pending = worker_control.pending.lock().map_err(|_| "permission lock poisoned")?;
+                                let mut events = worker_control.events.lock().map_err(|_| "event lock poisoned")?;
+                                if terminal || content.is_some() { supersede_permissions(&mut pending, &mut events, &tool_id, content.as_ref(), terminal)?; }
+                            }
+                            worker_control.events.lock().map_err(|_| "event lock poisoned")?.update_scoped(notification.update, &notification.session_id.0)?;
+                        } else {
+                            worker_control.events.lock().map_err(|_| "event lock poisoned")?.update_scoped(notification.update, &notification.session_id.0)?;
+                        }
                     }
                     Incoming::Stderr(line) => worker_control.events.lock().map_err(|_| "event lock poisoned")?.stderr_line(&line)?,
                     Incoming::Flush(done) => { worker_control.events.lock().map_err(|_| "event lock poisoned")?.flush()?; let _ = done.send(()); },
-                    Incoming::Permission(request, reply) => {
+                    Incoming::Permission(request, reply, superseded) => {
                         // The UI echoes this opaque ID; the responder retains the real wire ID.
                         let request_id = format!("perm-{}", uuid::Uuid::new_v4());
                         let allow = request.options.iter().find(|o| o.kind == PermissionOptionKind::AllowOnce).map(|o| o.option_id.clone());
@@ -1009,21 +1157,42 @@ impl Runner {
                         let (tx, rx) = oneshot::channel();
                         let mut should_notify = false;
                         let can_allow = allow.is_some();
-                        let notice_operation = target.as_ref().map(|path| format!("{operation}: {}", path.display())).unwrap_or_else(|| operation.clone());
+                        let notice_title: String = operation.chars().flat_map(char::escape_default).collect();
+                        let notice_operation = target.as_ref().map(|path| {
+                            let safe_path: String = path.to_string_lossy().chars().flat_map(char::escape_default).collect();
+                            format!("{notice_title}: {safe_path}")
+                        }).unwrap_or(notice_title);
+                        let tool_id = events::scoped_tool_id(&request.session_id.0, &request.tool_call.tool_call_id.0);
+                        let content = request.tool_call.fields.content.as_ref().map(serde_json::to_value).transpose().map_err(|e| e.to_string())?;
+                        let terminal = matches!(request.tool_call.fields.status, Some(agent_client_protocol::v1::schema::ToolCallStatus::Completed | agent_client_protocol::v1::schema::ToolCallStatus::Failed));
+                        if terminal || content.is_some() {
+                            let mut pending = worker_control.pending.lock().map_err(|_| "permission lock poisoned")?;
+                            let mut events = worker_control.events.lock().map_err(|_| "event lock poisoned")?;
+                            supersede_permissions(&mut pending, &mut events, &tool_id, content.as_ref(), terminal)?;
+                        }
+                        let (diffs, truncated) = if let Some(content) = request.tool_call.fields.content.as_deref() {
+                            worker_control.events.lock().map_err(|_| "event lock poisoned")?.proposed_diffs(&tool_id, content)
+                        } else { (Vec::new(), false) };
                         {
+                            let mut queued = worker_queued.lock().map_err(|_| "queued permission lock poisoned")?;
                             let mut pending = worker_control.pending.lock().map_err(|_| "permission lock poisoned")?;
                             let mut events = worker_control.events.lock().map_err(|_| "event lock poisoned")?;
                             events.flush()?;
                             let mut payload = json!({"request_id": request_id, "operation": operation, "can_allow": allow.is_some(), "can_deny": deny.is_some(), "allow_always": allow_always_flag});
+                            if !diffs.is_empty() { payload["proposed_diffs"] = json!(diffs); }
+                            if truncated { payload["proposed_diffs_truncated"] = json!(true); }
+                            if request.tool_call.fields.content.is_none() { payload["proposed_diffs_unavailable"] = json!(true); }
                             if let Some(target) = target { payload["target"] = json!(target); }
                             events.append("permission_request", payload)?;
-                            if *worker_control.stop.borrow() {
+                            if *worker_control.stop.borrow() || terminal || superseded.load(Ordering::Relaxed) {
+                                if !pending.values().any(|permission| permission.tool_id == tool_id) { events.discard_diffs(&tool_id); }
                                 events.append("permission_resolved", json!({"request_id": request_id, "decision": "cancelled"}))?;
                                 let _ = tx.send(RequestPermissionOutcome::Cancelled);
                             } else {
-                                pending.insert(request_id.clone(), PendingPermission { allow, deny, allow_always, answer: tx });
+                                pending.insert(request_id.clone(), PendingPermission { allow, deny, allow_always, tool_id, content, answer: tx });
                                 should_notify = true;
                             }
+                            queued.retain(|entry| !Arc::ptr_eq(&entry.superseded, &superseded));
                         }
                         if should_notify {
                             if let Some(app) = worker_runner.app.clone() { notify::dispatch(app, worker_runner.clone(), session_id, worker_task_id.clone(), request_id, worker_harness.clone(), notice_operation, can_allow); }
@@ -1067,6 +1236,10 @@ impl Runner {
             None
         });
         let harness_version = binary_version.clone();
+        let notification_control = control.clone();
+        let permission_control = control.clone();
+        let notification_queued = queued_permissions.clone();
+        let permission_queued = queued_permissions.clone();
         let connection = Client.v1()
             .on_receive_notification(async move |notification: SessionNotification, _cx| {
                 let title_buf = title_notifs.lock().unwrap().get(&notification.session_id).cloned();
@@ -1078,6 +1251,25 @@ impl Runner {
                     }
                     return Ok(());
                 }
+                // Invalidate at receipt as well as in the worker: a user response must not
+                // overtake a superseding update already queued behind other events.
+                let proposal = match &notification.update {
+                    agent_client_protocol::v1::schema::SessionUpdate::ToolCall(call) => Some((events::scoped_tool_id(&notification.session_id.0, &call.tool_call_id.0), serde_json::to_value(&call.content).ok(), matches!(call.status, agent_client_protocol::v1::schema::ToolCallStatus::Completed | agent_client_protocol::v1::schema::ToolCallStatus::Failed))),
+                    agent_client_protocol::v1::schema::SessionUpdate::ToolCallUpdate(call) => Some((events::scoped_tool_id(&notification.session_id.0, &call.tool_call_id.0), call.fields.content.as_ref().and_then(|content| serde_json::to_value(content).ok()), matches!(call.fields.status, Some(agent_client_protocol::v1::schema::ToolCallStatus::Completed | agent_client_protocol::v1::schema::ToolCallStatus::Failed)))),
+                    _ => None,
+                };
+                if let Some((tool_id, content, terminal)) = proposal {
+                    if terminal || content.is_some() {
+                        if let Ok(mut queued) = notification_queued.lock() {
+                            if let Ok(mut pending) = notification_control.pending.lock() {
+                                supersede_queued(&mut queued, &tool_id, content.as_ref(), terminal);
+                                if let Ok(mut events) = notification_control.events.lock() {
+                                    let _ = supersede_permissions(&mut pending, &mut events, &tool_id, content.as_ref(), terminal);
+                                }
+                            }
+                        }
+                    }
+                }
                 let _ = notifications.send(Incoming::Update(notification));
                 Ok(())
             }, agent_client_protocol::on_receive_notification!())
@@ -1086,8 +1278,23 @@ impl Runner {
                     let _ = responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
                     return Ok(());
                 }
+                let queued_tool = events::scoped_tool_id(&request.session_id.0, &request.tool_call.tool_call_id.0);
+                let queued_content = request.tool_call.fields.content.as_ref().and_then(|content| serde_json::to_value(content).ok());
+                let terminal = matches!(request.tool_call.fields.status, Some(agent_client_protocol::v1::schema::ToolCallStatus::Completed | agent_client_protocol::v1::schema::ToolCallStatus::Failed));
+                let superseded = Arc::new(AtomicBool::new(false));
+                if let Ok(mut queued) = permission_queued.lock() {
+                    if let Ok(mut pending) = permission_control.pending.lock() {
+                        supersede_queued(&mut queued, &queued_tool, queued_content.as_ref(), terminal);
+                        if terminal || queued_content.is_some() {
+                            if let Ok(mut events) = permission_control.events.lock() {
+                                let _ = supersede_permissions(&mut pending, &mut events, &queued_tool, queued_content.as_ref(), terminal);
+                            }
+                        }
+                        queued.push(QueuedPermission { tool_id: queued_tool, content: queued_content, superseded: superseded.clone() });
+                    } else { superseded.store(true, Ordering::Relaxed); }
+                } else { superseded.store(true, Ordering::Relaxed); }
                 let reply = Box::new(move |answer| { let _ = responder.respond(RequestPermissionResponse::new(answer)); });
-                let _ = permissions.send(Incoming::Permission(request, reply));
+                let _ = permissions.send(Incoming::Permission(request, reply, superseded));
                 Ok(())
             }, agent_client_protocol::on_receive_request!())
             .connect_with(agent, move |connection: ConnectionTo<Agent>| async move {
@@ -1276,7 +1483,8 @@ impl Runner {
                 }
                 let desired_effort = if team_route { task.effort.clone() } else { task.effort.clone().or_else(|| capability_store.session_effort(session_id).ok().flatten()) };
                 if let Some(desired) = desired_effort {
-                    match apply_effort(&foreground, &capability_store, session_id, Some(&desired)).await {
+                    let mut changed = false;
+                    match apply_effort(&foreground, &capability_store, session_id, Some(&desired), &mut changed).await {
                         Ok(actual) if task.effort.is_none() => {
                             if let Err(error) = capability_store.set_session_effort(session_id, actual.as_deref()) {
                                 if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"text": format!("Could not save applied effort: {error}")})); }
@@ -1483,6 +1691,9 @@ pub fn runner_stop(runner: State<'_, Runner>, session_id: i64, task_id: String) 
 /// @adr ADR-0013.D4
 #[tauri::command]
 pub fn runner_running_count(runner: State<'_, Runner>) -> Result<usize, String> { runner.running_count() }
+/// @adr ADR-0030.D2
+#[tauri::command]
+pub fn runner_running_team_status(runner: State<'_, Runner>) -> Result<TeamRuntimeSnapshot, String> { runner.running_team_status() }
 /// @adr ADR-0026.D1
 #[tauri::command]
 pub async fn workspace_prune_worktrees(runner: State<'_, Runner>, repo_path: String) -> Result<workspace::PruneResult, String> {
@@ -1666,7 +1877,7 @@ fn refresh_effort(control: &TaskControl, store: &Store, session_id: i64, configs
     Ok(())
 }
 
-async fn apply_effort(control: &TaskControl, store: &Store, session_id: i64, requested: Option<&str>) -> Result<Option<String>, String> {
+async fn apply_effort(control: &TaskControl, store: &Store, session_id: i64, requested: Option<&str>, applied: &mut bool) -> Result<Option<String>, String> {
     let (connection, session, catalog, value) = {
         let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
         let active = active.as_mut().ok_or("task has no active session")?;
@@ -1682,9 +1893,12 @@ async fn apply_effort(control: &TaskControl, store: &Store, session_id: i64, req
     if changed {
         let option_value = if catalog.kind == "boolean" { SessionConfigOptionValue::from(value == "true") } else { SessionConfigOptionValue::from(SessionConfigValueId::new(value.clone())) };
         let result = match connection.send_request(SetSessionConfigOptionRequest::new(session, SessionConfigId::new(catalog.config_id), option_value)).block_task().await {
-            Ok(response) => refresh_config_modes(control, &response.config_options)
-                .and_then(|_| refresh_config_models(control, &response.config_options, None))
-                .and_then(|_| refresh_effort(control, store, session_id, &response.config_options)),
+            Ok(response) => {
+                *applied = true;
+                refresh_config_modes(control, &response.config_options)
+                    .and_then(|_| refresh_config_models(control, &response.config_options, None))
+                    .and_then(|_| refresh_effort(control, store, session_id, &response.config_options))
+            },
             Err(error) => Err(error.to_string()),
         };
         if let Err(error) = result {
