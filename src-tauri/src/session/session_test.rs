@@ -37,6 +37,27 @@ fn full_text_search_indexes_project_session_and_message() {
     cleanup(&root);
 }
 
+// [ADR-0037.D6] Renames persist, archived sessions can be restored, and deletion rejects active work.
+#[test]
+fn session_management_preserves_and_removes_data() {
+    let (store, root) = store();
+    let id = store.create_session("active").unwrap();
+    rename(&store, id, "  Named session  ").unwrap();
+    assert!(!store.update_generated_title(id, "Generated").unwrap());
+    assert_eq!(store.list_sessions().unwrap()[0].title, "Named session");
+    archive(&store, id, true).unwrap();
+    assert!(search(&store, "Named").unwrap().is_empty());
+    archive(&store, id, false).unwrap();
+    assert_eq!(search(&store, "Named").unwrap().len(), 1);
+    store.create_task(id, "active", "running").unwrap();
+    assert!(delete(&store, id).is_err());
+    store.connection().unwrap().execute("UPDATE tasks SET state = 'completed' WHERE session_id = ?1", [id]).unwrap();
+    delete(&store, id).unwrap();
+    assert!(store.list_sessions().unwrap().is_empty());
+    drop(store);
+    cleanup(&root);
+}
+
 // [ADR-0022.D1] Session effort persists across reopen and unknown sessions are rejected.
 #[test]
 fn session_effort_persists() {

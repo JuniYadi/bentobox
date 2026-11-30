@@ -44,6 +44,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             greet,
             agent::list_detected_harnesses,
@@ -109,7 +110,10 @@ pub fn run() {
             usage::get_session_usage,
             usage::get_account_quota,
             db::db_capability,
-            session::session_search
+            session::session_search,
+            session::session_rename,
+            session::session_archive,
+            session::session_delete
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

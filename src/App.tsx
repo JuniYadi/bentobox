@@ -1,5 +1,8 @@
 import { Chat, RoutingContext } from "./features/session/ChatView";
 import { CommandPalette } from "./features/session/CommandPalette";
+import { sessionArchive, sessionDelete, sessionRename } from "./features/session/api";
+import { projectRemove } from "./features/project/api";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, GitBranch, PanelRight, Search, Settings2 } from "lucide-react";
 import { Button } from "./components/ui/button";
@@ -102,6 +105,9 @@ export default function App() {
   eventsRef.current = events;
   const eventsGeneration = useRef(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [removeCandidate, setRemoveCandidate] = useState<{ kind: "session"; item: ProjectSession } | { kind: "project"; item: Project } | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const removingRef = useRef(false);
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -143,6 +149,12 @@ export default function App() {
       setActiveSessionId(allSessions.find((session) => assigned.has(session.id))?.id ?? null);
     }).catch(() => { if (!cancelled) setError("Backend isn't available."); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<number>("navigate_session", (event) => { setActiveSessionId(event.payload); setView({ kind: "main" }); }).then((cleanup) => { if (active) unlisten = cleanup; else cleanup(); }).catch((reason) => { console.error("Could not listen for notification navigation", reason); });
+    return () => { active = false; unlisten?.(); };
   }, []);
 
   useEffect(() => {
@@ -353,6 +365,31 @@ export default function App() {
     catch (reason) { setError(`Could not add project: ${String(reason)}`); }
     finally { addingProjectRef.current = false; setAddingProject(false); }
   }
+  async function renameSession(id: number, title: string) {
+    try { await sessionRename(id, title); setConversation((current) => ({ ...current, sessions: withSessionTitle(current.sessions, id, title) })); await reloadProjects(); setError(null); }
+    catch (reason) { setError(`Could not rename session: ${String(reason)}`); }
+  }
+  async function archiveSession(id: number, archived: boolean) {
+    try { await sessionArchive(id, archived); await reloadProjects(); if (archived && activeSessionIdRef.current === id) setActiveSessionId(null); setError(null); }
+    catch (reason) { setError(`Could not archive session: ${String(reason)}`); }
+  }
+  async function confirmRemove() {
+    if (!removeCandidate || removingRef.current) return;
+    removingRef.current = true;
+    setRemoving(true);
+    try {
+      if (removeCandidate.kind === "session") {
+        await sessionDelete(removeCandidate.item.id);
+        setConversation((current) => ({ ...current, sessions: current.sessions.filter((session) => session.id !== removeCandidate.item.id) }));
+        if (activeSessionIdRef.current === removeCandidate.item.id) setActiveSessionId(null);
+      } else {
+        await projectRemove(removeCandidate.item.id);
+        if (activeSessionProjectId === removeCandidate.item.id) setActiveSessionId(null);
+      }
+      await reloadProjects(); setError(null); setRemoveCandidate(null);
+    } catch (reason) { setError(`Could not remove ${removeCandidate.kind}: ${String(reason)}`); setRemoveCandidate(null); }
+    finally { removingRef.current = false; setRemoving(false); }
+  }
   async function toggleWorktree() {
     if (!activeSession || activeProject?.isGit === false) return;
     try {
@@ -516,7 +553,7 @@ export default function App() {
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
             <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <div className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</div> : <><div className="flex h-8 items-center gap-2 px-1"><span className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</span><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions ⌘K</Button></>}</SidebarHeader>
-            <SidebarContent className="min-h-0 overflow-auto px-2">{!leftCollapsed && <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} />}</SidebarContent>
+            <SidebarContent className="min-h-0 overflow-auto px-2">{!leftCollapsed && <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />}</SidebarContent>
             <SidebarFooter className="border-t p-2">{!leftCollapsed && <Button variant="ghost" className="justify-start" onClick={() => setView({ kind: "settings" })}><Settings2 /><span>Settings ⌘,</span></Button>}<Tooltip><TooltipTrigger asChild><Button variant="ghost" className="justify-start" aria-label={leftCollapsed ? "Expand sidebar ⌘B" : "Collapse sidebar ⌘B"} onClick={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }}><PanelRight />{!leftCollapsed && <span>Collapse ⌘B</span>}</Button></TooltipTrigger><TooltipContent>{leftCollapsed ? "Expand sidebar ⌘B" : "Collapse sidebar ⌘B"}</TooltipContent></Tooltip></SidebarFooter>
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
@@ -530,6 +567,7 @@ export default function App() {
         <AlertDialog open={stopCandidate !== null} onOpenChange={(open) => { if (!open && !stoppingRef.current) setStopCandidate(null); }}>
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Stop this agent?</AlertDialogTitle><AlertDialogDescription>The current run will stop. Completed work remains saved.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={stoppingTaskId !== null}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={stoppingTaskId !== null} onClick={() => void confirmStopChatTask()}>Stop agent</Button></AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
+        <AlertDialog open={removeCandidate !== null} onOpenChange={(open) => { if (!open && !removing) setRemoveCandidate(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{removeCandidate?.kind === "session" ? `Delete session '${removeCandidate.item.title}'?` : `Remove project '${removeCandidate?.item.name}'?`}</AlertDialogTitle><AlertDialogDescription>{removeCandidate?.kind === "session" ? "This permanently deletes the session and its events." : "The project will be removed from BentoBox. Files on disk will not be deleted."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={removing} onClick={() => void confirmRemove()}>{removeCandidate?.kind === "session" ? "Delete" : "Remove"}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onSelect={(result) => { if (result.projectId !== null) { setExpanded((value) => ({ ...value, [result.projectId!]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); } if (result.sessionId !== null) setActiveSessionId(result.sessionId); setView({ kind: "main" }); }} />
         <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" /><Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg"><Dialog.Title className="text-lg font-semibold">Keyboard shortcuts</Dialog.Title><Dialog.Description className="sr-only">BentoBox keyboard shortcuts</Dialog.Description><ul className="my-4 space-y-2 text-sm">{[["Search", "K"], ["New session", "N"], ["Toggle sidebar", "B"], ["Toggle agent panel", "⌥B"], ["Settings", ","], ["Keyboard shortcuts", "/"]].map(([label, key]) => <li key={label} className="flex justify-between"><span>{label}</span><kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+"}{key}</kbd></li>)}<li className="flex justify-between"><span>Send message</span><kbd>Enter</kbd></li><li className="flex justify-between"><span>New line</span><kbd>Shift+Enter</kbd></li></ul><Dialog.Close asChild><Button variant="outline" aria-label="Close shortcuts">Close</Button></Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root>
       </div>

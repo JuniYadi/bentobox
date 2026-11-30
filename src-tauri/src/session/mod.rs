@@ -4,6 +4,7 @@
 // @adr ADR-0011.D1
 // @adr ADR-0022.D1
 // @adr ADR-0037.D5
+// @adr ADR-0037.D6
 mod store;
 use crate::db::Store;
 use serde::{Deserialize, Serialize};
@@ -372,6 +373,49 @@ fn search(store: &Store, query: &str) -> Result<Vec<SearchResult>, String> {
 pub async fn session_search(store: State<'_, Store>, query: String) -> Result<Vec<SearchResult>, String> {
     search(&store, &query)
 }
+
+fn rename(store: &Store, id: i64, title: &str) -> Result<(), String> {
+    let title = title.trim();
+    if title.is_empty() { return Err("Session name cannot be empty".into()); }
+    let mut conn = store.connection()?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if tx.execute("UPDATE sessions SET title = ?2 WHERE id = ?1", rusqlite::params![id, title]).map_err(|e| e.to_string())? == 0 { return Err("unknown session".into()); }
+    tx.execute("INSERT INTO session_title_state (session_id, custom) VALUES (?1, 1) ON CONFLICT(session_id) DO UPDATE SET custom = 1", [id]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn archive(store: &Store, id: i64, archived: bool) -> Result<(), String> {
+    let conn = store.connection()?;
+    if conn.execute("UPDATE sessions SET archived = ?2 WHERE id = ?1", rusqlite::params![id, archived]).map_err(|e| e.to_string())? == 0 { return Err("unknown session".into()); }
+    Ok(())
+}
+
+fn delete(store: &Store, id: i64) -> Result<(), String> {
+    use rusqlite::OptionalExtension;
+    let mut conn = store.connection()?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let state: Option<String> = tx.query_row("SELECT state FROM sessions WHERE id = ?1", [id], |row| row.get(0)).optional().map_err(|e| e.to_string())?;
+    if state.is_none() { return Err("unknown session".into()); }
+    let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE session_id = ?1 AND state IN ('running', 'review')) OR EXISTS(SELECT 1 FROM session_plans, json_each(session_plans.plan, '$.tasks') WHERE session_id = ?1 AND json_extract(json_each.value, '$.status') IN ('running', 'review'))", [id], |row| row.get(0)).map_err(|e| e.to_string())?;
+    if active { return Err("Cannot delete a session with active tasks".into()); }
+    for table in ["task_dependencies", "events", "tasks", "session_plans", "session_title_state"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id]).map_err(|e| e.to_string())?;
+    }
+    tx.execute("DELETE FROM sessions WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// @adr ADR-0037.D6
+#[tauri::command]
+pub async fn session_rename(store: State<'_, Store>, session_id: i64, title: String) -> Result<(), String> { rename(&store, session_id, &title) }
+
+/// @adr ADR-0037.D6
+#[tauri::command]
+pub async fn session_archive(store: State<'_, Store>, session_id: i64, archived: bool) -> Result<(), String> { archive(&store, session_id, archived) }
+
+/// @adr ADR-0037.D6
+#[tauri::command]
+pub async fn session_delete(store: State<'_, Store>, session_id: i64) -> Result<(), String> { delete(&store, session_id) }
 
 #[cfg(test)]
 #[path = "session_test.rs"]

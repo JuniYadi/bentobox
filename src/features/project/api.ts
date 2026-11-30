@@ -22,6 +22,7 @@ export interface ProjectSession {
   lastActivityAt: string;
   state: ProjectSessionState;
   taskStatuses: string[];
+  archived?: boolean;
 }
 
 /** @adr ADR-0016.D2 */
