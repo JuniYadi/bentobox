@@ -639,6 +639,27 @@ fn session_controls_do_not_stop_on_rejected_validation() { // [ADR-0026.D1]
     assert!(!*control.stop.borrow());
 }
 
+
+#[test]
+fn stop_before_prompt_dispatch_leaves_message_undelivered() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, control, stop, task) = setup();
+        runner.launch = Arc::new(|_| Some(launch("steer")));
+        session::propose(&runner.store, session_id, vec![task.clone()]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        session::transition(&runner.store, session_id, "task", "running").unwrap();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.run_task(session_id, task, cwd, control, stop).await });
+        wait_for(&runner.store, session_id, "permission_request", 1).await;
+        runner.send(session_id, "task", "late prompt".into()).unwrap();
+        runner.stop(session_id, "task").unwrap();
+        handle.await.unwrap();
+        let events = runner.store.events(session_id, 0, 100).unwrap();
+        assert!(!events.iter().any(|e| e.kind == "user_message" && e.payload["text"] == "late prompt"));
+        assert!(events.iter().any(|e| e.kind == "undelivered_message" && e.payload["text"] == "late prompt"));
+    });
+}
 #[test]
 fn schedule_ignores_sessions_removed_from_registry() { // [ADR-0026.D1]
     let (runner, session_id, _, _, task) = setup();
