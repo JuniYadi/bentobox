@@ -117,3 +117,21 @@ test("[ADR-0034.D1] a dismissed failure does not hide another session's failure"
   await act(async () => root!.render(render(2)));
   expect(container.querySelector("#error-banner")).not.toBeNull();
 });
+
+test("[ADR-0034.D1] Enter sends while Shift+Enter and WebKit IME confirmation do not", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  let sends = 0;
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => root!.render(<TooltipProvider><Chat session={session} plan={null} selectedHarness="omp" prompt="Inspect the files" onSend={() => { sends++; }} onPromptChange={() => {}} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} error={null} loading={false} /></TooltipProvider>));
+  const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  for (const options of [{ keyCode: 229, isComposing: false }, { keyCode: 13, isComposing: true }, { keyCode: 13, shiftKey: true }]) {
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options });
+    await act(async () => { input.dispatchEvent(event); });
+    expect(sends).toBe(0);
+    expect(event.defaultPrevented).toBe(false);
+  }
+  const enter = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+  await act(async () => { input.dispatchEvent(enter); });
+  expect(sends).toBe(1);
+  expect(enter.defaultPrevented).toBe(true);
+});

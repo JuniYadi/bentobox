@@ -118,7 +118,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
           onChange={(event) => { onPromptChange(event.target.value); setCaret(event.target.selectionStart); setSuggestionIndex(0); }}
           onSelect={(event) => { setCaret(event.currentTarget.selectionStart); setSuggestionIndex(0); }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               if (suggestions.length > 0) {
                 event.preventDefault();
                 selectSuggestion(suggestions[suggestionIndex % suggestions.length].value);
