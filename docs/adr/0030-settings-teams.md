@@ -3,25 +3,25 @@ adr: ADR-0030
 decisions:
   D1:
     title: Navigate full-width settings from the workspace shell
-    state: proposed
+    state: accepted
     paths: ["src/features/settings/**", "src/features/project/**", "src/features/workspace/**"]
     protected: false
     use_cases: [TEAMS-1, TEAMS-2, TEAMS-3]
   D2:
     title: Edit and generate role-based fallback teams with explicit preview
-    state: proposed
+    state: accepted
     paths: ["src/features/settings/**", "src/features/teams/**", "src-tauri/src/teams/**", "src-tauri/src/runner/**"]
     protected: false
     use_cases: [TEAMS-4, TEAMS-5]
   D3:
     title: Configure general preferences and detected harnesses
-    state: proposed
+    state: accepted
     paths: ["src/features/settings/**", "src/features/harness-paths/**", "src-tauri/src/settings/**", "src-tauri/src/agent/**"]
     protected: false
     use_cases: [TEAMS-6, TEAMS-7]
   D4:
     title: Configure routing, GitHub, worktrees and keyboard bindings
-    state: proposed
+    state: accepted
     paths: ["src/features/settings/**", "src/features/teams/**", "src/features/github/**", "src/features/workspace/**", "src-tauri/src/settings/**"]
     protected: false
     use_cases: [TEAMS-8, TEAMS-9, TEAMS-10, TEAMS-11]

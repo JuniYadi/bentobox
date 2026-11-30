@@ -3,25 +3,25 @@ adr: ADR-0031
 decisions:
   D1:
     title: Present conversational turns and shell navigation in a quiet primary chat timeline with grouped tool activity
-    state: proposed
+    state: accepted
     paths: ["src/features/session/**", "src/features/agent-detail/**", "src/components/layout/**"]
     protected: false
     use_cases: ["CHAT-1", "CHAT-2", "CHAT-3", "CHAT-10"]
   D2:
     title: Handle interactive permission requests and session execution modes inline with scoped grant rules
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/runner/**", "src/features/runner/**", "src/features/agent-detail/**"]
     protected: false
     use_cases: ["CHAT-4", "CHAT-7"]
   D3:
     title: Support direct multi-turn prompt submission with per-session concise and worktree switches
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/runner/**", "src-tauri/src/session/**", "src/features/session/**", "src/features/runner/**"]
     protected: false
     use_cases: ["CHAT-5", "CHAT-8", "CHAT-9"]
   D4:
     title: Expose composer harness and model catalog selection menus backed by advertised capability discovery
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/agent/**", "src/features/agent/**", "src/features/picker/**"]
     protected: false
     use_cases: ["CHAT-6"]

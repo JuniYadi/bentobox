@@ -3,25 +3,25 @@ adr: ADR-0035
 decisions:
   D1:
     title: Show agent identity, current work and authored plan in one progress panel
-    state: proposed
+    state: accepted
     paths: ["src/features/agent-detail/**", "src/features/session/**", "src-tauri/src/runner/**", "src-tauri/src/db/**", "src/App.tsx"]
     protected: false
     use_cases: [PROG-1, PROG-2, PROG-9]
   D2:
     title: Show grouped tool steps and per-file unified diffs
-    state: proposed
+    state: accepted
     paths: ["src/features/agent-detail/**", "src-tauri/src/runner/**", "src-tauri/src/db/**"]
     protected: false
     use_cases: [PROG-3, PROG-4]
   D3:
     title: Keep task usage and raw event access alongside progress
-    state: proposed
+    state: accepted
     paths: ["src/features/agent-detail/**", "src/features/usage/**", "src-tauri/src/db/**"]
     protected: false
     use_cases: [PROG-5, PROG-6]
   D4:
     title: Confirm agent stop and offer the worktree in the editor
-    state: proposed
+    state: accepted
     paths: ["src/features/agent-detail/**", "src/features/workspace/**", "src/features/runner/**", "src-tauri/src/runner/**", "src-tauri/src/workspace/**", "src/App.tsx"]
     protected: false
     use_cases: [PROG-7, PROG-8]

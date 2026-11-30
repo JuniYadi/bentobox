@@ -3,25 +3,25 @@ adr: ADR-0033
 decisions:
   D1:
     title: Render harness inventory cards with transport, detection state, and auth status
-    state: proposed
+    state: accepted
     paths: ["src/features/settings/**", "src/features/harness-paths/**", "src/features/auth/**"]
     protected: false
     use_cases: [HARN-1, HARN-7]
   D2:
     title: Validate executable overrides via --version before saving and permit resetting to PATH auto-detection
-    state: proposed
+    state: accepted
     paths: ["src/features/settings/**", "src/features/harness-paths/**", "src-tauri/src/harness_paths/**"]
     protected: false
     use_cases: [HARN-2, HARN-3, HARN-4, HARN-8]
   D3:
     title: Configure and validate adapter launcher overrides under advanced disclosure for wrapped ACP agents
-    state: proposed
+    state: accepted
     paths: ["src/features/settings/**", "src/features/harness-paths/**", "src-tauri/src/harness_paths/**", "src-tauri/src/agent/**"]
     protected: false
     use_cases: [HARN-5]
   D4:
     title: Provide settings pane navigation and return flow to composer session picker
-    state: proposed
+    state: accepted
     paths: ["src/features/settings/**"]
     protected: false
     use_cases: [HARN-6]

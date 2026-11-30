@@ -3,25 +3,25 @@ adr: ADR-0032
 decisions:
   D1:
     title: Two-pane composer picker popover with cross-harness model search and keyboard navigation
-    state: proposed
+    state: accepted
     paths: ["src/App.tsx", "src/features/picker/**", "src/features/session/**", "src/features/agent/**", "src/components/ui/**"]
     protected: false
     use_cases: [PICK-1, PICK-2, PICK-3, PICK-4, PICK-8]
   D2:
     title: Dynamic off-canvas reasoning effort flyout anchored to active model options
-    state: proposed
+    state: accepted
     paths: ["src/features/picker/**", "src/features/session/**", "src/features/runner/**", "src-tauri/src/runner/**", "src-tauri/src/session/**"]
     protected: false
     use_cases: [PICK-5]
   D3:
     title: Persistent favorites management across composite harness, model, and effort tuples
-    state: proposed
+    state: accepted
     paths: ["src/features/favorites/**", "src-tauri/src/favorites/**", "src-tauri/src/db/**", "src-tauri/src/lib.rs"]
     protected: false
     use_cases: [PICK-6]
   D4:
     title: Composer auxiliary routing shortcuts, session mode options, and execution controls
-    state: proposed
+    state: accepted
     paths: ["src/features/harness-paths/**", "src/features/session/**", "src-tauri/src/session/**", "src/App.tsx"]
     protected: false
     use_cases: [PICK-7, PICK-9, PICK-10, PICK-11]
