@@ -18,7 +18,7 @@ test("[ADR-0037.D6] archived sessions are hidden until Show archived is selected
   await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: sessions }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onCreateSession={() => {}} /></SidebarProvider>));
   expect(container.textContent).toContain("Current");
   expect(container.textContent).not.toContain("Archived");
-  await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('[role="switch"]')!.click(); });
   expect(container.textContent).toContain("Archived");
   await act(async () => root.unmount());
   container.remove();

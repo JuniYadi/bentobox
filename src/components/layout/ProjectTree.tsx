@@ -5,6 +5,7 @@ import { Skeleton } from "../ui/skeleton";
 import { useState } from "react";
 import { ContextMenu } from "radix-ui";
 import { Input } from "../ui/input";
+import { Button } from "../ui/button";
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0019.D1 */
@@ -56,16 +57,21 @@ function SessionRow({ item, active, onSelect, onRename, onArchive, onDelete }: {
 /** @adr ADR-0019.D1 */
 /** @adr ADR-0019.D2 */
 /** @adr ADR-0027.D1 */
-export function ProjectTree({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, creatingSession = false, onAddProject, onToggleProject, onSelectSession, onCreateSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject }: ProjectTreeProps) {
+export function ProjectTree(props: ProjectTreeProps) {
+  return <SidebarGroup>
+    <SidebarGroupLabel>Projects</SidebarGroupLabel>
+    <SidebarGroupAction aria-label="Add project" title="Add project" onClick={props.onAddProject}><Plus /></SidebarGroupAction>
+    <ProjectTreeContent {...props} />
+  </SidebarGroup>;
+}
+
+function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, creatingSession = false, onToggleProject, onSelectSession, onCreateSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject }: ProjectTreeProps) {
   const [showArchived, setShowArchived] = useState(false);
   const search = filter.toLowerCase();
   const matches = projects.filter((project) => (project.name + " " + (sessionsByProject[project.id] ?? []).map((session) => session.title).join(" ")).toLowerCase().includes(search));
-  return <SidebarGroup>
-    <SidebarGroupLabel>Projects</SidebarGroupLabel>
-    <SidebarGroupAction aria-label="Add project" title="Add project" onClick={onAddProject}><Plus /></SidebarGroupAction>
-    <SidebarGroupContent>
+  return <SidebarGroupContent>
       {loading && <div aria-busy="true" aria-label="Loading project tree" className="space-y-3 px-2 py-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="ml-4 h-4 w-4/5" /><Skeleton className="ml-4 h-4 w-3/5" /></div>}
-      <label className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />Show archived</label>
+      <Button type="button" variant="ghost" role="switch" aria-checked={showArchived} className="h-7 justify-start px-2 text-xs text-muted-foreground" onClick={() => setShowArchived((value) => !value)}>Show archived {showArchived ? "on" : "off"}</Button>
       {matches.map((project) => {
         const sessions = (sessionsByProject[project.id] ?? []).filter((item) => (showArchived || !item.archived) && (project.name.toLowerCase().includes(search) || item.title.toLowerCase().includes(search)));
         const isOpen = expanded[project.id] ?? true;
@@ -81,6 +87,5 @@ export function ProjectTree({ projects, sessionsByProject, unassignedSessions = 
       })}
       {unassignedSessions.length > 0 && <SidebarMenu><SidebarMenuItem><div className="px-2 py-1 text-sm text-muted-foreground">Unassigned</div>{unassignedSessions.filter((item) => (showArchived || !item.archived) && (item.title.toLowerCase().includes(search) || "unassigned".includes(search))).map((item) => <SessionRow key={item.id} item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onDelete={onDeleteSession} />)}</SidebarMenuItem></SidebarMenu>}
       {!loading && !projects.length && <p className="px-2 py-3 text-sm text-muted-foreground">No projects registered.</p>}
-    </SidebarGroupContent>
-  </SidebarGroup>;
+    </SidebarGroupContent>;
 }
