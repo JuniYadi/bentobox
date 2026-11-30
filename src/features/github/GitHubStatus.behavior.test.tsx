@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act } from "react";
 import type { Root, createRoot as CreateRootType } from "react-dom/client";
@@ -8,6 +8,15 @@ import type { GhStatus } from "./api";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+// Load original module exports before mock.module replaces the IPC boundary for test isolation.
+const core = await import("@tauri-apps/api/core");
+mock.module("@tauri-apps/api/core", () => ({
+  ...core,
+  invoke: async (command: string) => {
+    if (command === "settings_get_all") return {};
+    return null;
+  },
+}));
 let createRoot: typeof CreateRootType;
 let GitHubPanel: typeof PanelType;
 let SettingsView: typeof SettingsType;

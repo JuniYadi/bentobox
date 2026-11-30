@@ -51,6 +51,7 @@ export interface ChatProps {
   pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
   modelCatalog?: ModelCatalog | "loading" | "error";
   onSend?: () => void;
+  onPlanGoal?: () => void;
   events?: DbEvent[] | null;
   eventsError?: string | null;
   eventsTruncated?: boolean;
@@ -205,6 +206,7 @@ export function Chat({
   onPickerSignalHandled,
   pickerCatalogs,
   onSend,
+  onPlanGoal,
   events = null,
   eventsError,
   eventsTruncated,
@@ -343,7 +345,8 @@ export function Chat({
   const currentSendState = showingPlan
     ? { enabled: !!prompt.trim() && !busy && !revisionBusy, reason: null }
     : sendState({ text: prompt, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan });
-  const sendDisabled = !currentSendState.enabled || !session;
+  const sendDisabled = busy || !currentSendState.enabled || !session;
+  const planDisabled = busy || !session || !prompt.trim() || !!(plan && ["Plan", "Approve", "Build", "Review"].includes(plan.phase));
   const send = showingPlan ? () => void reviseFromComposer() : onSend;
   const tasks = plan?.tasks ?? [];
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
@@ -639,6 +642,7 @@ export function Chat({
               Worktree
             </label>
           )}
+          {onPlanGoal && <Button type="button" variant="outline" size="sm" disabled={planDisabled} onClick={onPlanGoal}>Create plan</Button>}
           <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>
         </div>
       </form>

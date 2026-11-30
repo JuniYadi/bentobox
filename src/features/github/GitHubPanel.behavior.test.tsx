@@ -21,6 +21,8 @@ let removalArgs: unknown;
 let actionRequest: () => Promise<unknown> = async () => undefined;
 let dirty = false;
 let statusProbes = 0;
+let settingsRequest: () => Promise<Record<string, string | boolean>> = async () => ({});
+let listCalls: Array<Record<string, unknown> | undefined> = [];
 let handler: ((command: string, args?: Record<string, unknown>) => unknown) | null = null;
 // Other test files replace @tauri-apps/api/core process-wide, so route IPC through the same mechanism.
 mock.module("@tauri-apps/api/core", () => ({
@@ -32,7 +34,8 @@ mock.module("@tauri-apps/api/core", () => ({
 function installIpc() {
   handler = (command, args) => {
     if (command === "gh_check_status") { statusProbes++; return { installed: true, authenticated: true, username: "juni" }; }
-    if (command === "gh_list_issues" || command === "gh_list_prs") return list();
+    if (command === "settings_get_all") return settingsRequest();
+    if (command === "gh_list_issues" || command === "gh_list_prs") { listCalls.push(args); return list(); }
     if (command === "gh_get_detail") { detailArgs = args; return detailRequest(); }
     if (command === "gh_workspace_status") return ["main", dirty];
     if (command === "list_worktrees") return worktrees;
@@ -48,11 +51,55 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function render() { await act(async () => { root.render(<GitHubPanel projectPath="/repo" />); await flush(); }); }
 async function click(element: Element) { await act(async () => { (element as HTMLElement).click(); await flush(); }); }
 function button(text: string) { const result = Array.from(container.querySelectorAll("button")).find((entry) => entry.textContent?.includes(text)); if (!result) throw new Error(`Button not found: ${text}`); return result; }
-beforeEach(() => { localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
+beforeEach(() => { localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; listCalls = []; settingsRequest = async () => ({}); actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); handler = null; });
 afterAll(() => { GlobalRegistrator.unregister(); });
 
 describe("GitHub panel behavior", () => {
+  test("[ADR-0026.D1] IPC status failures show retry rather than claiming the CLI is missing", async () => {
+    const original = handler!;
+    handler = (command, args) => command === "gh_check_status" ? Promise.reject(new Error("bridge disconnected")) : original(command, args);
+    await render();
+    expect(container.textContent).toContain("bridge disconnected");
+    expect(container.textContent).not.toContain("GitHub CLI not available");
+    expect(container.querySelector('[aria-label="Loading GitHub items"]')).toBeNull();
+    handler = original;
+    await click(button("Retry"));
+    expect(container.textContent).toContain("Example issue");
+  });
+  test("[ADR-0030.D4] first query waits for saved defaults and project choices override them", async () => {
+    const settings = Promise.withResolvers<Record<string, string | boolean>>();
+    settingsRequest = () => settings.promise;
+    await render();
+    expect(listCalls).toHaveLength(0);
+    await act(async () => { settings.resolve({ "github.default_state": "closed", "github.assigned_to_me": true }); await flush(); });
+    expect(listCalls[0]).toMatchObject({ state: "closed", assigned: true });
+    await click(button("All"));
+    await click(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
+    await act(async () => { root.unmount(); root = createRoot(container); root.render(<GitHubPanel projectPath="/repo" />); await flush(); });
+    expect(listCalls[listCalls.length - 1]).toMatchObject({ state: "all", assigned: false });
+  });
+  test("[ADR-0030.D4] failed settings loading is visible and retry reloads before querying", async () => {
+    settingsRequest = async () => { throw new Error("settings unavailable"); };
+    await render();
+    expect(container.textContent).toContain("settings unavailable");
+    expect(listCalls).toHaveLength(0);
+    settingsRequest = async () => ({ "github.default_state": "all" });
+    await click(button("Retry"));
+    expect(listCalls[0]).toMatchObject({ state: "all" });
+  });
+  test("[ADR-0036.D2] error and cancelled checks fail in list and detail", async () => {
+    const checks = [{ name: "API", state: "ERROR" }, { name: "Build", conclusion: "CANCELLED" }];
+    list = async () => [{ ...issue, title: "Example PR", statusCheckRollup: checks }];
+    detailRequest = async () => ({ ...detail, statusCheckRollup: checks });
+    await render(); await click(button("PRs"));
+    expect(button("Example PR").querySelector('[title="CI failing"]')).not.toBeNull();
+    await click(button("Example PR"));
+    for (const name of ["API", "Build"]) {
+      const row = [...container.querySelectorAll("span")].find((element) => element.textContent === name)!.parentElement!;
+      expect(row.querySelector(".bg-danger")).not.toBeNull();
+    }
+  });
   test("[ADR-0036.D1] rejection clears loading and offers retry", async () => {
     list = async () => { throw new Error("network unavailable"); };
     await render();

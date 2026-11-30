@@ -6,6 +6,7 @@ import type { createRoot as CreateRoot, Root } from "react-dom/client";
 import { ipc } from "./test-ipc";
 
 GlobalRegistrator.register();
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const writes: Array<[string, unknown]> = [];
 let SettingsView: typeof SettingsViewType;
 let createRoot: typeof CreateRoot;
@@ -64,6 +65,28 @@ describe("[ADR-0030.D1] settings navigation", () => {
     await act(async () => { view.render(<SettingsView onClose={() => {}} checkStatus={async () => ({ installed: false, authenticated: false, message: "" })} />); });
     expect(element.querySelector('[aria-current="page"]')?.textContent).toBe("GitHub");
     expect(window.location.hash).toBe("#github");
+    await act(async () => view.unmount()); element.remove();
+  });
+  test("shows a description appropriate to each settings section", async () => {
+    ipc.handler = async (command) => command === "settings_get_all" ? {} : [];
+    window.history.replaceState(null, "", "#teams");
+    const element = document.createElement("div"); document.body.appendChild(element);
+    const view = createRoot(element);
+    await act(async () => { view.render(<SettingsView onClose={() => {}} checkStatus={async () => ({ installed: false, authenticated: false, message: "" })} />); });
+    const descriptions: Record<string, string> = {
+      General: "Personalize your workspace and app preferences.",
+      Harnesses: "Agent CLIs BentoBox can start.",
+      Teams: "Configure roles and ordered model fallbacks for your agents.",
+      Routing: "Set routing and approval preferences for your agents.",
+      Updates: "Manage application updates.",
+      GitHub: "Connect your workflow using the GitHub CLI.",
+      Worktrees: "Control isolated working directories and cleanup.",
+      Keybindings: "Find and customize keyboard shortcuts.",
+    };
+    for (const [section, description] of Object.entries(descriptions)) {
+      await act(async () => { Array.from(element.querySelectorAll<HTMLButtonElement>("nav button")).find((button) => button.textContent === section)!.click(); });
+      expect(element.querySelector("main h1")?.parentElement?.textContent).toContain(description);
+    }
     await act(async () => view.unmount()); element.remove();
   });
 });

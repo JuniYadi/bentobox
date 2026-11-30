@@ -55,6 +55,23 @@ test("[ADR-0034.D2] renders assistant and user text with Markdown formatting", a
   expect(container.querySelector("script, img")).toBeNull();
 });
 
+test("[ADR-0034.D2] fenced code tokens have theme-aware syntax styles", async () => {
+  // React DOM and components must load after HappyDOM GlobalRegistrator registers global window/document
+  const { Markdown } = await import("../../components/markdown/Markdown");
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Markdown source={'```js\nconst greeting = "hello";\n```\n\n```unknown\nplain text\n```'} />); });
+
+  expect(container.querySelector(".markdown pre code .hljs-keyword")?.textContent).toBe("const");
+  expect(container.querySelector(".markdown pre code .hljs-string")?.textContent).toBe('"hello"');
+  expect(container.querySelectorAll("pre code")[1].textContent).toBe("plain text");
+
+  const css = await Bun.file(new URL("../../styles/globals.css", import.meta.url)).text();
+  expect(css).toMatch(/\.markdown pre code \.hljs-string[\s\S]*?\{\s*color:\s*var\(--muted-foreground\)/);
+  expect(css).toMatch(/\.markdown pre code \.hljs-keyword[\s\S]*?\{\s*color:\s*var\(--foreground\);\s*font-weight:\s*700/);
+});
+
 test("[ADR-0034.D2] code copy reports an unavailable clipboard", async () => {
   const { Markdown } = await import("../../components/markdown/Markdown");
   const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");

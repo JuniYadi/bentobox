@@ -32,3 +32,21 @@
   }
 }
 
+/* Syntax colors use the theme's readable foreground tokens in both themes. */
+.markdown pre code { color: var(--foreground); }
+.markdown pre code .hljs-comment,
+.markdown pre code .hljs-quote { color: var(--muted-foreground); font-style: italic; }
+.markdown pre code .hljs-string,
+.markdown pre code .hljs-regexp,
+.markdown pre code .hljs-attr,
+.markdown pre code .hljs-attribute,
+.markdown pre code .hljs-addition { color: var(--muted-foreground); }
+.markdown pre code .hljs-keyword,
+.markdown pre code .hljs-selector-tag,
+.markdown pre code .hljs-literal,
+.markdown pre code .hljs-number,
+.markdown pre code .hljs-built_in,
+.markdown pre code .hljs-title,
+.markdown pre code .hljs-type { color: var(--foreground); font-weight: 700; }
+.markdown pre code .hljs-emphasis { font-style: italic; }
+.markdown pre code .hljs-strong { font-weight: 700; }

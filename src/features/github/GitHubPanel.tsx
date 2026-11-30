@@ -11,7 +11,9 @@ import { Markdown } from "../../components/markdown/Markdown";
 import { listWorktrees, removeWorktree, type Worktree } from "../workspace/api";
 import {
   checkGitHubStatus,
+  classifyGhCheck,
   executeGitHubItemAction,
+  getCiRollupStatus,
   getGitHubDetail,
   getGitHubWorkspaceStatus,
   listGitHubIssues,
@@ -22,6 +24,7 @@ import {
   type GhPullRequest,
   type GhStatus,
 } from "./api";
+import { settingsGetAll, type SettingValue } from "../settings/api";
 import { buildAgentPrompt } from "./prompt";
 
 export type GitHubItem = (GhIssue | GhPullRequest) & { kind: "issue" | "pr" };
@@ -36,6 +39,7 @@ export interface GitHubPanelProps {
   onStartSession?: (title: string, promptText: string) => Promise<void>;
   onBranchCheckout?: () => Promise<void> | void;
   checkStatus?: () => Promise<GhStatus>;
+  getSettings?: () => Promise<Record<string, SettingValue>>;
 }
 
 function getCommentCount(item: GitHubItem): number {
@@ -48,18 +52,6 @@ function getCommentCount(item: GitHubItem): number {
   return 0;
 }
 
-function getCiStatus(pr: GhPullRequest): "passing" | "pending" | "failing" | null {
-  const rollup = pr.statusCheckRollup;
-  if (!rollup || rollup.length === 0) return null;
-  const states = rollup.map((c) => (c.conclusion || c.state || c.status || "").toLowerCase());
-  if (states.some((s) => ["failure", "timed_out", "action_required", "failing"].includes(s))) {
-    return "failing";
-  }
-  if (states.some((s) => ["pending", "in_progress", "queued", "expected"].includes(s))) {
-    return "pending";
-  }
-  return "passing";
-}
 
 function getAuthorLogin(author?: { login?: string } | string): string {
   if (!author) return "";
@@ -90,6 +82,7 @@ export function GitHubPanel({
   onStartSession,
   onBranchCheckout,
   checkStatus = checkGitHubStatus,
+  getSettings = settingsGetAll,
 }: GitHubPanelProps) {
   const storageKey = `bentobox:github:${projectPath ?? "default"}`;
   
@@ -111,7 +104,16 @@ export function GitHubPanel({
     }
   });
 
-  const [assignedToMe, setAssignedToMe] = useState(false);
+  const [assignedToMe, setAssignedToMe] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`${storageKey}:assigned`);
+      return saved === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsRevision, setSettingsRevision] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [status, setStatus] = useState<GhStatus | null>(null);
@@ -138,16 +140,93 @@ export function GitHubPanel({
   const currentLoadRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
+    let active = true;
+    setSettingsLoaded(false);
+    setLoading(true);
+    setError(null);
+
+    getSettings()
+      .then((values) => {
+        if (!active) return;
+        let nextTab: "issue" | "pr" = "issue";
+        let nextState: "open" | "closed" | "all" = "open";
+        let nextAssigned = false;
+
+        const globalState = values["github.default_state"];
+        if (globalState === "open" || globalState === "closed" || globalState === "all") {
+          nextState = globalState;
+        }
+        if (typeof values["github.assigned_to_me"] === "boolean") {
+          nextAssigned = values["github.assigned_to_me"];
+        }
+
+        try {
+          const savedTab = localStorage.getItem(`${storageKey}:tab`);
+          if (savedTab === "pr" || savedTab === "issue") {
+            nextTab = savedTab;
+          }
+          const savedState = localStorage.getItem(`${storageKey}:state`);
+          if (savedState === "open" || savedState === "closed" || savedState === "all") {
+            nextState = savedState;
+          }
+          const savedAssigned = localStorage.getItem(`${storageKey}:assigned`);
+          if (savedAssigned !== null) {
+            nextAssigned = savedAssigned === "true";
+          }
+        } catch {}
+
+        setTab(nextTab);
+        setStateFilter(nextState);
+        setAssignedToMe(nextAssigned);
+        setSettingsLoaded(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [projectPath, settingsRevision, getSettings]);
+
+  useEffect(() => {
     try {
       localStorage.setItem(`${storageKey}:tab`, tab);
     } catch {}
   }, [tab, storageKey]);
 
-  useEffect(() => {
+  const handleSelectTab = (newTab: "issue" | "pr") => {
+    setTab(newTab);
+    setSelectedNumber(null);
     try {
-      localStorage.setItem(`${storageKey}:state`, stateFilter);
+      localStorage.setItem(`${storageKey}:tab`, newTab);
     } catch {}
-  }, [stateFilter, storageKey]);
+  };
+
+  const handleSelectState = (newState: "open" | "closed" | "all") => {
+    setStateFilter(newState);
+    try {
+      localStorage.setItem(`${storageKey}:state`, newState);
+    } catch {}
+  };
+
+  const handleToggleAssigned = (newAssigned: boolean) => {
+    setAssignedToMe(newAssigned);
+    try {
+      localStorage.setItem(`${storageKey}:assigned`, String(newAssigned));
+    } catch {}
+  };
+
+  const handleRetry = () => {
+    statusRequestRef.current = null;
+    if (!settingsLoaded) {
+      setSettingsRevision((r) => r + 1);
+    } else {
+      void loadData();
+    }
+  };
 
   useEffect(() => {
     if (!projectPath || tab !== "pr" || !selectedNumber) return;
@@ -167,6 +246,7 @@ export function GitHubPanel({
       statusRequestRef.current = statusRequest;
       const st = await statusRequest.catch((err) => {
         if (statusRequestRef.current === statusRequest) statusRequestRef.current = null;
+        setStatus(null);
         throw err;
       });
       if (request !== listRequestRef.current) return;
@@ -198,9 +278,10 @@ export function GitHubPanel({
   currentLoadRef.current = loadData;
 
   useEffect(() => {
+    if (!settingsLoaded) return;
     void loadData();
     return () => { listRequestRef.current++; };
-  }, [tab, stateFilter, assignedToMe, projectPath, submittedQuery]);
+  }, [settingsLoaded, tab, stateFilter, assignedToMe, projectPath, submittedQuery]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -540,13 +621,12 @@ export function GitHubPanel({
                   <div className="space-y-1">
                     {detail.statusCheckRollup.map((check, idx) => {
                       const state = (check.conclusion || check.state || check.status || "").toLowerCase();
-                      const isPassing = ["success", "passed"].includes(state);
-                      const isFailing = ["failure", "failing", "timed_out", "action_required"].includes(state);
+                      const ciStatus = classifyGhCheck(check);
                       return (
                         <div key={idx} className="flex items-center gap-1.5 text-meta">
                           <span
                             className={`size-2 shrink-0 rounded-full ${
-                              isPassing ? "bg-success" : isFailing ? "bg-danger" : "bg-warning"
+                              ciStatus === "passing" ? "bg-success" : ciStatus === "failing" ? "bg-danger" : "bg-warning"
                             }`}
                           />
                           <span className="truncate">{check.name || check.context || "Check"}</span>
@@ -692,10 +772,7 @@ export function GitHubPanel({
                 className={`h-6 flex-1 rounded-sm text-xs font-medium transition-colors ${
                   tab === "issue" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
                 }`}
-                onClick={() => {
-                  setTab("issue");
-                  setSelectedNumber(null);
-                }}
+                onClick={() => handleSelectTab("issue")}
                 aria-selected={tab === "issue"}
               >
                 Issues
@@ -705,10 +782,7 @@ export function GitHubPanel({
                 className={`h-6 flex-1 rounded-sm text-xs font-medium transition-colors ${
                   tab === "pr" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
                 }`}
-                onClick={() => {
-                  setTab("pr");
-                  setSelectedNumber(null);
-                }}
+                onClick={() => handleSelectTab("pr")}
                 aria-selected={tab === "pr"}
               >
                 PRs
@@ -721,7 +795,7 @@ export function GitHubPanel({
                 className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
                   stateFilter === "open" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
                 }`}
-                onClick={() => setStateFilter("open")}
+                onClick={() => handleSelectState("open")}
               >
                 Open
               </button>
@@ -730,7 +804,7 @@ export function GitHubPanel({
                 className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
                   stateFilter === "closed" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
                 }`}
-                onClick={() => setStateFilter("closed")}
+                onClick={() => handleSelectState("closed")}
               >
                 Closed
               </button>
@@ -739,7 +813,7 @@ export function GitHubPanel({
                 className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
                   stateFilter === "all" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
                 }`}
-                onClick={() => setStateFilter("all")}
+                onClick={() => handleSelectState("all")}
               >
                 All
               </button>
@@ -748,7 +822,7 @@ export function GitHubPanel({
                   type="checkbox"
                   checked={assignedToMe}
                   disabled={!status?.authenticated}
-                  onChange={(e) => setAssignedToMe(e.target.checked)}
+                  onChange={(e) => handleToggleAssigned(e.target.checked)}
                 />
                 Assigned to me
               </label>
@@ -766,7 +840,7 @@ export function GitHubPanel({
                   size="sm"
                   variant="outline"
                   className="h-6 px-2 text-xs"
-                  onClick={() => { statusRequestRef.current = null; void loadData(); }}
+                  onClick={handleRetry}
                   data-feature="GH-5"
                 >
                   <RefreshCw className="mr-1 size-3" />
@@ -807,7 +881,7 @@ export function GitHubPanel({
               ) : (
                 <div className="divide-y border-b">
                   {items.map((item) => {
-                    const ci = item.kind === "pr" ? getCiStatus(item as GhPullRequest) : null;
+                    const ci = item.kind === "pr" ? getCiRollupStatus((item as GhPullRequest).statusCheckRollup) : null;
                     const commentCount = getCommentCount(item);
                     const isSelected = selectedNumber === item.number;
                     const isOpen = item.state.toLowerCase() === "open";

@@ -372,6 +372,132 @@ test("[ADR-0035.D3] raw log discloses its event bound", async () => {
   container.remove();
 });
 
+test("[ADR-0035.D3] raw log distinguishes loading, errors and empty results", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const render = (events: DbEvent[] | null, eventsError?: string) => root.render(
+    <AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} eventsError={eventsError} usage={null} />
+  );
+  await act(async () => { render(null); });
+  await act(async () => { Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Raw log")!.click(); });
+  const dialog = container.querySelector("[role='dialog']")!;
+  expect(dialog.textContent).toContain("Loading events");
+  expect(dialog.textContent).not.toContain("No recorded events");
+  await act(async () => { render(null, "Network unavailable"); });
+  expect(dialog.textContent).toContain("Failed to load events: Network unavailable");
+  expect(dialog.textContent).not.toContain("No recorded events");
+  await act(async () => { render([], "Network unavailable"); });
+  expect(dialog.textContent).toContain("Failed to load events: Network unavailable");
+  expect(dialog.textContent).not.toContain("No recorded events");
+  await act(async () => { render([]); });
+  expect(dialog.textContent).toContain("No recorded events");
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
+
+test("[ADR-0035.D3] raw log keeps loaded events visible when refresh fails", async () => {
+  const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "agent_log", payload: { plan_task_id: sampleTask.id, text: "Previously recorded" }, created_at: "2026-11-30T10:00:00Z" }];
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const render = (eventsError?: string) => root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} eventsError={eventsError} usage={null} />);
+  await act(async () => { render(); });
+  await act(async () => { Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Raw log")!.click(); });
+  await act(async () => { render("Network unavailable"); });
+  const dialog = container.querySelector("[role='dialog']")!;
+  expect(dialog.querySelector("[role='alert']")?.textContent).toContain("Failed to load events: Network unavailable");
+  expect(dialog.querySelector("pre")?.textContent).toContain("Previously recorded");
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
+
+test("[ADR-0035.D4] stop remains pending across running to review", async () => {
+  const request = Promise.withResolvers<void>();
+  const stop = mock(() => request.promise);
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const render = (task: PlanTask) => root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={task} events={[]} usage={null} onStopAgent={stop} />);
+  const button = (label: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label)!;
+  await act(async () => { render(sampleTask); });
+  await act(async () => { button("Stop").click(); });
+  await act(async () => { button("Stop agent").click(); });
+  const dialog = container.querySelector("[role='dialog']");
+  await act(async () => { render({ ...sampleTask, status: "review" }); });
+  expect(container.querySelector("[role='dialog']")).toBe(dialog);
+  expect(button("Stopping…").disabled).toBe(true);
+  expect(button("Stop").disabled).toBe(true);
+  await act(async () => { button("Stop").click(); });
+  expect(stop).toHaveBeenCalledTimes(1);
+  await act(async () => { request.resolve(); });
+  expect(container.querySelector("[role='dialog']")).toBeNull();
+  expect(button("Stop").disabled).toBe(true);
+  await act(async () => { render({ ...sampleTask, status: "completed" }); });
+  await act(async () => { render({ ...sampleTask, status: "review" }); });
+  expect(button("Stop").disabled).toBe(false);
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
+
+test("[ADR-0035.D4] stop remains locked until status changes and resets for another task", async () => {
+  let request = Promise.withResolvers<void>();
+  const stop = mock(() => { request = Promise.withResolvers<void>(); return request.promise; });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const render = (task: PlanTask) => root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={task} events={[]} usage={null} onStopAgent={stop} />);
+  const button = (label: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label)!;
+  await act(async () => { render(sampleTask); });
+  await act(async () => { button("Stop").click(); });
+  await act(async () => { button("Stop agent").click(); });
+  expect(button("Stopping…").disabled).toBe(true);
+  expect(button("Stop").disabled).toBe(true);
+  await act(async () => { request.resolve(); });
+  expect(container.querySelector("[role='dialog']")).toBeNull();
+  expect(button("Stop").disabled).toBe(true);
+  await act(async () => { button("Stop").click(); });
+  expect(stop).toHaveBeenCalledTimes(1);
+  await act(async () => { render({ ...sampleTask, status: "completed" }); });
+  expect(button("Stop").disabled).toBe(true);
+  await act(async () => { render(sampleTask); });
+  expect(button("Stop").disabled).toBe(false);
+  await act(async () => { button("Stop").click(); });
+  await act(async () => { button("Stop agent").click(); });
+  await act(async () => { request.resolve(); });
+  expect(button("Stop").disabled).toBe(true);
+  await act(async () => { render({ ...sampleTask, id: "other-task" }); });
+  expect(button("Stop").disabled).toBe(false);
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
+
+test("[ADR-0035.D4] stop failure allows retry and an old request cannot close another task's dialog", async () => {
+  let request = Promise.withResolvers<void>();
+  const stop = mock(() => { request = Promise.withResolvers<void>(); return request.promise; });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const render = (task: PlanTask) => root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={task} events={[]} usage={null} onStopAgent={stop} />);
+  const button = (label: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label)!;
+  await act(async () => { render(sampleTask); });
+  await act(async () => { button("Stop").click(); });
+  await act(async () => { button("Stop agent").click(); });
+  await act(async () => { request.reject(new Error("Stop failed")); });
+  expect(container.querySelector("[role='dialog']")?.textContent).toContain("Stop failed");
+  expect(button("Stop agent").disabled).toBe(false);
+  await act(async () => { button("Stop agent").click(); });
+  expect(stop).toHaveBeenCalledTimes(2);
+  await act(async () => { render({ ...sampleTask, id: "other-task" }); });
+  expect(button("Stop").disabled).toBe(false);
+  await act(async () => { button("Stop").click(); });
+  await act(async () => { request.resolve(); });
+  expect(container.querySelector("[role='dialog']")?.textContent).toContain("Stop this agent?");
+  expect(button("Stop agent").disabled).toBe(false);
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
+
 describe("[ADR-0035.D4] Stop confirmation and editor actions", () => {
   test("[ADR-0035.D4] requires confirmation before stopping agent and supports cancel/escape", async () => {
     const stopMock = mock(() => Promise.resolve());

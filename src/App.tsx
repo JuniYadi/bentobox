@@ -19,7 +19,7 @@ import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
 import { Onboarding } from "./features/project/Onboarding";
-import { approvePlan, createSession, getPlan, listSessions, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, startDirectRun } from "./features/session/api";
+import { approvePlan, createSession, getPlan, listSessions, planGoal, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, startDirectRun } from "./features/session/api";
 import { buildOneTaskPlan, getComposerHarnessOptions, phaseStepState, resolveSendRoute, sendState, toggleSessionConcise, validateHarnessRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
@@ -111,7 +111,12 @@ export default function App() {
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [eventsTruncated, setEventsTruncated] = useState(false);
   const [approvingSessionId, setApprovingSessionId] = useState<number | null>(null);
-  const sendingRef = useRef(false);
+  const sendingRef = useRef(new Set<number>());
+  const [submitting, setSubmitting] = useState<Set<number>>(() => new Set());
+  function setSessionSubmitting(id: number, busy: boolean) {
+    if (busy) sendingRef.current.add(id); else sendingRef.current.delete(id);
+    setSubmitting((current) => { const next = new Set(current); if (busy) next.add(id); else next.delete(id); return next; });
+  }
   const creatingSessionRef = useRef(false);
   const [creatingSession, setCreatingSession] = useState(false);
   const permissionRequests = useRef(new Set<string>());
@@ -427,57 +432,74 @@ export default function App() {
     setView({ kind: "settings" });
   }
 
+  async function resolveProjectAndGlobalDefaults(project: Project) {
+    const partial: string[] = [];
+    const [projectResult, worktreeResult, effortResult, teamsResult] = await Promise.allSettled([
+      projectSettingsGet(project.id), settingsGet("worktrees.default_opt_in"), settingsGet("routing.default_effort"), teamsList(),
+    ]);
+    if (projectResult.status === "rejected") partial.push(`project defaults (${String(projectResult.reason)})`);
+    if (worktreeResult.status === "rejected") partial.push(`global worktree default (${String(worktreeResult.reason)})`);
+    if (effortResult.status === "rejected") partial.push(`global effort default (${String(effortResult.reason)})`);
+    if (teamsResult.status === "rejected") partial.push(`default teams (${String(teamsResult.reason)})`);
+    const defaults = projectResult.status === "fulfilled" ? projectResult.value : null;
+    const globalWorktree = worktreeResult.status === "fulfilled" && worktreeResult.value === true;
+    const globalEffort = effortResult.status === "fulfilled" && typeof effortResult.value === "string" ? effortResult.value : null;
+    const currentTeams = teamsResult.status === "fulfilled" ? teamsResult.value : [];
+    if (teamsResult.status === "fulfilled") setTeams(currentTeams);
+    return { defaults, globalWorktree, globalEffort, currentTeams, partial };
+  }
+  async function applySessionDefaults(
+    session: Session,
+    defaults: { model: string | null; harness: string | null } | null,
+    defaultEffort: string | null,
+    defaultTeam: string | null,
+    partial: string[]
+  ) {
+    if (defaults?.model) {
+      try {
+        await sessionSetModel(session.id, defaults.model);
+        session.model = defaults.model;
+        setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, model: defaults.model } : item) }));
+      } catch (reason) { partial.push(`default model (${String(reason)})`); }
+    }
+    if (defaultEffort) {
+      try {
+        await sessionSetEffort(session.id, defaultEffort);
+        session.effort = defaultEffort;
+        setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, effort: defaultEffort } : item) }));
+      } catch (reason) { partial.push(`default effort (${String(reason)})`); }
+    }
+    if (defaultTeam) {
+      try {
+        await sessionSetTeam(session.id, defaultTeam);
+        session.team = defaultTeam;
+        setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, team: defaultTeam } : item) }));
+      } catch (reason) { partial.push(`default team (${String(reason)})`); }
+    }
+    if (defaults?.harness) {
+      try {
+        await sessionSetHarness(session.id, defaults.harness);
+        session.harness = defaults.harness;
+        setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, harness: defaults.harness } : item) }));
+        if (activeSessionIdRef.current === session.id) setSelectedHarness(defaults.harness);
+      } catch (reason) { partial.push(`default harness (${String(reason)})`); }
+    }
+  }
   async function createNewSession(project: Project) {
     if (creatingSessionRef.current) return;
     creatingSessionRef.current = true;
     setCreatingSession(true);
     let createdSessionId: number | null = null;
     try {
-      const partial: string[] = [];
-      const [projectResult, worktreeResult, effortResult, teamsResult] = await Promise.allSettled([
-        projectSettingsGet(project.id), settingsGet("worktrees.default_opt_in"), settingsGet("routing.default_effort"), teamsList(),
-      ]);
-      if (projectResult.status === "rejected") partial.push(`project defaults (${String(projectResult.reason)})`);
-      if (worktreeResult.status === "rejected") partial.push(`global worktree default (${String(worktreeResult.reason)})`);
-      if (effortResult.status === "rejected") partial.push(`global effort default (${String(effortResult.reason)})`);
-      if (teamsResult.status === "rejected") partial.push(`default teams (${String(teamsResult.reason)})`);
-      const defaults = projectResult.status === "fulfilled" ? projectResult.value : null;
-      const globalWorktree = worktreeResult.status === "fulfilled" && worktreeResult.value === true;
-      const globalEffort = effortResult.status === "fulfilled" && typeof effortResult.value === "string" ? effortResult.value : null;
-      const currentTeams = teamsResult.status === "fulfilled" ? teamsResult.value : [];
-      if (teamsResult.status === "fulfilled") setTeams(currentTeams);
+      const { defaults, globalWorktree, globalEffort, currentTeams, partial } = await resolveProjectAndGlobalDefaults(project);
       const defaultEffort = defaults?.effort ?? globalEffort;
       const defaultTeam = defaults?.team ?? currentTeams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? null;
       const created = await createSession("New session", project.id, project.isGit && (defaults?.worktree ?? globalWorktree), project.rootPath);
       createdSessionId = created.id;
-      const session = { ...created, subAgents: [] };
+      const session: Session = { ...created, subAgents: [] };
       setReopenPickerOnReturn(false); setOpenPickerSignal(0);
-      setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); setView({ kind: "main" });
-      if (defaults?.model) {
-        try {
-          await sessionSetModel(session.id, defaults.model);
-          setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, model: defaults.model } : item) }));
-        } catch (reason) { partial.push(`default model (${String(reason)})`); }
-      }
-      if (defaultEffort) {
-        try {
-          await sessionSetEffort(session.id, defaultEffort);
-          setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, effort: defaultEffort } : item) }));
-        } catch (reason) { partial.push(`default effort (${String(reason)})`); }
-      }
-      if (defaultTeam) {
-        try {
-          await sessionSetTeam(session.id, defaultTeam);
-          setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, team: defaultTeam } : item) }));
-        } catch (reason) { partial.push(`default team (${String(reason)})`); }
-      }
-      if (defaults?.harness) {
-        try {
-          await sessionSetHarness(session.id, defaults.harness);
-          setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, harness: defaults.harness } : item) }));
-          if (activeSessionIdRef.current === session.id) setSelectedHarness(defaults.harness);
-        } catch (reason) { partial.push(`default harness (${String(reason)})`); }
-      }
+      setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); activeSessionIdRef.current = session.id; setView({ kind: "main" });
+      await applySessionDefaults(session, defaults, defaultEffort, defaultTeam, partial);
       try { await reloadProjects(); } catch (reason) { partial.push(`project refresh (${String(reason)})`); }
       setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
     } catch (reason) {
@@ -486,25 +508,44 @@ export default function App() {
     } finally { creatingSessionRef.current = false; setCreatingSession(false); }
   }
   async function createSessionWithPrompt(project: Project, title: string, promptText: string) {
-    const runnableHarnesses = getComposerHarnessOptions(detectedHarnesses).filter((item) => item.runnable).map((item) => item.harnessId);
-    const defaultTeam = teams.find((team) => team.role === "sub_agents" && team.isDefault && team.steps.length > 0)
-      ?? teams.find((team) => team.role === "orchestrator" && team.isDefault && team.steps.length > 0);
-    const decision = resolveSendRoute({ route: null, taskStatus: undefined, selectedHarness, sessionTeam: defaultTeam?.id ?? null, sessionModel: null, teams, runnableHarnesses, unavailableAction: "ask" });
-    if (decision.error) throw new Error(decision.error);
-    if (!decision.harness) throw new Error("No runnable harness is available.");
-    const state = sendState({ text: promptText, harness: decision.harness, plan: null });
-    if (!state.enabled) throw new Error(state.reason ?? "Cannot start session");
-    const created = await createSession(title, project.id, false, project.rootPath);
-    if (defaultTeam) await sessionSetTeam(created.id, defaultTeam.id);
-    const session = { ...created, team: defaultTeam?.id ?? created.team, subAgents: [] };
-    setConversation((current) => nextStateAfterCreate(current, session));
-    setActiveSessionId(session.id);
-    setView({ kind: "main" });
-    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    const tasks = buildOneTaskPlan(promptText, decision.harness, project.isGit && session.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned });
-    await startDirectRun(session.id, tasks);
-    await reloadProjects();
-    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus());
+    if (creatingSessionRef.current) throw new Error("A session is already being created. Please wait for it to finish.");
+    creatingSessionRef.current = true;
+    setCreatingSession(true);
+    let createdSessionId: number | null = null;
+    try {
+      const { defaults, globalWorktree, globalEffort, currentTeams, partial } = await resolveProjectAndGlobalDefaults(project);
+      const defaultEffort = defaults?.effort ?? globalEffort;
+      const defaultTeam = defaults?.team
+        ?? currentTeams.find((team) => team.role === "sub_agents" && team.isDefault && team.steps.length > 0)?.id
+        ?? currentTeams.find((team) => team.role === "orchestrator" && team.isDefault && team.steps.length > 0)?.id
+        ?? null;
+      const defaultHarness = defaults?.harness ?? null;
+      const defaultModel = defaults?.model ?? null;
+      const runnableHarnesses = getComposerHarnessOptions(detectedHarnesses).filter((item) => item.runnable).map((item) => item.harnessId);
+      const runnableSelectedHarness = selectedHarness && runnableHarnesses.includes(selectedHarness) ? selectedHarness : null;
+      const fallbackHarness = detectedHarnesses.find((item) => item.capabilities.transport.toLowerCase() === "acp" && item.runnable)?.capabilities.harness_id ?? null;
+      const targetHarness = defaultHarness ?? runnableSelectedHarness ?? fallbackHarness;
+      if (runnableHarnesses.length === 0 && !defaultTeam) throw new Error("No runnable harness is available.");
+      const decision = resolveSendRoute({ route: null, taskStatus: undefined, selectedHarness: targetHarness, sessionTeam: defaultTeam, sessionModel: defaultModel, teams: currentTeams, runnableHarnesses, unavailableAction: "ask" });
+      if (!decision.harness) throw new Error("No runnable harness is available.");
+      const state = sendState({ text: promptText, harness: decision.harness, plan: null });
+      if (!state.enabled) throw new Error(state.reason ?? "Cannot start session");
+      const created = await createSession(title, project.id, project.isGit && (defaults?.worktree ?? globalWorktree), project.rootPath);
+      createdSessionId = created.id;
+      const session: Session = { ...created, subAgents: [] };
+      setReopenPickerOnReturn(false); setOpenPickerSignal(0);
+      setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); activeSessionIdRef.current = session.id; setView({ kind: "main" });
+      await applySessionDefaults(session, defaults, defaultEffort, defaultTeam, partial);
+      const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const tasks = buildOneTaskPlan(promptText, decision.harness, project.isGit && session.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, effort: session.effort });
+      await startDirectRun(session.id, tasks);
+      try { await reloadProjects(); } catch (reason) { partial.push(`project refresh (${String(reason)})`); }
+      if (activeSessionIdRef.current === session.id) setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
+      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus());
+    } catch (reason) {
+      if (createdSessionId !== null) void reloadProjects().catch(() => {});
+      throw reason;
+    } finally { creatingSessionRef.current = false; setCreatingSession(false); }
   }
   async function addProject() {
     if (addingProjectRef.current) return;
@@ -662,13 +703,13 @@ export default function App() {
     void reloadProjects().catch((reason) => setNotice(`Handoff created, but projects could not be refreshed: ${String(reason)}`));
   }
   async function handleSend() {
-    if (!activeSession || !prompt.trim() || sendingRef.current) return;
+    if (!activeSession || !prompt.trim() || sendingRef.current.has(activeSession.id)) return;
     const parsed = parseInlineRoute(prompt, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
     if (parsed.error) { setRouteError(parsed.error); return; }
     if (!parsed.promptText.trim()) { setRouteError("Describe a goal for the agent."); return; }
     const task = activePlan?.tasks.length === 1 ? activePlan.tasks[0] : null;
     const generation = planGeneration.current;
-    sendingRef.current = true;
+    setSessionSubmitting(activeSession.id, true);
     try {
       const runnableHarnesses = getComposerHarnessOptions(detectedHarnesses).filter((item) => item.runnable).map((item) => item.harnessId);
       let unavailableAction: "ask" | "fallback" = "ask";
@@ -704,13 +745,42 @@ export default function App() {
         if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
         void reloadProjects().catch(() => {});
       }
-      if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) { setPrompt(""); setError(null); setRouteError(null); }
+      if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) { setConversation((current) => ({ ...current, prompt: current.prompt === prompt ? "" : current.prompt })); setError(null); setRouteError(null); }
     } catch (reason) {
       if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) {
         setError(`Could not send message: ${String(reason)}`);
         void getPlan(activeSession.id).then((updated) => { if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated); }).catch(() => {});
       }
-    } finally { sendingRef.current = false; }
+    } finally { setSessionSubmitting(activeSession.id, false); }
+  }
+  async function handlePlanGoal() {
+    if (!activeSession || !prompt.trim() || sendingRef.current.has(activeSession.id) || (activePlan && ["Plan", "Approve", "Build", "Review"].includes(activePlan.phase))) return;
+    const parsed = parseInlineRoute(prompt, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
+    if (parsed.error) { setRouteError(parsed.error); return; }
+    if (!parsed.promptText.trim()) { setRouteError("Describe a goal for the agent."); return; }
+    if (parsed.route) { setRouteError("Inline routing is not supported when creating a plan."); return; }
+    const sessionId = activeSession.id;
+    const sentPrompt = prompt;
+    setSessionSubmitting(sessionId, true);
+    if (activeSessionIdRef.current === sessionId) {
+      setError(null);
+      setRouteError(null);
+    }
+    try {
+      const created = await planGoal(sessionId, parsed.promptText.trim());
+      if (activeSessionIdRef.current === sessionId) {
+        planGeneration.current++;
+        setPlan(created);
+        setConversation((current) => ({ ...current, prompt: current.prompt === sentPrompt ? "" : current.prompt }));
+        setError(null);
+        setRouteError(null);
+      }
+      void reloadProjects().catch(() => {});
+    } catch (reason) {
+      if (activeSessionIdRef.current === sessionId) setError(`Could not create plan: ${String(reason)}`);
+    } finally {
+      setSessionSubmitting(sessionId, false);
+    }
   }
   const macShortcuts = isMacPlatform();
   const shortcutModifier = macShortcuts ? "⌘" : "Ctrl+";
@@ -737,7 +807,7 @@ export default function App() {
               : <>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
+                <Chat projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPlanGoal={() => void handlePlanGoal()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>

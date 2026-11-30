@@ -78,7 +78,15 @@ export function TeamsSection(props?: TeamsSectionProps) {
   const [subscriptions, setSubscriptions] = useState<SubscriptionEntry[] | null>(
     props?.initialSubscriptions ?? null
   );
-  const [catalogs, setCatalogs] = useState<Record<string, string[]>>({});
+  const [catalogs, setCatalogs] = useState<Record<string, string[]>>(() => {
+    const initial: Record<string, string[]> = {};
+    if (props?.initialSubscriptions) {
+      for (const entry of props.initialSubscriptions) {
+        initial[entry.harness.capabilities.harness_id] = entry.models;
+      }
+    }
+    return initial;
+  });
   const [nameErrors, setNameErrors] = useState<Record<string, string | null>>({});
 
   // Generation state
@@ -110,6 +118,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
     try {
       const list = await teamsList();
       setTeams(list);
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     }
@@ -122,6 +131,14 @@ export function TeamsSection(props?: TeamsSectionProps) {
       refreshTeams();
     }
 
+    if (props?.initialSubscriptions !== undefined) {
+      const catMap: Record<string, string[]> = {};
+      for (const entry of props.initialSubscriptions) {
+        catMap[entry.harness.capabilities.harness_id] = entry.models;
+      }
+      setSubscriptions(props.initialSubscriptions);
+      setCatalogs(catMap);
+    }
     if (props?.initialSubscriptions === undefined) {
       listDetectedHarnesses().then(async (detected) => {
         const catMap: Record<string, string[]> = {};
@@ -140,8 +157,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
               models = catalog.models.map((m) => m.id);
               catMap[hid] = models;
             } catch {
-              models = [];
-              catMap[hid] = [];
+              // Leave the catalog unknown when the probe fails.
             }
             return { harness, auth, models };
           })
@@ -188,6 +204,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
       const diffs = await teamsGeneratePreview(rules);
       previewDiffsRef.current = diffs;
       setPreviewDiffs(diffs);
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -205,6 +222,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
       await refreshTeams();
       previewDiffsRef.current = null;
       setPreviewDiffs(null);
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -227,6 +245,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
     try {
       const saved = await teamsUpsert(updatedTeam);
       setTeams((prev) => (prev ? prev.map((t) => (t.id === saved.id ? saved : t)) : [saved]));
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     }
@@ -240,6 +259,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
       await teamsDelete(id);
       setTeams((prev) => (prev ? prev.filter((t) => t.id !== id) : []));
       setDeleteCandidate(null);
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
       setDeleteCandidate(null);
@@ -253,6 +273,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
     try {
       await teamsSetDefault(id);
       await refreshTeams();
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     }
@@ -279,6 +300,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
     try {
       const created = await teamsUpsert(newTeam);
       setTeams((prev) => (prev ? [...prev, created] : [created]));
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     }
@@ -288,6 +310,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
     setDefaultEffort(effort);
     try {
       await settingsSet("routing.default_effort", effort);
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     }
@@ -297,6 +320,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
     setUnavailableAction(action);
     try {
       await settingsSet("routing.unavailable_action", action);
+      setTeamsError(null);
     } catch (err: unknown) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     }
@@ -613,8 +637,10 @@ export function TeamsSection(props?: TeamsSectionProps) {
                 <div className="space-y-2 border-t pt-3">
                   <div className="text-xs font-medium text-muted-foreground">Fallback chain</div>
                   {team.steps.map((step, sIdx) => {
-                    const harnessOptions = subscriptions?.map((s) => s.harness.capabilities.harness_id) ?? [step.harness];
-                    const modelOptions = catalogs[step.harness] ?? [];
+                    const availableHarnesses = subscriptions?.map((s) => s.harness.capabilities.harness_id) ?? [];
+                    const isMissingHarness = Boolean(subscriptions !== null && !availableHarnesses.includes(step.harness));
+                    const catalogModels = catalogs[step.harness];
+                    const isMissingModel = Boolean(step.model && !catalogModels?.includes(step.model));
 
                     return (
                       <div
@@ -634,11 +660,22 @@ export function TeamsSection(props?: TeamsSectionProps) {
                             handleUpdateTeam({ ...team, steps: nextSteps });
                           }}
                         >
-                          {harnessOptions.map((hid) => (
-                            <option key={hid} value={hid}>
-                              {hid}
+                          {isMissingHarness && (
+                            <option key={step.harness} value={step.harness}>
+                              {step.harness} (unavailable)
                             </option>
-                          ))}
+                          )}
+                          {subscriptions
+                            ? availableHarnesses.map((hid) => (
+                                <option key={hid} value={hid}>
+                                  {hid}
+                                </option>
+                              ))
+                            : (
+                                <option key={step.harness} value={step.harness}>
+                                  {step.harness}
+                                </option>
+                              )}
                         </select>
 
                         <select
@@ -654,13 +691,17 @@ export function TeamsSection(props?: TeamsSectionProps) {
                           }}
                         >
                           <option value="">Default model</option>
-                          {modelOptions.map((m) => (
+                          {isMissingModel && step.model && (
+                            <option key={step.model} value={step.model}>
+                              {catalogModels ? `${step.model} (unavailable)` : `${step.model} (availability unknown)`}
+                            </option>
+                          )}
+                          {catalogModels?.map((m) => (
                             <option key={m} value={m}>
                               {m}
                             </option>
                           ))}
                         </select>
-
                         <select
                           aria-label={`Step ${sIdx + 1} effort`}
                           value={step.effort ?? ""}
