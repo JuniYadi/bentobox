@@ -74,11 +74,23 @@ struct ActiveSession {
     effort_pending: bool,
 }
 
+struct QueuedItem {
+    id: String,
+    text: String,
+}
+
+struct SendQueue {
+    messages: VecDeque<QueuedItem>,
+    closed: bool,
+}
+
 struct TaskControl {
     events: Arc<Mutex<EventWriter>>,
     pending: Mutex<HashMap<String, PendingPermission>>,
     active_session: Mutex<Option<ActiveSession>>,
-    send_queue: Mutex<VecDeque<String>>,
+    send_queue: Mutex<SendQueue>,
+    #[cfg(test)]
+    dequeue_hook: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     prompt_notify: Arc<tokio::sync::Notify>,
     abort: Mutex<Option<tokio::task::AbortHandle>>,
     preserve_worktree: AtomicBool,
@@ -211,7 +223,7 @@ impl Runner {
 
     fn schedule(&self, session_id: i64) -> Result<Vec<String>, String> {
         let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
-        if registry.shutting_down { return Ok(Vec::new()); }
+        if registry.shutting_down || !registry.sessions.contains(&session_id) { return Ok(Vec::new()); }
         let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
         if !plan.approved { return Ok(Vec::new()); }
         let workspace_path = self.store.list_sessions()?.into_iter().find(|s| s.id == session_id).ok_or("unknown session")?.workspace_path;
@@ -227,8 +239,10 @@ impl Runner {
             let control = Arc::new(TaskControl {
                 events,
                 pending: Mutex::new(HashMap::new()),
+                #[cfg(test)]
+                dequeue_hook: Mutex::new(None),
                 active_session: Mutex::new(None),
-                send_queue: Mutex::new(VecDeque::new()),
+                send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
                 prompt_notify: Arc::new(tokio::sync::Notify::new()),
                 abort: Mutex::new(None),
                 preserve_worktree: AtomicBool::new(false),
@@ -253,14 +267,21 @@ impl Runner {
 
     fn stop(&self, session_id: i64, task_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
-        if self.plan(session_id).ok().flatten().is_some_and(|plan| plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "review" | "completed"))) {
+        let should_preserve = self.plan(session_id).ok().flatten().map_or(true, |plan| {
+            !plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "running" | "queued"))
+        });
+        if should_preserve {
             control.preserve_worktree.store(true, Ordering::Relaxed);
         }
         Self::stop_control(&control)
     }
 
     fn stop_control(control: &TaskControl) -> Result<(), String> {
-        control.stop.send_replace(true);
+        {
+            let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
+            queue.closed = true;
+            control.stop.send_replace(true);
+        }
         let pending = std::mem::take(&mut *control.pending.lock().map_err(|_| "permission lock poisoned")?);
         let mut failure = None;
         for (request_id, permission) in pending {
@@ -273,48 +294,95 @@ impl Runner {
 
     /// @adr ADR-0017.D2
     pub(crate) fn cancel_session(&self, session_id: i64) -> Result<Plan, String> {
-        let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
-        let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
-        if !plan.approved || !matches!(plan.phase.as_str(), "Approve" | "Build" | "Review") { return Err("plan cannot be cancelled in its current phase".into()); }
-        registry.sessions.remove(&session_id);
-        let running: Vec<_> = registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect();
+        let plan_before = match self.plan(session_id) {
+            Ok(Some(plan)) => Some(plan),
+            Ok(None) => return Err("plan does not exist".into()),
+            Err(e) => {
+                let running = {
+                    let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+                    registry.sessions.remove(&session_id);
+                    registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
+                };
+                for (_, control) in &running {
+                    control.preserve_worktree.store(true, Ordering::Relaxed);
+                    let _ = Self::stop_control(control);
+                }
+                return Err(e);
+            }
+        };
+
+        let cancelled = session::cancel(&self.store, session_id)?;
+
+        let running = {
+            let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+            registry.sessions.remove(&session_id);
+            registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
+        };
         let mut failure = None;
         for (task_id, control) in &running {
-            if plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "review" | "completed")) { control.preserve_worktree.store(true, Ordering::Relaxed); }
+            let should_preserve = plan_before.as_ref().map_or(true, |plan| {
+                !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
+            });
+            if should_preserve {
+                control.preserve_worktree.store(true, Ordering::Relaxed);
+            }
             if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
         }
         for (task_id, control) in &running {
-            if control.revision != plan.revision { continue; }
-            match session::transition_at_revision(&self.store, session_id, task_id, "cancelled", control.revision) {
-                Ok(_) => { control.events.lock().map_err(|_| "event lock poisoned")?.append("task_state", json!({"status": "cancelled"}))?; }
-                Err(error) => {
-                    let current = self.plan(session_id)?.ok_or("plan does not exist")?;
-                    if !current.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "cancelled" | "failed" | "completed")) { return Err(error); }
+            if let Some(plan) = &plan_before {
+                if control.revision != plan.revision { continue; }
+            }
+            if let Some(task) = cancelled.tasks.iter().find(|task| task.id == *task_id) {
+                if task.status == "cancelled" {
+                    let result = control.events.lock().map_err(|_| "event lock poisoned".to_string()).and_then(|events| events.append("task_state", json!({"status": "cancelled"})).map(|_| ()));
+                    if let Err(error) = result { if failure.is_none() { failure = Some(error); } }
                 }
             }
         }
-        let cancelled = session::cancel(&self.store, session_id)?;
         let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
-        drop(registry);
-        self.cleanup_inactive_worktrees(session_id, &plan, &running_ids);
+        let cleanup_plan = plan_before.as_ref().unwrap_or(&cancelled);
+        self.cleanup_inactive_worktrees(session_id, cleanup_plan, &running_ids);
         match failure { Some(error) => Err(error), None => Ok(cancelled) }
     }
 
     pub(crate) fn accept_session(&self, session_id: i64) -> Result<Plan, String> {
-        let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
-        let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
-        if plan.phase != "Review" { return Err("only a plan in Review can be accepted".into()); }
-        registry.sessions.remove(&session_id);
-        let running: Vec<_> = registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect();
+        let plan_before = match self.plan(session_id) {
+            Ok(Some(plan)) => Some(plan),
+            Ok(None) => return Err("plan does not exist".into()),
+            Err(e) => {
+                let running = {
+                    let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+                    registry.sessions.remove(&session_id);
+                    registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
+                };
+                for (_, control) in &running {
+                    control.preserve_worktree.store(true, Ordering::Relaxed);
+                    let _ = Self::stop_control(control);
+                }
+                return Err(e);
+            }
+        };
+
+        let accepted = session::accept(&self.store, session_id)?;
+
+        let running = {
+            let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+            registry.sessions.remove(&session_id);
+            registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
+        };
         let mut failure = None;
         for (task_id, control) in &running {
-            if plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "review" | "completed")) { control.preserve_worktree.store(true, Ordering::Relaxed); }
+            let should_preserve = plan_before.as_ref().map_or(true, |plan| {
+                !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
+            });
+            if should_preserve {
+                control.preserve_worktree.store(true, Ordering::Relaxed);
+            }
             if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
         }
-        let accepted = session::accept(&self.store, session_id)?;
         let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
-        drop(registry);
-        self.cleanup_inactive_worktrees(session_id, &plan, &running_ids);
+        let cleanup_plan = plan_before.as_ref().unwrap_or(&accepted);
+        self.cleanup_inactive_worktrees(session_id, cleanup_plan, &running_ids);
         match failure { Some(error) => Err(error), None => Ok(accepted) }
     }
 
@@ -340,13 +408,36 @@ impl Runner {
         let task = plan.tasks.iter().find(|t| t.id == task_id).ok_or("unknown task")?;
         match task.status.as_str() {
             "running" => {
-                control.send_queue.lock().map_err(|_| "send queue lock poisoned")?.push_back(text);
+                let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
+                if queue.closed || *control.stop.borrow() { return Err("task is stopping".into()); }
+                let message_id = uuid::Uuid::new_v4().to_string();
+                control.events.lock().map_err(|_| "event lock poisoned")?.append("queued_message", json!({"text": text, "message_id": message_id}))?;
+                queue.messages.push_back(QueuedItem { id: message_id, text });
+                control.prompt_notify.notify_one();
                 Ok(())
             }
             "review" => {
+                let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
+                if queue.closed || *control.stop.borrow() { return Err("task is stopping".into()); }
+                let events = control.events.lock().map_err(|_| "event lock poisoned")?;
                 session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision)?;
-                control.events.lock().map_err(|_| "event lock poisoned")?.append("task_state", json!({"status": "running"}))?;
-                control.send_queue.lock().map_err(|_| "send queue lock poisoned")?.push_back(text);
+                if let Err(e) = events.append("task_state", json!({"status": "running"})) {
+                    let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to record task_state running in review send: {e}")}));
+                }
+                let message_id = uuid::Uuid::new_v4().to_string();
+                if let Err(e) = events.append("queued_message", json!({"text": text, "message_id": message_id})) {
+                    let rollback = session::transition_at_revision(&self.store, session_id, task_id, "review", control.revision);
+                    let rollback_event = events.append("task_state", json!({"status": "review"}));
+                    if let Err(re) = rollback {
+                        let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to rollback task state to review: {re}")}));
+                        return Err(format!("{e}; rollback failed: {re}"));
+                    }
+                    if let Err(re) = rollback_event {
+                        let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to append review task state on rollback: {re}")}));
+                    }
+                    return Err(e);
+                }
+                queue.messages.push_back(QueuedItem { id: message_id, text });
                 control.prompt_notify.notify_one();
                 Ok(())
             }
@@ -449,6 +540,15 @@ impl Runner {
             std::thread::sleep(Duration::from_millis(10));
         }
         for ((session_id, task_id), control) in &tasks {
+            let undelivered: Vec<QueuedItem> = control.send_queue.lock().map(|mut q| {
+                q.closed = true;
+                q.messages.drain(..).collect()
+            }).unwrap_or_default();
+            if !undelivered.is_empty() {
+                if let Ok(events) = control.events.lock() {
+                    for item in undelivered { let _ = events.append("undelivered_message", json!({"level": "error", "text": item.text, "message_id": item.id})); }
+                }
+            }
             if let Ok(handle) = control.abort.lock() { if let Some(handle) = handle.as_ref() { handle.abort(); } }
             if session::transition_at_revision(&self.store, *session_id, task_id, "cancelled", control.revision).is_ok() {
                 if let Ok(events) = control.events.lock() { let _ = events.append("task_state", json!({"status": "cancelled"})); }
@@ -477,10 +577,13 @@ impl Runner {
                 if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Worktree cleanup failed: {error}")})); }
             }
         }
-        let undelivered: Vec<String> = control.send_queue.lock().map(|mut queue| queue.drain(..).collect()).unwrap_or_default();
+        let undelivered: Vec<QueuedItem> = control.send_queue.lock().map(|mut queue| {
+            queue.closed = true;
+            queue.messages.drain(..).collect()
+        }).unwrap_or_default();
         if !undelivered.is_empty() {
             if let Ok(events) = control.events.lock() {
-                for text in undelivered { let _ = events.append("undelivered_message", json!({"level": "error", "text": text})); }
+                for item in undelivered { let _ = events.append("undelivered_message", json!({"level": "error", "text": item.text, "message_id": item.id})); }
             }
         }
         if let Ok(mut pending) = control.pending.lock() {
@@ -957,18 +1060,34 @@ impl Runner {
                     }
                 });
                 let mut next_prompt = prompt;
+                let mut pending_item: Option<QueuedItem> = None;
                 let mut is_first_prompt = true;
                 loop {
-                    if *stop.borrow() { let _ = title_handle.await; *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
-                    let outgoing = if is_first_prompt {
-                        is_first_prompt = false;
-                        next_prompt.clone()
-                    } else if capability_store.session_concise(session_id).unwrap_or(false) {
-                        apply_concise_instruction(&next_prompt)
-                    } else {
-                        next_prompt.clone()
+                    let dispatch = {
+                        let mut queue = foreground.send_queue.lock().map_err(|_| agent_client_protocol::Error::internal_error())?;
+                        if queue.closed || *stop.borrow() {
+                            if let Some(item) = pending_item.take() { queue.messages.push_front(item); }
+                            None
+                        } else {
+                            let outgoing = if is_first_prompt {
+                                is_first_prompt = false;
+                                next_prompt.clone()
+                            } else if capability_store.session_concise(session_id).unwrap_or(false) {
+                                apply_concise_instruction(&next_prompt)
+                            } else {
+                                next_prompt.clone()
+                            };
+                            let request = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(outgoing))])).block_task();
+                            if let Some(item) = pending_item.take() {
+                                if let Ok(events) = foreground.events.lock() {
+                                    let _ = events.append("user_message", json!({"text": item.text, "message_id": item.id}));
+                                    let _ = events.append("task_state", json!({"status": "running"}));
+                                }
+                            }
+                            Some(request)
+                        }
                     };
-                    let request = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(outgoing))])).block_task();
+                    let Some(request) = dispatch else { let _ = title_handle.await; *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); };
                     tokio::pin!(request);
                     let response = tokio::select! {
                         result = &mut request => result?,
@@ -991,14 +1110,31 @@ impl Runner {
                                 let _ = events.append("task_state", json!({"status": "review"}));
                             }
                             loop {
-                                let queued = foreground.send_queue.lock().ok().and_then(|mut q| q.pop_front());
-                                if let Some(text) = queued {
-                                    let _ = session::transition_at_revision(&capability_store, session_id, &task_id_clone, "running", foreground.revision);
-                                    if let Ok(events) = foreground.events.lock() {
-                                        let _ = events.append("user_message", json!({"text": text}));
-                                        let _ = events.append("task_state", json!({"status": "running"}));
+                                let queued = {
+                                    let mut q = foreground.send_queue.lock().ok();
+                                    if *stop.borrow() {
+                                        None
+                                    } else {
+                                        q.as_mut().and_then(|queue| queue.messages.pop_front())
                                     }
-                                    next_prompt = text;
+                                };
+                                if let Some(item) = queued {
+                                    #[cfg(test)]
+                                    if let Some((ready, resume)) = foreground.dequeue_hook.lock().unwrap().take() {
+                                        let _ = ready.send(());
+                                        let _ = resume.recv();
+                                    }
+                                    if *stop.borrow() {
+                                        if let Ok(mut q) = foreground.send_queue.lock() {
+                                            q.messages.push_front(item);
+                                        }
+                                        let _ = title_handle.await;
+                                        *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None);
+                                        return Ok(());
+                                    }
+                                    let _ = session::transition_at_revision(&capability_store, session_id, &task_id_clone, "running", foreground.revision);
+                                    next_prompt = item.text.clone();
+                                    pending_item = Some(item);
                                     break;
                                 }
                                 tokio::select! {

@@ -88,6 +88,18 @@ fn cleanup_backs_up_dirty_changes_before_removal() { // [ADR-0026.D1]
 }
 
 #[test]
+fn cleanup_preserves_ignored_data() { // [ADR-0026.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "ignored-data", "main", true).unwrap().unwrap();
+    let path = Path::new(&created.worktree.path);
+    fs::write(path.join(".gitignore"), "private-data\n").unwrap();
+    fs::write(path.join("private-data"), "valuable ignored data").unwrap();
+    let err = cleanup(&repo.0, "ignored-data", repo.0.parent().unwrap(), false).unwrap_err();
+    assert!(err.contains("worktree has ignored files; preserved at"));
+    assert_eq!(fs::read_to_string(path.join("private-data")).unwrap(), "valuable ignored data");
+}
+
+#[test]
 fn cleanup_keeps_dirty_worktree_if_backup_fails() { // [ADR-0026.D1]
     let repo = Repo::new();
     let created = create(&repo.0, "failed-backup", "main", true).unwrap().unwrap();
