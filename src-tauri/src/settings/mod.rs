@@ -65,6 +65,16 @@ fn validate<'a>(registry: &'a [SettingDef], key: &str, value: Option<&Value>) ->
     Ok(def)
 }
 
+/// Actions the frontend registers in `ShortcutAction`; a stored binding set names exactly these.
+const SHORTCUT_ACTIONS: [&str; 6] = ["left", "right", "search", "new-session", "settings", "shortcuts"];
+
+fn valid_keybindings(raw: &str) -> bool {
+    let Ok(bindings) = serde_json::from_str::<serde_json::Map<String, Value>>(raw) else { return false };
+    bindings.len() == SHORTCUT_ACTIONS.len()
+        && SHORTCUT_ACTIONS.iter().all(|action| bindings.get(*action).and_then(Value::as_str).is_some_and(|binding| !binding.is_empty() && binding.len() <= 128))
+        && bindings.values().filter_map(Value::as_str).collect::<std::collections::HashSet<_>>().len() == SHORTCUT_ACTIONS.len()
+}
+
 impl Store {
     pub(crate) fn setting_value(&self, key: &str) -> Result<Option<Value>, String> {
         self.setting_get_with(REGISTRY, key)
@@ -113,11 +123,7 @@ impl Store {
             "routing.default_effort" => matches!(value.as_str(), Some("low" | "medium" | "high")),
             "routing.unavailable_action" => matches!(value.as_str(), Some("ask" | "fallback")),
             "settings.section" => matches!(value.as_str(), Some("General" | "Harnesses" | "Teams" | "Updates" | "GitHub" | "Worktrees" | "Keybindings" | "Routing")),
-            "keyboard.bindings" => value.as_str().and_then(|s| serde_json::from_str::<serde_json::Map<String, Value>>(s).ok()).is_some_and(|bindings| {
-                let keys = ["left", "right", "search", "new-session", "settings"];
-                bindings.len() == keys.len() && keys.iter().all(|key| bindings.get(*key).and_then(Value::as_str).is_some_and(|binding| !binding.is_empty() && binding.len() <= 128))
-                    && bindings.values().filter_map(Value::as_str).collect::<std::collections::HashSet<_>>().len() == keys.len()
-            }),
+            "keyboard.bindings" => value.as_str().is_some_and(valid_keybindings),
             "general.theme" => matches!(value.as_str(), Some("system" | "dark" | "light")),
             "github.default_state" => matches!(value.as_str(), Some("open" | "closed" | "all")),
             "github.default_repository" => value.as_str().is_some_and(|s| s.is_empty() || s.len() <= 160 && s.split_once('/').is_some_and(|(owner, repo)| owner.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) && !repo.is_empty() && !matches!(repo, "." | "..") && owner.bytes().chain(repo.bytes()).all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))),

@@ -113,3 +113,48 @@ fn github_repository_preference_rejects_malformed_values() { // [ADR-0030.D4]
         assert!(store.setting_set_with(REGISTRY, "github.default_repository", &json!(value)).is_err());
     }
 }
+
+fn default_bindings(modifier: &str) -> serde_json::Value {
+    json!({
+        "left": format!("{modifier}+KeyB"), "right": format!("{modifier}+Alt+KeyB"), "search": format!("{modifier}+KeyK"),
+        "new-session": format!("{modifier}+KeyN"), "settings": format!("{modifier}+Comma"), "shortcuts": format!("{modifier}+Slash"),
+    })
+}
+
+// [ADR-0030.D4] The frontend's default bindings for both platforms pass the real validator and read back unchanged.
+#[test]
+fn keyboard_bindings_accept_frontend_defaults_on_both_platforms() {
+    for modifier in ["Meta", "Ctrl"] {
+        let store = Store::open(":memory:").unwrap();
+        let raw = json!(default_bindings(modifier).to_string());
+        store.setting_set_with(REGISTRY, "keyboard.bindings", &raw).unwrap();
+        assert_eq!(store.setting_value("keyboard.bindings").unwrap(), Some(raw));
+    }
+}
+
+// [ADR-0030.D4] The validator's action list is the frontend's ShortcutAction union, so the two cannot drift apart.
+#[test]
+fn keyboard_binding_actions_match_the_frontend_union() {
+    let source = include_str!("../../../src/components/layout/keyboard.ts");
+    let line = source.lines().find(|line| line.contains("export type ShortcutAction =")).expect("ShortcutAction declaration");
+    let mut frontend: Vec<&str> = line.split_once('=').unwrap().1.trim().trim_end_matches(';').split('|').map(|part| part.trim().trim_matches('"')).collect();
+    let mut backend = SHORTCUT_ACTIONS.to_vec();
+    frontend.sort_unstable();
+    backend.sort_unstable();
+    assert_eq!(frontend, backend);
+}
+
+// [ADR-0030.D4] A binding set missing any action, or naming an unknown one, is rejected.
+#[test]
+fn keyboard_bindings_reject_missing_and_unknown_actions() {
+    let store = Store::open(":memory:").unwrap();
+    for action in SHORTCUT_ACTIONS {
+        let mut bindings = default_bindings("Ctrl");
+        bindings.as_object_mut().unwrap().remove(action);
+        assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(bindings.to_string())).is_err(), "missing {action} must be rejected");
+    }
+    let mut extra = default_bindings("Ctrl");
+    extra.as_object_mut().unwrap().insert("quit".into(), json!("Ctrl+KeyQ"));
+    assert!(store.setting_set_with(REGISTRY, "keyboard.bindings", &json!(extra.to_string())).is_err());
+    assert_eq!(store.setting_value("keyboard.bindings").unwrap(), None);
+}
