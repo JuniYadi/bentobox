@@ -9,7 +9,7 @@ GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const response = Promise.withResolvers<void>();
 const respond = mock(() => response.promise);
-Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: respond } });
+Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: { invoke: respond } });
 let root: Root | undefined;
 let container: HTMLDivElement;
 let createRoot: typeof CreateRootType;
@@ -20,7 +20,7 @@ beforeAll(async () => {
   ({ AgentDetailView } = await import("./AgentDetailView"));
 });
 afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); });
-afterAll(async () => { await GlobalRegistrator.unregister(); });
+afterAll(async () => { delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown }).__TAURI_EVENT_PLUGIN_INTERNALS__; await GlobalRegistrator.unregister(); });
 
 test("[ADR-0026.D1] agent detail disables every choice while a permission decision is pending", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
