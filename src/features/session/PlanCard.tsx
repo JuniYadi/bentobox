@@ -200,7 +200,7 @@ export function PlanCard({
         <SquareCheck className="size-4 shrink-0 text-warning" aria-hidden="true" />
         <span className="font-medium text-foreground">Plan</span>
         <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
-          orchestrator · editable
+          Editable tasks
         </Badge>
         <span className="flex-1" />
         <span className="text-xs text-muted-foreground">
@@ -358,7 +358,7 @@ export function PlanCard({
 
       <div className="border-t border-border px-3 py-2.5" data-feature="WT-9">
         <label className="mb-1.5 block text-xs font-medium" htmlFor="feedback">
-          Feedback to orchestrator
+          Plan feedback
         </label>
         <Textarea
           ref={feedbackTextareaRef}
@@ -366,6 +366,7 @@ export function PlanCard({
           rows={2}
           placeholder="What should change in this plan?"
           value={feedback}
+          disabled={!!reviseUnavailableReason}
           onChange={(e) => setFeedback(e.target.value)}
           className="w-full resize-y text-xs"
         />

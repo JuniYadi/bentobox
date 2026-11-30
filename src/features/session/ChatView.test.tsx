@@ -46,3 +46,13 @@ test("[ADR-0026.D1] a queued message resolves and does not duplicate when user_m
   const userMatches = html.match(/data-chat-role="user"/g);
   expect(userMatches?.length).toBe(1);
 });
+
+test("[ADR-0028.D2] chat explains unavailable orchestrator revision before interaction", () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Plan" as const, approved: false, estimated_tokens: null, tasks_started: false, tasks: [task, { ...task, id: "t2" }] };
+  const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+  expect(html).toContain("Orchestrator revision is not available yet; edit tasks directly and Approve");
+  expect(html).toMatch(/<button[^>]*id="revise"[^>]*disabled/);
+  expect(html).not.toContain("orchestrator · editable");
+});
