@@ -517,6 +517,33 @@ fn runner_send_waits_for_the_current_prompt() {
     });
 }
 
+#[test]
+fn stop_after_prompt_publication_keeps_message_delivered() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, control, stop, task) = setup();
+        runner.launch = Arc::new(|_| Some(launch("steer")));
+        session::propose(&runner.store, session_id, vec![task.clone()]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        session::transition(&runner.store, session_id, "task", "running").unwrap();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.run_task(session_id, task, cwd, control, stop).await });
+        let events = wait_for(&runner.store, session_id, "permission_request", 1).await;
+        let request_id = events.iter().find(|event| event.kind == "permission_request").unwrap().payload["request_id"].as_str().unwrap();
+        runner.send(session_id, "task", "published prompt".into()).unwrap();
+        let queued = runner.store.events(session_id, 0, 100).unwrap();
+        let message_id = queued.iter().find(|event| event.kind == "queued_message" && event.payload["text"] == "published prompt").unwrap().payload["message_id"].as_str().unwrap().to_owned();
+        runner.respond(session_id, "task", request_id, "allow").unwrap();
+        let events = wait_for(&runner.store, session_id, "agent_message", 2).await;
+        assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "published prompt"));
+        runner.stop(session_id, "task").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), handle).await.unwrap().unwrap();
+        let events = runner.store.events(session_id, 0, 100).unwrap();
+        assert_eq!(events.iter().filter(|event| event.kind == "user_message" && event.payload["message_id"] == message_id).count(), 1);
+        assert!(!events.iter().any(|event| event.kind == "undelivered_message" && event.payload["message_id"] == message_id));
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn slow_harness_probe_does_not_block_async_worker() { // [ADR-0026.D1]
