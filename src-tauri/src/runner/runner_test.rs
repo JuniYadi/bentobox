@@ -234,7 +234,7 @@ fn setup() -> (Runner, i64, Arc<TaskControl>, watch::Receiver<bool>, PlanTask) {
         events: Arc::new(Mutex::new(EventWriter::new(store, session, "task".into(), runner.emit.clone()))),
         pending: Mutex::new(HashMap::new()),
         active_session: Mutex::new(None),
-        send_queue: Mutex::new(VecDeque::new()),
+        send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
         prompt_notify: Arc::new(tokio::sync::Notify::new()),
         abort: Mutex::new(None),
         preserve_worktree: AtomicBool::new(false),
@@ -571,8 +571,67 @@ fn queued_steer_is_not_logged_before_dispatch() { // [ADR-0026.D1]
     session::approve(&runner.store, session_id, 1).unwrap();
     session::transition(&runner.store, session_id, "task", "running").unwrap();
     runner.send(session_id, "task", "not dispatched".into()).unwrap();
-    assert_eq!(control.send_queue.lock().unwrap().len(), 1);
+    assert_eq!(control.send_queue.lock().unwrap().messages.len(), 1);
     assert!(!runner.store.events(session_id, 0, 100).unwrap().iter().any(|event| event.kind == "user_message" && event.payload["text"] == "not dispatched"));
+}
+
+#[test]
+fn accepted_steer_is_durable_and_late_send_is_rejected() { // [ADR-0026.D1]
+    let (runner, session_id, control, _, task) = setup();
+    session::propose(&runner.store, session_id, vec![task]).unwrap();
+    session::approve(&runner.store, session_id, 1).unwrap();
+    session::transition(&runner.store, session_id, "task", "running").unwrap();
+    runner.send(session_id, "task", "survive abort".into()).unwrap();
+    let events = runner.store.events(session_id, 0, 100).unwrap();
+    assert!(events.iter().any(|event| event.kind == "queued_message" && event.payload["text"] == "survive abort"));
+    Runner::stop_control(&control).unwrap();
+    assert!(runner.send(session_id, "task", "too late".into()).is_err());
+    assert!(!runner.store.events(session_id, 0, 100).unwrap().iter().any(|event| event.payload["text"] == "too late"));
+}
+
+#[test]
+fn queued_messages_survive_shutdown_abort() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, control, stop, task) = setup();
+        runner.launch = Arc::new(|_| Some(launch("stubborn")));
+        session::propose(&runner.store, session_id, vec![task.clone()]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        session::transition(&runner.store, session_id, "task", "running").unwrap();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let task_clone = task.clone();
+        let control_clone = control.clone();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.run_task(session_id, task_clone, cwd, control_clone, stop).await;
+        });
+        *control.abort.lock().unwrap() = Some(handle.inner().abort_handle());
+        wait_for(&runner.store, session_id, "permission_request", 1).await;
+        runner.send(session_id, "task", "abort message".into()).unwrap();
+        let events_before = runner.store.events(session_id, 0, 100).unwrap();
+        assert!(events_before.iter().any(|e| e.kind == "queued_message" && e.payload["text"] == "abort message"));
+        runner.shutdown();
+        let events_after = runner.store.events(session_id, 0, 100).unwrap();
+        assert!(events_after.iter().any(|e| e.kind == "undelivered_message" && e.payload["text"] == "abort message"));
+    });
+}
+
+#[test]
+fn session_controls_stop_on_unreadable_plan() { // [ADR-0026.D1]
+    for accept in [false, true] {
+        let (runner, session_id, control, _, _) = setup();
+        assert!(if accept { runner.accept_session(session_id) } else { runner.cancel_session(session_id) }.is_err());
+        assert!(*control.stop.borrow());
+        assert!(control.preserve_worktree.load(Ordering::Relaxed));
+    }
+}
+
+#[test]
+fn stop_preserves_worktree_on_unreadable_plan() { // [ADR-0026.D1]
+    let (runner, session_id, control, _, task) = setup();
+    control.preserve_worktree.store(false, Ordering::Relaxed);
+    runner.store.connection().unwrap().execute("UPDATE session_plans SET plan = 'corrupt' WHERE session_id = ?1", [session_id]).unwrap();
+    runner.stop(session_id, &task.id).unwrap();
+    assert!(control.preserve_worktree.load(Ordering::Relaxed));
 }
 
 #[test]
