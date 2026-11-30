@@ -122,3 +122,40 @@ test("[ADR-0027.D5] GitHub probe failures are reported and clear after a success
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0027.D5] a failed usage refresh replaces stale totals and ignores older responses", async () => {
+  const older = Promise.withResolvers<unknown>();
+  let calls = 0;
+  let emit: (event: { payload: { sessionId: number; eventId: number } }) => void = () => { throw new Error("runner listener not registered"); };
+  Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+    transformCallback: (callback: typeof emit) => { emit = callback; return 1; },
+    invoke: async (command: string) => {
+      if (command === "list_detected_harnesses") return [];
+      if (command === "gh_check_status") return { installed: false, authenticated: false, message: "Unavailable" };
+      if (command === "plugin:event|listen") return 1;
+      if (command === "get_session_usage") {
+        calls += 1;
+        if (calls === 2) return older.promise;
+        if (calls === 3) throw new Error("usage probe failed");
+        return { session_id: 42, total: { input_tokens: 10, output_tokens: 5, costs: {} }, tasks: {}, skipped_events: 0, reported_events: 1 };
+      }
+      return null;
+    },
+  } });
+  const { createRoot } = await import("react-dom/client");
+  const { StatusBar } = await import("./StatusBar");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<StatusBar selectedSessionId={42} />));
+  expect(container.textContent).toContain("15 tokens");
+  await act(async () => { emit({ payload: { sessionId: 42, eventId: 1 } }); emit({ payload: { sessionId: 42, eventId: 2 } }); });
+  const error = container.querySelector('[title="usage probe failed"]');
+  expect(error?.textContent).toContain("Usage unavailable");
+  expect(error?.getAttribute("aria-label")).toBe("Usage unavailable: usage probe failed");
+  await act(async () => { older.resolve({ session_id: 42, total: { input_tokens: 90, output_tokens: 10, costs: {} }, tasks: {}, skipped_events: 0, reported_events: 1 }); await older.promise; });
+  expect(container.textContent).not.toContain("100 tokens");
+  expect(container.textContent).toContain("Usage unavailable");
+  await act(async () => root.unmount());
+  container.remove();
+});
