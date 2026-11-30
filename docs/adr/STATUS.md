@@ -61,7 +61,7 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0027.D2 | Support resizable, collapsible three-column layout geometry with proportional window scaling, keyboard toggles, and persisted state | accepted, code and test present | TREE-6, TREE-7 | `src/components/layout/keyboard.ts` | `src/components/layout/keyboard.test.tsx` |
 | ADR-0027.D3 | Render session chat and agent activity with in-line permission actions, composer routing, picker selection, and worktree isolation toggle | accepted, no code yet | TREE-8, TREE-9, TREE-10, TREE-11, TREE-12, TREE-13 | - | - |
 | ADR-0027.D4 | Inspect GitHub issues and pull requests in contextual right panel tabs with browser opening and item actions | accepted, no code yet | TREE-14, TREE-15, TREE-16 | - | - |
-| ADR-0027.D5 | Display live harness readiness, token context usage, account quota, and GitHub CLI identity in the status bar | accepted, code and test present | TREE-17 | `src/components/layout/StatusBar.tsx` | `src/components/layout/StatusBar.behavior.test.tsx` |
+| ADR-0027.D5 | Display live harness readiness, token context usage, account quota, and GitHub CLI identity in the status bar | accepted, code and test present | TREE-17 | `src/components/layout/StatusBar.tsx` | `src/components/layout/StatusBar.behavior.test.tsx`<br>`src/components/layout/StatusReadiness.behavior.test.tsx` |
 | ADR-0028.D1 | Show the live orchestrated plan and phase in chat | accepted, no code yet | PLAN-1 | - | - |
 | ADR-0028.D2 | Revise the plan and assign a harness per task | accepted, no code yet | PLAN-2, PLAN-3 | - | - |
 | ADR-0028.D3 | Approve the displayed revision before starting its tasks | accepted, no code yet | PLAN-4 | - | - |

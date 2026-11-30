@@ -83,12 +83,13 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
 
 
 
-  return <TooltipProvider><footer data-region="status" className="flex h-7 shrink-0 items-center gap-4 overflow-hidden border-t px-3 text-[11px] text-muted-foreground">
+  return <TooltipProvider><footer data-region="status" aria-label="Workspace status" tabIndex={0} className="flex h-7 shrink-0 items-center gap-4 overflow-x-auto whitespace-nowrap border-t px-3 text-[11px] text-muted-foreground">
     {harnesses.length === 0 ? <Tooltip><TooltipTrigger asChild><span className="truncate">Harnesses unavailable</span></TooltipTrigger><TooltipContent>No harnesses detected</TooltipContent></Tooltip> : harnesses.map(({ harness, auth, reason }) => {
       const state = auth?.state;
       const dot = !harness.runnable ? "bg-warning" : state === "authenticated" ? "bg-success" : state === "unauthenticated" ? "bg-warning" : "bg-muted-foreground";
       const message = !harness.runnable ? harness.launch_note ?? "Harness unavailable" : reason || (state === "authenticated" ? "Ready · signed in" : state === "unauthenticated" ? "Not signed in" : "Authentication status unavailable");
-      return <Tooltip key={harness.capabilities.harness_id}><TooltipTrigger asChild><span className="flex shrink-0 items-center gap-1.5"><span className={`size-1.5 rounded-full ${dot}`} />{harness.capabilities.display_name}{!harness.runnable && " unavailable"}</span></TooltipTrigger><TooltipContent>{message}</TooltipContent></Tooltip>;
+      const readiness = !harness.runnable ? "unavailable" : state === "authenticated" ? "ready" : state === "unauthenticated" ? "not signed in" : "authentication unavailable";
+      return <Tooltip key={harness.capabilities.harness_id}><TooltipTrigger asChild><span className="flex shrink-0 items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 rounded-full ${dot}`} />{harness.capabilities.display_name} {readiness}</span></TooltipTrigger><TooltipContent>{message}</TooltipContent></Tooltip>;
     })}
     <span className="flex-1" />
     <Tooltip><TooltipTrigger asChild><span className="shrink-0">{selectedSessionId == null ? "No session · Context unavailable" : usage && usage.reported_events > 0 ? `${usage.total.input_tokens + usage.total.output_tokens} tokens · Context unavailable` : "Usage unavailable · Context unavailable"}</span></TooltipTrigger><TooltipContent>{selectedSessionId == null ? "No session selected" : usageReason || "Context window size is not reported"}</TooltipContent></Tooltip>
