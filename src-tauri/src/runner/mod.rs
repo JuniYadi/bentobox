@@ -89,6 +89,8 @@ struct TaskControl {
     pending: Mutex<HashMap<String, PendingPermission>>,
     active_session: Mutex<Option<ActiveSession>>,
     send_queue: Mutex<SendQueue>,
+    #[cfg(test)]
+    dequeue_hook: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     prompt_notify: Arc<tokio::sync::Notify>,
     abort: Mutex<Option<tokio::task::AbortHandle>>,
     preserve_worktree: AtomicBool,
@@ -237,6 +239,8 @@ impl Runner {
             let control = Arc::new(TaskControl {
                 events,
                 pending: Mutex::new(HashMap::new()),
+                #[cfg(test)]
+                dequeue_hook: Mutex::new(None),
                 active_session: Mutex::new(None),
                 send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
                 prompt_notify: Arc::new(tokio::sync::Notify::new()),
@@ -273,9 +277,10 @@ impl Runner {
     }
 
     fn stop_control(control: &TaskControl) -> Result<(), String> {
-        control.stop.send_replace(true);
-        if let Ok(mut queue) = control.send_queue.lock() {
+        {
+            let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
             queue.closed = true;
+            control.stop.send_replace(true);
         }
         let pending = std::mem::take(&mut *control.pending.lock().map_err(|_| "permission lock poisoned")?);
         let mut failure = None;
@@ -329,7 +334,8 @@ impl Runner {
             }
             if let Some(task) = cancelled.tasks.iter().find(|task| task.id == *task_id) {
                 if task.status == "cancelled" {
-                    control.events.lock().map_err(|_| "event lock poisoned")?.append("task_state", json!({"status": "cancelled"}))?;
+                    let result = control.events.lock().map_err(|_| "event lock poisoned".to_string()).and_then(|events| events.append("task_state", json!({"status": "cancelled"})).map(|_| ()));
+                    if let Err(error) = result { if failure.is_none() { failure = Some(error); } }
                 }
             }
         }
@@ -413,8 +419,8 @@ impl Runner {
             "review" => {
                 let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
                 if queue.closed || *control.stop.borrow() { return Err("task is stopping".into()); }
-                session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision)?;
                 let events = control.events.lock().map_err(|_| "event lock poisoned")?;
+                session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision)?;
                 if let Err(e) = events.append("task_state", json!({"status": "running"})) {
                     let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to record task_state running in review send: {e}")}));
                 }
@@ -1054,18 +1060,34 @@ impl Runner {
                     }
                 });
                 let mut next_prompt = prompt;
+                let mut pending_item: Option<QueuedItem> = None;
                 let mut is_first_prompt = true;
                 loop {
-                    if *stop.borrow() { let _ = title_handle.await; *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
-                    let outgoing = if is_first_prompt {
-                        is_first_prompt = false;
-                        next_prompt.clone()
-                    } else if capability_store.session_concise(session_id).unwrap_or(false) {
-                        apply_concise_instruction(&next_prompt)
-                    } else {
-                        next_prompt.clone()
+                    let dispatch = {
+                        let mut queue = foreground.send_queue.lock().map_err(|_| agent_client_protocol::Error::internal_error())?;
+                        if queue.closed || *stop.borrow() {
+                            if let Some(item) = pending_item.take() { queue.messages.push_front(item); }
+                            None
+                        } else {
+                            let outgoing = if is_first_prompt {
+                                is_first_prompt = false;
+                                next_prompt.clone()
+                            } else if capability_store.session_concise(session_id).unwrap_or(false) {
+                                apply_concise_instruction(&next_prompt)
+                            } else {
+                                next_prompt.clone()
+                            };
+                            let request = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(outgoing))])).block_task();
+                            if let Some(item) = pending_item.take() {
+                                if let Ok(events) = foreground.events.lock() {
+                                    let _ = events.append("user_message", json!({"text": item.text, "message_id": item.id}));
+                                    let _ = events.append("task_state", json!({"status": "running"}));
+                                }
+                            }
+                            Some(request)
+                        }
                     };
-                    let request = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(outgoing))])).block_task();
+                    let Some(request) = dispatch else { let _ = title_handle.await; *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); };
                     tokio::pin!(request);
                     let response = tokio::select! {
                         result = &mut request => result?,
@@ -1097,6 +1119,11 @@ impl Runner {
                                     }
                                 };
                                 if let Some(item) = queued {
+                                    #[cfg(test)]
+                                    if let Some((ready, resume)) = foreground.dequeue_hook.lock().unwrap().take() {
+                                        let _ = ready.send(());
+                                        let _ = resume.recv();
+                                    }
                                     if *stop.borrow() {
                                         if let Ok(mut q) = foreground.send_queue.lock() {
                                             q.messages.push_front(item);
@@ -1106,11 +1133,8 @@ impl Runner {
                                         return Ok(());
                                     }
                                     let _ = session::transition_at_revision(&capability_store, session_id, &task_id_clone, "running", foreground.revision);
-                                    if let Ok(events) = foreground.events.lock() {
-                                        let _ = events.append("user_message", json!({"text": item.text, "message_id": item.id}));
-                                        let _ = events.append("task_state", json!({"status": "running"}));
-                                    }
-                                    next_prompt = item.text;
+                                    next_prompt = item.text.clone();
+                                    pending_item = Some(item);
                                     break;
                                 }
                                 tokio::select! {

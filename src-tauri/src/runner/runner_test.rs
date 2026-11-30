@@ -238,6 +238,7 @@ fn setup() -> (Runner, i64, Arc<TaskControl>, watch::Receiver<bool>, PlanTask) {
         prompt_notify: Arc::new(tokio::sync::Notify::new()),
         abort: Mutex::new(None),
         preserve_worktree: AtomicBool::new(false),
+        dequeue_hook: Mutex::new(None),
         revision: 1,
         stop,
     });
@@ -660,6 +661,70 @@ fn stop_before_prompt_dispatch_leaves_message_undelivered() { // [ADR-0026.D1]
         assert!(events.iter().any(|e| e.kind == "undelivered_message" && e.payload["text"] == "late prompt"));
     });
 }
+
+#[test]
+fn stop_after_dequeue_before_dispatch_reports_undelivered() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, control, stop, task) = setup();
+        runner.launch = Arc::new(|_| Some(launch("steer")));
+        session::propose(&runner.store, session_id, vec![task.clone()]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        session::transition(&runner.store, session_id, "task", "running").unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        *control.dequeue_hook.lock().unwrap() = Some((ready_tx, resume_rx));
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.run_task(session_id, task, cwd, control, stop).await });
+        let events = wait_for(&runner.store, session_id, "permission_request", 1).await;
+        let id = events.iter().find(|event| event.kind == "permission_request").unwrap().payload["request_id"].as_str().unwrap();
+        runner.send(session_id, "task", "dequeued prompt".into()).unwrap();
+        runner.respond(session_id, "task", id, "allow").unwrap();
+        tokio::task::spawn_blocking(move || ready_rx.recv_timeout(Duration::from_secs(5)).unwrap()).await.unwrap();
+        runner.stop(session_id, "task").unwrap();
+        resume_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), handle).await.unwrap().unwrap();
+        let events = runner.store.events(session_id, 0, 100).unwrap();
+        assert!(!events.iter().any(|e| e.kind == "user_message" && e.payload["text"] == "dequeued prompt"));
+        assert!(events.iter().any(|e| e.kind == "undelivered_message" && e.payload["text"] == "dequeued prompt"));
+    });
+}
+
+#[test]
+fn review_send_surfaces_append_and_rollback_failures() { // [ADR-0026.D1]
+    for fail_rollback in [false, true] {
+        let (runner, session_id, _, _, task) = setup();
+        session::propose(&runner.store, session_id, vec![task]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        session::transition(&runner.store, session_id, "task", "running").unwrap();
+        session::transition(&runner.store, session_id, "task", "review").unwrap();
+        let conn = runner.store.connection().unwrap();
+        if fail_rollback {
+            conn.execute_batch("CREATE TRIGGER break_rollback AFTER INSERT ON events WHEN NEW.kind = 'task_state' AND json_extract(NEW.payload, '$.status') = 'running' BEGIN UPDATE session_plans SET plan = json_set(plan, '$.approved', json('false')) WHERE session_id = NEW.session_id; END;").unwrap();
+        }
+        conn.execute_batch("CREATE TRIGGER reject_queue BEFORE INSERT ON events WHEN NEW.kind = 'queued_message' BEGIN SELECT RAISE(FAIL, 'queue rejected'); END;").unwrap();
+        drop(conn);
+        let error = runner.send(session_id, "task", "retry".into()).unwrap_err();
+        assert!(error.contains("queue rejected"));
+        if fail_rollback { assert!(error.contains("rollback failed")); }
+        else { assert_eq!(runner.plan(session_id).unwrap().unwrap().tasks[0].status, "review"); }
+    }
+}
+
+#[test]
+fn accept_gate_rejects_after_review_send_without_stopping() { // [ADR-0026.D1]
+    let (runner, session_id, control, _, task) = setup();
+    session::propose(&runner.store, session_id, vec![task]).unwrap();
+    session::approve(&runner.store, session_id, 1).unwrap();
+    session::transition(&runner.store, session_id, "task", "running").unwrap();
+    session::transition(&runner.store, session_id, "task", "review").unwrap();
+    runner.store.connection().unwrap().execute("UPDATE session_plans SET plan = json_set(plan, '$.phase', 'Review') WHERE session_id = ?1", [session_id]).unwrap();
+    runner.send(session_id, "task", "continue".into()).unwrap();
+    assert!(runner.accept_session(session_id).is_err());
+    assert!(!*control.stop.borrow());
+    assert_eq!(runner.plan(session_id).unwrap().unwrap().phase, "Build");
+}
+
 #[test]
 fn schedule_ignores_sessions_removed_from_registry() { // [ADR-0026.D1]
     let (runner, session_id, _, _, task) = setup();
@@ -686,6 +751,7 @@ fn send_in_review_does_not_stick_in_running_if_revision_mismatches() { // [ADR-0
         prompt_notify: Arc::new(tokio::sync::Notify::new()),
         abort: Mutex::new(None),
         preserve_worktree: AtomicBool::new(false),
+        dequeue_hook: Mutex::new(None),
         revision: 999,
         stop,
     });
