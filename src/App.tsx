@@ -19,7 +19,7 @@ import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
 import { Onboarding } from "./features/project/Onboarding";
-import { approvePlan, createSession, getPlan, listSessions, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, setSessionWorktree, startDirectRun } from "./features/session/api";
+import { approvePlan, createSession, getPlan, listSessions, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, startDirectRun } from "./features/session/api";
 import { buildOneTaskPlan, getComposerHarnessOptions, phaseStepState, resolveSendRoute, sendState, toggleSessionConcise, validateHarnessRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
@@ -34,6 +34,9 @@ import { parseInlineRoute } from "./features/routing/parser";
 import { applyPickerSelection, type ModelTarget } from "./features/picker/selection";
 import { getGitHubWorkspaceStatus } from "./features/github/api";
 import packageJson from "../package.json";
+import { WorktreePopover } from "./features/workspace/WorktreePopover";
+import { ProjectSettingsPopover } from "./features/settings/ProjectSettingsPopover";
+import { projectSettingsGet } from "./features/settings/api";
 
 
 const version = packageJson.version;
@@ -136,6 +139,7 @@ export default function App() {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [leftCollapsed, setLeftCollapsed] = useState(() => storedBool(storage.leftCollapsed, false));
   const [shortcuts, setShortcuts] = useState<Partial<ShortcutBindings>>({});
   useEffect(() => {
@@ -226,6 +230,10 @@ export default function App() {
     return () => { cancelled = true; };
   }, []);
   useEffect(() => { window.dispatchEvent(new Event("bentobox-harnesses-changed")); }, [detectedHarnesses]);
+  useEffect(() => {
+    if (activeSessionId === null) { setSelectedHarness(null); return; }
+    setSelectedHarness(activeSession?.harness ?? detectedHarnesses.find((h) => h.capabilities.transport.toLowerCase() === "acp" && h.runnable)?.capabilities.harness_id ?? null);
+  }, [activeSessionId, activeSession?.harness, detectedHarnesses]);
   useEffect(() => {
     if (view.kind !== "main") return;
     let cancelled = false;
@@ -421,27 +429,59 @@ export default function App() {
     if (creatingSessionRef.current) return;
     creatingSessionRef.current = true;
     setCreatingSession(true);
+    let createdSessionId: number | null = null;
     try {
-      const [defaultWorktree, defaultEffort, currentTeams] = await Promise.all([settingsGet("worktrees.default_opt_in"), settingsGet("routing.default_effort"), teamsList()]);
-      const created = await createSession("New session", project.id, project.isGit && defaultWorktree === true, project.rootPath);
-      // The session exists from here on, so a failed default is reported next to the new session and never hides it.
       const partial: string[] = [];
-      if (typeof defaultEffort === "string") {
-        try { await sessionSetEffort(created.id, defaultEffort); created.effort = defaultEffort; }
-        catch (reason) { partial.push(`default effort (${String(reason)})`); }
-      }
-      const defaultTeam = currentTeams.find((team) => team.role === "orchestrator" && team.isDefault);
-      if (defaultTeam) {
-        try { await sessionSetTeam(created.id, defaultTeam.id); created.team = defaultTeam.id; }
-        catch (reason) { partial.push(`default team (${String(reason)})`); }
-      }
-      setTeams(currentTeams);
+      const [projectResult, worktreeResult, effortResult, teamsResult] = await Promise.allSettled([
+        projectSettingsGet(project.id), settingsGet("worktrees.default_opt_in"), settingsGet("routing.default_effort"), teamsList(),
+      ]);
+      if (projectResult.status === "rejected") partial.push(`project defaults (${String(projectResult.reason)})`);
+      if (worktreeResult.status === "rejected") partial.push(`global worktree default (${String(worktreeResult.reason)})`);
+      if (effortResult.status === "rejected") partial.push(`global effort default (${String(effortResult.reason)})`);
+      if (teamsResult.status === "rejected") partial.push(`default teams (${String(teamsResult.reason)})`);
+      const defaults = projectResult.status === "fulfilled" ? projectResult.value : null;
+      const globalWorktree = worktreeResult.status === "fulfilled" && worktreeResult.value === true;
+      const globalEffort = effortResult.status === "fulfilled" && typeof effortResult.value === "string" ? effortResult.value : null;
+      const currentTeams = teamsResult.status === "fulfilled" ? teamsResult.value : [];
+      if (teamsResult.status === "fulfilled") setTeams(currentTeams);
+      const defaultEffort = defaults?.effort ?? globalEffort;
+      const defaultTeam = defaults?.team ?? currentTeams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? null;
+      const created = await createSession("New session", project.id, project.isGit && (defaults?.worktree ?? globalWorktree), project.rootPath);
+      createdSessionId = created.id;
       const session = { ...created, subAgents: [] };
       setReopenPickerOnReturn(false); setOpenPickerSignal(0);
       setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); setView({ kind: "main" });
-      await reloadProjects(); setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
-    } catch (reason) { setError(`Could not create session: ${String(reason)}`); }
-    finally { creatingSessionRef.current = false; setCreatingSession(false); }
+      if (defaults?.model) {
+        try {
+          await sessionSetModel(session.id, defaults.model);
+          setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, model: defaults.model } : item) }));
+        } catch (reason) { partial.push(`default model (${String(reason)})`); }
+      }
+      if (defaultEffort) {
+        try {
+          await sessionSetEffort(session.id, defaultEffort);
+          setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, effort: defaultEffort } : item) }));
+        } catch (reason) { partial.push(`default effort (${String(reason)})`); }
+      }
+      if (defaultTeam) {
+        try {
+          await sessionSetTeam(session.id, defaultTeam);
+          setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, team: defaultTeam } : item) }));
+        } catch (reason) { partial.push(`default team (${String(reason)})`); }
+      }
+      if (defaults?.harness) {
+        try {
+          await sessionSetHarness(session.id, defaults.harness);
+          setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === session.id ? { ...item, harness: defaults.harness } : item) }));
+          if (activeSessionIdRef.current === session.id) setSelectedHarness(defaults.harness);
+        } catch (reason) { partial.push(`default harness (${String(reason)})`); }
+      }
+      try { await reloadProjects(); } catch (reason) { partial.push(`project refresh (${String(reason)})`); }
+      setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
+    } catch (reason) {
+      setError(`${createdSessionId === null ? "Could not create session" : "Session created, but could not apply all defaults"}: ${String(reason)}`);
+      if (createdSessionId !== null) void reloadProjects().catch(() => {});
+    } finally { creatingSessionRef.current = false; setCreatingSession(false); }
   }
   async function createSessionWithPrompt(project: Project, title: string, promptText: string) {
     const runnableHarnesses = getComposerHarnessOptions(detectedHarnesses).filter((item) => item.runnable).map((item) => item.harnessId);
@@ -583,11 +623,12 @@ export default function App() {
           setLiveEffort: (value) => runnerSetEffort(activeSession.id, task!.id, value),
         },
       );
+      await sessionSetHarness(activeSession.id, harnessId);
       const needsSync = !!live && (typeof modelId === "object" && modelId !== null || modelId !== activeSession.model || effort !== activeSession.effort);
       const persisted = needsSync ? (await listSessions()).find((item) => item.id === activeSession.id) : undefined;
       if (needsSync && !persisted) throw new Error("The session no longer exists.");
       if (activeSessionIdRef.current === activeSession.id) setSelectedHarness(harnessId);
-      setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === activeSession.id ? { ...item, model: persisted ? persisted.model : typeof modelId === "object" && modelId !== null ? null : modelId, effort: persisted ? persisted.effort : effort } : item) }));
+      setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === activeSession.id ? { ...item, harness: harnessId, model: persisted ? persisted.model : typeof modelId === "object" && modelId !== null ? null : modelId, effort: persisted ? persisted.effort : effort } : item) }));
       if (activeSessionIdRef.current === activeSession.id) setError(null);
     } catch (reason) {
       if (activeSessionIdRef.current === activeSession.id) setError(`Could not change picker selection: ${String(reason)}`);
@@ -673,7 +714,17 @@ export default function App() {
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, onSelectTeam: (id) => void handleSelectTeam(id) }}>
-          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} /> : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div> : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} /> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /> : <><TopBar session={activeSession} plan={activePlan} project={activeProject} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} /><Chat openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} /></>}</main>
+          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+            {view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} />
+              : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div>
+              : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} />
+              : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} />
+              : <>
+                <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} />
+                {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
+                <Chat projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
+              </>}
+          </main>
           </RoutingContext.Provider>
           {view.kind !== "settings" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || view.kind === "agent" && events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : <RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} />}</div></>}
@@ -714,7 +765,29 @@ function beginResize(event: React.PointerEvent, region: "left" | "right") {
 }
 
 /** @adr ADR-0016.D2 */
-export function TopBar({ session, plan, project, collapsed, onToggle }: { session: (Session & { worktreeBranch?: string | null }) | null; plan: Plan | null; project?: Project; collapsed: boolean; onToggle: () => void }) {
+/** @adr ADR-0038.D2 */
+export function TopBar({
+  session,
+  plan,
+  project,
+  collapsed,
+  onToggle,
+  onNotice,
+  harnesses,
+  teams,
+}: {
+  session: (Session & { worktreeBranch?: string | null }) | null;
+  plan: Plan | null;
+  project?: Project;
+  collapsed: boolean;
+  onToggle: () => void;
+  onNotice?: (message: string) => void;
+  harnesses?: DetectedHarness[];
+  teams?: Team[];
+}) {
+  const phase = plan && plan.session_id === session?.id ? plan.phase : null;
+  const [worktreeOpen, setWorktreeOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [branch, setBranch] = useState("");
   useEffect(() => {
     let active = true;
@@ -723,46 +796,105 @@ export function TopBar({ session, plan, project, collapsed, onToggle }: { sessio
     window.addEventListener("bentobox-branch-changed", refresh);
     return () => { active = false; window.removeEventListener("bentobox-branch-changed", refresh); };
   }, [project?.rootPath]);
-  const phase = plan && plan.session_id === session?.id ? plan.phase : null;
-  return <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-    <div className="flex min-w-0 items-center gap-2 text-sm"><span className="truncate text-muted-foreground">{project?.name ?? "Projects"}</span>{session && <><ChevronRight className="size-3.5 text-muted-foreground" /><span className="truncate">{session.title}</span></>}</div>
-    {(session?.optInWorktree || branch) && <span className="ml-2 inline-flex items-center gap-1 rounded border px-2 py-1 text-xs"><GitBranch className="size-3" />{session?.worktreeBranch || branch ? <span className="font-mono">{session?.worktreeBranch || branch}</span> : "Worktree on"}</span>}
-    <div className="ml-auto flex items-center" aria-label="Plan phases">
-      {(["Plan", "Approve", "Build", "Review"] as const).map((step, idx) => {
-        const state = phaseStepState(phase, step);
-        return (
-          <span key={step} className="flex items-center">
-            {idx > 0 && <span className="h-px w-3 bg-border" />}
-            <span
-              aria-current={state === "current" ? "step" : undefined}
-              className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs ${
-                state === "current"
-                  ? "bg-surface-elevated font-medium text-foreground"
-                  : state === "done"
-                  ? "text-foreground"
-                  : "text-muted-foreground"
-              }`}
+
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+      <div className="flex min-w-0 items-center gap-2 text-sm">
+        <span className="truncate text-muted-foreground">{project?.name ?? "Projects"}</span>
+        {session && (
+          <>
+            <ChevronRight className="size-3.5 text-muted-foreground" />
+            <span className="truncate">{session.title}</span>
+          </>
+        )}
+      </div>
+      {!session?.optInWorktree && branch && <span className="ml-2 inline-flex items-center gap-1 rounded border px-2 py-1 text-xs"><GitBranch className="size-3" /><span className="font-mono">{branch}</span></span>}
+
+      <div className="ml-auto flex items-center gap-2">
+        {/* Top-bar worktree popover (WT-2) */}
+        <WorktreePopover
+          repoPath={project?.rootPath ?? session?.workspacePath}
+          worktreeEnabled={session?.optInWorktree}
+          tasks={plan?.tasks}
+          activeBranch={session?.worktreeBranch}
+          isOpen={worktreeOpen}
+          onToggle={() => {
+            const next = !worktreeOpen;
+            setWorktreeOpen(next);
+            if (next) setSettingsOpen(false);
+          }}
+          onClose={() => setWorktreeOpen(false)}
+          onNotice={onNotice}
+        />
+
+        {/* Project default settings popover (WT-7) */}
+        {project && (
+          <ProjectSettingsPopover
+            projectId={project.id}
+            harnesses={harnesses}
+            availableTeams={teams}
+            isOpen={settingsOpen}
+            onToggle={() => {
+              const next = !settingsOpen;
+              setSettingsOpen(next);
+              if (next) setWorktreeOpen(false);
+            }}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+
+        <div className="flex items-center" aria-label="Plan phases">
+          {(["Plan", "Approve", "Build", "Review"] as const).map((step, idx) => {
+            const state = phaseStepState(phase, step);
+            return (
+              <span key={step} className="flex items-center">
+                {idx > 0 && <span className="h-px w-3 bg-border" />}
+                <span
+                  aria-current={state === "current" ? "step" : undefined}
+                  className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs ${
+                    state === "current"
+                      ? "bg-surface-elevated font-medium text-foreground"
+                      : state === "done"
+                      ? "text-foreground"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  <span
+                    className={`size-1.5 rounded-full ${
+                      state === "current"
+                        ? "bg-warning"
+                        : state === "done"
+                        ? "bg-success"
+                        : "bg-muted-foreground"
+                    }`}
+                  />
+                  {step}
+                </span>
+              </span>
+            );
+          })}
+          {phase === "Rejected" || phase === "Closed" || phase === "Cancelled" ? (
+            <span className="ml-2 text-xs text-muted-foreground">{phase}</span>
+          ) : null}
+        </div>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Toggle right panel ⌥⌘B"
+              aria-pressed={!collapsed}
+              onClick={onToggle}
             >
-              <span
-                className={`size-1.5 rounded-full ${
-                  state === "current"
-                    ? "bg-warning"
-                    : state === "done"
-                    ? "bg-success"
-                    : "bg-muted-foreground"
-                }`}
-              />
-              {step}
-            </span>
-          </span>
-        );
-      })}
-      {phase === "Rejected" || phase === "Closed" || phase === "Cancelled" ? (
-        <span className="ml-2 text-xs text-muted-foreground">{phase}</span>
-      ) : null}
-    </div>
-    <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" aria-label="Toggle right panel ⌥⌘B" aria-pressed={!collapsed} onClick={onToggle}><PanelRight /></Button></TooltipTrigger><TooltipContent>Toggle right panel ⌥⌘B</TooltipContent></Tooltip>
-  </header>;
+              <PanelRight />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Toggle right panel ⌥⌘B</TooltipContent>
+        </Tooltip>
+      </div>
+    </header>
+  );
 }
 
 

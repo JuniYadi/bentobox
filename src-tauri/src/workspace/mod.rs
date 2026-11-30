@@ -3,6 +3,7 @@
 use crate::db::Store;
 use tauri::State;
 // @adr ADR-0035.D4
+// @adr ADR-0038.D2
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,24 @@ use std::time::{Duration, Instant};
 pub struct Worktree {
     pub path: String,
     pub branch: Option<String>,
+    pub task_id: Option<String>,
+    pub updated_at_secs: Option<u64>,
+}
+
+/// @adr ADR-0038.D2
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct WorktreeDiffSummary {
+    pub files_changed: usize,
+    pub additions: usize,
+    pub deletions: usize,
+    pub diff: String,
+}
+
+/// @adr ADR-0038.D2
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct MergeWorktreeResult {
+    pub success: bool,
+    pub message: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -75,7 +94,7 @@ fn validate_branch(branch: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn managed_root(repo: &Path) -> Result<PathBuf, String> {
+pub(crate) fn managed_root(repo: &Path) -> Result<PathBuf, String> {
     let common = git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .map_err(|e| format!("Not a Git repository or Git is unavailable: {e}"))?;
     let common = PathBuf::from(common.trim_end_matches(['\r', '\n']));
@@ -109,7 +128,9 @@ fn list_all(repo: &Path) -> Result<Vec<Worktree>, String> {
     for field in output.split('\0') {
         if let Some(path) = field.strip_prefix("worktree ") {
             if let Some(item) = current.take() { result.push(item); }
-            current = Some(Worktree { path: path.to_owned(), branch: None });
+            let task_id = Path::new(path).file_name().and_then(|n| n.to_str()).map(|s| s.to_owned());
+            let metadata_time = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+            current = Some(Worktree { path: path.to_owned(), branch: None, task_id, updated_at_secs: metadata_time });
         } else if let Some(branch) = field.strip_prefix("branch refs/heads/") {
             if let Some(item) = current.as_mut() { item.branch = Some(branch.to_owned()); }
         }
@@ -169,7 +190,7 @@ pub(crate) fn create_configured(repo: &Path, task_id: &str, base_branch: &str, e
     }
     if branch_exists { git(repo, &["worktree", "add", "--", path_str, &branch])?; }
     else { git(repo, &["worktree", "add", "-b", &branch, "--", path_str, base_branch])?; }
-    Ok(Some(CreateWorktreeResult { worktree: Worktree { path: path_str.to_owned(), branch: Some(branch) }, warnings }))
+    Ok(Some(CreateWorktreeResult { worktree: Worktree { path: path_str.to_owned(), branch: Some(branch), task_id: Some(task_id.to_string()), updated_at_secs: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()) }, warnings }))
 }
 
 #[cfg(test)]
@@ -194,6 +215,96 @@ fn remove(repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), 
     if force { git(repo, &["worktree", "remove", "--force", "--", path_str])?; }
     else { git(repo, &["worktree", "remove", "--", path_str])?; }
     Ok(())
+}
+/// @adr ADR-0038.D2
+pub fn worktree_diff(repo: &Path, task_id: &str, base_branch: &str) -> Result<WorktreeDiffSummary, String> {
+    validate_task_id(task_id)?;
+    validate_branch(base_branch)?;
+    let branch = format!("bentobox/{task_id}");
+    let branch_ref = format!("refs/heads/{branch}");
+    let branch_exists = git_output(repo, &["show-ref", "--verify", "--quiet", &branch_ref], true)?.is_some();
+    if !branch_exists {
+        return Ok(WorktreeDiffSummary {
+            files_changed: 0,
+            additions: 0,
+            deletions: 0,
+            diff: String::new(),
+        });
+    }
+    let range = format!("{base_branch}...{branch}");
+    let numstat_raw = git(repo, &["diff", "--numstat", &range])?;
+    let mut files_changed = 0;
+    let mut additions = 0;
+    let mut deletions = 0;
+    for line in numstat_raw.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 3 {
+            files_changed += 1;
+            if let Ok(a) = parts[0].parse::<usize>() { additions += a; }
+            if let Ok(d) = parts[1].parse::<usize>() { deletions += d; }
+        }
+    }
+    let diff_text = git(repo, &["diff", &range])?;
+    Ok(WorktreeDiffSummary {
+        files_changed,
+        additions,
+        deletions,
+        diff: diff_text,
+    })
+}
+
+/// @adr ADR-0038.D2
+pub fn merge_worktree(repo: &Path, task_id: &str, base_branch: &str) -> Result<MergeWorktreeResult, String> {
+    validate_task_id(task_id)?;
+    validate_branch(base_branch)?;
+    let branch = format!("bentobox/{task_id}");
+    let branch_ref = format!("refs/heads/{branch}");
+    let branch_exists = git_output(repo, &["show-ref", "--verify", "--quiet", &branch_ref], true)?.is_some();
+    if !branch_exists {
+        return Err(format!("Task branch {branch} does not exist"));
+    }
+    // Preflight using git merge-tree base_branch branch
+    let precheck = git_output(repo, &["merge-tree", base_branch, &branch], false);
+    match precheck {
+        Err(e) => {
+            return Ok(MergeWorktreeResult {
+                success: false,
+                message: format!("Merge precheck failed with conflict: {e}"),
+            });
+        }
+        Ok(Some(output)) if output.contains("<<<<<<<") || output.contains("conflict") => {
+            return Ok(MergeWorktreeResult {
+                success: false,
+                message: "Merge precheck detected conflicts with target branch".to_string(),
+            });
+        }
+        _ => {}
+    }
+    // Check current branch of main repo
+    let current_branch = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
+    if current_branch != base_branch {
+        return Err(format!("Repository is on branch '{current_branch}', but expected base branch '{base_branch}'"));
+    }
+    // Check working directory clean before merge
+    let repo_dirty = !git(repo, &["status", "--porcelain"])?.trim().is_empty();
+    if repo_dirty {
+        return Err("Cannot merge into working tree with uncommitted changes".into());
+    }
+    // Perform merge into base_branch
+    let merge_result = match git(repo, &["merge", "--no-ff", "-m", &format!("Merge worktree {branch} into {base_branch}"), &branch]) {
+        Ok(res) => res,
+        Err(err) => {
+            let _ = git(repo, &["merge", "--abort"]);
+            return Ok(MergeWorktreeResult {
+                success: false,
+                message: format!("Merge aborted: {err}"),
+            });
+        }
+    };
+    Ok(MergeWorktreeResult {
+        success: true,
+        message: merge_result,
+    })
 }
 
 pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_committed: bool) -> Result<(), String> {
@@ -389,9 +500,72 @@ pub async fn list_worktrees(repo_path: String, enabled: bool) -> Result<Vec<Work
     tauri::async_runtime::spawn_blocking(move || list(Path::new(&repo_path), enabled)).await.map_err(|e| e.to_string())?
 }
 
+pub(crate) fn guarded_remove(runner: &crate::runner::Runner, repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), String> {
+    runner.with_lock_guard_task(repo, task_id, || remove(repo, task_id, force, enabled))
+}
+
+pub(crate) fn guarded_merge(runner: &crate::runner::Runner, repo: &Path, task_id: &str, base: &str) -> Result<MergeWorktreeResult, String> {
+    runner.with_lock_guard_task(repo, task_id, || merge_worktree(repo, task_id, base))
+}
+
+pub(crate) fn guarded_discard(runner: &crate::runner::Runner, repo: &Path, task_id: &str, data_dir: &Path) -> Result<(), String> {
+    runner.with_lock_guard_task(repo, task_id, || {
+        // `cleanup` treats a missing worktree as already clean, which is right for automatic cleanup but would let a
+        // user-requested discard report "backup saved" when nothing existed to back up.
+        validate_task_id(task_id)?;
+        let root = managed_root(repo)?;
+        let branch = format!("bentobox/{task_id}");
+        if !list_all(repo)?.iter().any(|item| item.branch.as_deref() == Some(branch.as_str()) && is_managed(&root, item)) {
+            return Err(format!("Worktree for task '{task_id}' not found in managed list"));
+        }
+        cleanup(repo, task_id, data_dir, false)
+    })
+}
+
 #[tauri::command]
-pub async fn remove_worktree(repo_path: String, task_id: String, force: bool, enabled: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || remove(Path::new(&repo_path), &task_id, force, enabled)).await.map_err(|e| e.to_string())?
+pub async fn remove_worktree(app: tauri::AppHandle, repo_path: String, task_id: String, force: bool, enabled: bool) -> Result<(), String> {
+    use tauri::Manager;
+    let runner = app.try_state::<crate::runner::Runner>().ok_or("Runner unavailable; cannot remove worktree safely")?.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        guarded_remove(&runner, Path::new(&repo_path), &task_id, force, enabled)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0038.D2
+#[tauri::command]
+pub async fn get_repo_branch(repo_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = Path::new(&repo_path);
+        let branch = git(repo, &["branch", "--show-current"])?;
+        let branch = branch.trim();
+        if branch.is_empty() { return Err("Repository is in detached HEAD state".into()); }
+        Ok(branch.to_owned())
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0038.D2
+#[tauri::command]
+pub async fn worktree_diff_command(repo_path: String, task_id: String, base_branch: String) -> Result<WorktreeDiffSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree_diff(Path::new(&repo_path), &task_id, &base_branch)).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0038.D2
+#[tauri::command]
+pub async fn merge_worktree_command(app: tauri::AppHandle, repo_path: String, task_id: String, base_branch: String) -> Result<MergeWorktreeResult, String> {
+    use tauri::Manager;
+    let runner = app.try_state::<crate::runner::Runner>().ok_or("Runner unavailable; cannot merge worktree safely")?.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || guarded_merge(&runner, Path::new(&repo_path), &task_id, &base_branch)).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0038.D2
+#[tauri::command]
+pub async fn discard_worktree_with_backup(app: tauri::AppHandle, repo_path: String, task_id: String) -> Result<(), String> {
+    use tauri::Manager;
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let runner = app.try_state::<crate::runner::Runner>().ok_or("Runner unavailable; cannot discard worktree safely")?.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        guarded_discard(&runner, Path::new(&repo_path), &task_id, &data_dir)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

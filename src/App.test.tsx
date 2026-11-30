@@ -19,6 +19,8 @@ let requests: Array<{ command: string; args: Record<string, unknown> | undefined
 let storedEffort: string | null = null;
 let failEffort = false;
 let failTeam = false;
+let globalWorktree = false;
+let projectDefaults: { harness: string | null; model: string | null; effort: string | null; team: string | null; worktree: boolean } | null = null;
 let createdSession = false;
 Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
@@ -33,7 +35,8 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "session_set_team": throw new Error("team unavailable");
       case "session_list": return sessions.map((session) => ({ ...session, model: session.id === 1 ? persistedModel : null }));
       case "session_create": createdSession = true; return { ...sessions[0], id: 3, title: "New session" };
-      case "settings_get": return args?.key === "routing.default_effort" ? storedEffort : null;
+      case "project_settings_get": return projectDefaults;
+      case "settings_get": return args?.key === "routing.default_effort" ? storedEffort : args?.key === "worktrees.default_opt_in" ? globalWorktree : null;
       case "session_get_plan": return null;
       case "list_detected_harnesses": return [harness];
       case "agent_list_models": return { models: [{ id: "model-a", name: "Model A" }], currentModel: null, effort: null, status: "ready", note: null };
@@ -147,4 +150,45 @@ test("[ADR-0030.D4] a new session uses the saved effort preference", async () =>
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
     expect(requests.find(({ command }) => command === "session_set_effort")?.args).toEqual({ sessionId: 3, effort: "high" });
   } finally { storedEffort = null; }
+});
+
+test("[ADR-0038.D3] PICK-11 new sessions honor explicit project worktree settings over global defaults", async () => {
+  globalWorktree = true;
+  projectDefaults = { harness: null, model: null, effort: null, team: null, worktree: false };
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    expect(requests.find(({ command }) => command === "session_create")?.args?.optInWorktree).toBe(false);
+  } finally { projectDefaults = null; globalWorktree = false; }
+});
+
+test("[ADR-0038.D3] PICK-11 a project without settings inherits the global worktree default", async () => {
+  globalWorktree = true;
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    expect(requests.find(({ command }) => command === "session_create")?.args?.optInWorktree).toBe(true);
+  } finally { globalWorktree = false; }
+});
+
+test("[ADR-0038.D3] PICK-11 a project can enable worktrees when the global default is off", async () => {
+  projectDefaults = { harness: null, model: null, effort: null, team: null, worktree: true };
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    expect(requests.find(({ command }) => command === "session_create")?.args?.optInWorktree).toBe(true);
+  } finally { projectDefaults = null; }
+});
+
+test("[ADR-0038.D3] all failed default setters are reported without hiding the new session", async () => {
+  projectDefaults = { harness: null, model: null, effort: "low", team: "t1", worktree: false };
+  storedEffort = "high"; failEffort = true;
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    expect(requests.find(({ command }) => command === "session_set_effort")?.args?.effort).toBe("low");
+    expect(container.textContent).toContain("default effort (Error: effort unsupported)");
+    expect(container.textContent).toContain("default team (Error: team unavailable)");
+    expect(container.querySelector('button[title="New session"]')?.getAttribute("data-active")).toBe("true");
+  } finally { projectDefaults = null; storedEffort = null; failEffort = false; }
 });

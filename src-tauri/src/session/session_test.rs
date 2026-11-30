@@ -582,3 +582,21 @@ fn adr0011_session_team_persists_across_reopen_and_validates() {
     assert!(reopened.session_team(99999).is_err());
     cleanup(&root);
 }
+
+#[test]
+fn session_harness_is_scoped_and_persists_across_reopen() { // [ADR-0038.D3]
+    let (store, root) = store();
+    let first = store.create_session("active").unwrap();
+    let second = store.create_session("active").unwrap();
+    store.set_session_harness(first, Some("omp")).unwrap();
+    store.set_session_harness(second, Some("codex")).unwrap();
+    assert!(store.set_session_harness(first, Some("Claude Code")).is_err());
+    assert!(store.set_session_harness(99999, Some("omp")).is_err());
+    drop(store);
+    let reopened = Store::open(root.join("db.sqlite")).unwrap();
+    let sessions = reopened.list_sessions().unwrap();
+    assert_eq!(sessions.iter().find(|s| s.id == first).unwrap().harness.as_deref(), Some("omp"));
+    assert_eq!(sessions.iter().find(|s| s.id == second).unwrap().harness.as_deref(), Some("codex"));
+    drop(reopened);
+    cleanup(&root);
+}

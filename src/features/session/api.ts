@@ -16,8 +16,8 @@ export async function startDirectRun(sessionId: number, tasks: PlanTask[]): Prom
 }
 
 /** @adr ADR-0010.D1 */
-export function revisePlan(sessionId: number, tasks: PlanTask[]): Promise<Plan> {
-  return invoke("session_revise_plan", { sessionId, tasks });
+export function revisePlan(sessionId: number, tasks: PlanTask[], feedback?: string): Promise<Plan> {
+  return invoke("session_revise_plan", { sessionId, tasks, feedback: feedback ?? null });
 }
 
 /** @adr ADR-0010.D1 */
@@ -60,6 +60,7 @@ export interface SessionSummary {
   model: string | null;
   effort: string | null;
   team: string | null;
+  harness: string | null;
   createdAt: string;
 }
 
@@ -113,4 +114,9 @@ export function sessionSetEffort(sessionId: number, effort: string | null): Prom
 /** @adr ADR-0012.D1 */
 export function sessionSetTeam(sessionId: number, teamId: string | null): Promise<void> {
   return invoke("session_set_team", { sessionId, teamId });
+}
+
+/** @adr ADR-0038.D3 */
+export function sessionSetHarness(sessionId: number, harness: string | null): Promise<void> {
+  return invoke("session_set_harness", { sessionId, harness });
 }

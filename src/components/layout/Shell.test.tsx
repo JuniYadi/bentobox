@@ -35,6 +35,7 @@ function button(text: string): HTMLButtonElement {
 }
 
 
+
 describe("[ADR-0016.D2] session composer", () => {
   test("retains the supplied draft and makes unavailable execution explicit", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={null} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Investigate issue #42" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
@@ -51,8 +52,8 @@ describe("[ADR-0016.D2] session composer", () => {
   test("shows the actual worktree branch or a non-monospace fallback", () => {
     const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: true, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const render = (worktreeBranch?: string) => renderToStaticMarkup(<TooltipProvider><TopBar session={{ ...session, worktreeBranch }} plan={null} collapsed={false} onToggle={() => {}} /></TooltipProvider>);
-    expect(render()).toContain("Worktree on");
-    expect(render()).not.toContain('class="font-mono">Worktree on');
+    expect(render()).toContain("Worktree ⌄");
+    expect(render()).not.toContain('class="font-mono">Worktree');
     expect(render("feature/test")).toContain('class="font-mono">feature/test');
   });
 

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import * as React from "react";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
   ORCHESTRATOR_UNAVAILABLE_REASON,
   PlanCard,
@@ -40,42 +42,27 @@ function makePlan(overrides: Partial<Plan> = {}): Plan {
   };
 }
 
-function findButtonWithText(node: React.ReactNode, text: string): React.ReactElement<any> | null {
-  if (!node || typeof node !== "object") return null;
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = findButtonWithText(child, text);
-      if (found) return found;
-    }
-    return null;
-  }
-  const element = node as React.ReactElement<any>;
-  if (element.props) {
-    if (element.props.children === text) return element;
-    if (typeof element.props.children === "object" || Array.isArray(element.props.children)) {
-      const found = findButtonWithText(element.props.children, text);
-      if (found) return found;
-    }
-  }
-  return null;
-}
 
 describe("[ADR-0016.D3] plan approval card", () => {
-  test("Approve handler is bound to the displayed revision", () => {
+  test("Approve handler is bound to the displayed revision", async () => {
     const plan = makePlan({ revision: 9 });
-
     const captured: { revision: number | null } = { revision: null };
-    const tree = PlanCard({
-      plan,
-      onApprove: (rev) => {
-        captured.revision = rev;
-      },
-    });
-
-    const approveButton = findButtonWithText(tree, "Approve & build");
-    expect(approveButton).not.toBeNull();
-    approveButton?.props.onClick?.();
-    expect(captured.revision).toBe(9);
+    GlobalRegistrator.register({ url: "http://localhost/" });
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<PlanCard plan={plan} onApprove={(rev) => { captured.revision = rev; }} />); });
+      const button = container.querySelector<HTMLButtonElement>("#approve");
+      expect(button).not.toBeNull();
+      await act(async () => { button!.click(); });
+      expect(captured.revision).toBe(9);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      await GlobalRegistrator.unregister();
+    }
 
     const html = renderToStaticMarkup(
       <PlanCard plan={plan} onApprove={() => {}} />
@@ -141,15 +128,19 @@ describe("[ADR-0016.D3] plan approval card", () => {
     expect(html).not.toContain("after #build-api");
   });
 
-  test("Revise button is disabled with visible orchestrator unavailable reason", () => {
-    const html = renderToStaticMarkup(
+  test("[ADR-0038.D4] Revise button is live and displays unavailable reason when backend rejects or unavailReason is supplied", () => {
+    const liveHtml = renderToStaticMarkup(
       <PlanCard plan={makePlan()} onApprove={() => {}} />
     );
+    expect(liveHtml).toContain("Revise");
+    expect(liveHtml).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Revise<\/button>/);
 
-    expect(html).toContain("Revise");
-    expect(html).toMatch(/<button[^>]*\bdisabled=""[^>]*>Revise<\/button>/);
-    expect(html).toContain("plan-card-revise-reason");
-    expect(html).toContain("Orchestrator execution isn&#x27;t available yet. Your text will remain here.");
+    const unavailHtml = renderToStaticMarkup(
+      <PlanCard plan={makePlan()} onApprove={() => {}} reviseUnavailableReason={ORCHESTRATOR_UNAVAILABLE_REASON} />
+    );
+    expect(unavailHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Revise<\/button>/);
+    expect(unavailHtml).toContain("plan-card-revise-reason");
+    expect(unavailHtml).toContain("Orchestrator execution isn&#x27;t available yet. Your text will remain here.");
     expect(ORCHESTRATOR_UNAVAILABLE_REASON).toBe(
       "Orchestrator execution isn't available yet. Your text will remain here."
     );
@@ -158,30 +149,18 @@ describe("[ADR-0016.D3] plan approval card", () => {
   test("Approve & build is enabled only when plan.phase is Plan and not approved", () => {
     const enabledPlan = makePlan({ phase: "Plan", approved: false });
     const enabledHtml = renderToStaticMarkup(<PlanCard plan={enabledPlan} onApprove={() => {}} />);
-    const enabledTree = PlanCard({ plan: enabledPlan, onApprove: () => {} });
-    const enabledButton = findButtonWithText(enabledTree, "Approve & build");
-    expect(enabledButton?.props.disabled).toBe(false);
     expect(enabledHtml).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
 
     const approvedPlan = makePlan({ phase: "Plan", approved: true });
     const approvedHtml = renderToStaticMarkup(<PlanCard plan={approvedPlan} onApprove={() => {}} />);
-    const approvedTree = PlanCard({ plan: approvedPlan, onApprove: () => {} });
-    const approvedButton = findButtonWithText(approvedTree, "Approve & build");
-    expect(approvedButton?.props.disabled).toBe(true);
     expect(approvedHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
 
     const approvePhasePlan = makePlan({ phase: "Approve", approved: false });
     const approvePhaseHtml = renderToStaticMarkup(<PlanCard plan={approvePhasePlan} onApprove={() => {}} />);
-    const approvePhaseTree = PlanCard({ plan: approvePhasePlan, onApprove: () => {} });
-    const approvePhaseButton = findButtonWithText(approvePhaseTree, "Approve & build");
-    expect(approvePhaseButton?.props.disabled).toBe(true);
     expect(approvePhaseHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
 
     const busyPlan = makePlan({ phase: "Plan", approved: false });
     const busyHtml = renderToStaticMarkup(<PlanCard plan={busyPlan} busy onApprove={() => {}} />);
-    const busyTree = PlanCard({ plan: busyPlan, busy: true, onApprove: () => {} });
-    const busyButton = findButtonWithText(busyTree, "Approve & build");
-    expect(busyButton?.props.disabled).toBe(true);
     expect(busyHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
   });
 

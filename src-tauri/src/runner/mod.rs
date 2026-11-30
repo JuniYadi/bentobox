@@ -338,6 +338,32 @@ impl Runner {
     fn control(&self, session_id: i64, task_id: &str) -> Result<Arc<TaskControl>, String> {
         self.registry.lock().map_err(|_| "runner lock poisoned")?.running.get(&(session_id, task_id.to_owned())).cloned().ok_or_else(|| "task is not running".into())
     }
+    /// Executes an operation under the runner lock, ensuring the task is not active before and during the operation.
+    pub fn with_lock_guard_task<F, R>(&self, repo: &std::path::Path, task_id: &str, f: F) -> Result<R, String>
+    where
+        F: FnOnce() -> Result<R, String>,
+    {
+        let registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+        let target_root = workspace::managed_root(repo)?;
+        let sessions = self.store.list_sessions()?;
+        for ((session_id, running_task), _) in &registry.running {
+            if running_task != task_id { continue; }
+            let session = sessions.iter().find(|session| session.id == *session_id).ok_or("Cannot determine active task repository")?;
+            if workspace::managed_root(std::path::Path::new(&session.workspace_path))? == target_root {
+                return Err(format!("Cannot modify worktree for active task '{task_id}'"));
+            }
+        }
+        for session in sessions {
+            if let Some(plan) = self.plan(session.id)? {
+                if plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "running" | "review"))
+                    && workspace::managed_root(std::path::Path::new(&session.workspace_path))? == target_root {
+                    return Err(format!("Cannot modify worktree for active task '{task_id}'"));
+                }
+            }
+        }
+        f()
+    }
+
 
     fn stop(&self, session_id: i64, task_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;

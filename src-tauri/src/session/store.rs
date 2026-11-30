@@ -26,7 +26,7 @@ impl Store {
 
     pub(crate) fn create_named_session(&self, title: &str, project_id: i64, workspace_path: &str, opt_in_worktree: bool) -> Result<SessionSummary, String> {
         let conn = self.connection()?;
-        let summary = conn.query_row("INSERT INTO sessions (state, title, project_id, workspace_path, opt_in_worktree, created_at) VALUES ('active', ?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id, title, workspace_path, opt_in_worktree, created_at, concise_replies, model, team, effort", params![title, project_id, workspace_path, opt_in_worktree], session_summary).map_err(|e| e.to_string())?;
+        let summary = conn.query_row("INSERT INTO sessions (state, title, project_id, workspace_path, opt_in_worktree, created_at) VALUES ('active', ?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id, title, workspace_path, opt_in_worktree, created_at, concise_replies, model, team, effort, harness", params![title, project_id, workspace_path, opt_in_worktree], session_summary).map_err(|e| e.to_string())?;
         if !title.is_empty() && title != "New session" {
             let _ = conn.execute("INSERT OR REPLACE INTO session_title_state (session_id, custom) VALUES (?1, 1)", [summary.id]);
         }
@@ -57,13 +57,13 @@ impl Store {
 
     pub(crate) fn list_sessions(&self) -> Result<Vec<SessionSummary>, String> {
         let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT id, title, workspace_path, opt_in_worktree, created_at, concise_replies, model, team, effort FROM sessions ORDER BY id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT id, title, workspace_path, opt_in_worktree, created_at, concise_replies, model, team, effort, harness FROM sessions ORDER BY id DESC").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([], session_summary).map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     pub(crate) fn set_session_worktree(&self, id: i64, enabled: bool) -> Result<SessionSummary, String> {
-        self.connection()?.query_row("UPDATE sessions SET opt_in_worktree = ?2 WHERE id = ?1 RETURNING id, title, workspace_path, opt_in_worktree, created_at, concise_replies, model, team, effort", params![id, enabled], session_summary).optional().map_err(|e| e.to_string())?.ok_or_else(|| "unknown session".to_string())
+        self.connection()?.query_row("UPDATE sessions SET opt_in_worktree = ?2 WHERE id = ?1 RETURNING id, title, workspace_path, opt_in_worktree, created_at, concise_replies, model, team, effort, harness", params![id, enabled], session_summary).optional().map_err(|e| e.to_string())?.ok_or_else(|| "unknown session".to_string())
     }
 
     /// @adr ADR-0020.D2
@@ -81,6 +81,13 @@ impl Store {
     /// @adr ADR-0021.D2
     pub(crate) fn set_session_model(&self, id: i64, model: Option<&str>) -> Result<(), String> {
         let changed = self.connection()?.execute("UPDATE sessions SET model = ?2 WHERE id = ?1", params![id, model]).map_err(|e| e.to_string())?;
+        if changed == 0 { return Err("unknown session".into()); }
+        Ok(())
+    }
+
+    pub(crate) fn set_session_harness(&self, id: i64, harness: Option<&str>) -> Result<(), String> {
+        if harness.is_some_and(|value| crate::agent::CapabilityRegistry::get(value).is_none()) { return Err("unknown harness".into()); }
+        let changed = self.connection()?.execute("UPDATE sessions SET harness = ?2 WHERE id = ?1", params![id, harness]).map_err(|e| e.to_string())?;
         if changed == 0 { return Err("unknown session".into()); }
         Ok(())
     }
@@ -120,5 +127,5 @@ impl Store {
 }
 
 fn session_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary> {
-    Ok(SessionSummary { id: row.get(0)?, title: row.get(1)?, workspace_path: row.get(2)?, opt_in_worktree: row.get(3)?, created_at: row.get(4)?, concise_replies: row.get(5)?, model: row.get(6)?, team: row.get(7)?, effort: row.get(8)? })
+    Ok(SessionSummary { id: row.get(0)?, title: row.get(1)?, workspace_path: row.get(2)?, opt_in_worktree: row.get(3)?, created_at: row.get(4)?, concise_replies: row.get(5)?, model: row.get(6)?, team: row.get(7)?, effort: row.get(8)?, harness: row.get(9)? })
 }

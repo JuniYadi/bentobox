@@ -47,6 +47,8 @@ export interface Session {
   id: number;
   title: string;
   workspacePath: string;
+  worktreeBranch?: string | null;
+  harness?: string | null;
   optInWorktree: boolean;
   conciseReplies: boolean;
   model: string | null;

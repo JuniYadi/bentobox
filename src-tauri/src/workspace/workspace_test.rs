@@ -303,3 +303,72 @@ fn editor_status_reports_why_the_worktree_cannot_be_opened() {
     assert_eq!((ready.available, ready.reason), (true, None));
     assert_eq!(serde_json::to_value(&none).unwrap(), serde_json::json!({"available": false, "reason": "no_editor"}));
 }
+
+#[test]
+fn worktree_diff_and_merge_lifecycle() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "diff_merge_task", "main", true).unwrap().unwrap();
+    let wt_path = Path::new(&created.worktree.path);
+    fs::write(wt_path.join("feature.txt"), "hello worktree\n").unwrap();
+    run(wt_path, &["add", "feature.txt"]);
+    run(wt_path, &["commit", "-m", "add feature"]);
+
+    let diff_summary = worktree_diff(&repo.0, "diff_merge_task", "main").unwrap();
+    assert_eq!(diff_summary.files_changed, 1);
+    assert!(diff_summary.additions >= 1);
+    assert!(diff_summary.diff.contains("hello worktree"));
+
+    let merge_res = merge_worktree(&repo.0, "diff_merge_task", "main").unwrap();
+    assert!(merge_res.success, "merge should succeed: {}", merge_res.message);
+    assert!(repo.0.join("feature.txt").exists());
+}
+
+#[test]
+fn merge_worktree_conflict_rejected() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "conflict_task", "main", true).unwrap().unwrap();
+    let wt_path = Path::new(&created.worktree.path);
+    fs::write(wt_path.join("tracked.txt"), "task changes\n").unwrap();
+    run(wt_path, &["add", "tracked.txt"]);
+    run(wt_path, &["commit", "-m", "conflict from task"]);
+
+    // Conflicting commit in main
+    fs::write(repo.0.join("tracked.txt"), "main branch changes\n").unwrap();
+    run(&repo.0, &["add", "tracked.txt"]);
+    run(&repo.0, &["commit", "-m", "conflict from main"]);
+
+    let merge_res = merge_worktree(&repo.0, "conflict_task", "main").unwrap();
+    assert!(!merge_res.success, "merge with conflict must fail preflight");
+    assert!(merge_res.message.contains("conflict"));
+}
+
+#[test]
+fn worktree_diff_diverged_base() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "diverged_task", "main", true).unwrap().unwrap();
+    let wt_path = Path::new(&created.worktree.path);
+
+    // Commit on worktree branch
+    fs::write(wt_path.join("task_file.txt"), "task content\n").unwrap();
+    run(wt_path, &["add", "task_file.txt"]);
+    run(wt_path, &["commit", "-m", "commit on task branch"]);
+
+    // Diverging commit on main branch
+    fs::write(repo.0.join("main_file.txt"), "main content\n").unwrap();
+    run(&repo.0, &["add", "main_file.txt"]);
+    run(&repo.0, &["commit", "-m", "commit on main branch"]);
+
+    // Triple dot diff main...bentobox/diverged_task compares merge base to task branch tip
+    let diff_summary = worktree_diff(&repo.0, "diverged_task", "main").unwrap();
+    assert_eq!(diff_summary.files_changed, 1);
+    assert!(diff_summary.diff.contains("task_file.txt"));
+    assert!(!diff_summary.diff.contains("main_file.txt"));
+}
+
+#[test]
+fn detached_repository_branch_is_not_fabricated() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    run(&repo.0, &["checkout", "--detach"]);
+    let result = tauri::async_runtime::block_on(get_repo_branch(repo.0.to_str().unwrap().to_owned()));
+    assert!(result.unwrap_err().contains("detached HEAD"));
+}
