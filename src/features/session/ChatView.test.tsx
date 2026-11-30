@@ -33,3 +33,17 @@ test("[ADR-0026.D1] a queued message is visible in chat as pending", () => {
   expect(html).toContain('data-chat-role="user"');
   expect(html).toContain('data-pending="true"');
 });
+
+test("[ADR-0026.D1] a queued message resolves and does not duplicate when user_message arrives", () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "queued_message", payload: { plan_task_id: "t1", text: "Steer prompt", message_id: "msg-1" }, created_at: "2026-11-28" },
+    { id: 2, session_id: 1, task_id: null, kind: "user_message", payload: { plan_task_id: "t1", text: "Steer prompt", message_id: "msg-1" }, created_at: "2026-11-28" },
+  ];
+  const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+  expect(html).not.toContain('data-pending="true"');
+  const userMatches = html.match(/data-chat-role="user"/g);
+  expect(userMatches?.length).toBe(1);
+});

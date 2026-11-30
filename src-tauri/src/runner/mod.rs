@@ -74,8 +74,13 @@ struct ActiveSession {
     effort_pending: bool,
 }
 
+struct QueuedItem {
+    id: String,
+    text: String,
+}
+
 struct SendQueue {
-    messages: VecDeque<String>,
+    messages: VecDeque<QueuedItem>,
     closed: bool,
 }
 
@@ -281,21 +286,21 @@ impl Runner {
 
     /// @adr ADR-0017.D2
     pub(crate) fn cancel_session(&self, session_id: i64) -> Result<Plan, String> {
-        let plan_res = self.plan(session_id);
-        let plan_opt = plan_res.as_ref().ok().and_then(|p| p.as_ref());
-        if let Some(plan) = plan_opt {
-            if !plan.approved || !matches!(plan.phase.as_str(), "Approve" | "Build" | "Review") {
-                return Err("plan cannot be cancelled in its current phase".into());
-            }
-        }
+        let plan_opt = self.plan(session_id).ok().flatten();
         let running = {
             let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+            if let Some(plan) = self.plan(session_id).ok().flatten().or_else(|| plan_opt.clone()) {
+                if !plan.approved || !matches!(plan.phase.as_str(), "Approve" | "Build" | "Review") {
+                    return Err("plan cannot be cancelled in its current phase".into());
+                }
+            }
             registry.sessions.remove(&session_id);
             registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
         };
+        let current_plan_opt = self.plan(session_id).ok().flatten().or(plan_opt);
         let mut failure = None;
         for (task_id, control) in &running {
-            let should_preserve = plan_opt.map_or(true, |plan| {
+            let should_preserve = current_plan_opt.as_ref().map_or(true, |plan| {
                 !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
             });
             if should_preserve {
@@ -303,7 +308,7 @@ impl Runner {
             }
             if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
         }
-        let plan = plan_res?.ok_or("plan does not exist")?;
+        let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
         for (task_id, control) in &running {
             if control.revision != plan.revision { continue; }
             match session::transition_at_revision(&self.store, session_id, task_id, "cancelled", control.revision) {
@@ -321,21 +326,21 @@ impl Runner {
     }
 
     pub(crate) fn accept_session(&self, session_id: i64) -> Result<Plan, String> {
-        let plan_res = self.plan(session_id);
-        let plan_opt = plan_res.as_ref().ok().and_then(|p| p.as_ref());
-        if let Some(plan) = plan_opt {
-            if plan.phase != "Review" {
-                return Err("only a plan in Review can be accepted".into());
-            }
-        }
+        let plan_opt = self.plan(session_id).ok().flatten();
         let running = {
             let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+            if let Some(plan) = self.plan(session_id).ok().flatten().or_else(|| plan_opt.clone()) {
+                if plan.phase != "Review" {
+                    return Err("only a plan in Review can be accepted".into());
+                }
+            }
             registry.sessions.remove(&session_id);
             registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
         };
+        let current_plan_opt = self.plan(session_id).ok().flatten().or(plan_opt);
         let mut failure = None;
         for (task_id, control) in &running {
-            let should_preserve = plan_opt.map_or(true, |plan| {
+            let should_preserve = current_plan_opt.as_ref().map_or(true, |plan| {
                 !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
             });
             if should_preserve {
@@ -343,7 +348,7 @@ impl Runner {
             }
             if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
         }
-        let plan = plan_res?.ok_or("plan does not exist")?;
+        let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
         let accepted = session::accept(&self.store, session_id)?;
         let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
         self.cleanup_inactive_worktrees(session_id, &plan, &running_ids);
@@ -374,21 +379,27 @@ impl Runner {
             "running" => {
                 let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
                 if queue.closed || *control.stop.borrow() { return Err("task is stopping".into()); }
-                control.events.lock().map_err(|_| "event lock poisoned")?.append("queued_message", json!({"text": text}))?;
-                queue.messages.push_back(text);
+                let message_id = uuid::Uuid::new_v4().to_string();
+                control.events.lock().map_err(|_| "event lock poisoned")?.append("queued_message", json!({"text": text, "message_id": message_id}))?;
+                queue.messages.push_back(QueuedItem { id: message_id, text });
                 control.prompt_notify.notify_one();
                 Ok(())
             }
             "review" => {
                 let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
                 if queue.closed || *control.stop.borrow() { return Err("task is stopping".into()); }
+                session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision)?;
                 let events = control.events.lock().map_err(|_| "event lock poisoned")?;
-                events.append("queued_message", json!({"text": text}))?;
-                if let Err(e) = session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision) {
+                if let Err(e) = events.append("task_state", json!({"status": "running"})) {
+                    eprintln!("Failed to append task_state running in review send: {e}");
+                }
+                let message_id = uuid::Uuid::new_v4().to_string();
+                if let Err(e) = events.append("queued_message", json!({"text": text, "message_id": message_id})) {
+                    let _ = session::transition_at_revision(&self.store, session_id, task_id, "review", control.revision);
+                    let _ = events.append("task_state", json!({"status": "review"}));
                     return Err(e);
                 }
-                let _ = events.append("task_state", json!({"status": "running"}));
-                queue.messages.push_back(text);
+                queue.messages.push_back(QueuedItem { id: message_id, text });
                 control.prompt_notify.notify_one();
                 Ok(())
             }
@@ -491,13 +502,13 @@ impl Runner {
             std::thread::sleep(Duration::from_millis(10));
         }
         for ((session_id, task_id), control) in &tasks {
-            let undelivered: Vec<String> = control.send_queue.lock().map(|mut q| {
+            let undelivered: Vec<QueuedItem> = control.send_queue.lock().map(|mut q| {
                 q.closed = true;
                 q.messages.drain(..).collect()
             }).unwrap_or_default();
             if !undelivered.is_empty() {
                 if let Ok(events) = control.events.lock() {
-                    for text in undelivered { let _ = events.append("undelivered_message", json!({"level": "error", "text": text})); }
+                    for item in undelivered { let _ = events.append("undelivered_message", json!({"level": "error", "text": item.text, "message_id": item.id})); }
                 }
             }
             if let Ok(handle) = control.abort.lock() { if let Some(handle) = handle.as_ref() { handle.abort(); } }
@@ -528,13 +539,13 @@ impl Runner {
                 if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Worktree cleanup failed: {error}")})); }
             }
         }
-        let undelivered: Vec<String> = control.send_queue.lock().map(|mut queue| {
+        let undelivered: Vec<QueuedItem> = control.send_queue.lock().map(|mut queue| {
             queue.closed = true;
             queue.messages.drain(..).collect()
         }).unwrap_or_default();
         if !undelivered.is_empty() {
             if let Ok(events) = control.events.lock() {
-                for text in undelivered { let _ = events.append("undelivered_message", json!({"level": "error", "text": text})); }
+                for item in undelivered { let _ = events.append("undelivered_message", json!({"level": "error", "text": item.text, "message_id": item.id})); }
             }
         }
         if let Ok(mut pending) = control.pending.lock() {
@@ -1046,13 +1057,13 @@ impl Runner {
                             }
                             loop {
                                 let queued = foreground.send_queue.lock().ok().and_then(|mut q| q.messages.pop_front());
-                                if let Some(text) = queued {
+                                if let Some(item) = queued {
                                     let _ = session::transition_at_revision(&capability_store, session_id, &task_id_clone, "running", foreground.revision);
                                     if let Ok(events) = foreground.events.lock() {
-                                        let _ = events.append("user_message", json!({"text": text}));
+                                        let _ = events.append("user_message", json!({"text": item.text, "message_id": item.id}));
                                         let _ = events.append("task_state", json!({"status": "running"}));
                                     }
-                                    next_prompt = text;
+                                    next_prompt = item.text;
                                     break;
                                 }
                                 tokio::select! {

@@ -672,6 +672,8 @@ fn send_in_review_does_not_stick_in_running_if_revision_mismatches() { // [ADR-0
     assert!(runner.send(session_id, "task", "hello".into()).is_err());
     let plan = runner.plan(session_id).unwrap().unwrap();
     assert_eq!(plan.tasks[0].status, "review");
+    let events = runner.store.events(session_id, 0, 100).unwrap();
+    assert!(!events.iter().any(|e| e.kind == "queued_message" && e.payload["text"] == "hello"));
 }
 
 #[test]
