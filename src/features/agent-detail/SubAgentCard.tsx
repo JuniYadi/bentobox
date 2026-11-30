@@ -5,16 +5,25 @@ import { Card } from "../../components/ui/card";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { progressElapsed, taskEvents } from "./timeline";
+import { HandoffModal } from "../handoff/HandoffModal";
+import type { Handoff } from "../handoff/api";
 
 /** @adr ADR-0035.D1 */
 export interface SubAgentCardProps {
   task: PlanTask;
   events?: DbEvent[] | null;
   onOpen: () => void;
+  onHandoff?: (task: PlanTask) => void;
+  onSubmitHandoff?: (handoffData: Handoff) => void;
+  workspaceRoot?: string;
+  sessionTitle?: string;
+  availableSessions?: string[];
 }
 
 /** @adr ADR-0035.D1 */
-export function SubAgentCard({ task, events, onOpen }: SubAgentCardProps) {
+/** @adr ADR-0038.D1 */
+export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff, workspaceRoot, sessionTitle, availableSessions }: SubAgentCardProps) {
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (task.status !== "running") return;
@@ -95,16 +104,26 @@ export function SubAgentCard({ task, events, onOpen }: SubAgentCardProps) {
       )}
 
       <div className="flex items-center justify-end gap-2 pt-1 text-xs">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 text-xs"
-          onClick={onOpen}
-        >
-          Open agent
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {task.status === "completed" && (
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" data-feature="WT-11" onClick={() => { setHandoffOpen(true); onHandoff?.(task); }}>
+              Hand off…
+            </Button>
+          )}
+          <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={onOpen}>
+            Open agent
+          </Button>
+        </div>
       </div>
+      <HandoffModal
+        task={task}
+        isOpen={handoffOpen}
+        onClose={() => setHandoffOpen(false)}
+        workspaceRoot={workspaceRoot}
+        sessionTitle={sessionTitle}
+        availableSessions={availableSessions}
+        onSubmit={onSubmitHandoff}
+      />
     </Card>
   );
 }

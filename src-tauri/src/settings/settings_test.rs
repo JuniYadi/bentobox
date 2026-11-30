@@ -71,14 +71,14 @@ fn migrates_v3() {
     {
         let store = Store::open(&path).unwrap();
         let conn = store.connection().unwrap();
-        conn.execute_batch("CREATE TABLE sentinel (value TEXT NOT NULL); INSERT INTO sentinel VALUES ('kept'); DROP TABLE harness_paths; DROP TABLE favorite_models; DROP TABLE team_steps; DROP TABLE teams; ALTER TABLE sessions DROP COLUMN effort; ALTER TABLE sessions DROP COLUMN team; ALTER TABLE sessions DROP COLUMN concise_replies; ALTER TABLE sessions DROP COLUMN model; DROP TRIGGER search_project_insert; DROP TRIGGER search_project_update; DROP TRIGGER search_project_delete; DROP TRIGGER search_session_insert; DROP TRIGGER search_session_update; DROP TRIGGER search_session_delete; DROP TRIGGER search_event_insert; DROP TRIGGER search_event_update; DROP TRIGGER search_event_delete; DROP TABLE search_index; DROP INDEX sessions_archived; DROP INDEX events_session_created_at; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN archived_previous_state; DROP TABLE settings; PRAGMA user_version = 3;").unwrap();
+        conn.execute_batch("CREATE TABLE sentinel (value TEXT NOT NULL); INSERT INTO sentinel VALUES ('kept'); DROP TABLE IF EXISTS project_settings; DROP TABLE harness_paths; DROP TABLE favorite_models; DROP TABLE team_steps; DROP TABLE teams; ALTER TABLE sessions DROP COLUMN harness; ALTER TABLE sessions DROP COLUMN effort; ALTER TABLE sessions DROP COLUMN team; ALTER TABLE sessions DROP COLUMN concise_replies; ALTER TABLE sessions DROP COLUMN model; DROP TRIGGER search_project_insert; DROP TRIGGER search_project_update; DROP TRIGGER search_project_delete; DROP TRIGGER search_session_insert; DROP TRIGGER search_session_update; DROP TRIGGER search_session_delete; DROP TRIGGER search_event_insert; DROP TRIGGER search_event_update; DROP TRIGGER search_event_delete; DROP TABLE search_index; DROP INDEX sessions_archived; DROP INDEX events_session_created_at; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN archived_previous_state; DROP TABLE settings; PRAGMA user_version = 3;").unwrap();
     }
     {
         let store = Store::open(&path).unwrap();
         let conn = store.connection().unwrap();
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         let sentinel: String = conn.query_row("SELECT value FROM sentinel", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 12);
         assert_eq!(sentinel, "kept");
         drop(conn);
         store.setting_set_with(TEST_REGISTRY, "test.boolean", &json!(true)).unwrap();
@@ -100,4 +100,68 @@ fn routing_settings_validate_values() {
             assert!(store.setting_set_with(REGISTRY, key, &invalid).is_err());
         }
     }
+}
+
+#[test]
+fn project_settings_roundtrip() { // [ADR-0038.D3]
+    let store = Store::open(":memory:").unwrap();
+    store.connection().unwrap().execute("INSERT INTO projects (id, name, root_path) VALUES (1, 'p1', '/p1')", []).unwrap();
+    let initial = store.project_settings_get(1).unwrap();
+    assert_eq!(initial.harness, None);
+    assert_eq!(initial.worktree, false);
+
+    let update = ProjectSettings {
+        harness: Some("omp".to_string()),
+        model: Some("sonnet".to_string()),
+        effort: Some("high".to_string()),
+        team: Some("Core".to_string()),
+        worktree: true,
+    };
+    store.project_settings_set(1, &update).unwrap();
+
+    let saved = store.project_settings_get(1).unwrap();
+    assert_eq!(saved.harness.as_deref(), Some("omp"));
+    assert_eq!(saved.model.as_deref(), Some("sonnet"));
+    assert_eq!(saved.effort.as_deref(), Some("high"));
+    assert_eq!(saved.team.as_deref(), Some("Core"));
+    assert!(saved.worktree);
+}
+
+#[test]
+fn project_settings_rejects_missing_project() { // [ADR-0038.D3]
+    let store = Store::open(":memory:").unwrap();
+    let update = ProjectSettings::default();
+    let res = store.project_settings_set(999, &update);
+    assert!(res.is_err());
+    assert!(res.unwrap_err().contains("project not found"));
+}
+
+#[test]
+fn project_settings_rejects_invalid_values() { // [ADR-0038.D3]
+    let store = Store::open(":memory:").unwrap();
+    store.connection().unwrap().execute("INSERT INTO projects (id, name, root_path) VALUES (1, 'p1', '/p1')", []).unwrap();
+
+    // Invalid harness (display name instead of id)
+    let bad_harness = ProjectSettings { harness: Some("Claude Code".into()), ..Default::default() };
+    assert!(store.project_settings_set(1, &bad_harness).is_err());
+
+    // Empty harness
+    let empty_harness = ProjectSettings { harness: Some("  ".into()), ..Default::default() };
+    assert!(store.project_settings_set(1, &empty_harness).is_err());
+
+    // Empty model
+    let empty_model = ProjectSettings { model: Some("".into()), ..Default::default() };
+    assert!(store.project_settings_set(1, &empty_model).is_err());
+
+    // Empty team
+    let empty_team = ProjectSettings { team: Some("   ".into()), ..Default::default() };
+    assert!(store.project_settings_set(1, &empty_team).is_err());
+}
+
+#[test]
+fn general_editor_setting_registered() { // [ADR-0038.D2]
+    let store = Store::open(":memory:").unwrap();
+    store.setting_set_with(REGISTRY, "general.editor", &json!("code --wait")).unwrap();
+    let val = store.setting_get_with(REGISTRY, "general.editor").unwrap().unwrap();
+    assert_eq!(val.as_str().unwrap(), "code --wait");
 }

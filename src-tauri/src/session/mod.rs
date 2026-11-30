@@ -58,6 +58,7 @@ pub struct SessionSummary {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub team: Option<String>,
+    pub harness: Option<String>,
     pub created_at: String,
 }
 
@@ -216,9 +217,14 @@ pub async fn session_propose_plan(store: State<'_, Store>, session_id: i64, task
 }
 /// @adr ADR-0010.D1
 #[tauri::command]
-pub async fn session_revise_plan(store: State<'_, Store>, session_id: i64, tasks: Vec<PlanTask>) -> Result<Plan, String> {
+pub async fn session_revise_plan(store: State<'_, Store>, session_id: i64, tasks: Vec<PlanTask>, feedback: Option<String>) -> Result<Plan, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || propose(&store, session_id, tasks)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        if feedback.as_deref().is_some_and(|text| !text.trim().is_empty()) {
+            return Err("Orchestrator plan revision is unavailable; feedback was not submitted".into());
+        }
+        propose(&store, session_id, tasks)
+    }).await.map_err(|e| e.to_string())?
 }
 /// @adr ADR-0010.D1
 #[tauri::command]
@@ -325,6 +331,13 @@ pub async fn session_set_model(store: State<'_, Store>, session_id: i64, model_i
 pub async fn session_set_effort(store: State<'_, Store>, session_id: i64, effort: Option<String>) -> Result<(), String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || store.set_session_effort(session_id, effort.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0010.D1
+#[tauri::command]
+pub async fn session_set_harness(store: State<'_, Store>, session_id: i64, harness: Option<String>) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.set_session_harness(session_id, harness.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0011.D1

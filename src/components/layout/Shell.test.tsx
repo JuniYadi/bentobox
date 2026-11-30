@@ -24,6 +24,13 @@ function findElement(node: React.ReactNode, predicate: (element: React.ReactElem
   return predicate(element) ? element : findElement(element.props.children, predicate);
 }
 
+function capture<T>(component: (props: T) => React.ReactNode, props: T): React.ReactNode {
+  let result: React.ReactNode = null;
+  function Capture() { result = component(props); return null; }
+  renderToStaticMarkup(<Capture />);
+  return result;
+}
+
 describe("[ADR-0016.D2] session composer", () => {
   test("retains the supplied draft and makes unavailable execution explicit", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={null} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Investigate issue #42" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
@@ -76,9 +83,9 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat {...props} /></TooltipProvider>);
     expect(html).toContain('placeholder="Reply to revise the plan, or approve above…"');
     expect(html).toContain('data-revision="17"');
-    const card = findElement(Chat(props), (element) => element.type === PlanCard);
+    const card = findElement(capture(Chat, props), (element) => element.type === PlanCard);
     expect(card).not.toBeNull();
-    const button = findElement(PlanCard(card!.props), (element) => element.props.children === "Approve & build");
+    const button = findElement(capture(PlanCard, card!.props), (element) => element.props.children === "Approve & build");
     expect(button).not.toBeNull();
     button!.props.onClick();
     expect(onApprove).toHaveBeenCalledTimes(1);
@@ -136,7 +143,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     ];
     const onMode = mock((_taskId: string, _modeId: string) => {});
     const onPermission = mock((_taskId: string, _requestId: string, _decision: "allow" | "deny" | "allow_always") => {});
-    const tree = Chat({ session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false, onMode, onPermission });
+    const tree = capture(Chat, { session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false, onMode, onPermission });
     const defaultModeItem = findElement(tree, (element) => element.type === DropdownMenuItem && findElement(element, (child) => child.props?.children === "Default") !== null);
     defaultModeItem!.props.onClick();
     findElement(tree, (element) => element.props.children === "Always allow")!.props.onClick();
@@ -245,7 +252,7 @@ test("[ADR-0018.D3] mode picker reflects the latest mode change", () => {
     { id: 1, session_id: 1, task_id: null, kind: "session_modes", payload: { plan_task_id: "t1", available: [{ id: "auto", name: "Automatic" }, { id: "default", name: "Default" }], current: "auto" }, created_at: "2026-11-28" },
     { id: 2, session_id: 1, task_id: null, kind: "session_mode_changed", payload: { plan_task_id: "t1", current: "default" }, created_at: "2026-11-28" },
   ];
-  const tree = Chat({ session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
+  const tree = capture(Chat, { session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
   const modeBtn = findElement(tree, (element) => element.type === Button && findElement(element, (child) => typeof child.props?.children === "string" && child.props.children.includes("Mode: Default")) !== null);
   expect(modeBtn).not.toBeNull();
 });
@@ -259,12 +266,12 @@ test("[ADR-0022.D1] live picker uses live model and effort advertisements rather
     { id: 1, session_id: 1, task_id: null, kind: "session_models", payload: { plan_task_id: "t1", available: [{ id: "live", name: "Live" }], current: "live" }, created_at: "2026-11-28" },
     { id: 2, session_id: 1, task_id: null, kind: "session_efforts", payload: { plan_task_id: "t1", configId: "thought", kind: "select", available: [{ id: "new", name: "New", description: null }], current: "new" }, created_at: "2026-11-28" },
   ];
-  const tree = Chat({ session, plan, events, selectedHarness: "omp", modelCatalog: catalog, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
+  const tree = capture(Chat, { session, plan, events, selectedHarness: "omp", modelCatalog: catalog, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
   const picker = findElement(tree, (element) => element.type === ComposerPicker);
   expect(picker?.props.catalogs.omp.models).toEqual([{ id: "live", name: "Live" }]);
   expect(picker?.props.liveEffort.options.map((option: { id: string }) => option.id)).toEqual(["new"]);
   const removed: DbEvent = { id: 3, session_id: 1, task_id: null, kind: "session_efforts", payload: { plan_task_id: "t1", configId: null, kind: null, available: [], current: null }, created_at: "2026-11-28" };
-  const updated = Chat({ session, plan, events: [...events, removed], selectedHarness: "omp", modelCatalog: catalog, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
+  const updated = capture(Chat, { session, plan, events: [...events, removed], selectedHarness: "omp", modelCatalog: catalog, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
   const updatedPicker = findElement(updated, (element) => element.type === ComposerPicker);
   expect(updatedPicker?.props.liveEffort).toBeNull();
 });
@@ -304,7 +311,7 @@ test("[ADR-0018.D2] running and review chats offer Stop, Send and pending permis
   for (const status of ["running", "review", "completed"] as const) {
     const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status };
     const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
-    const tree = Chat({ session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "Follow up", onPromptChange: () => {}, error: null, loading: false, selectedHarness: "omp", onStop, onPermission });
+    const tree = capture(Chat, { session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "Follow up", onPromptChange: () => {}, error: null, loading: false, selectedHarness: "omp", onStop, onPermission });
     const stop = findElement(tree, (element) => element.type === Button && element.props.children === "Stop");
     const allow = findElement(tree, (element) => element.type === Button && element.props.children === "Allow");
     const deny = findElement(tree, (element) => element.type === Button && element.props.children === "Deny");
@@ -369,7 +376,7 @@ test("[ADR-0018.D4] Send button has aria-label Send", () => {
 test("[ADR-0020.D2] Concise toggle does not call sessionSetConcise on render and calls it with next value on toggle", () => {
   const onToggleConcise = mock(() => {});
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
-  const tree = Chat({
+  const tree = capture(Chat, {
     session,
     plan: null,
     busy: false,
@@ -457,7 +464,7 @@ test("[ADR-0024.D1] composer displays the selected harness and default model", (
     },
   ];
 
-  const readyTree = Chat({
+  const readyTree = capture(Chat, {
     session,
     plan: null,
     busy: false,

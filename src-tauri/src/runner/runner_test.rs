@@ -3085,3 +3085,63 @@ fn adr0022_boolean_only_mode_remains_unavailable() {
         assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
     });
 }
+
+// [ADR-0038.D2] Runner lock prevents discarding or removing worktrees for active tasks.
+#[test]
+fn runner_lock_guards_active_worktree_discard() {
+    let (runner, session, _control, _stop, _task) = setup();
+    let repo = std::env::current_dir().unwrap();
+    runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_str().unwrap(), session]).unwrap();
+    let res = runner.with_lock_guard_task(&repo, "task", || Ok("done"));
+    assert!(res.unwrap_err().contains("active task 'task'"));
+
+    let res_inactive = runner.with_lock_guard_task(&repo, "inactive-task", || Ok("success"));
+    assert_eq!(res_inactive.unwrap(), "success");
+}
+
+#[test]
+fn guarded_worktree_commands_block_only_matching_repository() { // [ADR-0038.D2]
+    let (runner, session, _control, _stop, _task) = setup();
+    let repo = std::env::current_dir().unwrap();
+    runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_str().unwrap(), session]).unwrap();
+    let temp = std::env::temp_dir().join(format!("bentobox-guard-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let other = temp.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&other).status().unwrap().success());
+
+    assert!(workspace::guarded_remove(&runner, &repo, "task", true, true).unwrap_err().contains("active task"));
+    assert!(workspace::guarded_discard(&runner, &repo, "task", &temp).unwrap_err().contains("active task"));
+    assert!(workspace::guarded_merge(&runner, &repo, "task", "main").unwrap_err().contains("active task"));
+    assert!(!workspace::guarded_remove(&runner, &other, "task", true, true).unwrap_err().contains("active task"));
+    std::fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
+fn guarded_worktree_operation_serializes_runner_start() { // [ADR-0038.D2]
+    let (runner, session_id, _control, _stop, task) = setup();
+    runner.registry.lock().unwrap().running.clear();
+    let repo = std::env::current_dir().unwrap();
+    runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_str().unwrap(), session_id]).unwrap();
+    session::propose(&runner.store, session_id, vec![task]).unwrap();
+    session::approve(&runner.store, session_id, 1).unwrap();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (attempt_tx, attempt_rx) = std::sync::mpsc::channel();
+    let guarding_runner = runner.clone();
+    let guard = std::thread::spawn(move || guarding_runner.with_lock_guard_task(&repo, "task", || {
+        entered_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+        Ok(())
+    }));
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let starting_runner = runner.clone();
+    let start = std::thread::spawn(move || { attempt_tx.send(()).unwrap(); started_tx.send(starting_runner.start(session_id)).unwrap(); });
+    attempt_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(started_rx.recv_timeout(Duration::from_millis(100)).is_err(), "runner started while worktree operation held its lock");
+    release_tx.send(()).unwrap();
+    guard.join().unwrap().unwrap();
+    assert_eq!(started_rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(), vec!["task"]);
+    start.join().unwrap();
+    runner.shutdown();
+}

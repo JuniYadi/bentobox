@@ -1,6 +1,7 @@
 // @adr ADR-0016.D5
 // @adr ADR-0012.D1
 // @adr ADR-0030.D3
+// @adr ADR-0038.D3
 use crate::db::Store;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
@@ -18,6 +19,7 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "general.editor", value_type: SettingType::String },
     SettingDef { key: "routing.default_effort", value_type: SettingType::String },
     SettingDef { key: "routing.unavailable_action", value_type: SettingType::String },
+    SettingDef { key: "general.editor", value_type: SettingType::String },
 ];
 
 fn validate<'a>(registry: &'a [SettingDef], key: &str, value: Option<&Value>) -> Result<&'a SettingDef, String> {
@@ -91,6 +93,58 @@ pub async fn settings_get(store: State<'_, Store>, key: String) -> Result<Option
 pub async fn settings_set(store: State<'_, Store>, key: String, value: Value) -> Result<(), String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || store.setting_set_with(REGISTRY, &key, &value)).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0038.D3
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+pub struct ProjectSettings {
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub team: Option<String>,
+    pub worktree: bool,
+}
+
+impl Store {
+    fn project_settings_get(&self, project_id: i64) -> Result<ProjectSettings, String> {
+        let conn = self.connection()?;
+        let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)", [project_id], |row| row.get(0)).map_err(|e| e.to_string())?;
+        if !exists { return Err("project not found".into()); }
+        Ok(conn.query_row("SELECT harness, model, effort, team, worktree FROM project_settings WHERE project_id = ?1", [project_id], |row| Ok(ProjectSettings { harness: row.get(0)?, model: row.get(1)?, effort: row.get(2)?, team: row.get(3)?, worktree: row.get(4)? })).optional().map_err(|e| e.to_string())?.unwrap_or_default())
+    }
+
+    fn project_settings_set(&self, project_id: i64, settings: &ProjectSettings) -> Result<(), String> {
+        let conn = self.connection()?;
+        let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)", [project_id], |row| row.get(0)).map_err(|e| e.to_string())?;
+        if !exists { return Err("project not found".into()); }
+        if settings.effort.as_deref().is_some_and(|value| !matches!(value, "low" | "medium" | "high")) { return Err("invalid project effort".into()); }
+        if let Some(harness) = &settings.harness {
+            if harness.trim().is_empty() { return Err("invalid project harness: cannot be empty".into()); }
+            if crate::agent::CapabilityRegistry::get(harness).is_none() { return Err(format!("unknown harness: {harness}")); }
+        }
+        if let Some(model) = &settings.model {
+            if model.trim().is_empty() { return Err("invalid project model: cannot be empty".into()); }
+        }
+        if let Some(team) = &settings.team {
+            if team.trim().is_empty() { return Err("invalid project team: cannot be empty".into()); }
+        }
+        conn.execute("INSERT INTO project_settings (project_id, harness, model, effort, team, worktree) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(project_id) DO UPDATE SET harness=excluded.harness, model=excluded.model, effort=excluded.effort, team=excluded.team, worktree=excluded.worktree", params![project_id, settings.harness, settings.model, settings.effort, settings.team, settings.worktree]).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+/// @adr ADR-0038.D3
+#[tauri::command]
+pub async fn project_settings_get(store: State<'_, Store>, project_id: i64) -> Result<ProjectSettings, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.project_settings_get(project_id)).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0038.D3
+#[tauri::command]
+pub async fn project_settings_set(store: State<'_, Store>, project_id: i64, settings: ProjectSettings) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.project_settings_set(project_id, &settings)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

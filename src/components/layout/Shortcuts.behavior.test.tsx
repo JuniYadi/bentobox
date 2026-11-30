@@ -19,6 +19,7 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
       switch (command) {
         case "project_tree": return [{ project, sessions: [{ id: 7, title: "Session", phase: null, lastActivityAt: "", state: "active", taskStatuses: [] }] }];
         case "session_list": return [session];
+        case "project_settings_get": return { worktree: false, model: null, effort: null, team: null, harness: null };
         case "session_create": created += 1; return { ...session, id: 8 };
         case "project_unassigned_sessions": case "teams_list": case "db_events": case "list_detected_harnesses": return [];
         case "plugin:event|listen": return 1;

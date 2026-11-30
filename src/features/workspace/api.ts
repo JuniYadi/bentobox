@@ -4,6 +4,22 @@ import { invoke } from "@tauri-apps/api/core";
 export interface Worktree {
   path: string;
   branch: string | null;
+  taskId?: string | null;
+  updatedAtSecs?: number | null;
+}
+
+/** @adr ADR-0038.D2 */
+export interface WorktreeDiffSummary {
+  filesChanged: number;
+  additions: number;
+  deletions: number;
+  diff: string;
+}
+
+/** @adr ADR-0038.D2 */
+export interface MergeWorktreeResult {
+  success: boolean;
+  message: string;
 }
 
 /** @adr ADR-0003.D1 */
@@ -44,4 +60,24 @@ export interface EditorStatus {
 /** @adr ADR-0035.D4 */
 export function worktreeEditorAvailable(path: string): Promise<EditorStatus> {
   return invoke("worktree_editor_available", { path });
+}
+
+/** @adr ADR-0038.D2 */
+export function getWorktreeDiff(repoPath: string, taskId: string, baseBranch: string): Promise<WorktreeDiffSummary> {
+  return invoke<WorktreeDiffSummary>("worktree_diff_command", { repoPath, taskId, baseBranch });
+}
+
+/** @adr ADR-0038.D2 */
+export function mergeWorktree(repoPath: string, taskId: string, baseBranch: string): Promise<MergeWorktreeResult> {
+  return invoke<MergeWorktreeResult>("merge_worktree_command", { repoPath, taskId, baseBranch });
+}
+
+/** @adr ADR-0038.D2 */
+export function discardWorktreeWithBackup(repoPath: string, taskId: string): Promise<void> {
+  return invoke("discard_worktree_with_backup", { repoPath, taskId });
+}
+
+/** @adr ADR-0038.D2 */
+export function getRepoBranch(repoPath: string): Promise<string> {
+  return invoke("get_repo_branch", { repoPath });
 }

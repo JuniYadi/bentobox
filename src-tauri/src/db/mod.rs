@@ -3,6 +3,7 @@
 // @adr ADR-0021.D2
 // @adr ADR-0011.D1
 // @adr ADR-0037.D5
+// @adr ADR-0038.D3
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 10;
+const LATEST_SCHEMA_VERSION: i64 = 12;
 
 #[derive(Clone)]
 pub struct Store(std::sync::Arc<Mutex<Connection>>);
@@ -140,6 +141,15 @@ impl Store {
                  PRAGMA user_version = 10;"
             ).map_err(|e| e.to_string())?;
         }
+        if version < 11 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS project_settings (project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, harness TEXT, model TEXT, effort TEXT, team TEXT, worktree INTEGER NOT NULL DEFAULT 0);
+                 PRAGMA user_version = 11;"
+            ).map_err(|e| e.to_string())?;
+        }
+        if version < 12 {
+            tx.execute_batch("ALTER TABLE sessions ADD COLUMN harness TEXT; PRAGMA user_version = 12;").map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))
     }
@@ -251,6 +261,11 @@ impl Store {
         value
             .map(|v| serde_json::from_str(&v).map_err(|e| e.to_string()))
             .transpose()
+    }
+    pub fn setting_get_with_key(&self, key: &str) -> Result<Option<Value>, String> {
+        let conn = self.connection()?;
+        let raw: Option<String> = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0)).optional().map_err(|e| e.to_string())?;
+        raw.map(|v| serde_json::from_str(&v).map_err(|e| e.to_string())).transpose()
     }
 }
 

@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
@@ -8,10 +8,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
 import { modelPickerState, sendState } from "./composer";
 import { SubAgentCard } from "../agent-detail";
+import type { Handoff } from "../handoff/api";
 import { partitionChatTimeline } from "../agent-detail/timeline";
 import type { DetectedHarness, EffortCatalog, ModelCatalog, ModelOption } from "../agent/api";
 import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
-import type { Plan, Session } from "./types";
+import type { Plan, PlanTask, Session } from "./types";
 import type { Team } from "../teams/api";
 import { autocompleteRoutes } from "../routing/suggest";
 import { ComposerPicker } from "../picker/ComposerPicker";
@@ -26,6 +27,7 @@ export interface ChatProps {
   busy: boolean;
   onApprove: (revision: number) => void;
   onOpenAgent: (taskId: string) => void;
+  onPlanChange?: (updatedPlan: Plan) => void;
   prompt: string;
   onPromptChange: (value: string) => void;
   onToggleWorktree: () => void;
@@ -51,6 +53,10 @@ export interface ChatProps {
   onMode?: (taskId: string, modeId: string) => void;
   stoppingTaskId?: string | null;
   onStop?: (taskId: string) => void;
+  availableSessions?: string[];
+  defaultHarness?: string;
+  defaultTeam?: string;
+  onSubmitHandoff?: (handoffData: Handoff) => void;
 }
 
 function RouteInput({ prompt, onPromptChange, harnesses, plan }: { prompt: string; onPromptChange: (value: string) => void; harnesses: DetectedHarness[]; plan: Plan | null }) {
@@ -134,7 +140,18 @@ export function Chat({
   onMode,
   stoppingTaskId = null,
   onStop,
+  onPlanChange,
+  availableSessions,
+  defaultHarness,
+  defaultTeam,
+  onSubmitHandoff,
 }: ChatProps) {
+  const [editedTasks, setEditedTasks] = useState<PlanTask[]>(plan?.tasks ?? []);
+  const [planFeedback, setPlanFeedback] = useState<string>("");
+
+  useEffect(() => {
+    setEditedTasks(plan?.tasks ?? []);
+  }, [plan?.session_id, plan?.revision]);
 
   const currentSendState = sendState({
     text: prompt,
@@ -186,9 +203,9 @@ export function Chat({
     <section ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
       <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
         {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
-        {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession}>New session</Button></div> : <>
-          {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} onApprove={onApprove} />}
-          {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} />)}
+        {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
+          {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} onApprove={onApprove} onPlanChange={onPlanChange} harnesses={harnesses} pickerCatalogs={pickerCatalogs} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? session.team ?? undefined} />}
+          {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} workspaceRoot={session.workspacePath} sessionTitle={session.title} availableSessions={availableSessions} onSubmitHandoff={onSubmitHandoff} />)}
           {task && plan?.tasks_started && (
             <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">
               <div className="flex items-center gap-2 text-muted-foreground">

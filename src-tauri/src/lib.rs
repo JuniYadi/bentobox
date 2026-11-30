@@ -75,6 +75,7 @@ pub fn run() {
             settings::settings_set,
             session::session_propose_plan,
             session::session_revise_plan,
+            session::session_set_harness,
             session::session_approve_plan,
             session::session_reject_plan,
             session::session_task_transition,
@@ -116,9 +117,14 @@ pub fn run() {
             github::gh_get_detail,
             github::gh_item_action,
             github::gh_workspace_status,
-            workspace::open_worktree_in_editor,
             workspace::worktree_editor_available,
-            runner::runner_reset_model
+            runner::runner_reset_model,
+            settings::project_settings_get,
+            settings::project_settings_set,
+            workspace::worktree_diff_command,
+            workspace::merge_worktree_command,
+            workspace::discard_worktree_with_backup,
+            workspace::get_repo_branch
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

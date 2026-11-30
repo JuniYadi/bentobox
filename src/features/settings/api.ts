@@ -17,3 +17,22 @@ export function settingsGet(key: string): Promise<SettingValue | null> {
 export function settingsSet(key: string, value: SettingValue): Promise<void> {
   return invoke("settings_set", { key, value });
 }
+
+/** @adr ADR-0038.D3 */
+export interface ProjectSettings {
+  harness: string | null;
+  model: string | null;
+  effort: string | null;
+  team: string | null;
+  worktree: boolean;
+}
+
+/** @adr ADR-0038.D3 */
+export function projectSettingsGet(projectId: number): Promise<ProjectSettings> {
+  return invoke<ProjectSettings>("project_settings_get", { projectId });
+}
+
+/** @adr ADR-0038.D3 */
+export function projectSettingsSet(projectId: number, settings: ProjectSettings): Promise<void> {
+  return invoke("project_settings_set", { projectId, settings });
+}
