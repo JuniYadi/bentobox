@@ -61,6 +61,8 @@ for line in sys.stdin:
                     {'id': 'acceptEdits', 'name': 'Accept Edits'}
                 ]
             }
+        elif scenario in ('native_mode_notification', 'native_mode_response_race') and session_counter == 1:
+            res['modes'] = {'currentModeId':'native','availableModes':[{'id':'native','name':'Native'},{'id':'other','name':'Other'}]}
         elif scenario == 'modes_no_preferred' and session_counter == 1:
             res['modes'] = {
                 'currentModeId': 'bypassPermissions',
@@ -83,7 +85,7 @@ for line in sys.stdin:
             }]
         elif scenario == 'probe_unadvertised':
             res['configOptions'] = []
-        elif session_counter > 1 or scenario.startswith('title_') or scenario in ('models', 'model_apply', 'model_inspect', 'model_update', 'team_model_crash', 'probe_ready', 'probe_timeout_scenario', 'probe_flight'):
+        elif session_counter > 1 or scenario.startswith('title_') or scenario in ('models', 'model_apply', 'model_inspect', 'model_update', 'model_update_before_response', 'model_removed_update', 'team_model_crash', 'probe_ready', 'probe_timeout_scenario', 'probe_flight'):
             res['configOptions'] = [{
                 'id': 'model-select',
                 'name': 'Model',
@@ -97,22 +99,76 @@ for line in sys.stdin:
                     {'value': 'gpt-4o', 'name': 'Standard Model'}
                 ]
             }]
-        if scenario in ('effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default', 'effort_title') and (session_counter == 1 or scenario == 'effort_title'):
+        if scenario in ('effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default', 'effort_title', 'model_reset_empty', 'effort_response_rewrite', 'effort_response_removed') and (session_counter == 1 or scenario == 'effort_title'):
             res['configOptions'] = [{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'minimal','options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}]
-            if scenario in ('effort_model', 'effort_model_remove', 'effort_model_default'):
+            if scenario in ('effort_model', 'effort_model_remove', 'effort_model_default', 'model_reset_empty'):
                 res['configOptions'].append({'id':'model-select','name':'Model','category':'model','type':'select','currentValue':'old','options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]})
+        if scenario == 'effort_modes_response' and session_counter == 1:
+            res['configOptions'] = [{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'minimal','options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}, {'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'auto','options':[{'value':'auto','name':'Auto'}]}]
+        if scenario in ('model_modes_response', 'model_native_modes_response', 'model_same_update', 'model_response_rewrite') and session_counter == 1:
+            res['configOptions'] = [{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':'old','options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]}, {'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'auto','options':[{'value':'auto','name':'Auto'}]}]
+            if scenario == 'model_native_modes_response': res['modes'] = {'currentModeId':'native','availableModes':[{'id':'native','name':'Native'}]}
+        if scenario == 'boolean_mode_only' and session_counter == 1:
+            res['configOptions'] = [{'id':'flag','name':'Mode flag','category':'mode','type':'boolean','currentValue':True}]
+        if scenario in ('initial_mode_snapshot', 'manual_mode_snapshot', 'manual_mode_removed') and session_counter == 1:
+            res['configOptions'] = [{'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'bypassPermissions','options':[{'value':'bypassPermissions','name':'Bypass'},{'value':'custom','name':'Custom'}]}, {'id':'model','name':'Model','category':'model','type':'select','currentValue':'old','options':[{'value':'old','name':'Old'}]}, {'id':'effort','name':'Effort','category':'thought_level','type':'select','currentValue':'low','options':[{'value':'low','name':'Low'}]}]
+            if scenario in ('manual_mode_snapshot', 'manual_mode_removed'): res['configOptions'][0]['currentValue'] = 'custom'
+        if scenario in ('config_modes', 'config_modes_empty', 'config_modes_with_session', 'config_modes_update', 'native_modes_update', 'config_modes_response', 'config_modes_initial_response', 'config_modes_removed', 'mode_update_before_response') and session_counter == 1:
+            res['configOptions'] = [{'id':'permission-mode','name':'Mode','category':'mode','type':'select','currentValue':'bypassPermissions','options':[{'group':'modes','name':'Modes','options':[{'value':'bypassPermissions','name':'Bypass'},{'value':'custom','name':'Custom'}]}]}]
+            if scenario in ('config_modes_response', 'config_modes_removed', 'mode_update_before_response'): res['configOptions'][0]['currentValue'] = 'custom'
+            if scenario in ('config_modes_with_session', 'native_modes_update'):
+                res['modes'] = {'currentModeId':'native','availableModes':[{'id':'native','name':'Native'}]}
+            elif scenario == 'config_modes_empty':
+                res['modes'] = {'currentModeId':'unused','availableModes':[]}
         reply(msg['id'], res)
     elif method == 'session/set_mode':
+        if scenario in ('config_modes', 'config_modes_empty', 'config_modes_update', 'config_modes_response', 'config_modes_initial_response', 'config_modes_removed'):
+            send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32601,'message':'Use config option'}})
+            continue
         selected_mode = msg.get('params', {}).get('modeId')
+        if scenario == 'native_mode_response_race':
+            update(sess_id, {'sessionUpdate':'current_mode_update','currentModeId':'native'})
+            time.sleep(0.05)
         reply(msg['id'], {})
     elif method == 'session/set_config_option':
+        if scenario in ('config_modes_with_session', 'native_modes_update'):
+            send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32601,'message':'Use session mode'}})
+            continue
         call_order.append('set_config_option')
         val = msg.get('params', {}).get('value')
         if isinstance(val, dict):
             val = val.get('value', val)
         selected_model = val
+        if scenario in ('config_modes', 'config_modes_with_session') and msg.get('params', {}).get('configId') == 'permission-mode': selected_mode = val
         if msg.get('params', {}).get('configId') == 'reasoning': effort_by_session[msg['params']['sessionId']] = val
-        if scenario in ('effort_inspect', 'effort_title', 'effort_model_default') and msg.get('params', {}).get('configId') == 'reasoning':
+        if scenario in ('config_modes_response', 'config_modes_initial_response') and val == 'code' and msg['params'].get('configId') != 'new-mode':
+            send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32602,'message':'Wrong mode config'}})
+            continue
+        if (scenario == 'initial_mode_snapshot' and val == 'custom') or (scenario == 'manual_mode_snapshot' and val == 'bypassPermissions'):
+            reply(msg['id'], {'configOptions':[{'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'ask','options':[{'value':'ask','name':'Ask'}]}, {'id':'model','name':'Model','category':'model','type':'select','currentValue':'new','options':[{'value':'new','name':'New'}]}, {'id':'effort','name':'Effort','category':'thought_level','type':'select','currentValue':'high','options':[{'value':'high','name':'High'}]}]})
+        elif scenario == 'manual_mode_removed' and val == 'bypassPermissions':
+            reply(msg['id'], {'configOptions':[{'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'ask','options':[{'value':'ask','name':'Ask'}]}]})
+        elif scenario == 'mode_update_before_response' and val == 'bypassPermissions':
+            update(sess_id, {'sessionUpdate':'config_option_update','configOptions':[{'id':'new-mode','name':'Mode','category':'mode','type':'select','currentValue':'ask','options':[{'value':'ask','name':'Ask'}]}]})
+            time.sleep(0.05)
+            reply(msg['id'], {'configOptions':[{'id':'permission-mode','name':'Mode','category':'mode','type':'select','currentValue':val,'options':[{'value':'bypassPermissions','name':'Bypass'},{'value':'custom','name':'Custom'}]}]})
+        elif (scenario == 'config_modes_response' and val == 'bypassPermissions') or (scenario == 'config_modes_initial_response' and val == 'custom'):
+            reply(msg['id'], {'configOptions':[{'id':'new-mode','name':'Mode','category':'mode','type':'select','currentValue':'ask','options':[{'value':'ask','name':'Ask'},{'value':'code','name':'Code'}]}]})
+        elif scenario in ('config_modes', 'config_modes_empty', 'config_modes_update') and msg.get('params', {}).get('configId') == 'permission-mode':
+            reply(msg['id'], {'configOptions':[{'id':'permission-mode','name':'Mode','category':'mode','type':'select','currentValue':val,'options':[{'group':'modes','name':'Modes','options':[{'value':'bypassPermissions','name':'Bypass'},{'value':'custom','name':'Custom'}]}]}]})
+        elif scenario in ('config_modes_update', 'config_modes_response', 'config_modes_initial_response', 'model_modes_response', 'effort_modes_response') and msg.get('params', {}).get('configId') == 'new-mode':
+            reply(msg['id'], {'configOptions':[{'id':'new-mode','name':'Mode','category':'mode','type':'select','currentValue':val,'options':[{'value':'ask','name':'Ask'},{'value':'code','name':'Code'}]}]})
+        elif scenario in ('model_modes_response', 'model_native_modes_response') and msg.get('params', {}).get('configId') == 'model-select':
+            reply(msg['id'], {'configOptions':[{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':val,'options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]}, {'id':'new-mode','name':'Mode','category':'mode','type':'select','currentValue':'ask','options':[{'value':'ask','name':'Ask'},{'value':'code','name':'Code'}]}]})
+        elif scenario == 'model_response_rewrite' and msg.get('params', {}).get('configId') == 'model-select':
+            reply(msg['id'], {'configOptions':[{'id':'new-model','name':'Model','category':'model','type':'select','currentValue':'final','options':[{'value':'final','name':'Final Model'}]}, {'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'auto','options':[{'value':'auto','name':'Auto'}]}]})
+        elif scenario == 'effort_modes_response' and msg.get('params', {}).get('configId') == 'reasoning':
+            reply(msg['id'], {'configOptions':[{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':val,'options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}, {'id':'new-mode','name':'Mode','category':'mode','type':'select','currentValue':'ask','options':[{'value':'ask','name':'Ask'},{'value':'code','name':'Code'}]}]})
+        elif scenario == 'effort_response_rewrite' and msg.get('params', {}).get('configId') == 'reasoning':
+            reply(msg['id'], {'configOptions':[{'id':'new-reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'max','options':[{'value':'max','name':'Maximum'}]}]})
+        elif scenario == 'effort_response_removed' and msg.get('params', {}).get('configId') == 'reasoning':
+            reply(msg['id'], {'configOptions':[]})
+        elif scenario in ('effort_inspect', 'effort_title', 'effort_model_default') and msg.get('params', {}).get('configId') == 'reasoning':
             opts = [{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':val,'options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}]
             update(msg['params']['sessionId'], {'sessionUpdate':'config_option_update','configOptions':opts})
             reply(msg['id'], {'configOptions':opts})
@@ -122,6 +178,12 @@ for line in sys.stdin:
             reply(msg['id'], {'configOptions':[{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':val,'options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]}]})
         elif scenario == 'effort_model_default' and msg.get('params', {}).get('configId') == 'model-select':
             reply(msg['id'], {'configOptions':[{'id':'reasoning','name':'Effort','category':'thought_level','type':'select','currentValue':'xhigh','options':[{'value':'minimal','name':'Minimal'},{'value':'xhigh','name':'Extra high'}]}, {'id':'model-select','name':'Model','category':'model','type':'select','currentValue':val,'options':[{'value':'old','name':'Old'},{'value':'new','name':'New'}]}]})
+        elif scenario == 'model_update_before_response' and msg.get('params', {}).get('configId') == 'model-select':
+            update(sess_id, {'sessionUpdate':'config_option_update','configOptions':[{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':'updated-model','options':[{'value':'updated-model','name':'Updated Model'}]}]})
+            time.sleep(0.05)
+            reply(msg['id'], {'configOptions':[{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':val,'options':[{'value':'claude-3-5-haiku-latest','name':'Claude 3.5 Haiku'}]}]})
+        elif scenario in ('models', 'model_apply', 'model_inspect', 'model_update', 'team_model_crash') and msg.get('params', {}).get('configId') == 'model-select':
+            reply(msg['id'], {'configOptions':[{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':val,'options':[{'value':'claude-3-5-haiku-latest','name':'Claude 3.5 Haiku'},{'value':'codex-luna-mini','name':'Codex Luna Mini'},{'value':'opencode-free-model','name':'Free Community Model'},{'value':'gpt-4o','name':'Standard Model'}]}]})
         else:
             reply(msg['id'], {'configOptions': []})
         if scenario == 'model_update':
@@ -163,6 +225,25 @@ for line in sys.stdin:
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
         turn += 1
+        if scenario == 'native_mode_notification':
+            update(prompt_session, {'sessionUpdate':'current_mode_update','currentModeId':'other'})
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Mode updated'}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
+        if scenario == 'native_mode_response_race':
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Ready'}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
+        if scenario == 'model_same_update':
+            update(prompt_session, {'sessionUpdate':'config_option_update','configOptions':[{'id':'model-select','name':'Model','category':'model','type':'select','currentValue':'old','options':[{'value':'old','name':'Old'},{'value':'new','name':'New'},{'value':'extra','name':'Extra'}]}, {'id':'mode','name':'Mode','category':'mode','type':'select','currentValue':'auto','options':[{'value':'auto','name':'Auto'}]}]})
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Catalog updated'}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
+        if scenario in ('config_modes_update', 'native_modes_update'):
+            update(prompt_session, {'sessionUpdate':'config_option_update','configOptions':[{'id':'new-mode','name':'Mode','category':'mode','type':'select','currentValue':'ask','options':[{'value':'ask','name':'Ask'},{'value':'code','name':'Code'}]}]})
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Mode updated'}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
         if scenario in ('multi_turn', 'models'):
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':json.dumps({'turn': turn, 'channel': prompt_session, 'prompt': prompt_text})}})
             reply(prompt_id, {'stopReason':'end_turn'})
@@ -175,7 +256,12 @@ for line in sys.stdin:
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':json.dumps({'cwd':cwd,'prompt':prompt_text,'turn':turn})}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
-        if scenario in ('model_inspect', 'effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default'):
+        if scenario == 'model_removed_update':
+            update(prompt_session, {'sessionUpdate':'config_option_update','configOptions':[]})
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'updated'}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
+        if scenario in ('model_inspect', 'effort_inspect', 'effort_model', 'effort_model_remove', 'effort_model_default', 'model_reset_empty', 'config_modes_response', 'config_modes_initial_response', 'config_modes_removed', 'model_modes_response', 'model_native_modes_response', 'effort_modes_response', 'boolean_mode_only', 'initial_mode_snapshot', 'manual_mode_snapshot', 'manual_mode_removed', 'effort_response_rewrite', 'effort_response_removed', 'model_response_rewrite', 'model_update_before_response', 'mode_update_before_response'):
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':json.dumps({'selected_model': selected_model, 'call_order': call_order})}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
@@ -1352,6 +1438,506 @@ fn mode_order_prefers_auto_over_accept_edits_and_never_selects_bypass() {
 }
 
 #[test]
+fn adr0022_config_modes_fallback_and_native_precedence() {
+    // [ADR-0022.D3] Mode config values are used only without native modes, and bypass is never selected automatically.
+    tauri::async_runtime::block_on(async {
+        for (scenario, expected, count) in [("config_modes", "custom", 2), ("config_modes_empty", "custom", 2), ("config_modes_with_session", "native", 1)] {
+            let (mut runner, session_id, _, _, task) = setup();
+            runner.registry.lock().unwrap().running.clear();
+            runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
+            runner.launch = Arc::new(move |_| Some(launch(scenario)));
+            session::propose(&runner.store, session_id, vec![task]).unwrap();
+            session::approve(&runner.store, session_id, 1).unwrap();
+            runner.start(session_id).unwrap();
+            let events = wait_for(&runner.store, session_id, "session_modes", 1).await;
+            let mode_event = events.iter().find(|event| event.kind == "session_modes").unwrap();
+            assert_eq!(mode_event.payload["current"], expected);
+            assert_eq!(mode_event.payload["available"].as_array().unwrap().len(), count);
+            if scenario != "config_modes_with_session" {
+                runner.set_mode(session_id, "task", "bypassPermissions").await.unwrap();
+                assert!(runner.set_mode(session_id, "task", "unknown").await.is_err());
+                let events = wait_for(&runner.store, session_id, "session_mode_changed", 1).await;
+                assert_eq!(events.iter().find(|event| event.kind == "session_mode_changed").unwrap().payload["current"], "bypassPermissions");
+            } else {
+                runner.set_mode(session_id, "task", "native").await.unwrap();
+                assert!(runner.set_mode(session_id, "task", "custom").await.is_err());
+            }
+            runner.shutdown();
+        }
+    });
+}
+
+// [ADR-0022.D3] Updated mode options remain live without overriding native session modes.
+#[test]
+fn adr0022_config_mode_updates_follow_native_precedence() {
+    tauri::async_runtime::block_on(async {
+        for scenario in ["config_modes_update", "native_modes_update"] {
+            let (runner, session_id, control, stop, task) = setup();
+            let worker = runner.clone();
+            let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+            let handle = tauri::async_runtime::spawn(async move {
+                worker.execute(session_id, &task, &cwd, control, stop, launch(scenario), Duration::from_secs(5)).await
+            });
+            wait_for(&runner.store, session_id, "agent_message", 1).await;
+            let events = runner.store.events(session_id, 0, 1000).unwrap();
+            let modes: Vec<_> = events.iter().filter(|event| event.kind == "session_modes").collect();
+            if scenario == "config_modes_update" {
+                assert_eq!(modes.len(), 2);
+                assert_eq!(modes[1].payload["current"], "ask");
+                assert_eq!(modes[1].payload["available"][1]["id"], "code");
+                runner.set_mode(session_id, "task", "code").await.unwrap();
+                assert!(runner.set_mode(session_id, "task", "custom").await.is_err());
+            } else {
+                assert_eq!(modes.len(), 1);
+                assert_eq!(modes[0].payload["current"], "native");
+                assert!(runner.set_mode(session_id, "task", "code").await.is_err());
+            }
+            runner.stop(session_id, "task").unwrap();
+            assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+        }
+    });
+}
+
+// [ADR-0018.D3] Native ACP current-mode notifications update the live composer mode.
+#[test]
+fn native_mode_notification_updates_current_mode() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("native_mode_notification"), Duration::from_secs(5)).await
+        });
+        let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+        let changed = events.iter().filter(|event| event.kind == "session_mode_changed").last().unwrap();
+        assert_eq!(changed.payload["current"], "other");
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0018.D3] A native current-mode notification is not overwritten by an in-flight response.
+#[test]
+fn native_mode_notification_during_request_wins() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("native_mode_response_race"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_mode(session_id, "task", "other").await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        assert!(events.iter().all(|event| event.kind != "session_mode_changed" || event.payload["current"] != "other"));
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] The set-config response can replace the available modes and actual selection.
+#[test]
+fn adr0022_config_mode_response_updates_selection_and_options() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("config_modes_response"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_mode(session_id, "task", "bypassPermissions").await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let updates: Vec<_> = events.iter().filter(|event| event.kind == "session_modes").collect();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[1].payload["current"], "ask");
+        assert_eq!(updates[1].payload["available"][1]["id"], "code");
+        assert_eq!(events.iter().find(|event| event.kind == "session_mode_changed").unwrap().payload["current"], "ask");
+        runner.set_mode(session_id, "task", "code").await.unwrap();
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] A live mode update during a request is not overwritten by its older response.
+#[test]
+fn adr0022_mode_notification_during_request_wins() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("mode_update_before_response"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_mode(session_id, "task", "bypassPermissions").await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let modes = events.iter().filter(|event| event.kind == "session_modes").last().unwrap();
+        assert_eq!(modes.payload["current"], "ask");
+        assert_eq!(modes.payload["available"][0]["id"], "ask");
+        assert!(runner.set_mode(session_id, "task", "bypassPermissions").await.is_err());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] Initial safe-mode negotiation reports the agent's returned options and selection.
+#[test]
+fn adr0022_initial_config_mode_response_updates_options() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("config_modes_initial_response"), Duration::from_secs(5)).await
+        });
+        let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+        let modes = events.iter().find(|event| event.kind == "session_modes").unwrap();
+        assert_eq!(modes.payload["current"], "ask");
+        assert_eq!(modes.payload["available"][1]["id"], "code");
+        runner.set_mode(session_id, "task", "code").await.unwrap();
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] Initial mode negotiation uses the complete returned model and effort snapshot.
+#[test]
+fn adr0022_initial_mode_response_refreshes_model_and_effort() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("initial_mode_snapshot"), Duration::from_secs(5)).await
+        });
+        let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+        let modes = events.iter().find(|event| event.kind == "session_modes").unwrap();
+        let models = events.iter().find(|event| event.kind == "session_models").unwrap();
+        let efforts = events.iter().find(|event| event.kind == "session_efforts").unwrap();
+        assert_eq!(modes.payload["current"], "ask");
+        assert_eq!(models.payload["current"], "new");
+        assert_eq!(models.payload["available"][0]["id"], "new");
+        assert_eq!(efforts.payload["current"], "high");
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] A user-selected mode refreshes other options from the same complete response.
+#[test]
+fn adr0022_manual_mode_response_refreshes_model_and_effort() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("manual_mode_snapshot"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_mode(session_id, "task", "bypassPermissions").await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let models = events.iter().filter(|event| event.kind == "session_models").last().unwrap();
+        let efforts = events.iter().filter(|event| event.kind == "session_efforts").last().unwrap();
+        assert_eq!(models.payload["current"], "new");
+        assert_eq!(models.payload["available"][0]["id"], "new");
+        assert_eq!(efforts.payload["current"], "high");
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] A complete mode response removes model and effort selectors that disappeared.
+#[test]
+fn adr0022_manual_mode_response_removes_model_and_effort() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("manual_mode_removed"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_mode(session_id, "task", "bypassPermissions").await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let models = events.iter().filter(|event| event.kind == "session_models").last().unwrap();
+        let efforts = events.iter().filter(|event| event.kind == "session_efforts").last().unwrap();
+        assert_eq!(models.payload["available"], json!([]));
+        assert!(models.payload["current"].is_null());
+        assert!(efforts.payload["configId"].is_null());
+        assert!(runner.set_model(session_id, "task", "old").await.is_err());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0021.D2] A complete live config update can remove the advertised model selector.
+#[test]
+fn adr0021_live_model_update_removes_disappeared_selector() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("model_removed_update"), Duration::from_secs(5)).await
+        });
+        let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+        let models = events.iter().filter(|event| event.kind == "session_models").last().unwrap();
+        assert_eq!(models.payload["available"], json!([]));
+        assert!(models.payload["current"].is_null());
+        assert!(runner.set_model(session_id, "task", "gpt-4o").await.is_err());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0032.D2] The flyout and saved effort follow the authoritative config response.
+#[test]
+fn adr0032_effort_response_refreshes_advertised_options() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_response_rewrite"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_effort(session_id, "task", Some("xhigh")).await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let efforts = events.iter().filter(|event| event.kind == "session_efforts").last().unwrap();
+        assert_eq!(efforts.payload["configId"], "new-reasoning");
+        assert_eq!(efforts.payload["current"], "max");
+        assert_eq!(efforts.payload["available"][0]["id"], "max");
+        assert_eq!(runner.store.session_effort(session_id).unwrap().as_deref(), Some("max"));
+        assert!(runner.set_effort(session_id, "task", Some("xhigh")).await.is_err());
+        assert!(runner.set_effort(session_id, "task", Some("max")).await.is_ok());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0032.D2] An effort selector removed by the agent is cleared rather than invented.
+#[test]
+fn adr0032_effort_response_removes_selector() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_response_removed"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_effort(session_id, "task", Some("xhigh")).await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let efforts = events.iter().filter(|event| event.kind == "session_efforts").last().unwrap();
+        assert!(efforts.payload["configId"].is_null());
+        assert_eq!(runner.store.session_effort(session_id).unwrap(), None);
+        assert!(runner.set_effort(session_id, "task", Some("xhigh")).await.is_err());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0032.D2] Applying a persisted effort before the first prompt records the agent's actual value.
+#[test]
+fn adr0032_initial_effort_response_synchronizes_saved_value() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        runner.store.set_session_effort(session_id, Some("xhigh")).unwrap();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_response_rewrite"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        assert_eq!(runner.store.session_effort(session_id).unwrap().as_deref(), Some("max"));
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0021.D2] A model change publishes and persists the model options the agent actually returns.
+#[test]
+fn adr0021_model_response_refreshes_catalog_and_persistence() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("model_response_rewrite"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_model(session_id, "task", "new").await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let models = events.iter().filter(|event| event.kind == "session_models").last().unwrap();
+        assert_eq!(models.payload["current"], "final");
+        assert_eq!(models.payload["available"][0]["id"], "final");
+        assert_eq!(runner.store.session_model(session_id).unwrap().as_deref(), Some("final"));
+        assert!(runner.set_model(session_id, "task", "new").await.is_err());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0021.D2] Initial model negotiation publishes the agent's returned model before the prompt.
+#[test]
+fn adr0021_initial_model_response_refreshes_catalog_and_persistence() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        runner.store.set_session_model(session_id, Some("new")).unwrap();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("model_response_rewrite"), Duration::from_secs(5)).await
+        });
+        let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+        let models = events.iter().filter(|event| event.kind == "session_models").last().unwrap();
+        assert_eq!(models.payload["current"], "final");
+        assert_eq!(models.payload["available"][0]["id"], "final");
+        assert_eq!(runner.store.session_model(session_id).unwrap().as_deref(), Some("final"));
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0021.D2] A live model update during a request is not overwritten by its older response.
+#[test]
+fn adr0021_model_notification_during_request_wins() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("model_update_before_response"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_model(session_id, "task", "claude-3-5-haiku-latest").await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let models = events.iter().filter(|event| event.kind == "session_models").last().unwrap();
+        assert_eq!(models.payload["current"], "updated-model");
+        assert_eq!(runner.store.session_model(session_id).unwrap().as_deref(), Some("updated-model"));
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0021.D2] A catalog update retains the selected model even when it is unchanged.
+#[test]
+fn adr0021_model_update_preserves_unchanged_current_value() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("model_same_update"), Duration::from_secs(5)).await
+        });
+        let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+        let catalogs: Vec<_> = events.iter().filter(|event| event.kind == "session_models").collect();
+        assert_eq!(catalogs.len(), 2);
+        assert_eq!(catalogs[1].payload["current"], "old");
+        assert_eq!(catalogs[1].payload["available"].as_array().unwrap().len(), 3);
+        assert!(events.iter().all(|event| event.kind != "session_model_changed"));
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] Model changes refresh config modes without superseding native modes.
+#[test]
+fn adr0022_model_response_refreshes_config_modes() {
+    tauri::async_runtime::block_on(async {
+        for scenario in ["model_modes_response", "model_native_modes_response"] {
+            let (runner, session_id, control, stop, task) = setup();
+            let worker = runner.clone();
+            let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+            let handle = tauri::async_runtime::spawn(async move {
+                worker.execute(session_id, &task, &cwd, control, stop, launch(scenario), Duration::from_secs(5)).await
+            });
+            wait_for(&runner.store, session_id, "agent_message", 1).await;
+            runner.set_model(session_id, "task", "new").await.unwrap();
+            let events = runner.store.events(session_id, 0, 1000).unwrap();
+            let modes: Vec<_> = events.iter().filter(|event| event.kind == "session_modes").collect();
+            if scenario == "model_modes_response" {
+                assert_eq!(modes.len(), 2);
+                assert_eq!(modes[1].payload["current"], "ask");
+                runner.set_mode(session_id, "task", "code").await.unwrap();
+            } else {
+                assert_eq!(modes.len(), 1);
+                assert!(runner.set_mode(session_id, "task", "code").await.is_err());
+            }
+            runner.stop(session_id, "task").unwrap();
+            assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+        }
+    });
+}
+
+// [ADR-0022.D3] Applying the stored model before the first prompt refreshes config modes.
+#[test]
+fn adr0022_initial_model_response_refreshes_config_modes() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, mut task) = setup();
+        task.model = Some("new".into());
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("model_modes_response"), Duration::from_secs(5)).await
+        });
+        let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+        let modes: Vec<_> = events.iter().filter(|event| event.kind == "session_modes").collect();
+        assert_eq!(modes.len(), 2);
+        assert_eq!(modes[1].payload["current"], "ask");
+        runner.set_mode(session_id, "task", "code").await.unwrap();
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] Applying effort consumes mode options returned in the same config response.
+#[test]
+fn adr0022_effort_response_refreshes_config_modes() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_modes_response"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_effort(session_id, "task", Some("xhigh")).await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let modes: Vec<_> = events.iter().filter(|event| event.kind == "session_modes").collect();
+        assert_eq!(modes.len(), 2);
+        assert_eq!(modes[1].payload["current"], "ask");
+        runner.set_mode(session_id, "task", "code").await.unwrap();
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0022.D3] An authoritative response that removes the mode option clears stale modes.
+#[test]
+fn adr0022_config_response_removes_modes() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("config_modes_removed"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_mode(session_id, "task", "bypassPermissions").await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let modes: Vec<_> = events.iter().filter(|event| event.kind == "session_modes").collect();
+        assert_eq!(modes.len(), 2);
+        assert_eq!(modes[1].payload["available"], json!([]));
+        assert!(modes[1].payload["current"].is_null());
+        assert!(runner.set_mode(session_id, "task", "custom").await.is_err());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+#[test]
 fn mode_avoids_bypass_permissions_when_preferred_modes_absent() {
     // [ADR-0018.D3] bypassPermissions is never chosen automatically even if it is the current mode
     tauri::async_runtime::block_on(async {
@@ -1935,6 +2521,51 @@ fn live_effort_validates_and_restores_default() {
     });
 }
 
+// [ADR-0032.D2] Resetting a live model restores the value the agent initially advertised.
+#[test]
+fn adr0032_reset_model_restores_agent_initial_value() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("effort_model"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_model(session_id, "task", "new").await.unwrap();
+        runner.reset_model(session_id, "task").await.unwrap();
+        assert_eq!(runner.store.session_model(session_id).unwrap(), None);
+        let events = wait_for(&runner.store, session_id, "session_model_changed", 2).await;
+        let changes: Vec<_> = events.iter().filter(|event| event.kind == "session_model_changed").collect();
+        assert_eq!(changes.last().unwrap().payload["current"], "old");
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+// [ADR-0021.D2] An empty response removes model choices rather than inventing a restored value.
+#[test]
+fn adr0021_empty_model_response_clears_selection() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("model_reset_empty"), Duration::from_secs(5)).await
+        });
+        wait_for(&runner.store, session_id, "agent_message", 1).await;
+        runner.set_model(session_id, "task", "new").await.unwrap();
+        assert!(runner.reset_model(session_id, "task").await.is_err());
+        assert_eq!(runner.store.session_model(session_id).unwrap(), None);
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let models = events.iter().filter(|event| event.kind == "session_models").last().unwrap();
+        assert_eq!(models.payload["available"], json!([]));
+        assert!(models.payload["current"].is_null());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
 // [ADR-0022.D1] Changing model resets a persisted effort that the new model no longer advertises.
 #[test]
 fn model_change_resets_unadvertised_saved_effort() {
@@ -2406,4 +3037,51 @@ fn running_count_tracks_live_tasks_for_the_updater_guard() {
     assert_eq!(runner.running_count().unwrap(), 1);
     runner.registry.lock().unwrap().running.clear();
     assert_eq!(runner.running_count().unwrap(), 0);
+}
+
+// [ADR-0022.D3] A non-select mode config must not hide a later advertised mode selector.
+#[test]
+fn adr0022_mode_selector_follows_unusable_mode_config() {
+    let configs: Vec<SessionConfigOption> = serde_json::from_value(json!([
+        {"id":"flag","name":"Flag","category":"mode","type":"boolean","currentValue":false},
+        {"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"ask","options":[{"value":"ask","name":"Ask"},{"value":"code","name":"Code"}]}
+    ])).unwrap();
+    let (id, modes, current) = find_mode_config(&configs).expect("advertised selector");
+    assert_eq!(id.0.as_ref(), "mode");
+    assert_eq!(current, "ask");
+    assert_eq!(modes.iter().map(|mode| mode.id.0.as_ref()).collect::<Vec<_>>(), ["ask", "code"]);
+}
+
+// [ADR-0022.D3] An empty selector does not mask a later selectable mode option.
+#[test]
+fn adr0022_mode_selector_follows_empty_mode_config() {
+    let configs: Vec<SessionConfigOption> = serde_json::from_value(json!([
+        {"id":"empty","name":"Empty","category":"mode","type":"select","currentValue":"none","options":[]},
+        {"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"ask","options":[{"value":"ask","name":"Ask"}]}
+    ])).unwrap();
+    let (id, modes, current) = find_mode_config(&configs).expect("advertised selector");
+    assert_eq!(id.0.as_ref(), "mode");
+    assert_eq!(current, "ask");
+    assert_eq!(modes.len(), 1);
+}
+
+// [ADR-0022.D3] A boolean-only mode does not invent selector labels or automatically change the flag.
+#[test]
+fn adr0022_boolean_only_mode_remains_unavailable() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move {
+            worker.execute(session_id, &task, &cwd, control, stop, launch("boolean_mode_only"), Duration::from_secs(5)).await
+        });
+        let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
+        assert!(events.iter().all(|event| event.kind != "session_modes"));
+        let message = events.iter().find(|event| event.kind == "agent_message").unwrap();
+        let payload: serde_json::Value = serde_json::from_str(message.payload["text"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["call_order"], json!(["prompt"]));
+        assert!(runner.set_mode(session_id, "task", "true").await.is_err());
+        runner.stop(session_id, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
 }

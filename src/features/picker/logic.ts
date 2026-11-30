@@ -26,19 +26,7 @@ export function effortChoices(catalog: EffortCatalog | null | undefined) {
 
 /** @adr ADR-0024.D2 */
 export function favoriteStale(favorite: Favorite, catalog: ModelCatalog | null): boolean {
-  return !!catalog && catalog.status === "ready" && (favorite.model !== null && !catalog.models.some((model) => model.id === favorite.model) || !effortAdvertised(favorite.effort, catalog.effort));
-}
-
-/** @adr ADR-0024.D2 */
-export function liveFavoriteAdvertised(favorite: Favorite, catalog: ModelCatalog | null): boolean {
-  return !!catalog && (favorite.model === null || catalog.models.some((option) => option.id === favorite.model)) && effortAdvertised(favorite.effort, catalog.effort);
-}
-
-/** @adr ADR-0024.D2 */
-export function commitFavorite(favorite: Favorite, live: boolean, selectedHarness: string | null, catalog: ModelCatalog | null, commit: (harness: string, model: string | null, effort: string | null) => void): boolean {
-  if (live && (favorite.harness !== selectedHarness || !liveFavoriteAdvertised(favorite, catalog))) return false;
-  commit(favorite.harness, favorite.model, favorite.effort);
-  return true;
+  return !!catalog && (catalog.status === "ready" || catalog.status === "unadvertised") && (favorite.model !== null && !catalog.models.some((model) => model.id === favorite.model) || !effortAdvertised(favorite.effort, catalog.effort));
 }
 
 /** @adr ADR-0024.D1 */
@@ -57,7 +45,7 @@ export function favoriteRows(harnesses: PickerHarness[], favorites: Favorite[]):
 export function searchHarnesses(harnesses: PickerHarness[], query: string): { harness: PickerHarness; rows: PickerRow[]; count: number }[] {
   const needle = query.trim().toLowerCase();
   return harnesses.map((harness) => {
-    const rows = pickerRows(harness, []).filter((row) => `${harness.name} ${harness.id} ${row.name} ${row.model ?? ""}`.toLowerCase().includes(needle));
+    const rows = pickerRows(harness, []).filter((row) => row.model !== null && `${harness.name} ${harness.id} ${row.name} ${row.model}`.toLowerCase().includes(needle));
     return { harness, rows, count: rows.length };
   });
 }

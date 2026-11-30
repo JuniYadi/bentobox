@@ -8,6 +8,7 @@
 // @adr ADR-0022.D1
 // @adr ADR-0037.D6
 mod notify;
+// @adr ADR-0022.D3
 mod events;
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, LineDirection, schema::ProtocolVersion};
@@ -65,10 +66,15 @@ struct ActiveSession {
     session_id: SessionId,
     connection: ConnectionTo<Agent>,
     available_modes: Vec<SessionMode>,
+    native_modes: bool,
+    mode_config_id: Option<SessionConfigId>,
     current_mode: Option<String>,
+    mode_revision: u64,
     model_config_id: Option<SessionConfigId>,
     available_models: Vec<crate::agent::ModelOption>,
     current_model: Option<String>,
+    model_revision: u64,
+    initial_model: Option<String>,
     effort: Option<agent::EffortCatalog>,
     initial_effort: Option<String>,
     effort_applied: bool,
@@ -455,77 +461,115 @@ impl Runner {
 
     async fn set_mode(&self, session_id: i64, task_id: &str, mode_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
-        let (connection, acp_session_id) = {
+        let (connection, acp_session_id, config_id, mode_revision, model_revision) = {
             let active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
             let active = active.as_ref().ok_or("task has no active session")?;
             if !active.available_modes.iter().any(|m| m.id.0.as_ref() == mode_id) {
                 return Err("mode is not in advertised modes".into());
             }
-            (active.connection.clone(), active.session_id.clone())
+            (active.connection.clone(), active.session_id.clone(), active.mode_config_id.clone(), active.mode_revision, active.model_revision)
         };
-        connection.send_request(SetSessionModeRequest::new(acp_session_id, SessionModeId::new(mode_id))).block_task().await.map_err(|e| e.to_string())?;
-        {
+        let updated = if let Some(config_id) = config_id {
+            let response = connection.send_request(SetSessionConfigOptionRequest::new(acp_session_id, config_id, SessionConfigOptionValue::from(SessionConfigValueId::new(mode_id)))).block_task().await.map_err(|e| e.to_string())?;
+            Some(response.config_options)
+        } else {
+            connection.send_request(SetSessionModeRequest::new(acp_session_id, SessionModeId::new(mode_id))).block_task().await.map_err(|e| e.to_string())?;
+            None
+        };
+        if let Some(configs) = updated.as_ref() {
+            if !refresh_config_models(&control, configs, Some(model_revision))? { return Ok(()); }
+        }
+        let (current, modes_event) = {
             let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
             if let Some(active) = active.as_mut() {
-                active.current_mode = Some(mode_id.to_string());
+                if active.mode_revision != mode_revision { return Ok(()); }
+                active.mode_revision = active.mode_revision.wrapping_add(1);
+                if let Some(configs) = updated.as_ref() {
+                    let (id, modes, current) = match find_mode_config(configs) {
+                        Some((id, modes, current)) if !modes.is_empty() => (Some(id), modes, Some(current)),
+                        _ => (None, Vec::new(), None),
+                    };
+                    active.mode_config_id = id;
+                    active.available_modes = modes;
+                    active.current_mode = current;
+                    let available: Vec<_> = active.available_modes.iter().map(|mode| json!({ "id": mode.id.0.as_ref(), "name": mode.name })).collect();
+                    (active.current_mode.clone(), Some(json!({ "available": available, "current": active.current_mode })))
+                } else {
+                    active.current_mode = Some(mode_id.to_string());
+                    (active.current_mode.clone(), None)
+                }
+            } else {
+                (Some(mode_id.to_string()), None)
+            }
+        };
+        {
+            let events = control.events.lock().map_err(|_| "event lock poisoned")?;
+            if let Some(payload) = modes_event { events.append("session_modes", payload)?; }
+            events.append("session_mode_changed", json!({"current": current}))?;
+        }
+        if let Some(configs) = updated {
+            if let Err(error) = refresh_effort(&control, &self.store, session_id, &configs) {
+                if let Ok(events) = control.events.lock() {
+                    let _ = events.append("agent_log", json!({"text": format!("Failed to refresh effort after mode change: {error}")}));
+                }
             }
         }
-        control.events.lock().map_err(|_| "event lock poisoned")?.append("session_mode_changed", json!({"current": mode_id}))?;
         Ok(())
     }
 
     /// @adr ADR-0021.D2
     async fn set_model(&self, session_id: i64, task_id: &str, model_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
-        let (connection, acp_session_id, config_id) = {
+        let (connection, acp_session_id, config_id, model_revision) = {
             let active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
             let active = active.as_ref().ok_or("task has no active session")?;
             let cfg_id = active.model_config_id.clone().ok_or("session has no advertised model option")?;
             if !active.available_models.iter().any(|m| m.id == model_id) {
                 return Err("model is not in advertised models".into());
             }
-            (active.connection.clone(), active.session_id.clone(), cfg_id)
+            (active.connection.clone(), active.session_id.clone(), cfg_id, active.model_revision)
         };
         let resp = connection.send_request(SetSessionConfigOptionRequest::new(
             acp_session_id,
             config_id,
             SessionConfigOptionValue::from(SessionConfigValueId::new(model_id)),
         )).block_task().await.map_err(|e| e.to_string())?;
-        self.store.set_session_model(session_id, Some(model_id))?;
-        if let Err(error) = refresh_effort(&control, &self.store, session_id, &resp.config_options) {
-            if let Ok(events) = control.events.lock() {
-                let _ = events.append("agent_log", json!({"text": format!("Failed to refresh effort after model change: {error}")}));
-            }
-        }
-        let (previous, current_from_resp) = {
-            let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
-            let prev = active.as_ref().and_then(|a| a.current_model.clone());
-            let current = if let Some((new_id, new_models, current_val)) = find_model_config(&resp.config_options) {
-                if let Some(active) = active.as_mut() {
-                    active.model_config_id = Some(new_id);
-                    active.available_models = new_models;
-                    if let Some(curr) = current_val.clone() {
-                        active.current_model = Some(curr);
-                    }
-                }
-                current_val
-            } else {
-                None
-            };
-            (prev, current)
+        let applied = refresh_config_models(&control, &resp.config_options, Some(model_revision))?;
+        let actual_model = if applied { find_model_config(&resp.config_options).and_then(|(_, _, current)| current) } else {
+            control.active_session.lock().map_err(|_| "active session lock poisoned")?.as_ref().and_then(|active| active.current_model.clone())
         };
-        let final_model = current_from_resp.unwrap_or_else(|| model_id.to_string());
-        if previous.as_deref() != Some(&final_model) {
-            control.events.lock().map_err(|_| "event lock poisoned")?.append("session_model_changed", json!({"current": final_model}))?;
+        self.store.set_session_model(session_id, actual_model.as_deref())?;
+        if applied {
+            refresh_config_modes(&control, &resp.config_options)?;
+            if let Err(error) = refresh_effort(&control, &self.store, session_id, &resp.config_options) {
+                if let Ok(events) = control.events.lock() {
+                    let _ = events.append("agent_log", json!({"text": format!("Failed to refresh effort after model change: {error}")}));
+                }
+            }
         }
         Ok(())
     }
+    /// @adr ADR-0032.D2
+    async fn reset_model(&self, session_id: i64, task_id: &str) -> Result<(), String> {
+        let control = self.control(session_id, task_id)?;
+        let initial = {
+            let active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
+            let active = active.as_ref().ok_or("task has no active session")?;
+            active.initial_model.clone()
+        };
+        if let Some(initial) = initial {
+            self.set_model(session_id, task_id, &initial).await?;
+        }
+        self.store.set_session_model(session_id, None)?;
+        Ok(())
+    }
+
 
     /// @adr ADR-0022.D1
     async fn set_effort(&self, session_id: i64, task_id: &str, effort_id: Option<&str>) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
-        apply_effort(&control, effort_id).await?;
-        self.store.set_session_effort(session_id, effort_id)?;
+        let actual = apply_effort(&control, &self.store, session_id, effort_id).await?;
+        self.store.set_session_effort(session_id, actual.as_deref())?;
         Ok(())
     }
 
@@ -723,40 +767,48 @@ impl Runner {
                 match message {
                     Incoming::Update(notification) => {
                         if let agent_client_protocol::v1::schema::SessionUpdate::ConfigOptionUpdate(cfg_update) = &notification.update {
+                            refresh_config_models(&worker_control, &cfg_update.config_options, None)?;
                             if let Err(error) = refresh_effort(&worker_control, &worker_store, session_id, &cfg_update.config_options) {
                                 if let Ok(events) = worker_control.events.lock() {
                                     let _ = events.append("agent_log", json!({"text": format!("Failed to refresh effort: {error}")}));
                                 }
                             }
-                            let mut changed_model = None;
-                            let mut new_models = None;
-                            {
-                                if let Ok(mut active_lock) = worker_control.active_session.lock() {
-                                    if let Some(active) = active_lock.as_mut() {
-                                        if let Some((cfg_id, models, current)) = find_model_config(&cfg_update.config_options) {
-                                            active.model_config_id = Some(cfg_id);
-                                            active.available_models = models.clone();
-                                            if active.current_model != current {
-                                                changed_model = current.clone();
-                                                active.current_model = current;
-                                            }
-                                            new_models = Some(models);
-                                        }
+                            let mut mode_update = None;
+                            if let Ok(mut active_lock) = worker_control.active_session.lock() {
+                                if let Some(active) = active_lock.as_mut().filter(|active| !active.native_modes) {
+                                    active.mode_revision = active.mode_revision.wrapping_add(1);
+                                    let next = find_mode_config(&cfg_update.config_options);
+                                    let (id, modes, current) = match next {
+                                        Some((id, modes, current)) if !modes.is_empty() => (Some(id), modes, Some(current)),
+                                        _ => (None, Vec::new(), None),
+                                    };
+                                    if active.mode_config_id != id || active.available_modes != modes || active.current_mode != current {
+                                        active.mode_config_id = id;
+                                        active.available_modes = modes;
+                                        active.current_mode = current;
+                                        let available: Vec<_> = active.available_modes.iter().map(|mode| json!({ "id": mode.id.0.as_ref(), "name": mode.name })).collect();
+                                        mode_update = Some(json!({ "available": available, "current": active.current_mode }));
                                     }
                                 }
                             }
-                            if let Some(models) = new_models {
-                                let model_list: Vec<_> = models.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect();
-                                let _ = worker_control.events.lock().map_err(|_| "event lock poisoned")?.append(
-                                    "session_models",
-                                    json!({ "available": model_list, "current": changed_model }),
-                                );
+                            if let Some(payload) = mode_update {
+                                worker_control.events.lock().map_err(|_| "event lock poisoned")?.append("session_modes", payload)?;
                             }
-                            if let Some(model) = changed_model {
-                                let _ = worker_control.events.lock().map_err(|_| "event lock poisoned")?.append(
-                                    "session_model_changed",
-                                    json!({ "current": model }),
-                                );
+                        }
+                        if let agent_client_protocol::v1::schema::SessionUpdate::CurrentModeUpdate(mode_update) = &notification.update {
+                            let changed = {
+                                let mut active = worker_control.active_session.lock().map_err(|_| "active session lock poisoned")?;
+                                match active.as_mut().filter(|active| active.native_modes) {
+                                    Some(active) => {
+                                        active.mode_revision = active.mode_revision.wrapping_add(1);
+                                        let mode_id = mode_update.current_mode_id.0.to_string();
+                                        if active.current_mode.as_deref() == Some(mode_id.as_str()) { None } else { active.current_mode = Some(mode_id.clone()); Some(mode_id) }
+                                    }
+                                    None => None,
+                                }
+                            };
+                            if let Some(current) = changed {
+                                worker_control.events.lock().map_err(|_| "event lock poisoned")?.append("session_mode_changed", json!({"current": current}))?;
                             }
                         }
                         worker_control.events.lock().map_err(|_| "event lock poisoned")?.update(notification.update)?;
@@ -871,42 +923,71 @@ impl Runner {
                     },
                     _ = stop.changed() => { *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
                 };
-                let (available_modes, initial_mode) = if let Some(modes) = session.modes {
-                    let available = modes.available_modes;
+                let mut session_configs = session.config_options;
+                let fallback = session_configs.as_deref().and_then(find_mode_config);
+                let native_modes = session.modes.filter(|modes| !modes.available_modes.is_empty());
+                let has_native_modes = native_modes.is_some();
+                let (modes, mut mode_config_id) = match native_modes {
+                    Some(modes) => (Some((modes.available_modes, modes.current_mode_id.0.to_string())), None),
+                    None => match fallback {
+                        Some((id, available, current)) if !available.is_empty() => (Some((available, current)), Some(id)),
+                        _ => (None, None),
+                    },
+                };
+                let (available_modes, initial_mode) = if let Some((mut available, initial)) = modes {
                     let target = if available.iter().any(|m| m.id.0.as_ref() == "auto") {
                         Some("auto")
                     } else if available.iter().any(|m| m.id.0.as_ref() == "acceptEdits") {
                         Some("acceptEdits")
                     } else if available.iter().any(|m| m.id.0.as_ref() == "default") {
                         Some("default")
-                    } else if modes.current_mode_id.0.as_ref() != "bypassPermissions" {
-                        Some(modes.current_mode_id.0.as_ref())
+                    } else if initial != "bypassPermissions" {
+                        Some(initial.as_str())
                     } else {
                         available.iter().find(|m| m.id.0.as_ref() != "bypassPermissions").map(|m| m.id.0.as_ref())
                     };
-                    let mut current_id = modes.current_mode_id.0.to_string();
+                    let mut current_id = initial.clone();
+                    let mut returned_modes = None;
                     if let Some(target_mode) = target {
                         if target_mode != current_id {
-                            if connection.send_request(SetSessionModeRequest::new(session.session_id.clone(), SessionModeId::new(target_mode))).block_task().await.is_ok() {
+                            let applied = if let Some(id) = &mode_config_id {
+                                match connection.send_request(SetSessionConfigOptionRequest::new(session.session_id.clone(), id.clone(), SessionConfigOptionValue::from(SessionConfigValueId::new(target_mode)))).block_task().await {
+                                    Ok(response) => { returned_modes = Some(find_mode_config(&response.config_options)); session_configs = Some(response.config_options); true },
+                                    Err(error) => { if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Could not apply session mode {target_mode}: {error}")})); } false },
+                                }
+                            } else {
+                                match connection.send_request(SetSessionModeRequest::new(session.session_id.clone(), SessionModeId::new(target_mode))).block_task().await {
+                                    Ok(_) => true,
+                                    Err(error) => { if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Could not apply session mode {target_mode}: {error}")})); } false },
+                                }
+                            };
+                            if applied {
                                 current_id = target_mode.to_string();
                             }
                         }
                     }
+                    if let Some(returned) = returned_modes {
+                        match returned {
+                            Some((id, modes, current)) if !modes.is_empty() => { mode_config_id = Some(id); available = modes; current_id = current; }
+                            _ => { mode_config_id = None; available.clear(); }
+                        }
+                    }
+                    let current = if available.is_empty() { None } else { Some(current_id) };
                     let mode_list: Vec<_> = available.iter().map(|m| json!({ "id": m.id.0.as_ref(), "name": m.name })).collect();
                     if let Ok(events) = foreground.events.lock() {
-                        let _ = events.append("session_modes", json!({ "available": mode_list, "current": current_id }));
+                        let _ = events.append("session_modes", json!({ "available": mode_list, "current": current }));
                     }
-                    (available, Some(current_id))
+                    (available, current)
                 } else {
                     (Vec::new(), None)
                 };
-                let (model_config_id, available_models, initial_model) = if let Some(configs) = session.config_options.as_deref() {
+                let (model_config_id, available_models, initial_model) = if let Some(configs) = session_configs.as_deref() {
                     if let Some((cfg_id, models, current)) = find_model_config(configs) {
                         if !models.is_empty() {
                             let catalog = agent::ModelCatalog {
                                 models: models.clone(),
                                 current_model: current.clone(),
-                                effort: agent::parse_effort_catalog(session.config_options.as_deref()),
+                                effort: agent::parse_effort_catalog(session_configs.as_deref()),
                                 status: "ready".into(),
                                 note: None,
                             };
@@ -915,7 +996,7 @@ impl Runner {
                             let catalog = agent::ModelCatalog {
                                 models: Vec::new(),
                                 current_model: None,
-                                effort: agent::parse_effort_catalog(session.config_options.as_deref()),
+                                effort: agent::parse_effort_catalog(session_configs.as_deref()),
                                 status: "unadvertised".into(),
                                 note: None,
                             };
@@ -932,7 +1013,7 @@ impl Runner {
                         let catalog = agent::ModelCatalog {
                             models: Vec::new(),
                             current_model: None,
-                            effort: agent::parse_effort_catalog(session.config_options.as_deref()),
+                            effort: agent::parse_effort_catalog(session_configs.as_deref()),
                             status: "unadvertised".into(),
                             note: None,
                         };
@@ -942,7 +1023,7 @@ impl Runner {
                 } else {
                     (None, Vec::new(), None)
                 };
-                let initial_effort = agent::parse_effort_catalog(session.config_options.as_deref());
+                let initial_effort = agent::parse_effort_catalog(session_configs.as_deref());
                 if let Some(effort) = &initial_effort {
                     if let Ok(events) = foreground.events.lock() {
                         let _ = events.append("session_efforts", json!({"configId": effort.config_id, "kind": effort.kind, "available": effort.options, "current": effort.current}));
@@ -953,10 +1034,15 @@ impl Runner {
                     session_id: session.session_id.clone(),
                     connection: connection.clone(),
                     available_modes,
+                    native_modes: has_native_modes,
+                    mode_config_id,
                     current_mode: initial_mode,
+                    mode_revision: 0,
                     model_config_id: model_config_id.clone(),
                     available_models: available_models.clone(),
                     current_model: initial_model.clone(),
+                    model_revision: 0,
+                    initial_model: initial_model.clone(),
                     initial_effort: initial_effort.as_ref().and_then(|e| e.current.clone()),
                     effort: initial_effort,
                     effort_applied: false,
@@ -967,7 +1053,10 @@ impl Runner {
                     let desired = if team_route { task.model.clone() } else { task.model.clone().or_else(|| capability_store.session_model(session_id).ok().flatten()) };
                     if let Some(desired_model) = desired {
                         if available_models.iter().any(|m| m.id == desired_model) {
-                            let current_now = foreground.active_session.lock().unwrap().as_ref().and_then(|a| a.current_model.clone());
+                            let (current_now, model_revision) = {
+                                let active = foreground.active_session.lock().unwrap();
+                                (active.as_ref().and_then(|a| a.current_model.clone()), active.as_ref().map(|a| a.model_revision).unwrap_or_default())
+                            };
                             if current_now.as_deref() != Some(&desired_model) {
                                 let set_req = SetSessionConfigOptionRequest::new(
                                     session.session_id.clone(),
@@ -975,18 +1064,23 @@ impl Runner {
                                     SessionConfigOptionValue::from(SessionConfigValueId::new(desired_model.clone())),
                                 );
                                 if let Ok(response) = connection.send_request(set_req).block_task().await {
-                                    let _ = refresh_effort(&foreground, &capability_store, session_id, &response.config_options);
-                                    let prev = {
-                                        let mut active = foreground.active_session.lock().unwrap();
-                                        let prev = active.as_ref().and_then(|a| a.current_model.clone());
-                                        if let Some(active) = active.as_mut() {
-                                            active.current_model = Some(desired_model.clone());
+                                    let applied = match refresh_config_models(&foreground, &response.config_options, Some(model_revision)) {
+                                        Ok(applied) => applied,
+                                        Err(error) => {
+                                            if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"text": format!("Failed to refresh models after model change: {error}")})); }
+                                            false
                                         }
-                                        prev
                                     };
-                                    if prev.as_deref() != Some(&desired_model) {
-                                        if let Ok(events) = foreground.events.lock() {
-                                            let _ = events.append("session_model_changed", json!({ "current": desired_model }));
+                                    if applied {
+                                        if let Err(error) = refresh_config_modes(&foreground, &response.config_options) {
+                                            if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"text": format!("Failed to refresh modes after model change: {error}")})); }
+                                        }
+                                        let _ = refresh_effort(&foreground, &capability_store, session_id, &response.config_options);
+                                    }
+                                    if task.model.is_none() && !team_route {
+                                        let actual = foreground.active_session.lock().unwrap().as_ref().and_then(|active| active.current_model.clone());
+                                        if let Err(error) = capability_store.set_session_model(session_id, actual.as_deref()) {
+                                            if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"text": format!("Could not save applied model: {error}")})); }
                                         }
                                     }
                                 } else if let Ok(events) = foreground.events.lock() {
@@ -1000,9 +1094,17 @@ impl Runner {
                 }
                 let desired_effort = if team_route { task.effort.clone() } else { task.effort.clone().or_else(|| capability_store.session_effort(session_id).ok().flatten()) };
                 if let Some(desired) = desired_effort {
-                    if let Err(error) = apply_effort(&foreground, Some(&desired)).await {
-                        if let Ok(events) = foreground.events.lock() {
-                            let _ = events.append("agent_log", json!({"text": format!("Could not apply effort {desired}: {error}; using agent default")}));
+                    match apply_effort(&foreground, &capability_store, session_id, Some(&desired)).await {
+                        Ok(actual) if task.effort.is_none() => {
+                            if let Err(error) = capability_store.set_session_effort(session_id, actual.as_deref()) {
+                                if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"text": format!("Could not save applied effort: {error}")})); }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            if let Ok(events) = foreground.events.lock() {
+                                let _ = events.append("agent_log", json!({"text": format!("Could not apply effort {desired}: {error}; using agent default")}));
+                            }
                         }
                     }
                 }
@@ -1216,6 +1318,12 @@ pub async fn runner_set_model(runner: State<'_, Runner>, session_id: i64, task_i
     runner.set_model(session_id, &task_id, &model_id).await
 }
 
+/// @adr ADR-0032.D2
+#[tauri::command]
+pub async fn runner_reset_model(runner: State<'_, Runner>, session_id: i64, task_id: String) -> Result<(), String> {
+    runner.reset_model(session_id, &task_id).await
+}
+
 /// @adr ADR-0022.D1
 #[tauri::command]
 pub async fn runner_set_effort(runner: State<'_, Runner>, session_id: i64, task_id: String, effort_id: Option<String>) -> Result<(), String> {
@@ -1242,10 +1350,75 @@ fn apply_concise_instruction(prompt: &str) -> String {
     format!("{CONCISE_INSTRUCTION}\n\n{prompt}")
 }
 
+fn find_mode_config(configs: &[SessionConfigOption]) -> Option<(SessionConfigId, Vec<SessionMode>, String)> {
+    let (config, select) = configs.iter().find_map(|config| {
+        if config.category != Some(SessionConfigOptionCategory::Mode) { return None; }
+        match &config.kind {
+            SessionConfigKind::Select(select) if match &select.options {
+                SessionConfigSelectOptions::Ungrouped(options) => !options.is_empty(),
+                SessionConfigSelectOptions::Grouped(groups) => groups.iter().any(|group| !group.options.is_empty()),
+                _ => false,
+            } => Some((config, select)),
+            _ => None,
+        }
+    })?;
+    let convert = |option: &SessionConfigSelectOption| SessionMode::new(SessionModeId::new(option.value.0.to_string()), option.name.clone()).description(option.description.clone());
+    let modes = match &select.options {
+        SessionConfigSelectOptions::Ungrouped(options) => options.iter().map(convert).collect(),
+        SessionConfigSelectOptions::Grouped(groups) => groups.iter().flat_map(|group| group.options.iter()).map(convert).collect(),
+        _ => return None,
+    };
+    Some((config.id.clone(), modes, select.current_value.0.to_string()))
+}
+
+fn refresh_config_modes(control: &TaskControl, configs: &[SessionConfigOption]) -> Result<(), String> {
+    let payload = {
+        let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
+        let Some(active) = active.as_mut().filter(|active| !active.native_modes) else { return Ok(()); };
+        active.mode_revision = active.mode_revision.wrapping_add(1);
+        let (id, modes, current) = match find_mode_config(configs) {
+            Some((id, modes, current)) if !modes.is_empty() => (Some(id), modes, Some(current)),
+            _ => (None, Vec::new(), None),
+        };
+        if active.mode_config_id == id && active.available_modes == modes && active.current_mode == current { return Ok(()); }
+        active.mode_config_id = id;
+        active.available_modes = modes;
+        active.current_mode = current;
+        let available: Vec<_> = active.available_modes.iter().map(|mode| json!({ "id": mode.id.0.as_ref(), "name": mode.name })).collect();
+        json!({ "available": available, "current": active.current_mode })
+    };
+    control.events.lock().map_err(|_| "event lock poisoned")?.append("session_modes", payload)?;
+    Ok(())
+}
+
 fn find_model_config(configs: &[SessionConfigOption]) -> Option<(SessionConfigId, Vec<crate::agent::ModelOption>, Option<String>)> {
     let model_cfg = configs.iter().find(|cfg| cfg.category == Some(SessionConfigOptionCategory::Model))?;
     let (models, current) = crate::agent::parse_model_catalog(Some(std::slice::from_ref(model_cfg)))?;
     Some((model_cfg.id.clone(), models, current))
+}
+
+fn refresh_config_models(control: &TaskControl, configs: &[SessionConfigOption], expected_revision: Option<u64>) -> Result<bool, String> {
+    let update = {
+        let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
+        let Some(active) = active.as_mut() else { return Ok(false); };
+        if expected_revision.is_some_and(|revision| revision != active.model_revision) { return Ok(false); }
+        active.model_revision = active.model_revision.wrapping_add(1);
+        let (id, models, current) = match find_model_config(configs) {
+            Some((id, models, current)) => (Some(id), models, current),
+            None => (None, Vec::new(), None),
+        };
+        let changed = active.current_model != current;
+        if active.model_config_id == id && active.available_models == models && !changed { return Ok(true); }
+        active.model_config_id = id;
+        active.available_models = models;
+        active.current_model = current;
+        let available: Vec<_> = active.available_models.iter().map(|model| json!({"id": model.id, "name": model.name})).collect();
+        (json!({"available": available, "current": active.current_model}), changed, active.current_model.clone())
+    };
+    let events = control.events.lock().map_err(|_| "event lock poisoned")?;
+    events.append("session_models", update.0)?;
+    if update.1 { events.append("session_model_changed", json!({"current": update.2}))?; }
+    Ok(true)
 }
 
 fn effort_advertises(catalog: &agent::EffortCatalog, value: &str) -> bool {
@@ -1280,11 +1453,11 @@ fn refresh_effort(control: &TaskControl, store: &Store, session_id: i64, configs
     Ok(())
 }
 
-async fn apply_effort(control: &TaskControl, requested: Option<&str>) -> Result<(), String> {
+async fn apply_effort(control: &TaskControl, store: &Store, session_id: i64, requested: Option<&str>) -> Result<Option<String>, String> {
     let (connection, session, catalog, value) = {
         let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
         let active = active.as_mut().ok_or("task has no active session")?;
-        if requested.is_none() && !active.effort_applied { return Ok(()); }
+        if requested.is_none() && !active.effort_applied { return Ok(None); }
         let catalog = active.effort.clone().ok_or("session has no advertised effort option")?;
         let value = requested.map(str::to_owned).or_else(|| active.initial_effort.clone()).ok_or("agent initial effort is unavailable")?;
         if !effort_advertises(&catalog, &value) { return Err("effort is not in advertised options".into()); }
@@ -1295,21 +1468,26 @@ async fn apply_effort(control: &TaskControl, requested: Option<&str>) -> Result<
     let changed = catalog.current.as_deref() != Some(&value);
     if changed {
         let option_value = if catalog.kind == "boolean" { SessionConfigOptionValue::from(value == "true") } else { SessionConfigOptionValue::from(SessionConfigValueId::new(value.clone())) };
-        if let Err(error) = connection.send_request(SetSessionConfigOptionRequest::new(session, SessionConfigId::new(catalog.config_id), option_value)).block_task().await {
+        let result = match connection.send_request(SetSessionConfigOptionRequest::new(session, SessionConfigId::new(catalog.config_id), option_value)).block_task().await {
+            Ok(response) => refresh_config_modes(control, &response.config_options)
+                .and_then(|_| refresh_config_models(control, &response.config_options, None))
+                .and_then(|_| refresh_effort(control, store, session_id, &response.config_options)),
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = result {
             if let Ok(mut active) = control.active_session.lock() { if let Some(active) = active.as_mut() { active.effort_pending = false; } }
-            return Err(error.to_string());
+            return Err(error);
         }
     }
-    {
+    let actual = {
         let mut active = control.active_session.lock().map_err(|_| "active session lock poisoned")?;
         let active = active.as_mut().ok_or("task has no active session")?;
         active.effort_pending = false;
-        active.effort_applied = requested.is_some();
-        let catalog = active.effort.as_mut().ok_or("session has no advertised effort option")?;
-        catalog.current = Some(value);
-    }
-    if changed { control.events.lock().map_err(|_| "event lock poisoned")?.append("session_effort_changed", json!({"current": requested}))?; }
-    Ok(())
+        active.effort_applied = requested.is_some() && active.effort.is_some();
+        if requested.is_some() { active.effort.as_ref().and_then(|catalog| catalog.current.clone()) } else { None }
+    };
+    if changed { control.events.lock().map_err(|_| "event lock poisoned")?.append("session_effort_changed", json!({"current": actual}))?; }
+    Ok(actual)
 }
 
 #[cfg(test)]

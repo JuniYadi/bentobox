@@ -15,6 +15,7 @@ import type { Plan, Session } from "./types";
 import type { Team } from "../teams/api";
 import { autocompleteRoutes } from "../routing/suggest";
 import { ComposerPicker } from "../picker/ComposerPicker";
+import type { ModelTarget } from "../picker/selection";
 
 /** @adr ADR-0018.D1 */
 export const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
@@ -34,7 +35,7 @@ export interface ChatProps {
   loading: boolean;
   harnesses?: DetectedHarness[];
   selectedHarness?: string | null;
-  onSelectPicker?: (harnessId: string, modelId: string | null, effort: string | null) => void;
+  onSelectPicker?: (harnessId: string, modelId: ModelTarget, effort: string | null) => void;
   onProbePicker?: (harnessId: string, refresh?: boolean) => void;
   onPickerSettings?: () => void;
   pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
@@ -149,8 +150,8 @@ export function Chat({
   const task = tasks.length === 1 ? tasks[0] : null;
   let modes: { id: string; name: string }[] = [];
   let currentMode: string | null = null;
-  let liveModels: ModelOption[] = [];
-  let liveModelId: string | null = null;
+  let liveModels: ModelOption[] | null = null;
+  let liveModelId: string | null | undefined;
   let liveEffort: EffortCatalog | null | undefined;
   for (const event of events ?? []) {
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
@@ -176,8 +177,10 @@ export function Chat({
 
   const pickerState = modelPickerState(modelCatalog);
   const isRunActive = Boolean(task && (task.status === "running" || task.status === "review"));
-  const activeModelId = isRunActive && liveModelId !== null ? liveModelId : (session?.model ?? null);
-  const availableModels = isRunActive ? liveModels : pickerState.models;
+  const activeModelId = isRunActive && liveModelId !== undefined ? liveModelId : (session?.model ?? null);
+  const availableModels = isRunActive ? liveModels ?? [] : pickerState.models;
+  const liveCatalog: ModelCatalog | null = isRunActive && liveModels !== null ? { status: liveModels.length ? "ready" : "unadvertised", note: null, currentModel: liveModelId ?? null, models: liveModels, effort: liveEffort ?? null } : null;
+  const selectedPickerCatalog = liveCatalog ?? (modelCatalog && typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog);
 
   return <>
     <section ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
@@ -272,7 +275,7 @@ export function Chat({
         )}
         <div className="flex items-center gap-3 p-2">
           <TeamPicker session={session} />
-          {task && modes.length > 0 && (
+          {task && isRunActive && modes.length > 0 ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
@@ -293,8 +296,8 @@ export function Chat({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-          )}
-          <ComposerPicker harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && modelCatalog ? { [selectedHarness]: typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
+          ) : <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled>Mode unavailable</Button>}
+          <ComposerPicker harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
           <label className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={session?.conciseReplies ?? false} onCheckedChange={onToggleConcise} disabled={!session} />Concise</label>
           <label title={nonGit ? "Not a git repository: worktree isolation is unavailable" : undefined} className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={!nonGit && (session?.optInWorktree ?? false)} onCheckedChange={onToggleWorktree} disabled={!session || nonGit} />Worktree{nonGit && <span>Not a git repository: worktree isolation is unavailable</span>}</label>
           <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>
