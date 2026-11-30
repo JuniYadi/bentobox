@@ -2,7 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 GlobalRegistrator.register({ url: "http://localhost/" });
 // @ts-expect-error React act testing environment flag
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import type { createRoot as CreateRootFn } from "react-dom/client";
 import type { AgentDetailView as AgentDetailViewType } from "./AgentDetailView";
@@ -12,14 +12,20 @@ type Call = { cmd: string; args: Record<string, unknown> };
 const calls: Call[] = [];
 let respond: (call: Call) => Promise<unknown> = () => Promise.resolve();
 
-mock.module("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args: Record<string, unknown> = {}) => {
-    const call = { cmd, args };
-    calls.push(call);
-    return respond(call);
+// Per-file Tauri internals instead of process-wide module mocks, so other test files keep the real modules.
+Object.defineProperty(window, "__TAURI_INTERNALS__", {
+  configurable: true,
+  writable: true,
+  value: {
+    invoke: (cmd: string, args: Record<string, unknown> = {}) => {
+      const call = { cmd, args };
+      calls.push(call);
+      return respond(call);
+    },
+    transformCallback: () => 1,
   },
-}));
-mock.module("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }));
+});
+Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 
 interface StopRequest {
   promise: Promise<void>;
@@ -37,6 +43,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  Reflect.deleteProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
   await GlobalRegistrator.unregister();
 });
 
