@@ -570,7 +570,19 @@ export function Chat({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled>Mode unavailable</Button>}
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" title="Auto prefers advertised modes in order: auto, acceptEdits, then default, and never automatically chooses bypassPermissions. The agent's own modes appear once it starts.">
+                  Mode: Auto <ChevronDown className="ml-1 size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64 p-1">
+                <DropdownMenuItem className="flex items-center justify-between p-2 text-xs">Auto <span className="text-xs text-primary">✓</span></DropdownMenuItem>
+                <p className="px-2 pb-2 text-xs text-muted-foreground">Auto prefers advertised modes in order: auto, acceptEdits, then default, and never automatically chooses bypassPermissions. The agent's own modes appear once it starts.</p>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
           <label className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground cursor-pointer" data-feature="CHAT2-3">
             <input
