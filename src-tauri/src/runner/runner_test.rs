@@ -153,6 +153,9 @@ for line in sys.stdin:
             if scenario == 'title_fail':
                 send({'jsonrpc':'2.0','id':prompt_id,'error':{'code':-32000,'message':'Title generation failed'}})
                 continue
+            if scenario == 'title_cancel':
+                with open(sys.argv[2], 'w') as marker: marker.write('started')
+                continue
             if scenario == 'title_timeout':
                 time.sleep(35)
                 continue
@@ -200,6 +203,8 @@ for line in sys.stdin:
         if scenario in ('collision', 'allow', 'deny', 'deny_only', 'stop', 'stubborn', 'group', 'steer', 'allow_always'):
             update(prompt_session, {'sessionUpdate':'tool_call_update','toolCallId':'tool','status':'in_progress'})
     elif method == 'session/cancel':
+        if scenario == 'title_cancel' and msg.get('params', {}).get('sessionId') != 'session-1':
+            with open(sys.argv[2], 'w') as marker: marker.write('cancelled')
         if scenario not in ('stubborn', 'group'): reply(prompt_id, {'stopReason':'cancelled'})
     elif 'id' in msg and 'result' in msg:
         answers[(type(msg['id']).__name__, str(msg['id']))] = msg['result']['outcome']
@@ -507,6 +512,129 @@ fn runner_send_waits_for_the_current_prompt() {
         assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "Continue carefully"));
         runner.stop(session_id, "task").unwrap();
         assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn slow_harness_probe_does_not_block_async_worker() { // [ADR-0026.D1]
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("bentobox-slow-probe-{}-{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let executable = dir.join("omp");
+    std::fs::write(&executable, "#!/bin/sh\nsleep 1\necho 'omp 1.0'\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (runner, session_id, control, stop, mut task) = setup();
+    task.harness = "omp".into();
+    runner.store.connection().unwrap().execute("INSERT INTO harness_paths (harness_id, kind, path) VALUES ('omp', 'executable', ?1)", [executable.to_str().unwrap()]).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let started = std::time::Instant::now();
+        let run = runner.execute(session_id, &task, dir.to_str().unwrap(), control.clone(), stop, launch("stop"), Duration::from_secs(5));
+        let tick = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let elapsed = started.elapsed();
+            Runner::stop_control(&control).unwrap();
+            elapsed
+        };
+        let (_, elapsed) = tokio::join!(run, tick);
+        assert!(elapsed < Duration::from_millis(500), "runtime blocked for {elapsed:?}");
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stopping_cancels_the_background_title_session() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, _, _, task) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
+        let marker = std::env::temp_dir().join(format!("bentobox-title-cancel-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let marker_path = marker.to_string_lossy().into_owned();
+        runner.launch = Arc::new(move |_| { let mut spec = launch("title_cancel"); spec.args.push(marker_path.clone()); Some(spec) });
+        session::propose(&runner.store, session_id, vec![task]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        runner.start(session_id).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { while std::fs::read_to_string(&marker).ok().as_deref() != Some("started") { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+        runner.stop(session_id, "task").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { while std::fs::read_to_string(&marker).ok().as_deref() != Some("cancelled") { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+        std::fs::remove_file(marker).unwrap();
+        runner.shutdown();
+    });
+}
+
+#[test]
+fn queued_steer_is_not_logged_before_dispatch() { // [ADR-0026.D1]
+    let (runner, session_id, control, _, task) = setup();
+    session::propose(&runner.store, session_id, vec![task]).unwrap();
+    session::approve(&runner.store, session_id, 1).unwrap();
+    session::transition(&runner.store, session_id, "task", "running").unwrap();
+    runner.send(session_id, "task", "not dispatched".into()).unwrap();
+    assert_eq!(control.send_queue.lock().unwrap().len(), 1);
+    assert!(!runner.store.events(session_id, 0, 100).unwrap().iter().any(|event| event.kind == "user_message" && event.payload["text"] == "not dispatched"));
+}
+
+#[test]
+fn stopping_task_removes_its_worktree_after_agent_exits() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let root = std::env::temp_dir().join(format!("bentobox-cancel-{}-{:?}", std::process::id(), std::thread::current().id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let repo = root.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+            assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+        }
+        let store = Store::open(root.join("db.sqlite")).unwrap();
+        let session_id = store.create_session("active").unwrap();
+        store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), session_id]).unwrap();
+        let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+        runner.launch = Arc::new(|_| Some(launch("stop")));
+        let (_, _, _, _, mut task) = setup();
+        task.worktree = true;
+        session::propose(&store, session_id, vec![task]).unwrap();
+        session::approve(&store, session_id, 1).unwrap();
+        runner.start(session_id).unwrap();
+        let events = wait_for(&store, session_id, "permission_request", 1).await;
+        let path = events.iter().find(|event| event.kind == "handoff").unwrap().payload["handoff"]["worktree_path"].as_str().unwrap().to_owned();
+        runner.stop(session_id, "task").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { while runner.running_count().unwrap() != 0 { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+        assert!(!PathBuf::from(path).exists());
+        drop(runner);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn closing_session_stops_review_agent_before_worktree_cleanup() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let root = std::env::temp_dir().join(format!("bentobox-close-{}-{:?}", std::process::id(), std::thread::current().id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let repo = root.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+            assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+        }
+        let store = Store::open(root.join("db.sqlite")).unwrap();
+        let session_id = store.create_session("active").unwrap();
+        store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), session_id]).unwrap();
+        let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+        runner.launch = Arc::new(|_| Some(launch("multi_turn")));
+        let (_, _, _, _, mut task) = setup();
+        task.worktree = true;
+        session::propose(&store, session_id, vec![task]).unwrap();
+        session::approve(&store, session_id, 1).unwrap();
+        runner.start(session_id).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { while runner.plan(session_id).unwrap().unwrap().tasks[0].status != "review" { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+        let events = store.events(session_id, 0, 100).unwrap();
+        let path = events.iter().find(|event| event.kind == "handoff").unwrap().payload["handoff"]["worktree_path"].as_str().unwrap().to_owned();
+        session::transition(&store, session_id, "task", "completed").unwrap();
+        runner.accept_session(session_id).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { while runner.running_count().unwrap() != 0 { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+        assert!(!PathBuf::from(path).exists());
+        drop(runner);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     });
 }
 
@@ -1192,8 +1320,8 @@ fn recover_marks_orphaned_review_tasks_interrupted() {
 }
 
 #[test]
-fn idle_review_tasks_do_not_count_against_max_running_and_stop_cancels_them() {
-    // [ADR-0018.D2] Review tasks do not block max running concurrency and Stop terminates review tasks
+fn review_tasks_count_against_max_running_and_stop_cancels_them() {
+    // [ADR-0026.D1] Live review tasks occupy concurrency slots until stopped.
     tauri::async_runtime::block_on(async {
         let (mut runner, session_id, _, _, template) = setup();
         runner.registry.lock().unwrap().running.clear();
@@ -1215,8 +1343,7 @@ fn idle_review_tasks_do_not_count_against_max_running_and_stop_cancels_them() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }}).await.unwrap();
 
-        // Since tasks 0..3 are idle in review, task 3 can now be started!
-        assert_eq!(runner.start(session_id).unwrap(), ["t-3"]);
+        assert!(runner.start(session_id).unwrap().is_empty());
 
         // Stop must work on an idle review task
         runner.stop(session_id, "t-0").unwrap();

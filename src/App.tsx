@@ -1,10 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, ChevronRight, GitBranch, PanelRight, Search, Settings2 } from "lucide-react";
+import { Chat, RoutingContext } from "./features/session/ChatView";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronRight, GitBranch, PanelRight, Search, Settings2 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
-import { Textarea } from "./components/ui/textarea";
-import { Switch } from "./components/ui/switch";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarProvider } from "./components/ui/sidebar";
 import { geometry, regionWidthCss, regionWidths, storedFraction } from "./components/layout/geometry";
@@ -14,24 +12,20 @@ import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
 import { approvePlan, createSession, getPlan, listSessions, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, setSessionWorktree, startDirectRun } from "./features/session/api";
-import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./features/session/PlanCard";
-import { buildOneTaskPlan, getComposerHarnessOptions, modelPickerState, phaseStepState, resolveSendRoute, sendState, toggleSessionConcise, validateHarnessRoute } from "./features/session/composer";
-import { AgentDetailView, AgentRightPanel, SubAgentCard } from "./features/agent-detail";
-import { fetchIncrementalEvents, loadSessionEvents, mergeEvents, partitionChatTimeline } from "./features/agent-detail/timeline";
-import { agentListModels, listDetectedHarnesses, type DetectedHarness, type EffortCatalog, type ModelCatalog, type ModelOption } from "./features/agent/api";
+import { buildOneTaskPlan, getComposerHarnessOptions, phaseStepState, resolveSendRoute, sendState, toggleSessionConcise, validateHarnessRoute } from "./features/session/composer";
+import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
+import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
+import { agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
 import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
-import type { DbEvent, JsonValue } from "../src-tauri/src/db/api";
+import type { DbEvent } from "../src-tauri/src/db/api";
 import { SettingsView } from "./features/settings/SettingsView";
 import type { Plan, Session } from "./features/session/types";
 import { teamsList, type Team } from "./features/teams/api";
 import { settingsGet } from "./features/settings/api";
 import { parseInlineRoute } from "./features/routing/parser";
-import { autocompleteRoutes } from "./features/routing/suggest";
-import { ComposerPicker } from "./features/picker/ComposerPicker";
 import { applyPickerSelection } from "./features/picker/selection";
 import packageJson from "../package.json";
 
-const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
 
 const version = packageJson.version;
 const storage = { left: "bentobox.leftWidth", right: "bentobox.rightWidth", leftCollapsed: "bentobox.leftCollapsed", rightCollapsed: "bentobox.rightCollapsed" };
@@ -76,6 +70,8 @@ export default function App() {
   const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
   const setPrompt = (value: string) => { setConversation((current) => ({ ...current, prompt: value })); setRouteError(null); };
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
   const [view, setView] = useState<{ kind: "main" } | { kind: "settings" } | { kind: "agent"; taskId: string }>({ kind: "main" });
   const [plan, setPlan] = useState<Plan | null>(null);
   const [events, setEvents] = useState<DbEvent[] | null>(null);
@@ -83,9 +79,12 @@ export default function App() {
   const [eventsTruncated, setEventsTruncated] = useState(false);
   const [approvingSessionId, setApprovingSessionId] = useState<number | null>(null);
   const sendingRef = useRef(false);
+  const permissionRequests = useRef(new Set<string>());
+  const [permissionsInFlight, setPermissionsInFlight] = useState<Set<string>>(() => new Set());
   const [detectedHarnesses, setDetectedHarnesses] = useState<DetectedHarness[]>([]);
   const [selectedHarness, setSelectedHarness] = useState<string | null>(null);
   const catalogGeneration = useRef(0);
+  const catalogRequests = useRef<Record<string, number>>({});
   const [modelCatalogs, setModelCatalogs] = useState<Record<string, ModelCatalog | "loading" | "error">>({});
   const [teams, setTeams] = useState<Team[]>([]);
   const [routeError, setRouteError] = useState<string | null>(null);
@@ -160,12 +159,14 @@ export default function App() {
   }, [view.kind]);
   const fetchCatalog = useCallback(async (harnessId: string, refresh = false) => {
     const generation = catalogGeneration.current;
+    const request = (catalogRequests.current[harnessId] ?? 0) + 1;
+    catalogRequests.current[harnessId] = request;
     setModelCatalogs((prev) => ({ ...prev, [harnessId]: "loading" }));
     try {
       const catalog = await agentListModels(harnessId, refresh);
-      if (generation === catalogGeneration.current) setModelCatalogs((prev) => ({ ...prev, [harnessId]: catalog }));
+      if (generation === catalogGeneration.current && catalogRequests.current[harnessId] === request) setModelCatalogs((prev) => ({ ...prev, [harnessId]: catalog }));
     } catch {
-      if (generation === catalogGeneration.current) setModelCatalogs((prev) => ({ ...prev, [harnessId]: "error" }));
+      if (generation === catalogGeneration.current && catalogRequests.current[harnessId] === request) setModelCatalogs((prev) => ({ ...prev, [harnessId]: "error" }));
     }
   }, []);
 
@@ -393,6 +394,19 @@ export default function App() {
     catch (reason) { setError(`Could not stop task: ${String(reason)}`); }
     finally { setStoppingTaskId(null); }
   }
+  async function respondToPermission(taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always") {
+    if (!activeSession) return;
+    const key = `${activeSession.id}:${taskId}:${requestId}`;
+    if (permissionRequests.current.has(key)) return;
+    permissionRequests.current.add(key);
+    setPermissionsInFlight(new Set(permissionRequests.current));
+    try { await runnerRespondPermission(activeSession.id, taskId, requestId, decision); }
+    catch (reason) { if (activeSessionIdRef.current === activeSession.id) setError(`Could not respond to permission: ${String(reason)}`); }
+    finally {
+      permissionRequests.current.delete(key);
+      setPermissionsInFlight(new Set(permissionRequests.current));
+    }
+  }
   async function handlePickerSelection(harnessId: string, modelId: string | null, effort: string | null) {
     if (!activeSession) return;
     try {
@@ -409,10 +423,12 @@ export default function App() {
           setLiveEffort: (value) => runnerSetEffort(activeSession.id, task!.id, value),
         },
       );
+      if (activeSessionIdRef.current !== activeSession.id) return;
       setSelectedHarness(harnessId);
       setConversation((current) => ({ ...current, sessions: current.sessions.map((item) => item.id === activeSession.id ? { ...item, model: modelId, effort } : item) }));
       setError(null);
     } catch (reason) {
+      if (activeSessionIdRef.current !== activeSession.id) return;
       setError(`Could not change picker selection: ${String(reason)}`);
       void listSessions().then((items) => {
         const updated = items.find((item) => item.id === activeSession.id);
@@ -441,6 +457,7 @@ export default function App() {
       let unavailableAction: "ask" | "fallback" = "ask";
       if (parsed.route?.kind === "harness" && !runnableHarnesses.includes(parsed.route.harness) && task?.status !== "running" && task?.status !== "review") {
         const setting = await settingsGet("routing.unavailable_action").catch(() => null);
+        if (activeSessionIdRef.current !== activeSession.id) return;
         if (setting === "fallback") unavailableAction = "fallback";
       }
       const decision = resolveSendRoute({ route: parsed.route, taskStatus: task?.status, selectedHarness, sessionTeam: activeSession.team, sessionModel: activeSession.model, teams, runnableHarnesses, unavailableAction });
@@ -449,8 +466,10 @@ export default function App() {
         let catalog = modelCatalogs[parsed.route.harness];
         if (!catalog) {
           const catalogVersion = catalogGeneration.current;
+          const catalogRequest = catalogRequests.current[parsed.route.harness] ?? 0;
           catalog = await agentListModels(parsed.route.harness);
-          if (catalogVersion !== catalogGeneration.current) { setRouteError("Harness settings changed while loading models. Please send again."); return; }
+          if (activeSessionIdRef.current !== activeSession.id) return;
+          if (catalogVersion !== catalogGeneration.current || catalogRequest !== (catalogRequests.current[parsed.route.harness] ?? 0)) { setRouteError("Harness settings changed while loading models. Please send again."); return; }
           const harness = parsed.route.harness;
           setModelCatalogs((current) => ({ ...current, [harness]: catalog as ModelCatalog }));
         }
@@ -466,14 +485,14 @@ export default function App() {
         const tasks = buildOneTaskPlan(parsed.promptText, decision.harness, activeProject?.isGit !== false && activeSession.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(parsed.route?.kind === "harness" && decision.pinned ? { effort: parsed.route.effort } : {}) });
         await startDirectRun(activeSession.id, tasks);
         const updated = await getPlan(activeSession.id);
-        if (planGeneration.current === generation) setPlan(updated);
+        if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
         void reloadProjects().catch(() => {});
       }
-      if (planGeneration.current === generation) { setPrompt(""); setError(null); setRouteError(null); }
+      if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) { setPrompt(""); setError(null); setRouteError(null); }
     } catch (reason) {
-      if (planGeneration.current === generation) {
+      if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) {
         setError(`Could not send message: ${String(reason)}`);
-        void getPlan(activeSession.id).then((updated) => { if (planGeneration.current === generation) setPlan(updated); }).catch(() => {});
+        void getPlan(activeSession.id).then((updated) => { if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated); }).catch(() => {});
       }
     } finally { sendingRef.current = false; }
   }
@@ -490,7 +509,7 @@ export default function App() {
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, onSelectTeam: (id) => void handleSelectTeam(id) }}>
-          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{view.kind === "settings" ? <SettingsView onClose={() => setView({ kind: "main" })} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} /> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /> : <><TopBar session={activeSession} plan={activePlan} project={activeProject} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} /><Chat session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={() => setView({ kind: "settings" })} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPermission={(taskId, requestId, decision) => { if (activeSession) void runnerRespondPermission(activeSession.id, taskId, requestId, decision).catch((reason) => setError(`Could not respond to permission: ${String(reason)}`)); }} onMode={(taskId, modeId) => { if (activeSession) void runnerSetMode(activeSession.id, taskId, modeId).catch((reason) => setError(`Could not change mode: ${String(reason)}`)); }} /></>}</main>
+          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{view.kind === "settings" ? <SettingsView onClose={() => setView({ kind: "main" })} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} /> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /> : <><TopBar session={activeSession} plan={activePlan} project={activeProject} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} /><Chat session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={() => setView({ kind: "settings" })} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) void runnerSetMode(activeSession.id, taskId, modeId).catch((reason) => setError(`Could not change mode: ${String(reason)}`)); }} /></>}</main>
           </RoutingContext.Provider>
           {view.kind !== "settings" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} /> : <RightPanel onUseAsPrompt={setPrompt} />}</div></>}
@@ -520,8 +539,8 @@ function beginResize(event: React.PointerEvent, region: "left" | "right") {
   const start = regionWidths(window.innerWidth, { leftFraction: fraction, rightFraction: fraction, rightCollapsed: false })[region] / window.innerWidth;
   const factor = region === "left" ? 1 : -1;
   const move = (moveEvent: PointerEvent) => persistWidth(region, start + (moveEvent.clientX - startX) * factor / window.innerWidth);
-  const end = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end); window.dispatchEvent(new Event("resize")); };
-  window.addEventListener("pointermove", move); window.addEventListener("pointerup", end);
+  const end = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end); window.removeEventListener("pointercancel", end); window.dispatchEvent(new Event("resize")); };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
 }
 
 /** @adr ADR-0016.D2 */
@@ -568,281 +587,4 @@ export function TopBar({ session, plan, project, collapsed, onToggle }: { sessio
   </header>;
 }
 
-/** @adr ADR-0016.D2 */
-export interface ChatProps {
-  session: Session | null;
-  plan: Plan | null;
-  busy: boolean;
-  onApprove: (revision: number) => void;
-  onOpenAgent: (taskId: string) => void;
-  prompt: string;
-  onPromptChange: (value: string) => void;
-  onToggleWorktree: () => void;
-  onToggleConcise?: () => void;
-  onCreateSession: () => void;
-  error: string | null;
-  loading: boolean;
-  harnesses?: DetectedHarness[];
-  selectedHarness?: string | null;
-  onSelectPicker?: (harnessId: string, modelId: string | null, effort: string | null) => void;
-  onProbePicker?: (harnessId: string, refresh?: boolean) => void;
-  onPickerSettings?: () => void;
-  pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
-  modelCatalog?: ModelCatalog | "loading" | "error";
-  onSend?: () => void;
-  events?: DbEvent[] | null;
-  eventsError?: string | null;
-  eventsTruncated?: boolean;
-  scrollRef?: React.Ref<HTMLElement>;
-  nonGit?: boolean;
-  onPermission?: (taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always") => void;
-  onMode?: (taskId: string, modeId: string) => void;
-  stoppingTaskId?: string | null;
-  onStop?: (taskId: string) => void;
-}
-
-function RouteInput({ prompt, onPromptChange, harnesses, plan }: { prompt: string; onPromptChange: (value: string) => void; harnesses: DetectedHarness[]; plan: Plan | null }) {
-  const routing = useContext(RoutingContext);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [caret, setCaret] = useState<number | null>(null);
-  const [suggestionIndex, setSuggestionIndex] = useState(0);
-  const prefix = caret === null ? null : /(?:^|\s)(@\S*)$/.exec(prompt.slice(0, caret));
-  const tokenStart = prefix && caret !== null ? caret - prefix[1].length : null;
-  const suggestions = prefix ? autocompleteRoutes(prefix[1], harnesses, routing.catalogs, routing.teams) : [];
-  function selectSuggestion(value: string) {
-    if (tokenStart === null || caret === null) return;
-    const end = caret + (prompt.slice(caret).match(/^\S*/)?.[0].length ?? 0);
-    const completion = value.includes("/") || value.startsWith("@team:") ? `${value} ` : `${value}/`;
-    const suffix = prompt.slice(end);
-    const next = prompt.slice(0, tokenStart) + completion + (completion.endsWith(" ") ? suffix.replace(/^\s*/, "") : suffix);
-    const nextCaret = tokenStart + completion.length;
-    onPromptChange(next);
-    setCaret(completion.endsWith("/") ? nextCaret : null);
-    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(nextCaret, nextCaret); });
-  }
-  return <>
-        <div className="relative">
-          {suggestions.length > 0 && <div role="listbox" aria-label="Route suggestions" className="absolute bottom-full left-0 z-10 max-h-48 w-full overflow-auto rounded border bg-popover p-1 shadow-md">
-            {suggestions.map((item, index) => <button type="button" role="option" aria-selected={index === suggestionIndex % suggestions.length} key={item.value} className="flex w-full justify-between rounded px-2 py-1 text-left text-xs hover:bg-accent" onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(item.value)}><span>{item.value}</span><span className="text-muted-foreground">{item.availability}</span></button>)}
-          </div>}
-          <Textarea ref={textareaRef} aria-label="Prompt" value={prompt} onChange={(event) => { onPromptChange(event.target.value); setCaret(event.target.selectionStart); setSuggestionIndex(0); }} onSelect={(event) => { setCaret(event.currentTarget.selectionStart); setSuggestionIndex(0); }} onKeyDown={(event) => {
-            if (!suggestions.length) return;
-            if (event.key === "Escape") { event.preventDefault(); setCaret(null); }
-            else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setSuggestionIndex((index) => (index + (event.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length); }
-            else if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); selectSuggestion(suggestions[suggestionIndex % suggestions.length].value); }
-          }} placeholder={showsPlanCard(plan) ? PLAN_COMPOSER_PLACEHOLDER : "Describe the goal…"} className="min-h-16 resize-none border-0 shadow-none focus-visible:ring-0" />
-        </div>
-        {routing.error && <p role="alert" className="px-3 text-xs text-destructive">{routing.error}</p>}
-  </>;
-}
-
-function TeamPicker({ session }: { session: Session | null }) {
-  const routing = useContext(RoutingContext);
-  return <>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="sm" disabled={!session || !routing.onSelectTeam} className="h-7 px-2 text-xs">Team: {routing.teams.find((team) => team.id === session?.team)?.name ?? "No team"}<ChevronDown className="ml-1 size-3.5" /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48 p-1">
-              <DropdownMenuItem onClick={() => routing.onSelectTeam?.(null)}>No team</DropdownMenuItem>
-              {routing.teams.map((team) => <DropdownMenuItem key={team.id} onClick={() => routing.onSelectTeam?.(team.id)}>{team.name}</DropdownMenuItem>)}
-            </DropdownMenuContent>
-          </DropdownMenu>
-  </>;
-}
-
-/** @adr ADR-0016.D2 */
-export function Chat({
-  session,
-  plan,
-  busy,
-  onApprove,
-  onOpenAgent,
-  prompt,
-  onPromptChange,
-  onToggleWorktree,
-  onToggleConcise,
-  onCreateSession,
-  error,
-  loading,
-  harnesses = [],
-  selectedHarness = null,
-  modelCatalog,
-  onSelectPicker,
-  onProbePicker,
-  onPickerSettings,
-  pickerCatalogs,
-  onSend,
-  events = null,
-  eventsError,
-  eventsTruncated,
-  scrollRef,
-  nonGit = false,
-  onPermission,
-  onMode,
-  stoppingTaskId = null,
-  onStop,
-}: ChatProps) {
-
-  const currentSendState = sendState({
-    text: prompt,
-    harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null),
-    plan,
-  });
-  const sendDisabled = !currentSendState.enabled || !session;
-  const tasks = plan?.tasks ?? [];
-  const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
-  const chatItems = parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))).sort((a, b) => a.event.id - b.event.id);
-  const chatIds = new Set(chatItems.map(({ event }) => event.id));
-  const activityItems = (events ?? []).filter((event) => !chatIds.has(event.id));
-  const task = tasks.length === 1 ? tasks[0] : null;
-  let modes: { id: string; name: string }[] = [];
-  let currentMode: string | null = null;
-  let liveModels: ModelOption[] = [];
-  let liveModelId: string | null = null;
-  let liveEffort: EffortCatalog | null | undefined;
-  for (const event of events ?? []) {
-    const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
-    if (!task || payload.plan_task_id !== task.id) continue;
-    if (event.kind === "session_modes" && Array.isArray(payload.available)) {
-      modes = payload.available.flatMap((mode) => mode && typeof mode === "object" && !Array.isArray(mode) && typeof mode.id === "string" && typeof mode.name === "string" ? [{ id: mode.id, name: mode.name }] : []);
-      currentMode = typeof payload.current === "string" ? payload.current : null;
-    } else if (event.kind === "session_mode_changed") {
-      currentMode = typeof payload.current === "string" ? payload.current : null;
-    } else if (event.kind === "session_models" && Array.isArray(payload.available)) {
-      liveModels = payload.available.flatMap((m) => m && typeof m === "object" && !Array.isArray(m) && typeof m.id === "string" && typeof m.name === "string" ? [{ id: m.id, name: m.name }] : []);
-      liveModelId = typeof payload.current === "string" ? payload.current : null;
-    } else if (event.kind === "session_model_changed") {
-      liveModelId = typeof payload.current === "string" ? payload.current : null;
-    } else if (event.kind === "session_efforts" && payload.configId === null) {
-      liveEffort = null;
-    } else if (event.kind === "session_efforts" && Array.isArray(payload.available) && typeof payload.configId === "string" && (payload.kind === "select" || payload.kind === "boolean")) {
-      liveEffort = { configId: payload.configId, kind: payload.kind, options: payload.available.flatMap((value) => value && typeof value === "object" && !Array.isArray(value) && typeof value.id === "string" && typeof value.name === "string" ? [{ id: value.id, name: value.name, description: typeof value.description === "string" ? value.description : null }] : []), current: typeof payload.current === "string" ? payload.current : null };
-    } else if (event.kind === "session_effort_changed" && liveEffort) {
-      liveEffort = { ...liveEffort, current: typeof payload.current === "string" ? payload.current : null };
-    }
-  }
-
-  const pickerState = modelPickerState(modelCatalog);
-  const isRunActive = Boolean(task && (task.status === "running" || task.status === "review"));
-  const activeModelId = isRunActive && liveModelId !== null ? liveModelId : (session?.model ?? null);
-  const availableModels = isRunActive ? liveModels : pickerState.models;
-
-  return <>
-    <section ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
-      <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
-        {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
-        {!session ? <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">{loading ? "Loading sessions…" : "No session selected. Choose a project to create a session."}<Button variant="outline" onClick={onCreateSession} disabled={!session && loading}>New session</Button></div> : <>
-          {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} onApprove={onApprove} />}
-          {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} onOpen={() => onOpenAgent(item.id)} />)}
-          {task && plan?.tasks_started && (
-            <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">
-              <div className="flex items-center gap-2 text-muted-foreground">
-                {task.status === "running" ? (
-                  <span role="status">Agent working…</span>
-                ) : (
-                  <span className="capitalize">{task.status}</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onOpenAgent(task.id)}>
-                  Open agent
-                </Button>
-                {(task.status === "running" || task.status === "review") && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2 text-xs"
-                    disabled={stoppingTaskId === task.id}
-                    onClick={() => onStop?.(task.id)}
-                  >
-                    {stoppingTaskId === task.id ? "Stopping…" : "Stop"}
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
-          {eventsError && <p role="alert">{eventsError}</p>}
-          {eventsTruncated && <p role="status">Showing the first 5,000 events</p>}
-          {chatItems.map(({ task: itemTask, event }) => {
-            const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
-            if (event.kind === "user_message") {
-              return (
-                <div key={event.id} data-chat-role="user" className="self-end max-w-[80%] rounded-lg bg-surface-elevated px-3 py-2 text-sm text-foreground">
-                  <p className="whitespace-pre-wrap">{typeof payload.text === "string" ? payload.text : ""}</p>
-                </div>
-              );
-            }
-            if (event.kind === "agent_message") {
-              return (
-                <div key={event.id} data-chat-role="assistant" className="text-sm text-foreground">
-                  <p className="whitespace-pre-wrap">{typeof payload.text === "string" ? payload.text : ""}</p>
-                </div>
-              );
-            }
-            const requestId = String(payload.request_id ?? event.id);
-            const operation = typeof payload.operation === "string" ? payload.operation : "";
-            const target = typeof payload.target === "string" ? payload.target : "";
-            return (
-              <div key={event.id} className="rounded-lg border border-warning/45 bg-card p-3 text-sm">
-                <div className="mb-2 text-[11px] font-medium text-warning">PERMISSION REQUIRED</div>
-                <p>{[operation, target].filter(Boolean).join(" ") || "Operation requested"}</p>
-                <div className="flex gap-2 pt-2">
-                  <Button type="button" size="sm" variant="outline" disabled={payload.can_deny === false} onClick={() => onPermission?.(itemTask.id, requestId, "deny")}>Deny</Button>
-                  <Button type="button" size="sm" disabled={payload.can_allow === false} onClick={() => onPermission?.(itemTask.id, requestId, "allow")}>Allow</Button>
-                  {payload.allow_always === true && <Button type="button" size="sm" variant="outline" onClick={() => onPermission?.(itemTask.id, requestId, "allow_always")}>Always allow</Button>}
-                </div>
-              </div>
-            );
-          })}
-          {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
-            <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
-          )}
-          {activityItems.length > 0 && <details className="rounded-lg border border-border bg-card p-3 text-sm"><summary className="cursor-pointer">Activity ({activityItems.length})</summary><ul className="mt-2 space-y-1 text-xs text-muted-foreground">{activityItems.map((event) => { const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {}; const detail = [payload.tool, payload.target, payload.text, payload.status].find((value) => typeof value === "string"); return <li key={event.id} className="truncate">{event.kind}{typeof detail === "string" ? `: ${detail}` : ""}</li>; })}</ul></details>}
-        </>}
-      </div>
-    </section>
-    <div className="mx-auto w-full px-6 pb-5 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
-      <form onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && onSend) onSend(); }} className="rounded-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring">
-        <RouteInput prompt={prompt} onPromptChange={onPromptChange} harnesses={harnesses} plan={plan} />
-        {currentSendState.reason && (
-          <p
-            id="send-disabled-reason"
-            className={currentSendState.reason === "Describe a goal for the agent." ? "sr-only" : "px-3 text-xs text-muted-foreground"}
-          >
-            {currentSendState.reason}
-          </p>
-        )}
-        <div className="flex items-center gap-3 p-2">
-          <TeamPicker session={session} />
-          {task && modes.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
-                  <span>{`Mode: ${modes.find((m) => m.id === currentMode)?.name ?? currentMode ?? "Select mode"}`}</span>
-                  <ChevronDown className="ml-1 size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-48 p-1">
-                {modes.map((mode) => (
-                  <DropdownMenuItem
-                    key={mode.id}
-                    onClick={() => onMode?.(task.id, mode.id)}
-                    className="flex items-center justify-between p-2 text-xs cursor-pointer"
-                  >
-                    <span>{mode.name}</span>
-                    {mode.id === currentMode && <span className="text-xs text-primary">✓</span>}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          <ComposerPicker harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && modelCatalog ? { [selectedHarness]: typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
-          <label className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={session?.conciseReplies ?? false} onCheckedChange={onToggleConcise} disabled={!session} />Concise</label>
-          <label title={nonGit ? "Not a git repository: worktree isolation is unavailable" : undefined} className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={!nonGit && (session?.optInWorktree ?? false)} onCheckedChange={onToggleWorktree} disabled={!session || nonGit} />Worktree{nonGit && <span>Not a git repository: worktree isolation is unavailable</span>}</label>
-          <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>
-        </div>
-      </form>
-    </div>
-  </>;
-}
 

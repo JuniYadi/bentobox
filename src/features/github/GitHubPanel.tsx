@@ -30,14 +30,11 @@ export function GitHubPanel({ onUseAsPrompt }: GitHubPanelProps) {
   useEffect(() => {
     let current = true;
     void (async () => {
-      const result = await checkGitHubStatus();
-      if (!current) return;
-      setStatus(result);
-      if (!result.installed || !result.authenticated) {
-        setLoading(false);
-        return;
-      }
       try {
+        let result = await checkGitHubStatus();
+        if (!current) return;
+        setStatus(result);
+        if (!result.installed || !result.authenticated) return;
         const [issues, prs] = await Promise.all([listGitHubIssues(), listGitHubPullRequests()]);
         if (current) setItems([
           ...issues.map((item) => ({ ...item, kind: "issue" as const })),

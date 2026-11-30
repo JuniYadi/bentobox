@@ -1,4 +1,5 @@
 // @adr ADR-0017.D1
+// @adr ADR-0026.D1
 // @adr ADR-0020.D1
 // @adr ADR-0020.D2
 // @adr ADR-0021.D1
@@ -113,6 +114,24 @@ pub struct Runner {
 struct EventNotice { session_id: i64, event_id: i64 }
 
 impl Runner {
+    fn cleanup_worktree(&self, workspace_path: &str, task: &PlanTask) -> Result<(), String> {
+        if !task.worktree || !crate::project::is_git_repo(std::path::Path::new(workspace_path)) { return Ok(()); }
+        let database: String = {
+            let conn = self.store.connection()?;
+            conn.query_row("PRAGMA database_list", [], |row| row.get(2)).map_err(|e| e.to_string())?
+        };
+        let data_dir = std::path::Path::new(&database).parent().filter(|path| !path.as_os_str().is_empty()).ok_or("Cannot determine app data directory for worktree backup")?;
+        workspace::cleanup(std::path::Path::new(workspace_path), &task.id, data_dir)
+    }
+    fn cleanup_inactive_worktrees(&self, session_id: i64, plan: &Plan, running: &[String]) -> Result<(), String> {
+        let workspace_path = self.store.list_sessions()?.into_iter().find(|item| item.id == session_id).ok_or("unknown session")?.workspace_path;
+        for task in &plan.tasks {
+            if !running.contains(&task.id) { self.cleanup_worktree(&workspace_path, task)?; }
+        }
+        Ok(())
+    }
+
+
     /// @adr ADR-0017.D1
     pub fn new(store: Store, app: tauri::AppHandle) -> Self {
         let app_title = app.clone();
@@ -193,18 +212,7 @@ impl Runner {
         let workspace_path = self.store.list_sessions()?.into_iter().find(|s| s.id == session_id).ok_or("unknown session")?.workspace_path;
         let mut started = Vec::new();
         for task in plan.tasks.iter().filter(|task| task.status == "queued") {
-            let running_count = {
-                let mut count = 0;
-                for (sid, tid) in registry.running.keys() {
-                    if let Ok(Some(plan)) = self.plan(*sid) {
-                        if plan.tasks.iter().any(|t| t.id == *tid && t.status == "running") {
-                            count += 1;
-                        }
-                    }
-                }
-                count
-            };
-            if running_count >= MAX_RUNNING { break; }
+            if registry.running.len() >= MAX_RUNNING { break; }
             if registry.running.keys().any(|(id, running_task)| *id == session_id && *running_task == task.id) { continue; }
             if task.dependencies.iter().any(|id| !plan.tasks.iter().any(|item| item.id == *id && item.status == "completed")) { continue; }
             session::transition_at_revision(&self.store, session_id, &task.id, "running", plan.revision)?;
@@ -276,7 +284,24 @@ impl Runner {
             }
         }
         let plan = session::cancel(&self.store, session_id)?;
+        let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
+        drop(registry);
+        self.cleanup_inactive_worktrees(session_id, &plan, &running_ids)?;
         match failure { Some(error) => Err(error), None => Ok(plan) }
+    }
+
+    pub(crate) fn accept_session(&self, session_id: i64) -> Result<Plan, String> {
+        let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+        let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
+        if plan.phase != "Review" { return Err("only a plan in Review can be accepted".into()); }
+        registry.sessions.remove(&session_id);
+        let running: Vec<_> = registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect();
+        for (_, control) in &running { Self::stop_control(control)?; }
+        let plan = session::accept(&self.store, session_id)?;
+        let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
+        drop(registry);
+        self.cleanup_inactive_worktrees(session_id, &plan, &running_ids)?;
+        Ok(plan)
     }
 
     fn respond(&self, session_id: i64, task_id: &str, request_id: &str, decision: &str) -> Result<(), String> {
@@ -301,7 +326,6 @@ impl Runner {
         let task = plan.tasks.iter().find(|t| t.id == task_id).ok_or("unknown task")?;
         match task.status.as_str() {
             "running" => {
-                control.events.lock().map_err(|_| "event lock poisoned")?.append("user_message", json!({"text": text}))?;
                 control.send_queue.lock().map_err(|_| "send queue lock poisoned")?.push_back(text);
                 Ok(())
             }
@@ -309,7 +333,6 @@ impl Runner {
                 session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision)?;
                 let events = control.events.lock().map_err(|_| "event lock poisoned")?;
                 events.append("task_state", json!({"status": "running"}))?;
-                events.append("user_message", json!({"text": text}))?;
                 control.send_queue.lock().map_err(|_| "send queue lock poisoned")?.push_back(text);
                 control.prompt_notify.notify_one();
                 Ok(())
@@ -428,6 +451,15 @@ impl Runner {
 
     async fn run_task(&self, session_id: i64, task: PlanTask, workspace_path: String, control: Arc<TaskControl>, stop: watch::Receiver<bool>) {
         let result = self.run_task_attempts(session_id, &task, &workspace_path, control.clone(), stop).await;
+        if *control.stop.borrow() {
+            let runner = self.clone();
+            let cleanup_task = task.clone();
+            let cleanup_path = workspace_path.clone();
+            match tauri::async_runtime::spawn_blocking(move || runner.cleanup_worktree(&cleanup_path, &cleanup_task)).await {
+                Ok(Ok(())) => {},
+                result => { if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"text": format!("Worktree cleanup failed: {result:?}")})); } }
+            }
+        }
         if let Ok(mut queue) = control.send_queue.lock() { queue.clear(); }
         if let Ok(mut pending) = control.pending.lock() {
             for (request_id, permission) in std::mem::take(&mut *pending) {
@@ -477,7 +509,10 @@ impl Runner {
                 previous = Some((step, "harness is not runnable".into()));
                 continue;
             };
-            let auth = crate::auth::status_with_path(&step.harness, &std::env::var_os("PATH").unwrap_or_default(), &self.store.harness_overrides().map_err(|e| format!("failed to read harness overrides: {e}"))?, std::time::Duration::from_secs(2));
+            let harness_id = step.harness.clone();
+            let overrides = self.store.harness_overrides().map_err(|e| format!("failed to read harness overrides: {e}"))?;
+            let auth = tauri::async_runtime::spawn_blocking(move || crate::auth::status_with_path(&harness_id, &std::env::var_os("PATH").unwrap_or_default(), &overrides, Duration::from_secs(2)))
+                .await.map_err(|e| e.to_string())?;
             if auth.state == crate::auth::AuthState::Unauthenticated {
                 previous = Some((step, "authentication_required".into()));
                 continue;
@@ -641,19 +676,13 @@ impl Runner {
         let title_notifs = title_sessions.clone();
         let title_perms = title_sessions.clone();
         let title_emitter = self.title_emit.clone();
-        let binary_version = match self.store.harness_overrides() {
-            Ok(overrides) => {
-                let path_env = std::env::var_os("PATH");
-                let detected = path_env.map(|p| agent::CapabilityRegistry::detect(&p, &overrides)).unwrap_or_default();
-                detected.into_iter().find(|d| d.capabilities.harness_id == harness).and_then(|d| d.capabilities.binary_version)
-            }
-            Err(err) => {
-                if let Ok(events) = control.events.lock() {
-                    let _ = events.append("agent_log", json!({"text": format!("failed to read harness overrides: {err}")}));
-                }
-                None
-            }
-        };
+        let probe_store = self.store.clone();
+        let probe_harness = harness.clone();
+        let binary_version = tauri::async_runtime::spawn_blocking(move || {
+            let overrides = probe_store.harness_overrides().ok()?;
+            let path = std::env::var_os("PATH")?;
+            agent::CapabilityRegistry::get(&probe_harness)?.detect(&path, &overrides)?.capabilities.binary_version
+        }).await.map_err(|e| e.to_string())?;
         let harness_version = binary_version.clone();
         let connection = Client.v1()
             .on_receive_notification(async move |notification: SessionNotification, _cx| {
@@ -834,7 +863,9 @@ impl Runner {
                 let title_cwd = cwd.clone();
                 let title_store = capability_store.clone();
                 let title_map = title_sessions.clone();
-                tauri::async_runtime::spawn(async move {
+                let mut title_stop = stop.clone();
+                if *title_stop.borrow() { *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
+                let title_handle = tauri::async_runtime::spawn(async move {
                     let title_gen = async move {
                         let mut guard = TitleSessionGuard {
                             session_id: None,
@@ -891,12 +922,16 @@ impl Runner {
                         }
                         Ok::<(), String>(())
                     };
-                    let _ = tokio::time::timeout(Duration::from_secs(30), title_gen).await;
+                    tokio::select! {
+                        biased;
+                        _ = title_stop.changed() => {},
+                        _ = tokio::time::timeout(Duration::from_secs(30), title_gen) => {},
+                    }
                 });
                 let mut next_prompt = prompt;
                 let mut is_first_prompt = true;
                 loop {
-                    if *stop.borrow() { *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
+                    if *stop.borrow() { let _ = title_handle.await; *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
                     let outgoing = if is_first_prompt {
                         is_first_prompt = false;
                         next_prompt.clone()
@@ -912,11 +947,12 @@ impl Runner {
                         _ = stop.changed() => {
                             let _ = connection.send_notification(CancelNotification::new(session.session_id.clone()));
                             let _ = tokio::time::timeout(STOP_GRACE, &mut request).await;
+                            let _ = title_handle.await;
                             *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None);
                             return Ok(());
                         }
                     };
-                    if *stop.borrow() { *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
+                    if *stop.borrow() { let _ = title_handle.await; *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
                     let (done, flushed) = oneshot::channel();
                     let _ = foreground_events.send(Incoming::Flush(done));
                     let _ = flushed.await;
@@ -931,6 +967,7 @@ impl Runner {
                                 if let Some(text) = queued {
                                     let _ = session::transition_at_revision(&capability_store, session_id, &task_id_clone, "running", foreground.revision);
                                     if let Ok(events) = foreground.events.lock() {
+                                        let _ = events.append("user_message", json!({"text": text}));
                                         let _ = events.append("task_state", json!({"status": "running"}));
                                     }
                                     next_prompt = text;
@@ -938,6 +975,7 @@ impl Runner {
                                 }
                                 tokio::select! {
                                     _ = stop.changed() => {
+                                        let _ = title_handle.await;
                                         *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None);
                                         return Ok(());
                                     }

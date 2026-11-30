@@ -1,5 +1,6 @@
 // @adr ADR-0017.D3
 // @adr ADR-0011.D1
+// @adr ADR-0026.D1
 use crate::db::Store;
 use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate, ToolCallContent};
 use std::collections::HashMap;
@@ -103,8 +104,10 @@ impl EventWriter {
                 object.insert("kind".into(), json!(call.kind));
                 object.insert("status".into(), json!(call.status));
                 object.insert("tool".into(), json!(call.name.unwrap_or(call.title)));
-                self.tools.insert(id.clone(), fields.clone());
                 self.tool_event(&id, &fields)?;
+                if !matches!(fields.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
+                    self.tools.insert(id, fields);
+                }
             },
             SessionUpdate::ToolCallUpdate(call) => {
                 self.flush()?;
@@ -121,7 +124,9 @@ impl EventWriter {
                 if let Some(content) = &call.fields.content { self.emit_diffs(content, parent)?; }
                 if let Some(name) = object.get("name").or_else(|| object.get("title")).cloned() { object.insert("tool".into(), name); }
                 self.tool_event(&id, &fields)?;
-                self.tools.insert(id, fields);
+                if !matches!(fields.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
+                    self.tools.insert(id, fields);
+                }
             },
             _ => {}
         }

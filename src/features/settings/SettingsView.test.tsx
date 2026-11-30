@@ -39,3 +39,9 @@ describe("[ADR-0016.D5] settings view", () => {
     expect(source).not.toMatch(/style\s*=\s*\{\s*\{/);
   });
 });
+
+test("[ADR-0026.D1] settings shows GitHub status failures rather than checking forever", async () => {
+  const source = await readFile(new URL("./SettingsView.tsx", import.meta.url), "utf8");
+  expect(source).toContain("if (active) setGithubError(");
+  expect(source).toContain("GitHub status unavailable: {githubError}");
+});

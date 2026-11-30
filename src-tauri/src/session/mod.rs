@@ -1,4 +1,5 @@
 // @adr ADR-0010.D1
+// @adr ADR-0026.D1
 // @adr ADR-0021.D2
 // @adr ADR-0011.D1
 // @adr ADR-0022.D1
@@ -263,9 +264,9 @@ pub async fn session_cancel_plan(runner: State<'_, crate::runner::Runner>, sessi
 
 /// @adr ADR-0010.D1
 #[tauri::command]
-pub async fn session_accept_plan(store: State<'_, Store>, session_id: i64) -> Result<Plan, String> {
-    let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || accept(&store, session_id)).await.map_err(|e| e.to_string())?
+pub async fn session_accept_plan(runner: State<'_, crate::runner::Runner>, session_id: i64) -> Result<Plan, String> {
+    let runner = runner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || runner.accept_session(session_id)).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0010.D1

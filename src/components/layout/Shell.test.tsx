@@ -1,7 +1,8 @@
 import { describe, expect, mock, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import App, { Chat, TopBar, applyRecentTitles, nextStateAfterCreate, withSessionTitle } from "../../App";
+import App, { TopBar, applyRecentTitles, nextStateAfterCreate, withSessionTitle } from "../../App";
+import { Chat } from "../../features/session/ChatView";
 import { StatusBar, QuotaIndicators } from "./StatusBar";
 import { TooltipProvider } from "../ui/tooltip";
 import { Button } from "../ui/button";

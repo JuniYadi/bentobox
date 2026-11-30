@@ -1,4 +1,5 @@
 // @adr ADR-0011.D1
+// @adr ADR-0026.D1
 // @adr ADR-0011.D2
 use crate::agent::{read_cached_model_catalog, CapabilityRegistry, DetectedHarness, TransportKind};
 use crate::auth::AuthState;
@@ -271,6 +272,14 @@ impl Store {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
 
+        let deleted: Option<(String, bool)> = tx
+            .query_row("SELECT role, is_default FROM teams WHERE id = ?1", params![id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((role, was_default)) = deleted else {
+            return Err("unknown team".into());
+        };
+
         // Delete from sessions first to clear sessions.team
         tx.execute(
             "UPDATE sessions SET team = NULL WHERE team = ?1",
@@ -284,6 +293,13 @@ impl Store {
             .map_err(|e| e.to_string())?;
         if rows == 0 {
             return Err("unknown team".into());
+        }
+
+        if was_default {
+            tx.execute(
+                "UPDATE teams SET is_default = 1 WHERE id = (SELECT id FROM teams WHERE role = ?1 ORDER BY name, id LIMIT 1)",
+                params![role],
+            ).map_err(|e| e.to_string())?;
         }
 
         tx.commit().map_err(|e| e.to_string())?;

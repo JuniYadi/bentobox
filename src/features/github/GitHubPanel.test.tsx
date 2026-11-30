@@ -25,6 +25,14 @@ describe("[ADR-0016.D2] GitHub inspector presentation", () => {
   });
 });
 
+test("[ADR-0026.D1] GitHub status rejection reaches the visible error and clears loading", async () => {
+  const source = await readFile(new URL("./GitHubPanel.tsx", import.meta.url), "utf8");
+  const load = source.slice(source.indexOf("useEffect(() =>"), source.indexOf("const selected ="));
+  expect(load.indexOf("try {")).toBeLessThan(load.indexOf("await checkGitHubStatus()"));
+  expect(load).toContain("if (current) setError(");
+  expect(load).toContain("if (current) setLoading(false)");
+});
+
 describe("[ADR-0016.D2] status bar presentation", () => {
   test("renders unavailable quota with its backend reason without inventing zero", async () => {
     const source = await readFile(new URL("../../components/layout/StatusBar.tsx", import.meta.url), "utf8");

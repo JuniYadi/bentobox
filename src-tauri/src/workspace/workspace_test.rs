@@ -2,10 +2,12 @@ use super::*;
 use std::fs;
 use std::process::Command;
 
+static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct Repo(PathBuf);
 impl Repo {
     fn new() -> Self {
-        let parent = std::env::temp_dir().join(format!("bentobox-worktree-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let parent = std::env::temp_dir().join(format!("bentobox-worktree-{}-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(), NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         fs::create_dir(&parent).unwrap();
         let path = parent.join("repo");
         fs::create_dir(&path).unwrap();
@@ -53,6 +55,47 @@ fn recreate_worktree_preserves_committed_changes() { // [ADR-0003.D1]
     remove(&repo.0, "resume", false, true).unwrap();
     let recreated = create(&repo.0, "resume", "main", true).unwrap().unwrap();
     assert_eq!(fs::read_to_string(Path::new(&recreated.worktree.path).join("task.txt")).unwrap(), "preserved commit\n");
+}
+
+#[test]
+fn retry_reuses_existing_managed_worktree() { // [ADR-0026.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "retry", "main", true).unwrap().unwrap();
+    fs::write(Path::new(&created.worktree.path).join("unfinished.txt"), "keep me").unwrap();
+    let retried = create(&repo.0, "retry", "main", true).unwrap().unwrap();
+    assert_eq!(retried.worktree.path, created.worktree.path);
+    assert_eq!(fs::read_to_string(Path::new(&retried.worktree.path).join("unfinished.txt")).unwrap(), "keep me");
+}
+
+#[test]
+fn cleanup_removes_clean_worktree_and_branch() { // [ADR-0026.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "clean", "main", true).unwrap().unwrap();
+    cleanup(&repo.0, "clean", repo.0.parent().unwrap()).unwrap();
+    assert!(!Path::new(&created.worktree.path).exists());
+    assert!(git_output(&repo.0, &["show-ref", "--verify", "--quiet", "refs/heads/bentobox/clean"], true).unwrap().is_none());
+}
+
+#[test]
+fn cleanup_backs_up_dirty_changes_before_removal() { // [ADR-0026.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "dirty-backup", "main", true).unwrap().unwrap();
+    fs::write(Path::new(&created.worktree.path).join("new.txt"), "precious changes\n").unwrap();
+    cleanup(&repo.0, "dirty-backup", repo.0.parent().unwrap()).unwrap();
+    let backup = fs::read_dir(repo.0.parent().unwrap().join("worktree-backups")).unwrap().next().unwrap().unwrap().path();
+    assert!(fs::read_to_string(backup).unwrap().contains("+precious changes"));
+    assert!(!Path::new(&created.worktree.path).exists());
+}
+
+#[test]
+fn cleanup_keeps_dirty_worktree_if_backup_fails() { // [ADR-0026.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "failed-backup", "main", true).unwrap().unwrap();
+    fs::write(Path::new(&created.worktree.path).join("new.txt"), "preserve\n").unwrap();
+    let not_a_directory = repo.0.parent().unwrap().join("file");
+    fs::write(&not_a_directory, "file").unwrap();
+    assert!(cleanup(&repo.0, "failed-backup", &not_a_directory).is_err());
+    assert!(Path::new(&created.worktree.path).join("new.txt").exists());
 }
 
 #[test]

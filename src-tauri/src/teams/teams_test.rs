@@ -149,6 +149,26 @@ fn adr0011_one_default_per_role_enforced() {
     cleanup(&root);
 }
 
+// [ADR-0026.D1] Deleting a default promotes one remaining team in the same role.
+#[test]
+fn adr0026_delete_default_promotes_remaining_team() {
+    let (store, root) = test_store();
+    let make_team = |name: &str, role: &str| Team {
+        id: String::new(), name: name.into(), role: role.into(), is_default: false,
+        steps: vec![TeamStep { harness: "claude".into(), model: None, effort: None }],
+    };
+    let first = store.teams_upsert(make_team("first", "orchestrator")).unwrap();
+    let second = store.teams_upsert(make_team("second", "orchestrator")).unwrap();
+    let other = store.teams_upsert(make_team("other", "review")).unwrap();
+    store.teams_delete(&first.id).unwrap();
+    let teams = store.teams_list().unwrap();
+    assert!(teams.iter().find(|team| team.id == second.id).unwrap().is_default);
+    assert!(teams.iter().find(|team| team.id == other.id).unwrap().is_default);
+    store.teams_delete(&second.id).unwrap();
+    assert_eq!(store.teams_list().unwrap().len(), 1);
+    cleanup(&root);
+}
+
 // [ADR-0011.D1] Upsert validates bad role, bad effort, empty steps, whitespace, colons, and duplicate names or id collisions.
 #[test]
 fn adr0011_upsert_validation_errors() {
@@ -264,9 +284,9 @@ fn adr0011_upsert_validation_errors() {
     cleanup(&root);
 }
 
-// [ADR-0011.D1] Deleting a team clears sessions.team, cascade deletes steps, and does not promote another default.
+// [ADR-0011.D1] [ADR-0026.D1] Deleting a team clears sessions.team and cascade deletes its steps.
 #[test]
-fn adr0011_delete_clears_sessions_team_and_does_not_promote() {
+fn adr0011_delete_clears_sessions_team_and_cascades_steps() {
     let (store, root) = test_store();
 
     let team1 = store
@@ -316,10 +336,9 @@ fn adr0011_delete_clears_sessions_team_and_does_not_promote() {
     // sessions.team must be set to NULL
     assert_eq!(store.session_team(session_id).unwrap(), None);
 
-    // team2 must NOT have been promoted to default
-    let list = store.teams_list().unwrap();
-    let remaining = list.iter().find(|t| t.id == team2.id).unwrap();
-    assert!(!remaining.is_default);
+    assert!(store.teams_list().unwrap().iter().any(|team| team.id == team2.id));
+    let steps: i64 = store.connection().unwrap().query_row("SELECT COUNT(*) FROM team_steps WHERE team_id = ?1", params![team1.id], |row| row.get(0)).unwrap();
+    assert_eq!(steps, 0);
 
     cleanup(&root);
 }
