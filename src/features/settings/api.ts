@@ -28,8 +28,8 @@ export interface ProjectSettings {
 }
 
 /** @adr ADR-0038.D3 */
-export function projectSettingsGet(projectId: number): Promise<ProjectSettings> {
-  return invoke<ProjectSettings>("project_settings_get", { projectId });
+export function projectSettingsGet(projectId: number): Promise<ProjectSettings | null> {
+  return invoke<ProjectSettings | null>("project_settings_get", { projectId });
 }
 
 /** @adr ADR-0038.D3 */

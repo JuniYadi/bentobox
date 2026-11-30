@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { settingsGet } from "../settings/api";
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0019.D2 */
@@ -53,8 +54,9 @@ export function projectAdd(path: string): Promise<Project> {
 }
 
 /** @adr ADR-0019.D1 */
-export function pickProjectDirectory(): Promise<string | null> {
-  return open({ directory: true, multiple: false });
+export async function pickProjectDirectory(): Promise<string | null> {
+  const folder = await settingsGet("general.project_folder");
+  return open({ directory: true, multiple: false, ...(typeof folder === "string" && folder ? { defaultPath: folder } : {}) });
 }
 
 /** @adr ADR-0019.D1 */

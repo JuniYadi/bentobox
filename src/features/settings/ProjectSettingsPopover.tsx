@@ -7,6 +7,8 @@ import {
   projectSettingsSet,
   type ProjectSettings,
 } from "@/features/settings/api";
+import { settingsGet } from "@/features/settings/api";
+import { teamsList } from "@/features/teams/api";
 import {
   listDetectedHarnesses,
   agentListModels,
@@ -42,9 +44,13 @@ export function ProjectSettingsPopover({
     worktree: false,
   });
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [detectedHarnesses, setDetectedHarnesses] = useState<DetectedHarness[]>(harnesses ?? []);
   const [availableModels, setAvailableModels] = useState<ModelOption[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [globalEffort, setGlobalEffort] = useState<string | null>(null);
+  const [globalTeam, setGlobalTeam] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (harnesses && harnesses.length > 0) {
@@ -73,13 +79,20 @@ export function ProjectSettingsPopover({
   }, [settings.harness, detectedHarnesses]);
   useEffect(() => {
     if (!isOpen || !projectId) return;
+    let active = true;
     setLoading(true);
-    projectSettingsGet(projectId)
-      .then((s) => {
-        setSettings(s);
-        setLoading(false);
+    setSaveError(null);
+    setLoadFailed(false);
+    void Promise.all([projectSettingsGet(projectId), settingsGet("worktrees.default_opt_in"), settingsGet("routing.default_effort"), teamsList()])
+      .then(([projectSettings, worktree, effort, teams]) => {
+        if (!active) return;
+        setGlobalEffort(typeof effort === "string" ? effort : null);
+        setGlobalTeam(teams.find((team) => team.role === "orchestrator" && team.isDefault)?.name ?? null);
+        setSettings(projectSettings ?? { harness: null, model: null, effort: null, team: null, worktree: worktree === true });
       })
-      .catch(() => setLoading(false));
+      .catch((error) => { if (active) { setLoadFailed(true); setSaveError(`Failed to load settings: ${String(error)}`); } })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [isOpen, projectId]);
 
   // Handle escape
@@ -92,18 +105,20 @@ export function ProjectSettingsPopover({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
 
-  const updateSetting = async (partial: Partial<ProjectSettings>) => {
-    const next = { ...settings, ...partial };
-    setSettings(next);
+  const updateSetting = (partial: Partial<ProjectSettings>) => {
+    setSettings((current) => ({ ...current, ...partial }));
     setSaveError(null);
-    if (projectId) {
-      try {
-        await projectSettingsSet(projectId, next);
-        onChanged?.(next);
-      } catch (e) {
-        setSaveError(`Failed to save settings: ${String(e)}`);
-      }
-    }
+  };
+  const saveSettings = async () => {
+    if (!projectId || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await projectSettingsSet(projectId, settings);
+      onChanged?.(settings);
+    } catch (e) {
+      setSaveError(`Failed to save settings: ${String(e)}`);
+    } finally { setSaving(false); }
   };
   return (
     <div className="relative" data-feature="WT-7">
@@ -146,7 +161,7 @@ export function ProjectSettingsPopover({
           )}
           {loading ? (
             <p className="py-4 text-center text-xs text-muted-foreground">Loading settings…</p>
-          ) : (
+          ) : loadFailed ? null : (
             <div className="mt-2 space-y-2.5">
               <label className="grid gap-1 text-xs">
                 <span>Default harness</span>
@@ -194,7 +209,7 @@ export function ProjectSettingsPopover({
                   value={settings.effort ?? ""}
                   onChange={(e) => updateSetting({ effort: e.target.value || null })}
                 >
-                  <option value="">Default</option>
+                  <option value="">{globalEffort ? `Global default (${globalEffort})` : "Default"}</option>
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
@@ -209,7 +224,7 @@ export function ProjectSettingsPopover({
                   value={settings.team ?? ""}
                   onChange={(e) => updateSetting({ team: e.target.value || null })}
                 >
-                  <option value="">(None)</option>
+                  <option value="">{globalTeam ? `Global default (${globalTeam})` : "(None)"}</option>
                   {availableTeams.map((t) => (
                     <option key={t} value={t}>
                       {t}
@@ -228,6 +243,7 @@ export function ProjectSettingsPopover({
               </label>
 
               <p className="text-[11px] text-muted-foreground">Tasks can override these defaults.</p>
+              <Button type="button" size="sm" disabled={saving || !projectId} onClick={() => void saveSettings()}>{saving ? "Saving…" : "Save"}</Button>
             </div>
           )}
         </section>

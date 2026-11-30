@@ -56,7 +56,8 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   expect(document.querySelector('input[aria-label="Search BentoBox"]')).not.toBeNull();
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true })));
   await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "Comma", key: ",", ctrlKey: true, bubbles: true })));
-  expect(window.location.hash).toBe("#harnesses");
+  // ADR-0030.D1 / TEAMS-2: Settings opens on the persisted section, and Teams when none was saved.
+  expect(window.location.hash).toBe("#teams");
   const input = document.createElement("input"); container.append(input);
   const initialRight = window.localStorage.getItem("bentobox.rightCollapsed");
   await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", ctrlKey: true, altKey: true, bubbles: true })));

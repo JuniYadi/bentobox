@@ -5,6 +5,8 @@
 // @adr ADR-0036.D3
 // @adr ADR-0036.D4
 // @adr ADR-0027.D4
+use crate::db::Store;
+use tauri::State;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
@@ -62,13 +64,15 @@ pub async fn gh_check_status() -> Result<GhStatus, String> {
 }
 
 #[tauri::command]
-pub async fn gh_list_issues(project_path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || list_items("issue", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
+pub async fn gh_list_issues(store: State<'_, Store>, project_path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || list_items(&list_defaults(&store)?, "issue", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn gh_list_prs(project_path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || list_items("pr", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
+pub async fn gh_list_prs(store: State<'_, Store>, project_path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || list_items(&list_defaults(&store)?, "pr", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -167,6 +171,17 @@ fn execute_gh(path: Option<&str>, args: &[String]) -> Result<Vec<u8>, String> {
     execute_gh_with_timeout(path, args, GH_TIMEOUT)
 }
 
+/// Saved GitHub list preferences (Settings, GitHub). The repository applies as `--repo` only when the caller gave no project path; state and assignee apply when the caller sends none.
+struct ListDefaults { repository: Option<String>, state: Option<String>, assigned: bool }
+
+fn list_defaults(store: &Store) -> Result<ListDefaults, String> {
+    Ok(ListDefaults {
+        repository: store.setting_value("github.default_repository")?.and_then(|value| match value { serde_json::Value::String(value) if !value.is_empty() => Some(value), _ => None }),
+        state: store.setting_value("github.default_state")?.and_then(|value| match value { serde_json::Value::String(value) => Some(value), _ => None }),
+        assigned: store.setting_value("github.assigned_to_me")?.and_then(|value| value.as_bool()).unwrap_or(false),
+    })
+}
+
 fn execute_gh_with_timeout(path: Option<&str>, args: &[String], timeout: Duration) -> Result<Vec<u8>, String> {
     let mut command = Command::new("gh");
     command.args(args);
@@ -176,16 +191,19 @@ fn execute_gh_with_timeout(path: Option<&str>, args: &[String], timeout: Duratio
     Ok(output.stdout)
 }
 
-fn list_args(kind: &str, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Vec<String> {
+fn list_args(defaults: &ListDefaults, kind: &str, has_project: bool, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Vec<String> {
     let fields = if kind == "pr" { "number,title,state,url,author,createdAt,comments,headRefName,isDraft,statusCheckRollup" } else { "number,title,state,url,author,createdAt,comments" };
-    let mut args: Vec<String> = [kind, "list", "--limit", "100", "--json", fields, "--jq", "map(.comments |= length)", "--state", state.as_deref().unwrap_or("open")].iter().map(|s| s.to_string()).collect();
+    let state = state.or_else(|| defaults.state.clone()).unwrap_or_else(|| "open".into());
+    let mut args: Vec<String> = [kind, "list", "--limit", "100", "--json", fields, "--jq", "map(.comments |= length)", "--state", state.as_str()].iter().map(|s| s.to_string()).collect();
+    // The saved repository is a fallback for lists with no project; a project's own repository is never overridden.
+    if let Some(repository) = defaults.repository.as_deref().filter(|_| !has_project) { args.extend(["--repo".into(), repository.into()]); }
     if let Some(q) = query.filter(|q| !q.trim().is_empty()) { args.extend(["--search".into(), q]); }
-    if assigned.unwrap_or(false) { args.extend(["--assignee".into(), "@me".into()]); }
+    if assigned.unwrap_or(defaults.assigned) { args.extend(["--assignee".into(), "@me".into()]); }
     args
 }
 
-fn list_items(kind: &str, path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
-    let args = list_args(kind, query, state, assigned);
+fn list_items(defaults: &ListDefaults, kind: &str, path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+    let args = list_args(defaults, kind, path.as_deref().is_some_and(|path| !path.is_empty()), query, state, assigned);
     let output = execute_gh(path.as_deref(), &args)?;
     serde_json::from_slice(&output).map_err(|e| format!("Failed to parse GitHub list: {e}"))
 }

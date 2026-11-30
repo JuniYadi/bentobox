@@ -208,12 +208,27 @@ pub fn accept(store: &Store, session_id: i64) -> Result<Plan, String> {
         Ok(())
     })
 }
+fn auto_approve_small_plan(store: &Store, plan: Plan) -> Result<Plan, String> {
+    if store.setting_value("routing.auto_approve")?.and_then(|value| value.as_bool()) != Some(true) { return Ok(plan); }
+    let limit = |key| -> Result<Option<usize>, String> {
+        Ok(store.setting_value(key)?.and_then(|value| value.as_str().and_then(|s| s.parse::<usize>().ok())).filter(|n| *n > 0))
+    };
+    let (Some(max_tasks), Some(max_files)) = (limit("routing.auto_approve_max_tasks")?, limit("routing.auto_approve_max_files")?) else { return Ok(plan); };
+    if plan.tasks.len() <= 1 || plan.tasks.len() > max_tasks || plan.tasks.iter().any(|task| task.files.is_empty() || task.files.iter().any(|file| {
+        file.trim().is_empty() || file.contains(['*', '?', '[', ']'])
+    })) { return Ok(plan); }
+    let files: std::collections::HashSet<_> = plan.tasks.iter().flat_map(|task| task.files.iter()).collect();
+    if files.len() > max_files { return Ok(plan); }
+    approve(store, plan.session_id, plan.revision)
+}
+
+
 
 /// @adr ADR-0010.D1
 #[tauri::command]
 pub async fn session_propose_plan(store: State<'_, Store>, session_id: i64, tasks: Vec<PlanTask>) -> Result<Plan, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || propose(&store, session_id, tasks)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || { let plan = propose(&store, session_id, tasks)?; auto_approve_small_plan(&store, plan) }).await.map_err(|e| e.to_string())?
 }
 /// @adr ADR-0010.D1
 #[tauri::command]
@@ -448,3 +463,7 @@ pub async fn session_delete(store: State<'_, Store>, session_id: i64) -> Result<
 #[cfg(test)]
 #[path = "session_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "approval_policy_test.rs"]
+mod approval_policy_tests;

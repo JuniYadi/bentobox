@@ -5,6 +5,19 @@
 
 @custom-variant dark (&:is(.dark *));
 
+:root[data-theme="light"] {
+  --color-bg: #ffffff;
+  --color-surface: #f4f4f5;
+  --color-surface-elevated: #e4e4e7;
+  --color-border: #d4d4d8;
+  --color-input: #a1a1aa;
+  --color-ring: #71717a;
+  --color-fg: #18181b;
+  --color-fg-muted: #52525b;
+  --color-accent: #18181b;
+  --color-accent-fg: #fafafa;
+}
+
 @layer base {
   * { box-sizing: border-box; }
   *, ::after, ::before { border-color: var(--border); outline-color: var(--ring); }
