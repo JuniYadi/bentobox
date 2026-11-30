@@ -123,6 +123,7 @@ impl Store {
                 "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
                  ALTER TABLE sessions ADD COLUMN archived_previous_state TEXT;
                  CREATE INDEX sessions_archived ON sessions(archived);
+                 CREATE INDEX events_session_created_at ON events(session_id, created_at DESC);
                  CREATE VIRTUAL TABLE search_index USING fts5(source UNINDEXED, source_id UNINDEXED, content);
                  INSERT INTO search_index SELECT 'project', id, name FROM projects;
                  INSERT INTO search_index SELECT 'session', id, title FROM sessions;

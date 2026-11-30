@@ -73,6 +73,26 @@ fn search_index_tracks_project_session_and_event_mutations() {
     cleanup(&root);
 }
 
+// [ADR-0037.D5] Empty searches list the most recently active unarchived sessions first.
+#[test]
+fn empty_search_orders_sessions_by_recent_activity() {
+    let (store, root) = store();
+    let older = store.create_session("active").unwrap();
+    let newer = store.create_session("active").unwrap();
+    let archived = store.create_session("active").unwrap();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("UPDATE sessions SET created_at = '2026-01-01T00:00:00Z' WHERE id = ?1", [older]).unwrap();
+        conn.execute("UPDATE sessions SET created_at = '2026-01-02T00:00:00Z' WHERE id = ?1", [newer]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload, created_at) VALUES (?1, 'agent_message', '{\"text\":\"recent\"}', '2026-01-03T00:00:00Z')", [older]).unwrap();
+    }
+    archive(&store, archived, true).unwrap();
+    let ids: Vec<_> = search(&store, "").unwrap().into_iter().map(|result| result.session_id.unwrap()).collect();
+    assert_eq!(ids, vec![older, newer]);
+    drop(store);
+    cleanup(&root);
+}
+
 // [ADR-0037.D6] Renames persist, archived sessions can be restored, and deletion rejects active work.
 #[test]
 fn session_management_preserves_and_removes_data() {

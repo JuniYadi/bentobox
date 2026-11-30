@@ -349,7 +349,7 @@ fn search(store: &Store, query: &str) -> Result<Vec<SearchResult>, String> {
     let conn = store.connection()?;
     let words = query.split_whitespace().map(|word| format!("\"{}\"*", word.replace('"', "\"\""))).collect::<Vec<_>>().join(" AND ");
     let sql = if words.is_empty() {
-        "SELECT 'session', s.id, s.project_id, s.title, p.name FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.archived = 0 ORDER BY s.id DESC LIMIT 30"
+        "SELECT 'session', s.id, s.project_id, s.title, p.name FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.archived = 0 ORDER BY COALESCE((SELECT e.created_at FROM events e WHERE e.session_id = s.id ORDER BY e.created_at DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT 30"
     } else {
         "SELECT i.source, CASE WHEN i.source = 'session' THEN s.id WHEN i.source = 'message' THEN e.session_id ELSE NULL END, COALESCE(s.project_id, es.project_id, p.id), i.content, COALESCE(sp.name, ep.name, p.name)
          FROM search_index i
