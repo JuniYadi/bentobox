@@ -253,7 +253,7 @@ impl Runner {
 
     fn stop(&self, session_id: i64, task_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
-        if self.plan(session_id)?.is_some_and(|plan| plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "review" | "completed"))) {
+        if self.plan(session_id).ok().flatten().is_some_and(|plan| plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "review" | "completed"))) {
             control.preserve_worktree.store(true, Ordering::Relaxed);
         }
         Self::stop_control(&control)
@@ -345,8 +345,7 @@ impl Runner {
             }
             "review" => {
                 session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision)?;
-                let events = control.events.lock().map_err(|_| "event lock poisoned")?;
-                events.append("task_state", json!({"status": "running"}))?;
+                control.events.lock().map_err(|_| "event lock poisoned")?.append("task_state", json!({"status": "running"}))?;
                 control.send_queue.lock().map_err(|_| "send queue lock poisoned")?.push_back(text);
                 control.prompt_notify.notify_one();
                 Ok(())
@@ -478,9 +477,10 @@ impl Runner {
                 if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Worktree cleanup failed: {error}")})); }
             }
         }
-        if let Ok(mut queue) = control.send_queue.lock() {
+        let undelivered: Vec<String> = control.send_queue.lock().map(|mut queue| queue.drain(..).collect()).unwrap_or_default();
+        if !undelivered.is_empty() {
             if let Ok(events) = control.events.lock() {
-                for text in queue.drain(..) { let _ = events.append("undelivered_message", json!({"level": "error", "text": text})); }
+                for text in undelivered { let _ = events.append("undelivered_message", json!({"level": "error", "text": text})); }
             }
         }
         if let Ok(mut pending) = control.pending.lock() {

@@ -598,6 +598,24 @@ fn stopped_turn_reports_each_undelivered_steer() { // [ADR-0026.D1]
 }
 
 #[test]
+fn stop_still_stops_task_when_plan_cannot_be_read() { // [ADR-0026.D1]
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, control, stop, task) = setup();
+        runner.launch = Arc::new(|_| Some(launch("stop")));
+        session::propose(&runner.store, session_id, vec![task.clone()]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        session::transition(&runner.store, session_id, "task", "running").unwrap();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.run_task(session_id, task, cwd, control, stop).await });
+        wait_for(&runner.store, session_id, "permission_request", 1).await;
+        runner.store.connection().unwrap().execute("UPDATE session_plans SET plan = 'not json' WHERE session_id = ?1", [session_id]).unwrap();
+        runner.stop(session_id, "task").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), handle).await.expect("stop must end the task even when the plan is unreadable").unwrap();
+    });
+}
+
+#[test]
 fn cancel_keeps_state_and_cleans_other_tasks_after_backup_error() { // [ADR-0026.D1]
     let root = std::env::temp_dir().join(format!("bentobox-cleanup-error-{}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::create_dir_all(&root).unwrap();
