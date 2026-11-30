@@ -32,6 +32,7 @@ import { teamsList, type Team } from "./features/teams/api";
 import { settingsGet } from "./features/settings/api";
 import { parseInlineRoute } from "./features/routing/parser";
 import { applyPickerSelection } from "./features/picker/selection";
+import { getGitHubWorkspaceStatus } from "./features/github/api";
 import packageJson from "../package.json";
 
 
@@ -128,6 +129,7 @@ export default function App() {
   const activeProject = projects.find((project) => project.id === activeSessionProjectId);
   const chatScrollRef = useRef<HTMLElement>(null);
   const activePlan = plan?.session_id === activeSessionId ? plan : null;
+  const promptDisabled = !activeSession || !sendState({ text: "prompt", harness: selectedHarness ?? (activeSession.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan: activePlan }).enabled || !!activePlan?.tasks.some((task) => task.status === "running");
   const activeTask = view.kind === "agent" ? activePlan?.tasks.find((task) => task.id === view.taskId) : undefined;
   const effectiveRightCollapsed = rightCollapsed;
   const widths = regionWidths(windowWidth, { leftFraction, rightFraction, leftCollapsed, rightCollapsed: effectiveRightCollapsed });
@@ -381,6 +383,27 @@ export default function App() {
     } catch (reason) { setError(`Could not create session: ${String(reason)}`); }
     finally { creatingSessionRef.current = false; setCreatingSession(false); }
   }
+  async function createSessionWithPrompt(project: Project, title: string, promptText: string) {
+    const runnableHarnesses = getComposerHarnessOptions(detectedHarnesses).filter((item) => item.runnable).map((item) => item.harnessId);
+    const defaultTeam = teams.find((team) => team.role === "sub_agents" && team.isDefault && team.steps.length > 0)
+      ?? teams.find((team) => team.role === "orchestrator" && team.isDefault && team.steps.length > 0);
+    const decision = resolveSendRoute({ route: null, taskStatus: undefined, selectedHarness, sessionTeam: defaultTeam?.id ?? null, sessionModel: null, teams, runnableHarnesses, unavailableAction: "ask" });
+    if (decision.error) throw new Error(decision.error);
+    if (!decision.harness) throw new Error("No runnable harness is available.");
+    const state = sendState({ text: promptText, harness: decision.harness, plan: null });
+    if (!state.enabled) throw new Error(state.reason ?? "Cannot start session");
+    const created = await createSession(title, project.id, false, project.rootPath);
+    if (defaultTeam) await sessionSetTeam(created.id, defaultTeam.id);
+    const session = { ...created, team: defaultTeam?.id ?? created.team, subAgents: [] };
+    setConversation((current) => nextStateAfterCreate(current, session));
+    setActiveSessionId(session.id);
+    setView({ kind: "main" });
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const tasks = buildOneTaskPlan(promptText, decision.harness, project.isGit && session.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned });
+    await startDirectRun(session.id, tasks);
+    await reloadProjects();
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus());
+  }
   async function addProject() {
     if (addingProjectRef.current) return;
     addingProjectRef.current = true;
@@ -589,7 +612,7 @@ export default function App() {
           <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{view.kind === "settings" ? <SettingsView onClose={() => setView({ kind: "main" })} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} /> : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div> : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} /> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /> : <><TopBar session={activeSession} plan={activePlan} project={activeProject} collapsed={effectiveRightCollapsed} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} /><Chat session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={approvingSessionId === activeSessionId && activeSessionId !== null} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onOpenAgent={(taskId) => setView({ kind: "agent", taskId })} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openHarnessSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) void runnerSetMode(activeSession.id, taskId, modeId).catch((reason) => setError(`Could not change mode: ${String(reason)}`)); }} /></>}</main>
           </RoutingContext.Provider>
           {view.kind !== "settings" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
-          <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || view.kind === "agent" && events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} /> : <RightPanel onUseAsPrompt={setPrompt} />}</div></>}
+          <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || view.kind === "agent" && events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} /> : <RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} />}</div></>}
         </SidebarProvider>
         <StatusBar selectedSessionId={activeSessionId} />
         <AlertDialog open={stopCandidate !== null} onOpenChange={(open) => { if (!open && !stoppingRef.current) setStopCandidate(null); }}>
@@ -628,10 +651,18 @@ function beginResize(event: React.PointerEvent, region: "left" | "right") {
 
 /** @adr ADR-0016.D2 */
 export function TopBar({ session, plan, project, collapsed, onToggle }: { session: (Session & { worktreeBranch?: string | null }) | null; plan: Plan | null; project?: Project; collapsed: boolean; onToggle: () => void }) {
+  const [branch, setBranch] = useState("");
+  useEffect(() => {
+    let active = true;
+    const refresh = () => { if (project?.rootPath) void getGitHubWorkspaceStatus(project.rootPath).then(([name]) => { if (active) setBranch(name); }).catch(() => { if (active) setBranch(""); }); else setBranch(""); };
+    refresh();
+    window.addEventListener("bentobox-branch-changed", refresh);
+    return () => { active = false; window.removeEventListener("bentobox-branch-changed", refresh); };
+  }, [project?.rootPath]);
   const phase = plan && plan.session_id === session?.id ? plan.phase : null;
   return <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
     <div className="flex min-w-0 items-center gap-2 text-sm"><span className="truncate text-muted-foreground">{project?.name ?? "Projects"}</span>{session && <><ChevronRight className="size-3.5 text-muted-foreground" /><span className="truncate">{session.title}</span></>}</div>
-    {session?.optInWorktree && <span className="ml-2 inline-flex items-center gap-1 rounded border px-2 py-1 text-xs"><GitBranch className="size-3" />{session.worktreeBranch ? <span className="font-mono">{session.worktreeBranch}</span> : "Worktree on"}</span>}
+    {(session?.optInWorktree || branch) && <span className="ml-2 inline-flex items-center gap-1 rounded border px-2 py-1 text-xs"><GitBranch className="size-3" />{session?.worktreeBranch || branch ? <span className="font-mono">{session?.worktreeBranch || branch}</span> : "Worktree on"}</span>}
     <div className="ml-auto flex items-center" aria-label="Plan phases">
       {(["Plan", "Approve", "Build", "Review"] as const).map((step, idx) => {
         const state = phaseStepState(phase, step);

@@ -9,12 +9,58 @@ export interface GhStatus {
   message: string;
 }
 
+/** @adr ADR-0036.D1 */
+export interface GhComment {
+  id?: string | number;
+  author?: { login?: string } | string;
+  body?: string;
+  createdAt?: string;
+}
+
+/** @adr ADR-0036.D1 */
+export interface GhLabel {
+  id?: string | number;
+  name: string;
+  color?: string;
+  description?: string;
+}
+
+/** @adr ADR-0036.D1 */
+export interface GhAssignee {
+  login: string;
+  name?: string;
+}
+
+/** @adr ADR-0036.D1 */
+export interface GhMilestone {
+  title: string;
+}
+
+/** @adr ADR-0036.D2 */
+export interface GhStatusCheck {
+  name?: string;
+  context?: string;
+  state?: string;
+  status?: string;
+  conclusion?: string;
+}
+
+/** @adr ADR-0036.D2 */
+export interface GhFile {
+  path: string;
+  additions?: number;
+  deletions?: number;
+}
+
 /** @adr ADR-0008.D1 */
 export interface GhIssue {
   number: number;
   title: string;
   state: string;
   url: string;
+  author?: { login?: string } | string;
+  createdAt?: string;
+  comments?: number | GhComment[] | { totalCount?: number };
 }
 
 /** @adr ADR-0008.D1 */
@@ -23,7 +69,37 @@ export interface GhPullRequest {
   title: string;
   state: string;
   url: string;
+  author?: { login?: string } | string;
+  createdAt?: string;
   headRefName?: string;
+  isDraft?: boolean;
+  comments?: number | GhComment[] | { totalCount?: number };
+  statusCheckRollup?: GhStatusCheck[];
+}
+
+/** @adr ADR-0036.D2 */
+export interface GhItemDetail {
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  author?: { login?: string } | string;
+  body?: string;
+  createdAt?: string;
+  labels?: GhLabel[];
+  assignees?: GhAssignee[];
+  milestone?: GhMilestone | null;
+  comments?: GhComment[];
+  baseRefName?: string;
+  headRefName?: string;
+  isDraft?: boolean;
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | string;
+  reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | string;
+  reviews?: Array<{ author?: { login?: string }; state?: string }>;
+  statusCheckRollup?: GhStatusCheck[];
+  files?: GhFile[];
+  additions?: number;
+  deletions?: number;
 }
 
 /** @adr ADR-0008.D1 */
@@ -39,14 +115,29 @@ export async function checkGitHubStatus(): Promise<GhStatus> {
   }
 }
 
-/** @adr ADR-0008.D1 */
-export function listGitHubIssues(): Promise<GhIssue[]> {
-  return invoke<GhIssue[]>("gh_list_issues");
+/** @adr ADR-0036.D1 */
+export function listGitHubIssues(projectPath?: string, query?: string, state?: string, assigned?: boolean): Promise<GhIssue[]> {
+  return invoke<GhIssue[]>("gh_list_issues", { projectPath, query, state, assigned });
 }
 
-/** @adr ADR-0008.D1 */
-export function listGitHubPullRequests(): Promise<GhPullRequest[]> {
-  return invoke<GhPullRequest[]>("gh_list_prs");
+/** @adr ADR-0036.D1 */
+export function listGitHubPullRequests(projectPath?: string, query?: string, state?: string, assigned?: boolean): Promise<GhPullRequest[]> {
+  return invoke<GhPullRequest[]>("gh_list_prs", { projectPath, query, state, assigned });
+}
+
+/** @adr ADR-0036.D2 */
+export function getGitHubDetail(projectPath: string, kind: "issue" | "pr", number: number): Promise<GhItemDetail> {
+  return invoke<GhItemDetail>("gh_get_detail", { projectPath, kind, number });
+}
+
+/** @adr ADR-0036.D3 */
+export function executeGitHubItemAction(projectPath: string, kind: "issue" | "pr", number: number, action: "checkout" | "ready" | "reopen"): Promise<void> {
+  return invoke<void>("gh_item_action", { projectPath, kind, number, action });
+}
+
+/** @adr ADR-0036.D3 */
+export function getGitHubWorkspaceStatus(projectPath: string): Promise<[string, boolean]> {
+  return invoke("gh_workspace_status", { projectPath });
 }
 
 /** @adr ADR-0008.D1 */

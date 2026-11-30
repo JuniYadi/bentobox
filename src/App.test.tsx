@@ -15,8 +15,8 @@ let modelGate = Promise.withResolvers<void>();
 let sendGate = Promise.withResolvers<never>();
 let persistedModel: string | null = null;
 let calls: string[] = [];
-Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
-Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
+Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
   transformCallback: () => 1,
   invoke: async (command: string) => {
     calls.push(command);
@@ -45,7 +45,7 @@ beforeAll(async () => {
   ({ default: App } = await import("./App"));
 });
 afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); });
-afterAll(async () => { await GlobalRegistrator.unregister(); });
+afterAll(async () => { delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown }).__TAURI_EVENT_PLUGIN_INTERNALS__; await GlobalRegistrator.unregister(); });
 async function mount() {
   calls = []; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });

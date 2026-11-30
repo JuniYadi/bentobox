@@ -1,0 +1,277 @@
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+
+GlobalRegistrator.register();
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+// React DOM detects browser event support at module initialization, so initialize it after the test DOM.
+const { createRoot } = await import("react-dom/client");
+const { GitHubPanel } = await import("./GitHubPanel");
+const { RightPanel } = await import("../../components/layout/RightPanel");
+
+const issue = { number: 42, title: "Example issue", state: "OPEN", url: "https://github.com/a/b/issues/42" };
+const detail = { ...issue, body: "A **description** with [link](https://example.com)", labels: [{ name: "bug" }], comments: [{ body: "Old comment", author: { login: "a" } }, { body: "Latest comment", author: { login: "b" } }] };
+let list: () => Promise<unknown>;
+let detailRequest: () => Promise<unknown>;
+let detailArgs: unknown;
+let opened: string[] = [];
+let worktrees: Array<{ path: string; branch: string }> = [];
+let removalArgs: unknown;
+let actionRequest: () => Promise<unknown> = async () => undefined;
+let dirty = false;
+let statusProbes = 0;
+let handler: ((command: string, args?: Record<string, unknown>) => unknown) | null = null;
+// Other test files replace @tauri-apps/api/core process-wide, so route IPC through the same mechanism.
+mock.module("@tauri-apps/api/core", () => ({
+  invoke: async (command: string, args?: Record<string, unknown>) => {
+    if (!handler) throw new Error(`unexpected IPC ${command}`);
+    return handler(command, args);
+  },
+}));
+function installIpc() {
+  handler = (command, args) => {
+    if (command === "gh_check_status") { statusProbes++; return { installed: true, authenticated: true, username: "juni" }; }
+    if (command === "gh_list_issues" || command === "gh_list_prs") return list();
+    if (command === "gh_get_detail") { detailArgs = args; return detailRequest(); }
+    if (command === "gh_workspace_status") return ["main", dirty];
+    if (command === "list_worktrees") return worktrees;
+    if (command === "remove_worktree") { removalArgs = args; throw new Error("worktree contains modified files"); }
+    if (command === "gh_item_action") return actionRequest();
+    if (command === "plugin:opener|open_url" && args && "url" in args && typeof args.url === "string") opened.push(args.url);
+    return undefined;
+  };
+}
+let container: HTMLDivElement;
+let root: Root;
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+async function render() { await act(async () => { root.render(<GitHubPanel projectPath="/repo" />); await flush(); }); }
+async function click(element: Element) { await act(async () => { (element as HTMLElement).click(); await flush(); }); }
+function button(text: string) { const result = Array.from(container.querySelectorAll("button")).find((entry) => entry.textContent?.includes(text)); if (!result) throw new Error(`Button not found: ${text}`); return result; }
+beforeEach(() => { localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); handler = null; });
+afterAll(() => { GlobalRegistrator.unregister(); });
+
+describe("GitHub panel behavior", () => {
+  test("[ADR-0036.D1] rejection clears loading and offers retry", async () => {
+    list = async () => { throw new Error("network unavailable"); };
+    await render();
+    expect(container.textContent).toContain("network unavailable");
+    expect(button("Retry")).toBeTruthy();
+    list = async () => [issue];
+    await click(button("Retry"));
+    expect(container.textContent).toContain("Example issue");
+  });
+  test("[ADR-0036.D1] filter changes reuse status and retry probes again", async () => {
+    await render();
+    await click(button("Closed"));
+    await click(button("PRs"));
+    expect(statusProbes).toBe(1);
+    list = async () => { throw new Error("network unavailable"); };
+    await click(button("All"));
+    list = async () => [issue];
+    await click(button("Retry"));
+    expect(statusProbes).toBe(2);
+  });
+  test("[ADR-0036.D1] number search fetches the exact GitHub item", async () => {
+    list = async () => [];
+    await render();
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Search issues and pull requests"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "#42");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await flush();
+    });
+    await act(async () => { input.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+    expect(detailArgs).toEqual({ projectPath: "/repo", kind: "issue", number: 42 });
+    expect(container.textContent).toContain("Example issue");
+    await click(button("Closed"));
+    expect(container.textContent).not.toContain("Example issue");
+    await click(button("All"));
+    expect(container.textContent).toContain("Example issue");
+    const assigned = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await click(assigned);
+    expect(container.textContent).not.toContain("Example issue");
+    detailRequest = async () => ({ ...detail, assignees: [{ login: "Juni" }] });
+    await click(assigned);
+    await click(assigned);
+    expect(container.textContent).toContain("Example issue");
+  });
+  test("[ADR-0036.D2] selection loads details and older comments toggle", async () => {
+    await render(); await click(button("Example issue"));
+    expect(container.textContent).toContain("description");
+    expect(container.textContent).toContain("Latest comment");
+    const disclosure = container.querySelector("details")!;
+    expect(disclosure.open).toBe(false);
+    await click(disclosure.querySelector("summary")!);
+    expect(disclosure.open).toBe(true);
+    await click(disclosure.querySelector("summary")!);
+    expect(disclosure.open).toBe(false);
+  });
+  test("[ADR-0036.D2] pull request detail renders checks and changed files", async () => {
+    list = async () => [{ ...issue, title: "Example PR", headRefName: "feature" }];
+    detailRequest = async () => ({ ...detail, headRefName: "feature", statusCheckRollup: [{ name: "CI build", conclusion: "SUCCESS" }], files: [{ path: "src/example.ts", additions: 4, deletions: 1 }] });
+    await render(); await click(button("PRs")); await click(button("Example PR"));
+    expect(container.textContent).toContain("CI build");
+    expect(container.textContent).toContain("src/example.ts");
+    expect(container.textContent).toContain("bug");
+  });
+  test("[ADR-0027.D4] review and resolve actions start sessions with actionable PR context", async () => {
+    list = async () => [{ ...issue, title: "Example PR" }];
+    detailRequest = async () => ({ ...detail, files: [{ path: "src/change.ts" }] });
+    const prompts: string[] = [];
+    await act(async () => { root.render(<GitHubPanel projectPath="/repo" onStartSession={async (_title, prompt) => { prompts.push(prompt); }} />); await flush(); });
+    await click(button("PRs")); await click(button("Example PR"));
+    await click(button("Review with agent"));
+    await click(button("Resolve with agent"));
+    expect(prompts[0]).toContain("pull request's diff");
+    expect(prompts[0]).toContain("src/change.ts");
+    expect(prompts[1]).toContain("review comments and failing checks");
+  });
+  test("[ADR-0036.D3] session failures appear in the detail banner", async () => {
+    await act(async () => { root.render(<GitHubPanel projectPath="/repo" onStartSession={async () => { throw new Error("session failed"); }} />); await flush(); });
+    await click(button("Example issue")); await click(button("Start session from this"));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("session failed");
+  });
+  test("[ADR-0036.D3] starting an agent session is disabled without a project", async () => {
+    let started = false;
+    await act(async () => { root.render(<GitHubPanel onStartSession={async () => { started = true; }} />); await flush(); });
+    await click(button("Example issue"));
+    expect(button("Start session from this").disabled).toBe(true);
+    await click(button("Start session from this"));
+    expect(started).toBe(false);
+  });
+  test("[ADR-0036.D3] use as prompt is disabled when the composer is unavailable", async () => {
+    let used = false;
+    await act(async () => { root.render(<GitHubPanel projectPath="/repo" promptDisabled onUseAsPrompt={() => { used = true; }} />); await flush(); });
+    await click(button("Example issue"));
+    expect(button("Use as prompt").disabled).toBe(true);
+    await click(button("Use as prompt"));
+    expect(used).toBe(false);
+  });
+  test("[ADR-0027.D4] removal confirms and reports dirty worktree without forcing", async () => {
+    list = async () => [{ ...issue, title: "Example PR", headRefName: "bentobox/task-1" }];
+    detailRequest = async () => ({ ...detail, headRefName: "bentobox/task-1" });
+    worktrees = [{ path: "/repo/.bentobox/task-1", branch: "bentobox/task-1" }];
+    const previousConfirm = window.confirm;
+    window.confirm = () => false;
+    try {
+      await render(); await click(button("PRs")); await click(button("Example PR"));
+      await click(button("Remove worktree"));
+      expect(removalArgs).toBeUndefined();
+      window.confirm = () => true;
+      await click(button("Remove worktree"));
+      expect(removalArgs).toEqual({ repoPath: "/repo", taskId: "task-1", force: false, enabled: true });
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("uncommitted changes");
+    } finally { window.confirm = previousConfirm; }
+  });
+  test("[ADR-0036.D3] checkout is disabled when the worktree is dirty", async () => {
+    list = async () => [{ ...issue, title: "Example PR" }];
+    dirty = true;
+    await render(); await click(button("PRs")); await click(button("Example PR"));
+    expect(button("Check out branch").disabled).toBe(true);
+  });
+  test("[ADR-0036.D3] checkout errors remain visible in the detail panel", async () => {
+    list = async () => [{ ...issue, title: "Example PR" }];
+    actionRequest = async () => { throw new Error("checkout conflict"); };
+    await render(); await click(button("PRs")); await click(button("Example PR"));
+    await click(button("Check out branch"));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("checkout conflict");
+  });
+  test("[ADR-0036.D4] an action finishing after navigation refreshes the current tab", async () => {
+    let finish!: (value: unknown) => void;
+    actionRequest = () => new Promise((resolve) => { finish = resolve; });
+    list = async () => [{ ...issue, title: "Example PR", isDraft: true }];
+    detailRequest = async () => ({ ...detail, isDraft: true });
+    await render(); await click(button("PRs")); await click(button("Example PR"));
+    await click(button("Ready for review"));
+    await click(container.querySelector('[aria-label="Back to GitHub list"]')!);
+    list = async () => [{ ...issue, title: "Issue result" }];
+    await click(button("Issues"));
+    await act(async () => { finish(undefined); await flush(); });
+    expect(container.textContent).toContain("Issue result");
+    expect(container.textContent).not.toContain("Example PR");
+  });
+  test("[ADR-0036.D2] detail retry refetches after rejection", async () => {
+    detailRequest = async () => { throw new Error("detail unavailable"); };
+    await render(); await click(button("Example issue"));
+    expect(container.textContent).toContain("detail unavailable");
+    detailRequest = async () => detail;
+    await click(button("Retry"));
+    expect(container.textContent).toContain("description");
+  });
+  test("[ADR-0036.D2] late detail response cannot replace a newer selection", async () => {
+    list = async () => [issue, { ...issue, number: 43, title: "Second issue" }];
+    let resolveOld!: (value: unknown) => void;
+    detailRequest = () => new Promise((resolve) => { resolveOld = resolve; });
+    await render(); await click(button("Example issue"));
+    await click(container.querySelector('[aria-label="Back to GitHub list"]')!);
+    detailRequest = async () => ({ ...detail, number: 43, body: "New detail" });
+    await click(button("Second issue"));
+    await act(async () => { resolveOld(detail); await flush(); });
+    expect(container.textContent).toContain("New detail");
+    expect(container.textContent).not.toContain("description");
+  });
+  test("[ADR-0036.D3] preview closes by button and Escape and links use opener", async () => {
+    await render(); await click(button("Example issue")); await click(button("Preview prompt"));
+    expect(container.querySelector('[aria-label="Generated prompt preview"]')).toBeTruthy();
+    await click(container.querySelector('[aria-label="Close prompt preview"]')!);
+    expect(container.querySelector('[aria-label="Generated prompt preview"]')).toBeNull();
+    await click(button("Preview prompt"));
+    await act(async () => { button("Preview prompt").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(container.querySelector('[aria-label="Generated prompt preview"]')).toBeNull();
+    const link = container.querySelector('a[href="https://example.com"]')!;
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => { link.dispatchEvent(event); await flush(); });
+    expect(event.defaultPrevented).toBe(true); expect(opened).toEqual(["https://example.com"]);
+    await click(button("Open in browser"));
+    expect(opened).toEqual(["https://example.com", issue.url]);
+    expect(container.querySelector('[aria-label="Back to GitHub list"]')).toBeTruthy();
+  });
+  test("[ADR-0036.D4] arrows move row focus without opening detail or hijacking outside keys", async () => {
+    list = async () => [issue, { ...issue, number: 43, title: "Second issue" }];
+    await render();
+    const first = button("Example issue");
+    const second = button("Second issue");
+    first.focus();
+    const down = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+    await act(async () => { first.dispatchEvent(down); });
+    expect(down.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(second);
+    expect(container.querySelector('[aria-label="Back to GitHub list"]')).toBeNull();
+    const outside = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+    document.body.dispatchEvent(outside);
+    expect(outside.defaultPrevented).toBe(false);
+  });
+  test("[ADR-0036.D4] Escape returns focus from detail to the selected row", async () => {
+    await render(); await click(button("Example issue"));
+    const back = container.querySelector<HTMLButtonElement>('[aria-label="Back to GitHub list"]')!;
+    back.focus();
+    await act(async () => { back.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await flush(); });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.activeElement).toBe(button("Example issue"));
+  });
+  test("[ADR-0036.D4] project switches restore their own preferences and clear selection", async () => {
+    localStorage.setItem("bentobox:github:/other:tab", "pr");
+    localStorage.setItem("bentobox:github:/other:state", "closed");
+    await act(async () => { root.render(<RightPanel projectPath="/repo" />); await flush(); });
+    await click(button("Example issue"));
+    await act(async () => { root.render(<RightPanel projectPath="/other" />); await flush(); });
+    expect(container.querySelector('[aria-label="Back to GitHub list"]')).toBeNull();
+    expect(button("PRs").getAttribute("aria-selected")).toBe("true");
+    expect(localStorage.getItem("bentobox:github:/other:state")).toBe("closed");
+    expect(localStorage.getItem("bentobox:github:/repo:tab")).toBe("issue");
+  });
+  test("[ADR-0036.D4] older list response cannot overwrite newer filter", async () => {
+    let resolveOld!: (value: unknown) => void;
+    list = () => new Promise((resolve) => { resolveOld = resolve; });
+    await render();
+    list = async () => [{ ...issue, number: 43, title: "New result" }];
+    await click(button("Closed"));
+    await act(async () => { resolveOld([issue]); await flush(); });
+    expect(container.textContent).toContain("New result");
+    expect(container.textContent).not.toContain("Example issue");
+  });
+});

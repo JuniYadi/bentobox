@@ -219,9 +219,10 @@ export function Chat({
           {events === null && !eventsError && <div aria-busy="true" aria-label="Loading chat" className="space-y-4"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div>}
           {chatItems.map(({ task: itemTask, event }) => {
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
-            if (event.kind === "user_message") {
+            if (event.kind === "user_message" || event.kind === "queued_message") {
+              const isPending = event.kind === "queued_message";
               return (
-                <div key={event.id} data-chat-role="user" className="self-end max-w-[80%] rounded-lg bg-surface-elevated px-3 py-2 text-sm text-foreground">
+                <div key={event.id} data-chat-role="user" data-pending={isPending ? "true" : undefined} className={`self-end max-w-[80%] rounded-lg px-3 py-2 text-sm text-foreground ${isPending ? "bg-surface-elevated/70 opacity-80" : "bg-surface-elevated"}`}>
                   <p className="whitespace-pre-wrap">{typeof payload.text === "string" ? payload.text : ""}</p>
                 </div>
               );

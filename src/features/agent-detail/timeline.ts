@@ -79,12 +79,41 @@ export function partitionChatTimeline(events: DbEvent[], task: PlanTask): { chat
   const relevant = taskEvents(events, task);
   let lastEventWasAgentMessage = false;
 
+  const resolvedMessageIds = new Set<string>();
+  const resolvedTexts: string[] = [];
+  for (const event of relevant) {
+    if (event.kind === "user_message" || event.kind === "undelivered_message") {
+      const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
+      if (typeof payload.message_id === "string" && payload.message_id.length > 0) {
+        resolvedMessageIds.add(payload.message_id);
+      }
+      if (typeof payload.text === "string") {
+        resolvedTexts.push(payload.text);
+      }
+    }
+  }
+
   for (const event of relevant) {
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
     const requestId = String(payload.request_id ?? event.id);
-    const chat = typeof payload.parent_tool_call_id !== "string" && (event.kind === "user_message" || event.kind === "agent_message" || event.kind === "undelivered_message" || (event.kind === "permission_request" && isPermissionPending(relevant, requestId, task.status)));
+    const chat = typeof payload.parent_tool_call_id !== "string" && (event.kind === "user_message" || event.kind === "queued_message" || event.kind === "agent_message" || event.kind === "undelivered_message" || (event.kind === "permission_request" && isPermissionPending(relevant, requestId, task.status)));
 
     if (chat) {
+      if (event.kind === "queued_message") {
+        const messageId = typeof payload.message_id === "string" ? payload.message_id : null;
+        const text = typeof payload.text === "string" ? payload.text : null;
+        if (messageId && resolvedMessageIds.has(messageId)) {
+          continue;
+        }
+        if (!messageId && text !== null) {
+          const matchIndex = resolvedTexts.indexOf(text);
+          if (matchIndex !== -1) {
+            resolvedTexts.splice(matchIndex, 1);
+            continue;
+          }
+        }
+      }
+
       if (event.kind === "agent_message" && lastEventWasAgentMessage && chatItems.length > 0) {
         const prev = chatItems[chatItems.length - 1];
         const prevPayload = prev.payload && typeof prev.payload === "object" && !Array.isArray(prev.payload) ? prev.payload as Record<string, JsonValue> : {};
