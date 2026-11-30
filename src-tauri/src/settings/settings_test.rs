@@ -100,6 +100,7 @@ fn routing_settings_validate_values() {
             assert!(store.setting_set_with(REGISTRY, key, &invalid).is_err());
         }
     }
+}
 
 #[test]
 fn activity_setting_validates_boolean() {
@@ -112,7 +113,6 @@ fn activity_setting_validates_boolean() {
     assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), Some(json!(false)));
     assert!(store.setting_set_with(REGISTRY, key, &json!("invalid")).is_err());
     assert!(store.setting_set_with(REGISTRY, "general.show_activity", &json!(true)).is_err(), "the duplicate key is no longer registered");
-}
 }
 
 #[test]
