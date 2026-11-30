@@ -1,0 +1,42 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+GlobalRegistrator.register({ url: "http://localhost/" });
+import { afterAll, expect, test } from "bun:test";
+import { act } from "react";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+afterAll(() => GlobalRegistrator.unregister());
+
+test("[ADR-0037.D4] navigation shortcuts ignore editable controls and the shortcut sheet closes with Escape", async () => {
+  const project = { id: 1, name: "Repo", rootPath: "/repo", isGit: true, createdAt: "2026-01-01" };
+  const session = { id: 7, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+    transformCallback: () => 1,
+    invoke: async (command: string) => {
+      switch (command) {
+        case "project_tree": return [{ project, sessions: [{ id: 7, title: "Session", phase: null, lastActivityAt: "", state: "active", taskStatuses: [] }] }];
+        case "session_list": return [session];
+        case "project_unassigned_sessions": case "teams_list": case "db_events": case "list_detected_harnesses": return [];
+        case "plugin:event|listen": return 1;
+        case "gh_check_status": return { installed: false, authenticated: false, username: null, message: "Unavailable" };
+        default: return null;
+      }
+    },
+  } });
+  window.localStorage.clear();
+  // React DOM and Radix must load after the test document is registered.
+  const { createRoot } = await import("react-dom/client");
+  const { default: App } = await import("../../App");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<App />));
+  const prompt = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", metaKey: true, ctrlKey: true, bubbles: true })));
+  expect(container.querySelector('button[aria-label="Collapse sidebar ⌘B"]')).not.toBeNull();
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", metaKey: true, ctrlKey: true, bubbles: true })));
+  expect(document.body.textContent).toContain("Keyboard shortcuts");
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => root.unmount());
+  container.remove();
+});
