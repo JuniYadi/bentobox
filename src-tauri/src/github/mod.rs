@@ -1,5 +1,10 @@
 // @adr ADR-0008.D1
 // @adr ADR-0026.D1
+// @adr ADR-0036.D1
+// @adr ADR-0036.D2
+// @adr ADR-0036.D3
+// @adr ADR-0036.D4
+// @adr ADR-0027.D4
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
@@ -33,7 +38,7 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, Strin
     }
 }
 
-const GH_TIMEOUT: Duration = Duration::from_secs(10);
+const GH_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[tauri::command]
 pub async fn gh_check_status() -> Result<GhStatus, String> {
@@ -41,13 +46,13 @@ pub async fn gh_check_status() -> Result<GhStatus, String> {
 }
 
 #[tauri::command]
-pub async fn gh_list_issues() -> Result<Vec<GhIssue>, String> {
-    tauri::async_runtime::spawn_blocking(list_issues).await.map_err(|e| e.to_string())?
+pub async fn gh_list_issues(project_path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || list_items("issue", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn gh_list_prs() -> Result<Vec<GhPullRequest>, String> {
-    tauri::async_runtime::spawn_blocking(list_prs).await.map_err(|e| e.to_string())?
+pub async fn gh_list_prs(project_path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || list_items("pr", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -142,44 +147,48 @@ fn check_status() -> Result<GhStatus, String> {
     }
 }
 
-fn list_issues() -> Result<Vec<GhIssue>, String> {
-    let output = run_bounded(Command::new("gh")
-        .args([
-            "issue",
-            "list",
-            "--limit",
-            "30",
-            "--json",
-            "number,title,state,url",
-        ]), GH_TIMEOUT)
-        .map_err(|e| format!("Failed to execute gh issue list: {}", e))?;
-
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).to_string());
-    }
-
-    serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("Failed to parse gh issue list output: {}", e))
+fn execute_gh(path: Option<&str>, args: &[String]) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("gh");
+    command.args(args);
+    if let Some(path) = path { command.current_dir(path); }
+    let output = run_bounded(&mut command, GH_TIMEOUT)?;
+    if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_string()); }
+    Ok(output.stdout)
 }
 
-fn list_prs() -> Result<Vec<GhPullRequest>, String> {
-    let output = run_bounded(Command::new("gh")
-        .args([
-            "pr",
-            "list",
-            "--limit",
-            "30",
-            "--json",
-            "number,title,state,url,headRefName",
-        ]), GH_TIMEOUT)
-        .map_err(|e| format!("Failed to execute gh pr list: {}", e))?;
+fn list_items(kind: &str, path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+    let fields = if kind == "pr" { "number,title,state,url,author,createdAt,comments,headRefName,isDraft,statusCheckRollup" } else { "number,title,state,url,author,createdAt,comments" };
+    let mut args: Vec<String> = [kind, "list", "--limit", "100", "--json", fields, "--state", state.as_deref().unwrap_or("open")].iter().map(|s| s.to_string()).collect();
+    if let Some(q) = query.filter(|q| !q.trim().is_empty()) { args.extend(["--search".into(), q]); }
+    if assigned.unwrap_or(false) { args.extend(["--assignee".into(), "@me".into()]); }
+    let output = execute_gh(path.as_deref(), &args)?;
+    serde_json::from_slice(&output).map_err(|e| format!("Failed to parse GitHub list: {e}"))
+}
 
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).to_string());
-    }
+#[tauri::command]
+pub async fn gh_get_detail(project_path: String, kind: String, number: u64) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if kind != "issue" && kind != "pr" { return Err("Invalid GitHub item type".into()); }
+        let fields = if kind == "pr" { "number,title,state,author,body,labels,assignees,milestone,comments,createdAt,url,baseRefName,headRefName,isDraft,mergeable,reviewDecision,statusCheckRollup,files,additions,deletions" } else { "number,title,state,author,body,labels,assignees,milestone,comments,createdAt,url" };
+        let args = vec![kind, "view".into(), number.to_string(), "--json".into(), fields.into()];
+        serde_json::from_slice(&execute_gh(Some(&project_path), &args)?).map_err(|e| format!("Failed to parse GitHub detail: {e}"))
+    }).await.map_err(|e| e.to_string())?
+}
 
-    serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("Failed to parse gh pr list output: {}", e))
+#[tauri::command]
+pub async fn gh_item_action(project_path: String, kind: String, number: u64, action: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let args = match (kind.as_str(), action.as_str()) {
+            ("pr", "checkout") => vec!["pr", "checkout"],
+            ("pr", "ready") => vec!["pr", "ready"],
+            ("pr", "reopen") => vec!["pr", "reopen"],
+            ("issue", "reopen") => vec!["issue", "reopen"],
+            _ => return Err("Unsupported GitHub action".into()),
+        };
+        let mut args: Vec<String> = args.into_iter().map(String::from).collect();
+        args.push(number.to_string());
+        execute_gh(Some(&project_path), &args).map(|_| ())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
