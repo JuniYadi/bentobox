@@ -46,6 +46,9 @@ test("[ADR-0027.D1] selecting a project session opens that session", async () =>
   await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: [session] }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={(id) => { selected = id; }} onCreateSession={() => {}} /></SidebarProvider>));
   expect(container.textContent).toContain("main");
   expect(container.querySelector('[aria-label="running"]')).not.toBeNull();
+  const nestedItems = [...container.querySelectorAll("li li")];
+  expect(nestedItems).toHaveLength(2);
+  expect(nestedItems.every((item) => item.parentElement?.tagName === "UL")).toBe(true);
   await act(async () => container.querySelector<HTMLButtonElement>('button[title="Build feature"]')!.click());
   expect(selected).toBe(7);
   await act(async () => root.unmount());
