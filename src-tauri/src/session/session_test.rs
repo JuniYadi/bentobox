@@ -12,7 +12,7 @@ fn store() -> (Store, std::path::PathBuf) {
     (store, root)
 }
 fn task(id: &str, dependencies: &[&str]) -> PlanTask {
-    PlanTask { id: id.into(), title: id.into(), team: "team".into(), harness: "harness".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: dependencies.iter().map(|s| (*s).into()).collect(), estimated_tokens: Some(100), status: String::new(), pinned: false, prompt: None }
+    PlanTask { id: id.into(), title: id.into(), team: "team".into(), harness: "harness".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: dependencies.iter().map(|s| (*s).into()).collect(), estimated_tokens: Some(100), status: String::new(), pinned: false, prompt: None, base_branch: None }
 }
 fn cleanup(root: &std::path::Path) { std::fs::remove_dir_all(root).unwrap(); }
 

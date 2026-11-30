@@ -3,6 +3,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
+// @adr ADR-0038.D5
+pub mod dispatch;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LineRange {

@@ -875,7 +875,7 @@ impl Runner {
         let first_attempt = workspace.is_none();
         let (cwd, branch) = if let Some(existing) = workspace.as_ref() { existing.clone() } else if task.worktree && crate::project::is_git_repo(&root) {
             let (base, limit, projects) = self.store.worktree_config()?;
-            let worktree = workspace::create_configured(&root, &task.id, "HEAD", true, base.as_deref(), limit, &projects)?.ok_or("worktree creation disabled")?.worktree;
+            let worktree = workspace::create_configured(&root, &task.id, task.base_branch.as_deref().unwrap_or("HEAD"), true, base.as_deref(), limit, &projects)?.ok_or("worktree creation disabled")?.worktree;
             (PathBuf::from(worktree.path).canonicalize().map_err(|e| e.to_string())?, worktree.branch)
         } else { (root, None) };
         *workspace = Some((cwd.clone(), branch.clone()));
@@ -907,7 +907,7 @@ impl Runner {
         }
         let follow_up_text = retry.as_ref().filter(|(_, initial)| !initial).map(|(text, _)| text.clone());
         let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.len() == 1 && task.files.is_empty()).unwrap_or(false);
-        let mut prompt = if let Some(text) = follow_up_text { text } else if is_single_task_chat {
+        let mut prompt = if let Some(text) = follow_up_text { text } else if let Some(envelope) = task.prompt.clone() { envelope } else if is_single_task_chat {
             task.title.clone()
         } else {
             let mut wrapped = format!("Goal: {}\n", task.title);

@@ -16,7 +16,7 @@ fn running_and_review_worktrees_are_never_pruned() { // [ADR-0030.D4]
     std::fs::write(std::path::Path::new(&inactive.worktree.path).join("unsaved"), "precious").unwrap();
     let store = Store::open(dir.join("store.sqlite")).unwrap();
     let session = store.create_session("test").unwrap();
-    let review_task = PlanTask { id: "review".into(), title: "Review changes".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, status: "queued".into() };
+    let review_task = PlanTask { id: "review".into(), title: "Review changes".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, status: "queued".into() };
     let plan = session::propose(&store, session, vec![review_task]).unwrap();
     session::approve(&store, session, plan.revision).unwrap();
     session::transition(&store, session, "review", "running").unwrap();

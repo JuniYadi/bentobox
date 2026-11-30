@@ -343,6 +343,29 @@ pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_comm
     Ok(())
 }
 
+/// The managed worktree checked out on `bentobox/<task_id>` for this repository, if any.
+/// @adr ADR-0003.D1
+pub(crate) fn task_worktree(repo: &Path, task_id: &str) -> Result<Option<PathBuf>, String> {
+    validate_task_id(task_id)?;
+    let root = managed_root(repo)?;
+    let branch = format!("bentobox/{task_id}");
+    Ok(list_all(repo)?.into_iter().find(|item| item.branch.as_deref() == Some(&branch) && is_managed(&root, item)).map(|item| PathBuf::from(item.path)))
+}
+
+/// Paths with uncommitted (staged, unstaged or untracked) changes in `dir`.
+/// @adr ADR-0003.D1
+pub(crate) fn uncommitted(dir: &Path) -> Result<bool, String> {
+    Ok(!git(dir, &["status", "--porcelain", "--untracked-files=all"])?.trim().is_empty())
+}
+
+/// Files the task branch changed since it forked from the repository HEAD.
+/// @adr ADR-0003.D1
+pub(crate) fn branch_changed_files(repo: &Path, task_id: &str) -> Result<Vec<String>, String> {
+    validate_task_id(task_id)?;
+    let range = format!("HEAD...bentobox/{task_id}");
+    Ok(git(repo, &["diff", "--name-only", "--no-renames", "--diff-filter=d", &range])?.lines().filter(|line| !line.is_empty()).map(str::to_owned).collect())
+}
+
 /// Fingerprint of a repository's HEAD, status and the content of every changed or untracked path.
 /// Equal fingerprints mean nothing tracked or untracked (outside ignored paths) changed between them.
 /// @adr ADR-0003.D1

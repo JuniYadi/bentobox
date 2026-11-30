@@ -31,6 +31,9 @@ pub struct PlanTask {
     /// Exact prompt for the task's first turn, set by a dispatched handoff envelope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// Branch the task worktree starts from instead of HEAD, set by a dispatched handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
     pub status: String,
 }
 
