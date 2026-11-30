@@ -58,6 +58,29 @@ fn session_management_preserves_and_removes_data() {
     cleanup(&root);
 }
 
+// [ADR-0037.D6] Review work blocks deletion; deleting an inactive session removes only its own indexed events.
+#[test]
+fn session_deletion_preserves_active_and_unrelated_work() {
+    let (store, root) = store();
+    let target = store.create_session("active").unwrap();
+    let other = store.create_session("active").unwrap();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("INSERT INTO session_plans (session_id, plan) VALUES (?1, '{\"tasks\":[{\"status\":\"review\"}]}')", [target]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload) VALUES (?1, 'agent_message', '{\"text\":\"targetunique\"}')", [target]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload) VALUES (?1, 'agent_message', '{\"text\":\"otherunique\"}')", [other]).unwrap();
+    }
+    assert!(delete(&store, target).is_err());
+    assert_eq!(search(&store, "targetunique").unwrap()[0].session_id, Some(target));
+    store.connection().unwrap().execute("UPDATE session_plans SET plan = '{\"tasks\":[{\"status\":\"completed\"}]}' WHERE session_id = ?1", [target]).unwrap();
+    delete(&store, target).unwrap();
+    assert!(search(&store, "targetunique").unwrap().is_empty());
+    assert_eq!(search(&store, "otherunique").unwrap()[0].session_id, Some(other));
+    assert!(delete(&store, target).is_err());
+    drop(store);
+    cleanup(&root);
+}
+
 // [ADR-0022.D1] Session effort persists across reopen and unknown sessions are rejected.
 #[test]
 fn session_effort_persists() {
