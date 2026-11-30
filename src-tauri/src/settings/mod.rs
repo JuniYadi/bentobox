@@ -288,6 +288,8 @@ impl Store {
         }
         if let Some(team) = &settings.team {
             if team.trim().is_empty() { return Err("invalid project team: cannot be empty".into()); }
+            let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM teams WHERE id = ?1)", [team], |row| row.get(0)).map_err(|e| e.to_string())?;
+            if !exists { return Err(format!("unknown team: {team}")); }
         }
         conn.execute("INSERT INTO project_settings (project_id, harness, model, effort, team, worktree) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(project_id) DO UPDATE SET harness=excluded.harness, model=excluded.model, effort=excluded.effort, team=excluded.team, worktree=excluded.worktree", params![project_id, settings.harness, settings.model, settings.effort, settings.team, settings.worktree]).map_err(|e| e.to_string())?;
         Ok(())

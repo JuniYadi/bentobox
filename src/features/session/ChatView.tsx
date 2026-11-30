@@ -219,6 +219,7 @@ export function Chat({
   defaultTeam,
   onSubmitHandoff,
 }: ChatProps) {
+  const { teams } = useContext(RoutingContext);
   const [editedTasks, setEditedTasks] = useState<PlanTask[]>(plan?.tasks ?? []);
   const [planFeedback, setPlanFeedback] = useState<string>("");
 
@@ -382,7 +383,7 @@ export function Chat({
         )}
 
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
-          {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} onApprove={onApprove} onPlanChange={onPlanChange} harnesses={harnesses} pickerCatalogs={pickerCatalogs} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? session.team ?? undefined} />}
+          {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} onApprove={onApprove} onPlanChange={onPlanChange} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? session.team ?? undefined} />}
           {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} workspaceRoot={session.workspacePath} sessionTitle={session.title} availableSessions={availableSessions} onSubmitHandoff={onSubmitHandoff} />)}
           {task && plan?.tasks_started && (
             <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">

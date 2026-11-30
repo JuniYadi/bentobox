@@ -8,7 +8,7 @@ import {
   type ProjectSettings,
 } from "@/features/settings/api";
 import { settingsGet } from "@/features/settings/api";
-import { teamsList } from "@/features/teams/api";
+import { teamsList, type Team } from "@/features/teams/api";
 import {
   listDetectedHarnesses,
   agentListModels,
@@ -22,7 +22,7 @@ export interface ProjectSettingsPopoverProps {
   onClose: () => void;
   onToggle: () => void;
   harnesses?: DetectedHarness[];
-  availableTeams?: string[];
+  availableTeams?: Team[];
   onChanged?: (settings: ProjectSettings) => void;
 }
 
@@ -33,7 +33,7 @@ export function ProjectSettingsPopover({
   onClose,
   onToggle,
   harnesses,
-  availableTeams = ["Core", "Frontend", "Infrastructure"],
+  availableTeams,
   onChanged,
 }: ProjectSettingsPopoverProps) {
   const [settings, setSettings] = useState<ProjectSettings>({
@@ -51,6 +51,7 @@ export function ProjectSettingsPopover({
   const [globalEffort, setGlobalEffort] = useState<string | null>(null);
   const [globalTeam, setGlobalTeam] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [loadedTeams, setLoadedTeams] = useState<Team[]>([]);
 
   useEffect(() => {
     if (harnesses && harnesses.length > 0) {
@@ -88,6 +89,7 @@ export function ProjectSettingsPopover({
         if (!active) return;
         setGlobalEffort(typeof effort === "string" ? effort : null);
         setGlobalTeam(teams.find((team) => team.role === "orchestrator" && team.isDefault)?.name ?? null);
+        setLoadedTeams(teams);
         setSettings(projectSettings ?? { harness: null, model: null, effort: null, team: null, worktree: worktree === true });
       })
       .catch((error) => { if (active) { setLoadFailed(true); setSaveError(`Failed to load settings: ${String(error)}`); } })
@@ -225,10 +227,9 @@ export function ProjectSettingsPopover({
                   onChange={(e) => updateSetting({ team: e.target.value || null })}
                 >
                   <option value="">{globalTeam ? `Global default (${globalTeam})` : "(None)"}</option>
-                  {availableTeams.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
+                  {settings.team && !(availableTeams ?? loadedTeams).some((team) => team.id === settings.team) && <option value={settings.team} disabled>{settings.team} (unavailable)</option>}
+                  {(availableTeams ?? loadedTeams).map((team) => (
+                    <option key={team.id} value={team.id}>{team.name}</option>
                   ))}
                 </select>
               </label>

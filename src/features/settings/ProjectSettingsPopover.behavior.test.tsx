@@ -26,6 +26,8 @@ test("[ADR-0038.D3] an unconfigured project shows inherited defaults and Save pe
   const root = createRoot(container);
   await act(async () => root.render(<ProjectSettingsPopover projectId={1} isOpen onClose={() => {}} onToggle={() => {}} />));
   expect(container.textContent).toContain("Global default (high)");
+  expect([...container.querySelectorAll<HTMLSelectElement>('select[aria-label="Default team"] option')].map((option) => option.value)).toContain("default");
+  expect(container.textContent).not.toContain("Infrastructure");
   expect(container.textContent).toContain("Global default (Orchestrators)");
   expect(container.querySelector('[role="switch"][aria-label="Worktree isolation by default"]')?.getAttribute("aria-checked")).toBe("true");
   const save = [...container.querySelectorAll("button")].find((button) => button.textContent === "Save")!;

@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import type { Plan, PlanTask } from "./types";
 import { revisePlan } from "./api";
 import type { DetectedHarness, ModelCatalog } from "../agent/api";
+import type { Team } from "../teams/api";
 
 /** @adr ADR-0016.D3 */
 export const PLAN_COMPOSER_PLACEHOLDER = "Reply to revise the plan, or approve above…";
@@ -26,7 +27,7 @@ export interface PlanCardProps {
   onApprove: (revision: number) => void;
   onPlanChange?: (updatedPlan: Plan) => void;
   harnesses?: DetectedHarness[];
-  availableTeams?: string[];
+  availableTeams?: Team[];
   tasks?: PlanTask[];
   onTasksChange?: (tasks: PlanTask[]) => void;
   feedback?: string;
@@ -53,7 +54,7 @@ export function PlanCard({
   onApprove,
   onPlanChange,
   harnesses = [],
-  availableTeams = ["Core", "Frontend", "Infrastructure"],
+  availableTeams = [],
   tasks: propTasks,
   onTasksChange,
   feedback: propFeedback,
@@ -119,7 +120,7 @@ export function PlanCard({
     while (existingIds.has(`task-${counter}`)) {
       counter++;
     }
-    const targetTeam = defaultTeam || availableTeams[0] || "Core";
+    const targetTeam = defaultTeam || availableTeams[0]?.id || "";
     const targetHarness =
       defaultHarness ||
       harnesses.find((h) => h.runnable)?.capabilities.harness_id ||
@@ -304,10 +305,10 @@ export function PlanCard({
                       value={task.team}
                       onChange={(e) => updateTask(index, { team: e.target.value })}
                     >
-                      {availableTeams.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
+                      <option value="">No team</option>
+                      {task.team && !availableTeams.some((team) => team.id === task.team) && <option value={task.team} disabled>{task.team} (unavailable)</option>}
+                      {availableTeams.map((team) => (
+                        <option key={team.id} value={team.id}>{team.name}</option>
                       ))}
                     </select>
                   </label>

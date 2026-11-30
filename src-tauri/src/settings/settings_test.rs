@@ -119,6 +119,7 @@ fn activity_setting_validates_boolean() {
 fn project_settings_roundtrip() { // [ADR-0038.D3]
     let store = Store::open(":memory:").unwrap();
     store.connection().unwrap().execute("INSERT INTO projects (id, name, root_path) VALUES (1, 'p1', '/p1')", []).unwrap();
+    store.connection().unwrap().execute("INSERT INTO teams (id, name, role) VALUES ('Core', 'Core', 'orchestrator')", []).unwrap();
     assert!(store.project_settings_get(1).unwrap().is_none());
     store.project_settings_set(1, &ProjectSettings::default()).unwrap();
     assert!(!store.project_settings_get(1).unwrap().unwrap().worktree);
@@ -147,6 +148,14 @@ fn project_settings_rejects_missing_project() { // [ADR-0038.D3]
     let res = store.project_settings_set(999, &update);
     assert!(res.is_err());
     assert!(res.unwrap_err().contains("project not found"));
+}
+
+#[test]
+fn project_settings_rejects_unknown_team() { // [ADR-0038.D3]
+    let store = Store::open(":memory:").unwrap();
+    store.connection().unwrap().execute("INSERT INTO projects (id, name, root_path) VALUES (1, 'p1', '/p1')", []).unwrap();
+    let settings = ProjectSettings { team: Some("nonexistent".into()), ..Default::default() };
+    assert!(store.project_settings_set(1, &settings).unwrap_err().contains("unknown team"));
 }
 
 #[test]
