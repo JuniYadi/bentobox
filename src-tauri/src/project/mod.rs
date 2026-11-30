@@ -104,14 +104,14 @@ impl Store {
         let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
         if !exists { return Err("unknown project".into()); }
         if !force {
-            let running: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE s.project_id = ?1 AND t.state = 'running')", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
+            let running: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE s.project_id = ?1 AND t.state IN ('running', 'review'))", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
             let mut stmt = conn.prepare("SELECT p.plan FROM session_plans p JOIN sessions s ON s.id = p.session_id WHERE s.project_id = ?1").map_err(|e| e.to_string())?;
             let plans = stmt.query_map([id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
             let mut active = running;
             for plan in plans {
                 let plan: serde_json::Value = serde_json::from_str(&plan.map_err(|e| e.to_string())?).map_err(|e| format!("invalid persisted plan: {e}"))?;
                 let terminal = matches!(plan.get("phase").and_then(|p| p.as_str()), Some("Closed" | "Accepted" | "Rejected" | "Cancelled"));
-                let running_task = plan.get("tasks").and_then(|t| t.as_array()).is_some_and(|tasks| tasks.iter().any(|task| task.get("status").and_then(|s| s.as_str()) == Some("running")));
+                let running_task = plan.get("tasks").and_then(|t| t.as_array()).is_some_and(|tasks| tasks.iter().any(|task| matches!(task.get("status").and_then(|s| s.as_str()), Some("running" | "review"))));
                 active |= !terminal || running_task;
             }
             if active { return Err("cannot remove project while it has sessions that are not closed or tasks that are running".into()); }

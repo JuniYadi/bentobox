@@ -144,6 +144,31 @@ fn remove_protects_nonterminal_plan_or_running_task_and_permits_terminal_or_empt
     std::fs::remove_dir_all(root).unwrap();
 }
 
+// [ADR-0037.D6] Projects with tasks in review remain registered until those tasks finish.
+#[test]
+fn removal_rejects_review_tasks_in_persisted_plans_and_task_rows() {
+    let root = temp();
+    let repository = root.join("repository");
+    repo(&repository);
+    let marker = repository.join("keep.txt");
+    std::fs::write(&marker, "keep").unwrap();
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let (root_path, name) = repository_root(&repository).unwrap();
+    let project = store.add_project(&name, &root_path).unwrap();
+    let session = store.create_named_session("review", project.id, &root_path, false).unwrap();
+    store.mutate_plan(session.id, |_| Ok((r#"{"phase":"Closed","tasks":[{"status":"review"}]}"#.into(), ()))).unwrap();
+    assert!(store.remove_project(project.id, false).is_err());
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "keep");
+    store.mutate_plan(session.id, |_| Ok((r#"{"phase":"Closed","tasks":[{"status":"completed"}]}"#.into(), ()))).unwrap();
+    let task = store.create_task(session.id, "review", "review").unwrap();
+    assert!(store.remove_project(project.id, false).is_err());
+    store.connection().unwrap().execute("UPDATE tasks SET state = 'completed' WHERE id = ?1", [task]).unwrap();
+    store.remove_project(project.id, false).unwrap();
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "keep");
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 // [ADR-0016.D2] Project sessions expose persisted plan phase and task status.
 #[test]
 fn project_sessions_round_trip_plan_state() {
