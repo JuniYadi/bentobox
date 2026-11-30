@@ -425,15 +425,22 @@ export default function App() {
     try {
       const [defaultWorktree, defaultEffort, currentTeams] = await Promise.all([settingsGet("worktrees.default_opt_in"), settingsGet("routing.default_effort"), teamsList()]);
       const created = await createSession("New session", project.id, project.isGit && defaultWorktree === true, project.rootPath);
-      const effort = typeof defaultEffort === "string" ? defaultEffort : "medium";
-      await sessionSetEffort(created.id, effort); created.effort = effort;
+      // The session exists from here on, so a failed default is reported next to the new session and never hides it.
+      const partial: string[] = [];
+      if (typeof defaultEffort === "string") {
+        try { await sessionSetEffort(created.id, defaultEffort); created.effort = defaultEffort; }
+        catch (reason) { partial.push(`default effort (${String(reason)})`); }
+      }
       const defaultTeam = currentTeams.find((team) => team.role === "orchestrator" && team.isDefault);
-      if (defaultTeam) { await sessionSetTeam(created.id, defaultTeam.id); created.team = defaultTeam.id; }
+      if (defaultTeam) {
+        try { await sessionSetTeam(created.id, defaultTeam.id); created.team = defaultTeam.id; }
+        catch (reason) { partial.push(`default team (${String(reason)})`); }
+      }
       setTeams(currentTeams);
       const session = { ...created, subAgents: [] };
       setReopenPickerOnReturn(false); setOpenPickerSignal(0);
       setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); setView({ kind: "main" });
-      await reloadProjects(); setError(null);
+      await reloadProjects(); setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
     } catch (reason) { setError(`Could not create session: ${String(reason)}`); }
     finally { creatingSessionRef.current = false; setCreatingSession(false); }
   }
