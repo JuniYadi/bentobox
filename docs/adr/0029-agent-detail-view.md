@@ -3,19 +3,19 @@ adr: ADR-0029
 decisions:
   D1:
     title: Shell layout, breadcrumbs, and session navigation for sub-agent detail views
-    state: proposed
+    state: accepted
     paths: ["src/components/layout/**", "src/features/session/**", "src/features/agent-detail/**"]
     protected: false
     use_cases: [AGENT-1, AGENT-2]
   D2:
     title: Lifecycle actions, permission resolution, and steering for running sub-agents
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/runner/**", "src/features/runner/**", "src/features/agent-detail/**"]
     protected: false
     use_cases: [AGENT-3, AGENT-6, AGENT-7]
   D3:
     title: Inspector tabs, diff visualization, and real-time event streaming in the sub-agent view
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/db/**", "src-tauri/src/runner/**", "src/features/agent-detail/**", "src/features/runner/**"]
     protected: false
     use_cases: [AGENT-4, AGENT-5, AGENT-8, AGENT-9]

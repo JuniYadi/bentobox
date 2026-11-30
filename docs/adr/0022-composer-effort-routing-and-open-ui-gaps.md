@@ -15,7 +15,7 @@ decisions:
     use_cases: []
   D3:
     title: Read mode options from mode-category config options when the agent advertises no session modes
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/runner/**", "src/App.tsx", "src/features/session/**"]
     protected: false
     use_cases: []

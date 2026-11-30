@@ -127,3 +127,18 @@ Also seen, at lower priority:
 - U-M2 changes what ADR-0018.D4 shows in the chat, and U-M3 replaces the tab layout from ADR-0016.D4. Their tests must be updated, not re-pinned: the chat shows no raw event kinds, and the agent panel shows plan progress when the agent publishes a plan.
 - U-M3 needs the runner to record ACP `Plan` updates. U-M4 needs new `gh issue view` / `gh pr view` commands with the B3 timeout.
 - The five frames are `approved` and use example data. Data that no decision supports yet is marked in each frame's callouts and is not built until a decision covers it (ADR-0016.D1).
+
+## Acceptance of the frame ADRs (2026-11-30)
+
+The user accepted ADR-0027 to ADR-0038 and ADR-0022.D3 for implementation. Where two frame ADRs describe the same surface, the newer frame wins:
+
+- Chat: ADR-0034.D3 replaces the Activity card in ADR-0031.D1 (CHAT-2). The other CHAT items stand.
+- Agent view: ADR-0035 replaces the three inspector tabs in ADR-0029.D3 (AGENT-5, AGENT-8). ADR-0029.D1 and D2 stand, except that Stop asks for confirmation as in ADR-0035.D4 and ADR-0037.D2.
+- Plan: ADR-0038.D4 makes the edit and revise controls of ADR-0028.D2 (PLAN-2, PLAN-3) live. They show an unavailable reason only when the backend rejects the revision.
+- GitHub: ADR-0036 is the contract for issue and PR actions. The extra ADR-0027.D4 actions (Ready for review, Reopen, Review with agent, Resolve with agent, Remove worktree) are built on the same `gh` runner and session-start path.
+
+Open questions are answered as follows:
+
+- ADR-0028: an explicit harness and model on a task override the team chain for that task. A task assigned to a team uses the chain.
+- ADR-0030: key binding capture rejects combinations the OS reserves (⌘Q, ⌘W, ⌘H, ⌘M, ⌘Tab on macOS; Alt+F4, Alt+Tab, Ctrl+Alt+Delete on Windows and Linux). Worktree cleanup always asks for confirmation on every platform.
+- ADR-0038: discarding a worktree with uncommitted changes first writes a patch backup to the app data directory. Worktree isolation stays opt-in and follows the project default.

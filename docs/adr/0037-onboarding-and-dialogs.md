@@ -3,37 +3,37 @@ adr: ADR-0037
 decisions:
   D1:
     title: Provide first-run onboarding with native folder picker and detected harness status
-    state: proposed
+    state: accepted
     paths: ["src/features/project/**", "src/features/agent/**", "src-tauri/src/agent/**", "src-tauri/src/lib.rs", "src/App.tsx"]
     protected: false
     use_cases: [ONB-1, ONB-2]
   D2:
     title: Require explicit confirmation before destructive team deletion and agent execution cancellation
-    state: proposed
+    state: accepted
     paths: ["src/features/teams/**", "src/features/runner/**", "src-tauri/src/teams/**", "src-tauri/src/runner/**", "src/App.tsx"]
     protected: false
     use_cases: [ONB-3, ONB-4]
   D3:
     title: Render neutral skeleton layout loaders during project tree, chat, and agent panel initialization
-    state: proposed
+    state: accepted
     paths: ["src/components/ui/skeleton.tsx", "src/features/project/**", "src/features/session/**", "src/features/agent-detail/**", "src/App.tsx"]
     protected: false
     use_cases: [ONB-5]
   D4:
     title: Provide accessible icon controls, global shortcut listeners, and a keyboard shortcuts cheat sheet
-    state: proposed
+    state: accepted
     paths: ["src/components/**", "src/features/favorites/**", "src/features/settings/**", "src/App.tsx"]
     protected: false
     use_cases: [ONB-6, ONB-7, ONB-8, ONB-13]
   D5:
     title: Introduce a universal ⌘K command palette with full-text search across sessions, messages, and projects
-    state: proposed
+    state: accepted
     paths: ["src/features/session/**", "src-tauri/src/session/**", "src-tauri/src/db/**", "src/App.tsx"]
     protected: false
     use_cases: [ONB-9]
   D6:
     title: Dispatch native desktop notifications for permission requests and expose row context action menus
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/runner/**", "src-tauri/src/session/**", "src/features/runner/**", "src/features/session/**", "src/features/project/**", "src/App.tsx"]
     protected: false
     use_cases: [ONB-10, ONB-11, ONB-12]

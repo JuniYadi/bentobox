@@ -3,25 +3,25 @@ adr: ADR-0028
 decisions:
   D1:
     title: Show the live orchestrated plan and phase in chat
-    state: proposed
+    state: accepted
     paths: ["src/features/session/**", "src/components/layout/**"]
     protected: false
     use_cases: [PLAN-1]
   D2:
     title: Revise the plan and assign a harness per task
-    state: proposed
+    state: accepted
     paths: ["src/features/session/**", "src/features/agent/**", "src-tauri/src/session/**"]
     protected: false
     use_cases: [PLAN-2, PLAN-3]
   D3:
     title: Approve the displayed revision before starting its tasks
-    state: proposed
+    state: accepted
     paths: ["src/features/session/**", "src/features/runner/**", "src-tauri/src/session/**", "src-tauri/src/runner/**"]
     protected: false
     use_cases: [PLAN-4]
   D4:
     title: Preserve the surrounding session shell and its accessible controls
-    state: proposed
+    state: accepted
     paths: ["src/components/layout/**", "src/features/session/**", "src/features/picker/**", "src/features/github/**"]
     protected: false
     use_cases: [PLAN-5, PLAN-6, PLAN-7, PLAN-8, PLAN-9]

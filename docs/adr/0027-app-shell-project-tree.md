@@ -3,31 +3,31 @@ adr: ADR-0027
 decisions:
   D1:
     title: Render projects and nested sessions in the sidebar tree with native folder adding, session creation, search, and settings navigation
-    state: proposed
+    state: accepted
     paths: ["src/components/layout/ProjectTree.tsx", "src/features/project/**", "src-tauri/src/project/**", "src/features/teams/**", "src/features/settings/**"]
     protected: false
     use_cases: ["TREE-1", "TREE-2", "TREE-3", "TREE-4", "TREE-5"]
   D2:
     title: Support resizable, collapsible three-column layout geometry with proportional window scaling, keyboard toggles, and persisted state
-    state: proposed
+    state: accepted
     paths: ["src/components/layout/geometry.ts", "src/components/layout/keyboard.ts", "src/components/layout/RightPanel.tsx", "src/components/layout/Shell.tsx", "src/features/settings/**", "src-tauri/src/settings/**"]
     protected: false
     use_cases: ["TREE-6", "TREE-7"]
   D3:
     title: Render session chat and agent activity with in-line permission actions, composer routing, picker selection, and worktree isolation toggle
-    state: proposed
+    state: accepted
     paths: ["src/features/session/**", "src-tauri/src/session/**", "src/features/runner/**", "src-tauri/src/runner/**", "src/features/routing/**", "src/features/picker/**", "src/features/agent/**"]
     protected: false
     use_cases: ["TREE-8", "TREE-9", "TREE-10", "TREE-11", "TREE-12", "TREE-13"]
   D4:
     title: Inspect GitHub issues and pull requests in contextual right panel tabs with browser opening and item actions
-    state: proposed
+    state: accepted
     paths: ["src/features/github/**", "src-tauri/src/github/**"]
     protected: false
     use_cases: ["TREE-14", "TREE-15", "TREE-16"]
   D5:
     title: Display live harness readiness, token context usage, account quota, and GitHub CLI identity in the status bar
-    state: proposed
+    state: accepted
     paths: ["src/components/layout/StatusBar.tsx", "src/features/agent/**", "src/features/usage/**", "src/features/github/**", "src-tauri/src/agent/**", "src-tauri/src/usage/**", "src-tauri/src/github/**"]
     protected: false
     use_cases: ["TREE-17"]

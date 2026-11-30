@@ -3,25 +3,25 @@ adr: ADR-0036
 decisions:
   D1:
     title: Query GitHub issues and pull requests with text search, type toggles, state and assignment filters, and resilient error recovery
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/github/**", "src/features/github/**"]
     protected: false
     use_cases: ["GH-1", "GH-2", "GH-3", "GH-5"]
   D2:
     title: Inspect full issue and pull request detail with Markdown bodies, branch and review metadata, CI check rollups, and expandable discussion threads
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/github/**", "src/features/github/**"]
     protected: false
     use_cases: ["GH-4", "GH-6"]
   D3:
     title: Generate structured agent prompts from issue and pull request context, launch new sessions, inject composer prompts, check out branches, and open external browser links
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/github/**", "src-tauri/src/workspace/**", "src/features/github/**", "src/features/session/**"]
     protected: false
     use_cases: ["GH-7", "GH-8", "GH-9", "GH-10", "GH-11"]
   D4:
     title: Run GitHub CLI commands asynchronously with bounded timeout and non-interactive safeguards, keyboard navigation, and view preference persistence
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/github/**", "src/features/github/**"]
     protected: false
     use_cases: ["GH-12", "GH-13"]

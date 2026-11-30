@@ -25,20 +25,20 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0019](./0019-native-folder-picker-and-non-git-projects.md) | Native Folder Picker for Adding a Project, and Non-Git Projects | Accepted |
 | [0020](./0020-plain-chat-prompt-and-concise-replies.md) | Plain Chat Prompt and Concise Replies | Accepted |
 | [0021](./0021-per-session-model-selection.md) | Per-Session Model Selection | Accepted |
-| [0022](./0022-composer-effort-routing-and-open-ui-gaps.md) | Composer Effort Routing and Open UI Gaps | Partially accepted (D1, D2; D3 proposed) |
+| [0022](./0022-composer-effort-routing-and-open-ui-gaps.md) | Composer Effort Routing and Open UI Gaps | Accepted |
 | [0023](./0023-login-shell-path-for-gui-launch.md) | Login Shell PATH for GUI Launches | Accepted |
 | [0024](./0024-two-pane-composer-picker-with-effort-and-favorites.md) | Two-Pane Composer Picker with Effort and Favorites | Accepted |
 | [0025](./0025-harness-executable-overrides.md) | Harness Executable Overrides | Accepted |
 | [0026](./0026-precheck-bug-enhancement-and-ux-backlog.md) | Precheck Backlog: Bugs, Enhancements, UX and Design Frames | Accepted |
-| [0027](./0027-app-shell-project-tree.md) | App Shell and Project Tree Behavior Specification | Proposed |
-| [0028](./0028-plan-approval-card.md) | Plan Approval Card | Proposed |
-| [0029](./0029-agent-detail-view.md) | Sub-Agent Detail View and Inspector | Proposed |
-| [0030](./0030-settings-teams.md) | Settings Teams and Preferences | Proposed |
-| [0031](./0031-chat-session.md) | Chat Session Interface and Behavior Specification | Proposed |
-| [0032](./0032-composer-picker.md) | Composer Picker Specification (Harness, Model, Effort, and Favorites) | Proposed |
-| [0033](./0033-settings-harnesses.md) | Settings Harnesses Executable and Launcher Overrides | Proposed |
-| [0034](./0034-chat-v2.md) | Chat v2 Conversational Experience, Markdown Rendering, and Pinned Permissions | Proposed |
-| [0035](./0035-agent-progress-panel.md) | Agent Progress Panel | Proposed |
-| [0036](./0036-github-issue-pr-detail.md) | GitHub Issue and Pull Request Detail, Rich Metadata, and Agent Prompt Actions | Proposed |
-| [0037](./0037-onboarding-and-dialogs.md) | Onboarding and Dialogs Specification | Proposed |
-| [0038](./0038-plan-editing-and-worktrees.md) | Plan Editing, Worktree Lifecycle, and Prompt Handoff | Proposed |
+| [0027](./0027-app-shell-project-tree.md) | App Shell and Project Tree Behavior Specification | Accepted |
+| [0028](./0028-plan-approval-card.md) | Plan Approval Card | Accepted |
+| [0029](./0029-agent-detail-view.md) | Sub-Agent Detail View and Inspector | Accepted |
+| [0030](./0030-settings-teams.md) | Settings Teams and Preferences | Accepted |
+| [0031](./0031-chat-session.md) | Chat Session Interface and Behavior Specification | Accepted |
+| [0032](./0032-composer-picker.md) | Composer Picker Specification (Harness, Model, Effort, and Favorites) | Accepted |
+| [0033](./0033-settings-harnesses.md) | Settings Harnesses Executable and Launcher Overrides | Accepted |
+| [0034](./0034-chat-v2.md) | Chat v2 Conversational Experience, Markdown Rendering, and Pinned Permissions | Accepted |
+| [0035](./0035-agent-progress-panel.md) | Agent Progress Panel | Accepted |
+| [0036](./0036-github-issue-pr-detail.md) | GitHub Issue and Pull Request Detail, Rich Metadata, and Agent Prompt Actions | Accepted |
+| [0037](./0037-onboarding-and-dialogs.md) | Onboarding and Dialogs Specification | Accepted |
+| [0038](./0038-plan-editing-and-worktrees.md) | Plan Editing, Worktree Lifecycle, and Prompt Handoff | Accepted |

@@ -3,31 +3,31 @@ adr: ADR-0038
 decisions:
   D1:
     title: Shell navigation and agent drill-down preserve active session and worktree context
-    state: proposed
+    state: accepted
     paths: ["src/components/layout/**", "src/features/project/**", "src/features/runner/**", "src/features/agent-detail/**"]
     protected: false
     use_cases: [WT-1, WT-12]
   D2:
     title: Top-bar worktree popover provides full branch lifecycle controls, diff inspection, and stale detection
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/workspace/**", "src/features/workspace/**", "src/components/layout/**"]
     protected: false
     use_cases: [WT-2, WT-3, WT-4, WT-5, WT-6]
   D3:
     title: Per-project configuration stores defaults for task harness, model, effort, team, and worktree isolation
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/settings/**", "src-tauri/src/db/**", "src/features/settings/**", "src/features/session/**"]
     protected: false
     use_cases: [WT-7]
   D4:
     title: In-place plan editor enables direct task graph adjustments, feedback revisions, and explicit approval
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/session/**", "src/features/session/**"]
     protected: false
     use_cases: [WT-8, WT-9, WT-10]
   D5:
     title: Modal prompt handoff builder packages completed task context with live rendered envelope preview
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/handoff/**", "src/features/handoff/**", "src/features/session/**"]
     protected: false
     use_cases: [WT-11]
