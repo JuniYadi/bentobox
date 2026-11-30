@@ -24,9 +24,9 @@ fn usage_aggregates_by_session_and_task() {
     let session = store.create_session("active").unwrap();
     let task_a = store.create_task(session, "a", "active").unwrap();
     let task_b = store.create_task(session, "b", "active").unwrap();
-    record(&store, session, Some(task_a), usage("a", 10, 3, Some(ReportedCost { amount: 0.2, currency: "USD".into() }))).unwrap();
-    record(&store, session, Some(task_b), usage("b", 5, 7, None)).unwrap();
-    record(&store, session, None, usage("c", 2, 1, None)).unwrap();
+    record(&store, session, Some(task_a), usage("a", 10, 3, Some(ReportedCost { amount: 0.2, currency: "USD".into() })), None).unwrap();
+    record(&store, session, Some(task_b), usage("b", 5, 7, None), None).unwrap();
+    record(&store, session, None, usage("c", 2, 1, None), None).unwrap();
     let usage = aggregate(&store, session).unwrap();
     assert_eq!((usage.total.input_tokens, usage.total.output_tokens), (17, 11));
     assert_eq!(usage.total.costs["USD"], 0.2);
@@ -43,7 +43,7 @@ fn usage_survives_persistence_round_trip_and_redaction() {
     let store = Store::open(&path).unwrap();
     let session = store.create_session("active").unwrap();
     let task = store.create_task(session, "work", "active").unwrap();
-    record(&store, session, Some(task), usage("round-trip", 41, 9, None)).unwrap();
+    record(&store, session, Some(task), usage("round-trip", 41, 9, None), None).unwrap();
     let event = store.events(session, 0, 10).unwrap().remove(0);
     assert_eq!(event.payload["input_tokens"], 41);
     assert_eq!(event.payload["output_tokens"], 9);
@@ -101,7 +101,7 @@ fn aggregate_skips_malformed_reports() {
     store.append_event(session, None, USAGE_EVENT, missing_id).unwrap();
     let invalid_cost = usage("invalid-cost", 100, 100, Some(ReportedCost { amount: -1.0, currency: "USD".into() }));
     store.append_event(session, None, USAGE_EVENT, serde_json::to_value(invalid_cost).unwrap()).unwrap();
-    record(&store, session, None, usage("same", 4, 5, None)).unwrap();
+    record(&store, session, None, usage("same", 4, 5, None), None).unwrap();
     let result = aggregate(&store, session).unwrap();
     assert_eq!(result.skipped_events, 4);
     assert_eq!(result.reported_events, 1);
@@ -115,12 +115,12 @@ fn aggregate_deduplicates_report_ids_per_session() {
     let session = store.create_session("active").unwrap();
     let other = store.create_session("active").unwrap();
     let task = store.create_task(session, "work", "active").unwrap();
-    record(&store, session, Some(task), usage("shared", 3, 4, Some(ReportedCost { amount: 0.5, currency: "USD".into() }))).unwrap();
+    record(&store, session, Some(task), usage("shared", 3, 4, Some(ReportedCost { amount: 0.5, currency: "USD".into() })), None).unwrap();
     for _ in 0..PAGE_SIZE {
         store.append_event(session, None, "other", json!({})).unwrap();
     }
-    record(&store, session, None, usage("shared", 30, 40, Some(ReportedCost { amount: 5.0, currency: "USD".into() }))).unwrap();
-    record(&store, other, None, usage("shared", 7, 8, None)).unwrap();
+    record(&store, session, None, usage("shared", 30, 40, Some(ReportedCost { amount: 5.0, currency: "USD".into() })), None).unwrap();
+    record(&store, other, None, usage("shared", 7, 8, None), None).unwrap();
     let result = aggregate(&store, session).unwrap();
     assert_eq!((result.total.input_tokens, result.total.output_tokens), (3, 4));
     assert_eq!(result.total.costs["USD"], 0.5);
@@ -136,10 +136,10 @@ fn record_rejects_invalid_metadata() {
     let store = Store::open(":memory:").unwrap();
     let session = store.create_session("active").unwrap();
     let mut report = usage("", 1, 2, None);
-    assert!(record(&store, session, None, report.clone()).is_err());
+    assert!(record(&store, session, None, report.clone(), None).is_err());
     report.report_id = "id".into();
     report.support_status = "unavailable".into();
-    assert!(record(&store, session, None, report).is_err());
+    assert!(record(&store, session, None, report, None).is_err());
     assert!(store.events(session, 0, 10).unwrap().is_empty());
 }
 
@@ -149,8 +149,78 @@ fn empty_usage_is_distinct_from_reported_zero() {
     let store = Store::open(":memory:").unwrap();
     let session = store.create_session("active").unwrap();
     assert_eq!(aggregate(&store, session).unwrap().reported_events, 0);
-    record(&store, session, None, usage("zero", 0, 0, None)).unwrap();
+    record(&store, session, None, usage("zero", 0, 0, None), None).unwrap();
     let result = aggregate(&store, session).unwrap();
     assert_eq!(result.reported_events, 1);
     assert_eq!((result.total.input_tokens, result.total.output_tokens), (0, 0));
+}
+
+#[test]
+fn usage_aggregates_by_plan_task_id_string() {
+    // [ADR-0035.D3] Usage events record plan task ID and aggregate into tasks_by_plan_id.
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    record(
+        &store,
+        session,
+        None,
+        usage("u1", 100, 20, Some(ReportedCost { amount: 0.05, currency: "USD".into() })),
+        Some("plan-task-alpha".into()),
+    ).unwrap();
+    record(
+        &store,
+        session,
+        None,
+        usage("u2", 50, 10, Some(ReportedCost { amount: 0.02, currency: "USD".into() })),
+        Some("plan-task-alpha".into()),
+    ).unwrap();
+    record(
+        &store,
+        session,
+        None,
+        usage("u3", 300, 40, None),
+        Some("plan-task-beta".into()),
+    ).unwrap();
+
+    let result = aggregate(&store, session).unwrap();
+    assert_eq!(result.total.input_tokens, 450);
+    assert_eq!(result.total.output_tokens, 70);
+    assert_eq!(result.tasks_by_plan_id.len(), 2);
+
+    let alpha = result.tasks_by_plan_id.get("plan-task-alpha").expect("alpha usage");
+    assert_eq!(alpha.input_tokens, 150);
+    assert_eq!(alpha.output_tokens, 30);
+    assert_eq!(alpha.costs.get("USD"), Some(&0.07));
+
+    let beta = result.tasks_by_plan_id.get("plan-task-beta").expect("beta usage");
+    assert_eq!(beta.input_tokens, 300);
+    assert_eq!(beta.output_tokens, 40);
+    assert!(beta.costs.is_empty(), "unknown cost must be absent, never 0");
+}
+
+#[test]
+fn acp_usage_updates_take_latest_snapshot_per_task_without_overstating() {
+    // [ADR-0035.D3] ACP UsageUpdate events are cumulative context and cost snapshots, not increments.
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+
+    let mut u1 = usage("acp-1", 1000, 0, Some(ReportedCost { amount: 0.10, currency: "USD".into() }));
+    u1.provenance = "acp_usage_update".into();
+    record(&store, session, None, u1, Some("task-snap".into())).unwrap();
+
+    let mut u2 = usage("acp-2", 2500, 0, Some(ReportedCost { amount: 0.25, currency: "USD".into() }));
+    u2.provenance = "acp_usage_update".into();
+    record(&store, session, None, u2, Some("task-snap".into())).unwrap();
+
+    let result = aggregate(&store, session).unwrap();
+    assert_eq!(result.total.input_tokens, 0);
+    assert!(!result.total.tokens_reported);
+    // [ADR-0002.D1] Consumers must be able to distinguish unavailable tokens from a reported zero.
+    assert_eq!(serde_json::to_value(&result.total).unwrap()["tokens_reported"], false);
+    assert_eq!(result.total.costs.get("USD"), Some(&0.25));
+
+    let task_totals = result.tasks_by_plan_id.get("task-snap").expect("task-snap totals");
+    assert_eq!(task_totals.input_tokens, 0);
+    assert!(!task_totals.tokens_reported);
+    assert_eq!(task_totals.costs.get("USD"), Some(&0.25));
 }

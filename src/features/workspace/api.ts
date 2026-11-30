@@ -26,3 +26,22 @@ export function listWorktrees(repoPath: string, enabled: boolean): Promise<Workt
 export function removeWorktree(repoPath: string, taskId: string, force: boolean, enabled: boolean): Promise<void> {
   return invoke("remove_worktree", { repoPath, taskId, force, enabled });
 }
+
+/** @adr ADR-0035.D4 */
+export function openWorktreeInEditor(path: string): Promise<void> {
+  return invoke("open_worktree_in_editor", { path });
+}
+
+/** @adr ADR-0035.D4 */
+export type EditorBlock = "no_editor" | "editor_missing" | "invalid_worktree";
+
+/** @adr ADR-0035.D4 */
+export interface EditorStatus {
+  available: boolean;
+  reason: EditorBlock | null;
+}
+
+/** @adr ADR-0035.D4 */
+export function worktreeEditorAvailable(path: string): Promise<EditorStatus> {
+  return invoke("worktree_editor_available", { path });
+}

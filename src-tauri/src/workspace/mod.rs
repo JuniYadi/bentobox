@@ -1,10 +1,13 @@
 // @adr ADR-0003.D1
 // @adr ADR-0026.D1
+// @adr ADR-0035.D4
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use crate::db::Store;
+use tauri::State;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Worktree {
@@ -185,6 +188,108 @@ pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_comm
     remove(repo, task_id, true, true)?;
     git(repo, &["branch", "-D", "--", &branch])?;
     Ok(())
+}
+
+pub(crate) fn resolve_editor(store: &Store) -> Option<(String, Vec<String>)> {
+    resolve_editor_with(
+        store,
+        std::env::var("VISUAL").ok().as_deref(),
+        std::env::var("EDITOR").ok().as_deref(),
+    )
+}
+
+pub(crate) fn resolve_editor_with(store: &Store, visual_env: Option<&str>, editor_env: Option<&str>) -> Option<(String, Vec<String>)> {
+    let configured = store.get_setting("general.editor").ok().flatten();
+    let command = configured.as_ref().and_then(|value| value.as_str()).filter(|value| !value.trim().is_empty())
+        .or_else(|| visual_env.filter(|value| !value.trim().is_empty()))
+        .or_else(|| editor_env.filter(|value| !value.trim().is_empty()))?;
+    let command = command.trim();
+    let parts = if Path::new(command).is_file() { vec![command.to_string()] } else { shell_words::split(command).ok()? };
+    let (program, args) = parts.split_first()?;
+    let name = Path::new(program).file_name()?.to_str()?;
+    if matches!(name, "vi" | "vim" | "nvim" | "nano" | "emacs" | "ed") { return None; }
+    Some((program.clone(), args.to_vec()))
+}
+
+fn editor_program_available(program: &str) -> bool {
+    if Path::new(program).components().count() > 1 {
+        crate::agent::is_executable(Path::new(program))
+    } else {
+        crate::agent::find_executable(program, &std::env::var_os("PATH").unwrap_or_default()).is_some()
+    }
+}
+
+pub(crate) fn validate_editor_path(store: &Store, path_str: &str) -> Result<PathBuf, String> {
+    let target = Path::new(path_str);
+    if !target.is_dir() {
+        return Err("path is not a valid directory".into());
+    }
+    let target_canonical = target.canonicalize().map_err(|e| format!("cannot canonicalize path: {e}"))?;
+
+    let conn = store.connection().map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare("SELECT root_path FROM projects").map_err(|e| e.to_string())?;
+    let project_roots: Vec<String> = stmt.query_map([], |row| row.get(0)).map_err(|e| e.to_string())?
+        .filter_map(Result::ok).collect();
+
+    for root in &project_roots {
+        let root_path = Path::new(root);
+        if let Ok(root_canonical) = root_path.canonicalize() {
+            if target_canonical == root_canonical {
+                return Ok(target_canonical);
+            }
+            if let Ok(managed) = managed_root(&root_canonical) {
+                if let Ok(managed_canonical) = managed.canonicalize() {
+                    if target_canonical.starts_with(&managed_canonical) && target_canonical != managed_canonical {
+                        return Ok(target_canonical);
+                    }
+                }
+            }
+        }
+    }
+
+    Err("path is not a registered project root or a managed worktree".into())
+}
+
+pub(crate) fn launch_editor_for_path(store: &Store, path_str: &str) -> Result<(), String> {
+    let canonical_path = validate_editor_path(store, path_str)?;
+    let (program, base_args) = resolve_editor(store).ok_or("no editor configured")?;
+    let mut cmd = Command::new(&program);
+    cmd.args(&base_args);
+    cmd.arg(&canonical_path);
+    let mut child = cmd.spawn().map_err(|e| format!("failed to launch editor {program}: {e}"))?;
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_worktree_in_editor(store: State<'_, Store>, path: String) -> Result<(), String> {
+    let store_clone = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || launch_editor_for_path(&store_clone, &path)).await.map_err(|e| e.to_string())?
+}
+
+/// Why the worktree cannot be opened in an editor; absent when it can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorBlock { NoEditor, EditorMissing, InvalidWorktree }
+
+#[derive(Debug, Serialize)]
+pub struct EditorStatus { pub available: bool, pub reason: Option<EditorBlock> }
+
+pub(crate) fn editor_status_with(store: &Store, path: &str, visual_env: Option<&str>, editor_env: Option<&str>) -> EditorStatus {
+    let reason = match resolve_editor_with(store, visual_env, editor_env) {
+        None => Some(EditorBlock::NoEditor),
+        Some((program, _)) if !editor_program_available(&program) => Some(EditorBlock::EditorMissing),
+        Some(_) if validate_editor_path(store, path).is_err() => Some(EditorBlock::InvalidWorktree),
+        Some(_) => None,
+    };
+    EditorStatus { available: reason.is_none(), reason }
+}
+
+#[tauri::command]
+pub async fn worktree_editor_available(store: State<'_, Store>, path: String) -> Result<EditorStatus, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || editor_status_with(&store, &path, std::env::var("VISUAL").ok().as_deref(), std::env::var("EDITOR").ok().as_deref()))
+        .await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
