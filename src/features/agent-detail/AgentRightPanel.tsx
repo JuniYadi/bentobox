@@ -49,6 +49,43 @@ const EDITOR_REASONS: Record<EditorBlock, string> = {
   invalid_worktree: "This worktree can no longer be opened",
 };
 
+const USAGE_DEBOUNCE_MS = 500;
+/** Numbers diff lines from the counts in each hunk header; lines outside a hunk (file headers) are never counted. */
+function numberDiff(diff: string): string {
+  let oldLine = 0;
+  let newLine = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
+  return diff.split("\n").map((line) => {
+    const hunk = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    if (hunk) {
+      oldLine = parseInt(hunk[1], 10);
+      oldLeft = hunk[2] === undefined ? 1 : parseInt(hunk[2], 10);
+      newLine = parseInt(hunk[3], 10);
+      newLeft = hunk[4] === undefined ? 1 : parseInt(hunk[4], 10);
+      return `      ${line}`;
+    }
+    if ((oldLeft <= 0 && newLeft <= 0) || line.startsWith("\\")) return `      ${line}`;
+    if (line.startsWith("+")) {
+      newLeft--;
+      return `     ${String(newLine++).padStart(4)} ${line}`;
+    }
+    if (line.startsWith("-")) {
+      oldLeft--;
+      return ` ${String(oldLine++).padStart(4)}      ${line}`;
+    }
+    oldLeft--;
+    newLeft--;
+    return ` ${String(oldLine++).padStart(4)} ${String(newLine++).padStart(4)} ${line}`;
+  }).join("\n");
+}
+
+/** Keeps sub-cent amounts visible instead of rounding them to 0.00. */
+function formatCost(currency: string, amount: number): string {
+  const digits = amount > 0 && amount < 0.01 ? 6 : 2;
+  return `${currency} ${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits })}`;
+}
+
 
 /** @adr ADR-0035.D1 */
 export function AgentRightPanel({
@@ -68,6 +105,7 @@ export function AgentRightPanel({
   const [editorError, setEditorError] = useState<string | null>(null);
   const [editorStatus, setEditorStatus] = useState<EditorStatus | null>(null);
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
+  const [openFiles, setOpenFiles] = useState<Record<string, boolean>>({});
   const [, setTick] = useState(0);
 
   const rawTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -75,20 +113,29 @@ export function AgentRightPanel({
   const rawModalRef = useRef<HTMLDivElement | null>(null);
 
 
+  // Keep the previous snapshot while refetching; only a different session clears it.
+  useEffect(() => {
+    setFetchedUsage(null);
+    setUsageError(null);
+  }, [session.id]);
+
   useEffect(() => {
     if (propUsage !== undefined) return;
     let cancelled = false;
-    setFetchedUsage(null);
-    setUsageError(null);
-    getSessionUsage(session.id)
-      .then((data) => {
-        if (!cancelled) setFetchedUsage(data);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setUsageError(err instanceof Error ? err.message : String(err));
-      });
+    const timer = setTimeout(() => {
+      getSessionUsage(session.id)
+        .then((data) => {
+          if (cancelled) return;
+          setFetchedUsage(data);
+          setUsageError(null);
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) setUsageError(err instanceof Error ? err.message : String(err));
+        });
+    }, USAGE_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [session.id, propUsage, events?.length]);
 
@@ -461,7 +508,7 @@ export function AgentRightPanel({
           ) : (
             <div className="space-y-1.5">
               {fileChanges.map((file) => (
-                <details key={file.path} className="group">
+                <details key={file.path} className="group" open={openFiles[file.path] === true} onToggle={(e) => { const isOpen = e.currentTarget.open; setOpenFiles((prev) => (prev[file.path] === isOpen ? prev : { ...prev, [file.path]: isOpen })); }}>
                   <summary className="flex min-h-7 cursor-pointer items-center gap-2 select-none">
                     <span className="text-muted-foreground">›</span>
                     <span className="min-w-0 flex-1 truncate font-mono text-meta" title={file.path}>
@@ -471,38 +518,13 @@ export function AgentRightPanel({
                       {file.additions === null || file.deletions === null ? "Counts unavailable" : `+${file.additions} −${file.deletions}`}
                     </span>
                   </summary>
-                  <div className="mb-2 rounded-md border border-border bg-background p-2">
-                    <pre className="overflow-x-auto whitespace-pre font-mono text-meta">
-                      {(() => {
-                        if (!file.diff) return "No diff content";
-                        const lines = file.diff.split("\n");
-                        let oldLine = 1;
-                        let newLine = 1;
-                        let inHunk = false;
-                        return lines.map((line) => {
-                          const hunkMatch = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-                          if (hunkMatch) {
-                            oldLine = parseInt(hunkMatch[1], 10);
-                            newLine = parseInt(hunkMatch[2], 10);
-                            inHunk = true;
-                            return `      ${line}`;
-                          }
-                          if (!inHunk) return `      ${line}`;
-                          if (line.startsWith("+")) {
-                            const num = String(newLine++).padStart(4);
-                            return `     ${num} ${line}`;
-                          }
-                          if (line.startsWith("-")) {
-                            const num = String(oldLine++).padStart(4);
-                            return ` ${num}      ${line}`;
-                          }
-                          const oNum = String(oldLine++).padStart(4);
-                          const nNum = String(newLine++).padStart(4);
-                          return ` ${oNum} ${nNum} ${line}`;
-                        }).join("\n");
-                      })()}
-                    </pre>
-                  </div>
+                  {openFiles[file.path] === true && (
+                    <div className="mb-2 rounded-md border border-border bg-background p-2">
+                      <pre className="overflow-x-auto whitespace-pre font-mono text-meta">
+                        {file.diff ? numberDiff(file.diff) : "No diff content"}
+                      </pre>
+                    </div>
+                  )}
                 </details>
               ))}
             </div>
@@ -532,7 +554,7 @@ export function AgentRightPanel({
                   <span className="block text-meta text-muted-foreground">Cost</span>
                   <span>
                     {Object.entries(taskUsage.costs)
-                      .map(([currency, amount]) => `${currency} ${amount.toFixed(2)}`)
+                      .map(([currency, amount]) => formatCost(currency, amount))
                       .join(", ")}
                   </span>
                 </div>

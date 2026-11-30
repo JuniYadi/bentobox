@@ -64,6 +64,16 @@ const sampleTask: PlanTask = {
   estimated_tokens: 0,
 };
 
+/** Opens every changed-file section the way a click on its summary does. */
+async function openAll(container: HTMLElement) {
+  await act(async () => {
+    for (const details of container.querySelectorAll("details")) {
+      details.open = true;
+      details.dispatchEvent(new Event("toggle"));
+    }
+  });
+}
+
 describe("[ADR-0035.D1] Agent progress panel and card identity and plan", () => {
   test("[ADR-0035.D1] renders plan checklist k of n and shows current work Now", async () => {
     const events: DbEvent[] = [
@@ -209,6 +219,8 @@ describe("[ADR-0035.D2] Grouped steps and per-file unified diffs", () => {
         />
       );
     });
+    expect(container.textContent).not.toContain("+line 4");
+    await openAll(container);
 
     expect(container.textContent).toContain("Ran cargo test");
     expect(container.textContent).toContain("failures: 2; passed: 10");
@@ -269,6 +281,9 @@ describe("[ADR-0035.D2] Grouped steps and per-file unified diffs", () => {
         />
       );
     });
+    // Diffs render only for opened files; a collapsed file keeps its counts but not its diff.
+    expect(container.querySelector("pre")).toBeNull();
+    await openAll(container);
 
     expect(container.textContent).toContain("src/file.rs");
     // Aggregated counts: +2 −1
@@ -445,6 +460,78 @@ describe("[ADR-0035.D4] Stop confirmation and editor actions", () => {
     expect(invoke).toHaveBeenCalledWith("worktree_editor_available", { path: "/tmp/test/.bentobox-worktrees/t1" }, undefined);
     await act(async () => { root.unmount(); });
     container.remove();
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  });
+});
+
+describe("[ADR-0035.D2, ADR-0035.D3] diff headers, small costs and usage refresh", () => {
+  async function mountPanel(events: DbEvent[], usage?: SessionUsage | null) {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const render = (next: DbEvent[]) => act(async () => {
+      root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={next} {...(usage === undefined ? {} : { usage })} />);
+    });
+    await render(events);
+    return { container, render, async unmount() { await act(async () => root.unmount()); container.remove(); } };
+  }
+  const fileEvent = (id: number, diff: string, additions: number, deletions: number): DbEvent => ({
+    id, session_id: 1, task_id: null, kind: "file_changed", created_at: "2026-11-30T10:00:00Z",
+    payload: { plan_task_id: sampleTask.id, path: "src/a.ts", diff, additions, deletions },
+  });
+
+  test("[ADR-0035.D2] file headers are not numbered and a deleted line starting with -- keeps its number", async () => {
+    const diff = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -5,3 +5,2 @@\n ctx\n--- old comment\n+new";
+    const view = await mountPanel([fileEvent(1, diff, 1, 1)]);
+    await openAll(view.container);
+    const lines = view.container.querySelector("pre")!.textContent!.split("\n");
+    expect(lines[0]).toBe("      --- a/src/a.ts");
+    expect(lines[1]).toBe("      +++ b/src/a.ts");
+    expect(lines[3]).toMatch(/^\s+5\s+5 {1}\s?ctx$/);
+    expect(lines[4]).toMatch(/^\s+6\s+--- old comment$/);
+    expect(lines[5]).toMatch(/^\s+6 \+new$/);
+    await view.unmount();
+  });
+
+  test("[ADR-0035.D3] a cost below one cent is not shown as 0.00", async () => {
+    const usage: SessionUsage = { session_id: 1, total: { input_tokens: 1, output_tokens: 1, costs: {} }, tasks: {}, skipped_events: 0, reported_events: 1,
+      tasksByPlanId: { [sampleTask.id]: { input_tokens: 10, output_tokens: 5, costs: { USD: 0.0042, EUR: 1.5 } } } };
+    const view = await mountPanel([], usage);
+    expect(view.container.textContent).toContain("USD 0.0042");
+    expect(view.container.textContent).toContain("EUR 1.50");
+    await view.unmount();
+  });
+
+  test("[ADR-0035.D3] usage refetch is debounced and the previous value stays visible while it loads", async () => {
+    const snapshot: SessionUsage = { session_id: 1, total: { input_tokens: 1, output_tokens: 1, costs: {} }, tasks: {}, skipped_events: 0, reported_events: 1,
+      tasksByPlanId: { [sampleTask.id]: { input_tokens: 1234, output_tokens: 5, costs: {} } } };
+    const second = Promise.withResolvers<SessionUsage>();
+    let fetches = 0;
+    const invoke = mock((cmd: string) => {
+      if (cmd !== "get_session_usage") return Promise.resolve(undefined);
+      fetches++;
+      return fetches === 1 ? Promise.resolve(snapshot) : second.promise;
+    });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: { invoke } });
+    const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+    const event = (id: number) => fileEvent(id, "@@ -1 +1 @@\n+x", 1, 0);
+    const view = await mountPanel([event(1)]);
+    expect(view.container.textContent).toContain("Loading usage");
+    expect(fetches).toBe(0);
+    await wait(650);
+    expect(fetches).toBe(1);
+    expect(view.container.textContent).toContain("1,234");
+
+    // A burst of events produces one refetch, and the old numbers stay on screen until it answers.
+    await view.render([event(1), event(2)]);
+    await view.render([event(1), event(2), event(3)]);
+    await view.render([event(1), event(2), event(3), event(4)]);
+    expect(fetches).toBe(1);
+    await wait(650);
+    expect(fetches).toBe(2);
+    expect(view.container.textContent).toContain("1,234");
+    expect(view.container.textContent).not.toContain("Loading usage");
+    await view.unmount();
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   });
 });

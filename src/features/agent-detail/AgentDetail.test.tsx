@@ -861,7 +861,8 @@ describe("[ADR-0035.D1, ADR-0035.D2, ADR-0035.D3] AgentRightPanel unified progre
 
     expect(html).toContain("src-tauri/src/runner/events.rs");
     expect(html).toContain("+18 −3");
-    expect(html).toContain("+mod plan;");
+    // Diffs are rendered only when a file is opened.
+    expect(html).not.toContain("+mod plan;");
   });
   test("[ADR-0035.D2] groups adjacent matching calls while retaining output", () => {
     const events: DbEvent[] = ["first output", "second output"].map((output, index) => ({
