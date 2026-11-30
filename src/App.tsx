@@ -13,7 +13,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Dialog } from "radix-ui";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarProvider } from "./components/ui/sidebar";
 import { geometry, regionWidthCss, regionWidths, storedFraction } from "./components/layout/geometry";
-import { defaultShortcuts, resizedFraction, shortcut, type ShortcutBindings } from "./components/layout/keyboard";
+import { defaultShortcuts, isMacPlatform, resizedFraction, shortcut, type ShortcutBindings } from "./components/layout/keyboard";
 import { ProjectTree } from "./components/layout/ProjectTree";
 import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
@@ -386,7 +386,6 @@ export default function App() {
     return () => { subscribed = false; unlisten?.(); };
   }, []);
 
-  useEffect(() => { const element = chatScrollRef.current; if (element) element.scrollTop = element.scrollHeight; }, [events, activeSessionId, view.kind]);
 
   useEffect(() => {
     const resize = () => setWindowWidth(window.innerWidth);
@@ -398,7 +397,7 @@ export default function App() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (document.documentElement.dataset.recordingShortcut) return;
-      const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+      const mac = isMacPlatform();
       const action = shortcut(event, mac, { ...defaultShortcuts(mac), ...shortcuts });
       if (!action) return;
       if (action === "shortcuts" && event.target instanceof HTMLElement && (event.target.isContentEditable || !!event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"))) return;
@@ -698,7 +697,7 @@ export default function App() {
       }
     } finally { sendingRef.current = false; }
   }
-  const macShortcuts = /Mac|iPhone|iPad/.test(navigator.platform);
+  const macShortcuts = isMacPlatform();
   const shortcutModifier = macShortcuts ? "⌘" : "Ctrl+";
   const shortcutRows = [["Search", `${shortcutModifier}K`], ["New session", `${shortcutModifier}N`], ["Toggle sidebar", `${shortcutModifier}B`], ["Toggle agent panel", macShortcuts ? "⌥⌘B" : "Ctrl+Alt+B"], ["Settings", `${shortcutModifier},`], ["Keyboard shortcuts", `${shortcutModifier}/`]];
 

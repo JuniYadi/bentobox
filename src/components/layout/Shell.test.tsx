@@ -1,35 +1,40 @@
-import { describe, expect, mock, test } from "bun:test";
+import "./shell-dom.test-setup";
+import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import type { Root, createRoot as CreateRoot } from "react-dom/client";
 import App, { TopBar, applyRecentTitles, nextStateAfterCreate, withSessionTitle } from "../../App";
 import { Chat } from "../../features/session/ChatView";
 import { StatusBar, QuotaIndicators } from "./StatusBar";
 import { TooltipProvider } from "../ui/tooltip";
 import { Button } from "../ui/button";
-import { DropdownMenuItem } from "../ui/dropdown-menu";
-import { PlanCard } from "../../features/session/PlanCard";
-import { ComposerPicker } from "../../features/picker/ComposerPicker";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
+import type { ModelTarget } from "../../features/picker/selection";
 
-function findElement(node: React.ReactNode, predicate: (element: React.ReactElement<any>) => boolean): React.ReactElement<any> | null {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = findElement(child, predicate);
-      if (found) return found;
-    }
-    return null;
-  }
-  if (!React.isValidElement(node)) return null;
-  const element = node as React.ReactElement<any>;
-  return predicate(element) ? element : findElement(element.props.children, predicate);
+let createRoot: typeof CreateRoot;
+let root: Root | undefined;
+let host: HTMLDivElement;
+beforeAll(async () => { ({ createRoot } = await import("react-dom/client")); });
+afterEach(async () => { if (root) await React.act(async () => root?.unmount()); root = undefined; host?.remove(); });
+afterAll(async () => { await GlobalRegistrator.unregister(); });
+async function renderChat(element: React.ReactNode) {
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await React.act(async () => { root!.render(<TooltipProvider>{element}</TooltipProvider>); });
+  return host;
+}
+function pickerTrigger(): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+  if (!found) throw new Error("Picker trigger not found");
+  return found;
+}
+function button(text: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === text);
+  if (!found) throw new Error(`Button not found: ${text}`);
+  return found;
 }
 
-function capture<T>(component: (props: T) => React.ReactNode, props: T): React.ReactNode {
-  let result: React.ReactNode = null;
-  function Capture() { result = component(props); return null; }
-  renderToStaticMarkup(<Capture />);
-  return result;
-}
+
 
 describe("[ADR-0016.D2] session composer", () => {
   test("retains the supplied draft and makes unavailable execution explicit", () => {
@@ -74,7 +79,7 @@ describe("[ADR-0016.D2] session composer", () => {
 });
 
 describe("[ADR-0016.D3] plan in the shell", () => {
-  test("renders the plan composer placeholder and sends the displayed revision", () => {
+  test("renders the plan composer placeholder and sends the displayed revision", async () => {
     const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const task = { id: "t1", title: "First task", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const };
     const plan = { session_id: 1, revision: 17, phase: "Plan" as const, approved: false, estimated_tokens: null, tasks_started: false, tasks: [task, { ...task, id: "t2" }] };
@@ -83,11 +88,8 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat {...props} /></TooltipProvider>);
     expect(html).toContain('placeholder="Reply to revise the plan, or approve above…"');
     expect(html).toContain('data-revision="17"');
-    const card = findElement(capture(Chat, props), (element) => element.type === PlanCard);
-    expect(card).not.toBeNull();
-    const button = findElement(capture(PlanCard, card!.props), (element) => element.props.children === "Approve & build");
-    expect(button).not.toBeNull();
-    button!.props.onClick();
+    await renderChat(<Chat {...props} />);
+    await React.act(async () => button("Approve & build").click());
     expect(onApprove).toHaveBeenCalledTimes(1);
     expect(onApprove).toHaveBeenCalledWith(17);
   });
@@ -133,7 +135,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     expect(html).toContain("Automatic");
   });
 
-  test("[ADR-0018.D3] mode and always-allow controls dispatch their selected values", () => {
+  test("[ADR-0018.D3] mode and always-allow controls dispatch their selected values", async () => {
     const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
     const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
@@ -143,10 +145,11 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     ];
     const onMode = mock((_taskId: string, _modeId: string) => {});
     const onPermission = mock((_taskId: string, _requestId: string, _decision: "allow" | "deny" | "allow_always") => {});
-    const tree = capture(Chat, { session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false, onMode, onPermission });
-    const defaultModeItem = findElement(tree, (element) => element.type === DropdownMenuItem && findElement(element, (child) => child.props?.children === "Default") !== null);
-    defaultModeItem!.props.onClick();
-    findElement(tree, (element) => element.props.children === "Always allow")!.props.onClick();
+    await renderChat(<Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} onMode={onMode} onPermission={onPermission} />);
+    await React.act(async () => { button("Mode: Automatic").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const defaultModeItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === "Default");
+    expect(defaultModeItem).toBeDefined();
+    await React.act(async () => { (defaultModeItem as HTMLElement).click(); button("Always allow").click(); });
     expect(onMode).toHaveBeenCalledWith("t1", "default");
     expect(onPermission).toHaveBeenCalledWith("t1", "req", "allow_always");
   });
@@ -160,8 +163,8 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
     expect(html).toContain("Question");
     expect(html).toContain("Answer");
-    expect(html).toContain("Activity (");
-    expect(html).toContain("tool_call");
+    expect(html).toContain("Used 1 tool");
+    expect(html).not.toContain("tool_call");
     expect(html).not.toContain("Permission required");
     expect(html).toContain("Open agent");
   });
@@ -169,7 +172,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
   test("[ADR-0019.D2] disables worktree isolation for a non-git project", () => {
     const session = { id: 1, title: "Session", workspacePath: "/folder", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={null} nonGit busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
-    expect(html).toContain("Not a git repository: worktree isolation is unavailable");
+    expect(html).toContain("Unavailable: this project is not a Git repository.");
     expect(html).toMatch(/role="switch"[^>]*disabled/);
   });
 });
@@ -244,7 +247,7 @@ describe("[ADR-0016.D2] session telemetry", () => {
   });
 
 
-test("[ADR-0018.D3] mode picker reflects the latest mode change", () => {
+test("[ADR-0018.D3] mode picker reflects the latest mode change", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "review" as const };
   const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
@@ -252,13 +255,12 @@ test("[ADR-0018.D3] mode picker reflects the latest mode change", () => {
     { id: 1, session_id: 1, task_id: null, kind: "session_modes", payload: { plan_task_id: "t1", available: [{ id: "auto", name: "Automatic" }, { id: "default", name: "Default" }], current: "auto" }, created_at: "2026-11-28" },
     { id: 2, session_id: 1, task_id: null, kind: "session_mode_changed", payload: { plan_task_id: "t1", current: "default" }, created_at: "2026-11-28" },
   ];
-  const tree = capture(Chat, { session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
-  const modeBtn = findElement(tree, (element) => element.type === Button && findElement(element, (child) => typeof child.props?.children === "string" && child.props.children.includes("Mode: Default")) !== null);
-  expect(modeBtn).not.toBeNull();
+  const view = await renderChat(<Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} />);
+  expect(view.textContent).toContain("Mode: Default");
 });
 
-test("[ADR-0022.D1] live picker uses live model and effort advertisements rather than probe values", () => {
-  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+test("[ADR-0022.D1] live picker uses live model and effort advertisements rather than probe values", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: "new", team: null, subAgents: [] };
   const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
   const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
   const catalog = { status: "ready" as const, models: [{ id: "probe", name: "Probe" }], currentModel: null, note: null, effort: { configId: "thought", kind: "select" as const, options: [{ id: "old", name: "Old", description: null }], current: null } };
@@ -266,14 +268,26 @@ test("[ADR-0022.D1] live picker uses live model and effort advertisements rather
     { id: 1, session_id: 1, task_id: null, kind: "session_models", payload: { plan_task_id: "t1", available: [{ id: "live", name: "Live" }], current: "live" }, created_at: "2026-11-28" },
     { id: 2, session_id: 1, task_id: null, kind: "session_efforts", payload: { plan_task_id: "t1", configId: "thought", kind: "select", available: [{ id: "new", name: "New", description: null }], current: "new" }, created_at: "2026-11-28" },
   ];
-  const tree = capture(Chat, { session, plan, events, selectedHarness: "omp", modelCatalog: catalog, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
-  const picker = findElement(tree, (element) => element.type === ComposerPicker);
-  expect(picker?.props.catalogs.omp.models).toEqual([{ id: "live", name: "Live" }]);
-  expect(picker?.props.liveEffort.options.map((option: { id: string }) => option.id)).toEqual(["new"]);
+  const harnesses = [{ capabilities: { harness_id: "omp", display_name: "Oh My Pi", executable: "omp", transport: "acp" as const, transport_args: [], binary_version: "1", models: null, effort_levels: null, features: { session_lifecycle: true, events: true, tool_permissions: true, cancellation: true, resume_history: null, usage_context: true }, known_limitations: [] }, executable_path: "/bin/omp", runnable: true, launch_note: null }];
+  const onSelectPicker = mock((_harness: string, _model: ModelTarget, _effort: string | null) => {});
+  const render = (items: DbEvent[]) => <Chat session={session} plan={plan} events={items} harnesses={harnesses} selectedHarness="omp" modelCatalog={catalog} onSelectPicker={onSelectPicker} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} />;
+  const view = await renderChat(render(events));
+  expect(view.textContent).toContain("Oh My Pi · Live");
+  expect(pickerTrigger().textContent).toContain("Oh My Pi · Live · new");
+  await React.act(async () => pickerTrigger().click());
+  const options = view.querySelector('[role="listbox"][aria-label="Models"]');
+  expect(options?.textContent).toContain("Live");
+  expect(options?.textContent).not.toContain("Probe");
+  const live = [...view.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent?.includes("Live"));
+  expect(live).toBeDefined();
+  await React.act(async () => live!.click());
+  expect(onSelectPicker).toHaveBeenLastCalledWith("omp", "live", "new");
   const removed: DbEvent = { id: 3, session_id: 1, task_id: null, kind: "session_efforts", payload: { plan_task_id: "t1", configId: null, kind: null, available: [], current: null }, created_at: "2026-11-28" };
-  const updated = capture(Chat, { session, plan, events: [...events, removed], selectedHarness: "omp", modelCatalog: catalog, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false });
-  const updatedPicker = findElement(updated, (element) => element.type === ComposerPicker);
-  expect(updatedPicker?.props.liveEffort).toBeNull();
+  await React.act(async () => root!.render(<TooltipProvider>{render([...events, removed])}</TooltipProvider>));
+  await React.act(async () => pickerTrigger().click());
+  const liveAfterRemoval = [...view.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent?.includes("Live"));
+  await React.act(async () => liveAfterRemoval!.click());
+  expect(onSelectPicker).toHaveBeenLastCalledWith("omp", "live", null);
 });
 
 test("[ADR-0018.D4] renders flushed agent messages in order and shows working status", () => {
@@ -288,7 +302,7 @@ test("[ADR-0018.D4] renders flushed agent messages in order and shows working st
   const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
   expect(html.indexOf("Hello ")).toBeLessThan(html.indexOf("world"));
   expect(html).toContain("Agent working…");
-  expect(html).toContain("Activity (");
+  expect(html).not.toContain("tool_call");
 });
 
 test("[ADR-0018.D4] keeps agent replies on opposite sides of a user message separate", () => {
@@ -303,7 +317,7 @@ test("[ADR-0018.D4] keeps agent replies on opposite sides of a user message sepa
   expect(html).not.toContain("Agent working…");
 });
 
-test("[ADR-0018.D2] running and review chats offer Stop, Send and pending permission controls", () => {
+test("[ADR-0018.D2] running and review chats offer Stop, Send and pending permission controls", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const onStop = mock((_taskId: string) => {});
   const onPermission = mock((_taskId: string, _requestId: string, _decision: "allow" | "deny" | "allow_always") => {});
@@ -311,18 +325,15 @@ test("[ADR-0018.D2] running and review chats offer Stop, Send and pending permis
   for (const status of ["running", "review", "completed"] as const) {
     const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status };
     const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
-    const tree = capture(Chat, { session, plan, events, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "Follow up", onPromptChange: () => {}, error: null, loading: false, selectedHarness: "omp", onStop, onPermission });
-    const stop = findElement(tree, (element) => element.type === Button && element.props.children === "Stop");
-    const allow = findElement(tree, (element) => element.type === Button && element.props.children === "Allow");
-    const deny = findElement(tree, (element) => element.type === Button && element.props.children === "Deny");
-    expect(!!stop).toBe(status !== "completed");
+    const element = <Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Follow up" onPromptChange={() => {}} error={null} loading={false} selectedHarness="omp" onStop={onStop} onPermission={onPermission} />;
+    if (!root) await renderChat(element); else await React.act(async () => root!.render(<TooltipProvider>{element}</TooltipProvider>));
+    const stop = [...host.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Stop");
+    expect(Boolean(stop)).toBe(status !== "completed");
     if (status !== "completed") {
-      stop!.props.onClick();
-      expect(allow?.props.disabled).toBe(false);
-      expect(deny?.props.disabled).toBe(false);
-      allow!.props.onClick();
-      deny!.props.onClick();
-      expect(findElement(tree, (element) => element.type === Button && element.props.type === "submit")?.props.disabled).toBe(false);
+      expect(button("Allow").disabled).toBe(false);
+      expect(button("Deny").disabled).toBe(false);
+      await React.act(async () => { stop!.click(); button("Allow").click(); button("Deny").click(); });
+      expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
     }
   }
   expect(onStop).toHaveBeenCalledTimes(2);
@@ -373,31 +384,18 @@ test("[ADR-0018.D4] Send button has aria-label Send", () => {
   expect(html).toContain('aria-label="Send"');
 });
 
-test("[ADR-0020.D2] Concise toggle does not call sessionSetConcise on render and calls it with next value on toggle", () => {
+test("[ADR-0020.D2] Concise toggle does not call sessionSetConcise on render and calls it with next value on toggle", async () => {
   const onToggleConcise = mock(() => {});
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
-  const tree = capture(Chat, {
-    session,
-    plan: null,
-    busy: false,
-    onApprove: () => {},
-    onOpenAgent: () => {},
-    onToggleWorktree: () => {},
-    onToggleConcise,
-    onCreateSession: () => {},
-    prompt: "",
-    onPromptChange: () => {},
-    error: null,
-    loading: false,
-  });
+  await renderChat(<Chat session={session} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onToggleConcise={onToggleConcise} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} />);
 
   // Does not call on render
   expect(onToggleConcise).not.toHaveBeenCalled();
 
-  // Finds concise toggle switch and triggers change
-  const conciseSwitch = findElement(tree, (element) => element.props?.checked === false && typeof element.props?.onCheckedChange === "function");
-  expect(conciseSwitch).not.toBeNull();
-  conciseSwitch!.props.onCheckedChange(true);
+  const concise = [...host.querySelectorAll("label")].find((item) => item.textContent?.includes("Concise"));
+  const conciseSwitch = concise?.querySelector<HTMLButtonElement>('[role="switch"]');
+  expect(conciseSwitch).toBeDefined();
+  await React.act(async () => conciseSwitch!.click());
   expect(onToggleConcise).toHaveBeenCalledTimes(1);
 });
 
@@ -464,28 +462,7 @@ test("[ADR-0024.D1] composer displays the selected harness and default model", (
     },
   ];
 
-  const readyTree = capture(Chat, {
-    session,
-    plan: null,
-    busy: false,
-    onApprove: () => {},
-    onOpenAgent: () => {},
-    onToggleWorktree: () => {},
-    onCreateSession: () => {},
-    prompt: "",
-    onPromptChange: () => {},
-    error: null,
-    loading: false,
-    harnesses,
-    selectedHarness: "omp",
-    modelCatalog: {
-      status: "ready",
-      models: [{ id: "sonnet", name: "Sonnet" }],
-      currentModel: null,
-      note: null,
-      effort: null,
-    },
-  });
+  const readyTree = <Chat session={session} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} harnesses={harnesses} selectedHarness="omp" modelCatalog={{ status: "ready", models: [{ id: "sonnet", name: "Sonnet" }], currentModel: null, note: null, effort: null }} />;
   expect(renderToStaticMarkup(<TooltipProvider>{readyTree}</TooltipProvider>)).toContain("Oh My Pi · Default model");
 });
 

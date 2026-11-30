@@ -3145,3 +3145,85 @@ fn guarded_worktree_operation_serializes_runner_start() { // [ADR-0038.D2]
     start.join().unwrap();
     runner.shutdown();
 }
+
+// [ADR-0027.D3] Retrying a failed follow-up replays that follow-up's text and records a retry marker.
+#[test]
+fn runner_retry_replays_failed_turn_and_logs_retry_event() {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session, _control, _, task) = setup();
+        runner.store.create_task(session, "task", "failed").unwrap();
+        session::propose(&runner.store, session, vec![task]).unwrap();
+        session::approve(&runner.store, session, 1).unwrap();
+        session::transition(&runner.store, session, "task", "running").unwrap();
+        assert!(runner.retry(session, "task").is_err(), "retry rejects a running task");
+        session::transition(&runner.store, session, "task", "failed").unwrap();
+        let writer = EventWriter::new(runner.store.clone(), session, "task".into(), runner.emit.clone());
+        writer.append("user_message", json!({"text": "Do the task"})).unwrap();
+        writer.append("handoff", json!({"handoff": {"goal": "Do the task"}})).unwrap();
+        writer.append("agent_message", json!({"text": "First answer"})).unwrap();
+        writer.append("user_message", json!({"text": "Failed attempt prompt"})).unwrap();
+        writer.append("task_state", json!({"status": "failed", "reason": "error"})).unwrap();
+        runner.registry.lock().unwrap().running.clear();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session]).unwrap();
+        runner.launch = Arc::new(|_| Some(launch("inspect")));
+        runner.retry(session, "task").unwrap();
+        assert!(runner.retry(session, "task").is_err());
+        let events = wait_for(&runner.store, session, "agent_message", 2).await;
+        assert!(events.iter().any(|e| e.kind == "retry" && e.payload["text"] == "Failed attempt prompt"));
+        assert_eq!(events.iter().filter(|e| e.kind == "user_message").count(), 2);
+        assert_eq!(events.iter().filter(|e| e.kind == "handoff").count(), 1);
+        let response = events.iter().rev().find(|e| e.kind == "agent_message").unwrap();
+        let observed: serde_json::Value = serde_json::from_str(response.payload["text"].as_str().unwrap()).unwrap();
+        assert_eq!(observed["prompt"], "Failed attempt prompt");
+    });
+}
+
+// [ADR-0027.D3] Retrying the failed first turn keeps the Goal/Files/Worktree prompt and does not append another handoff.
+#[test]
+fn retried_first_turn_keeps_wrapper_and_single_handoff() {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session, _control, _, mut task) = setup();
+        task.files = vec!["src/a.rs".into()];
+        runner.store.create_task(session, "task", "failed").unwrap();
+        session::propose(&runner.store, session, vec![task]).unwrap();
+        session::approve(&runner.store, session, 1).unwrap();
+        session::transition(&runner.store, session, "task", "running").unwrap();
+        session::transition(&runner.store, session, "task", "failed").unwrap();
+        let writer = EventWriter::new(runner.store.clone(), session, "task".into(), runner.emit.clone());
+        writer.append("user_message", json!({"text": "Do the task"})).unwrap();
+        writer.append("handoff", json!({"handoff": {"goal": "Do the task", "files": [{"path": "src/a.rs"}]}})).unwrap();
+        writer.append("task_state", json!({"status": "failed", "reason": "error"})).unwrap();
+        runner.registry.lock().unwrap().running.clear();
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![cwd, session]).unwrap();
+        runner.launch = Arc::new(|_| Some(launch("inspect")));
+        runner.retry(session, "task").unwrap();
+        let events = wait_for(&runner.store, session, "agent_message", 1).await;
+        assert_eq!(events.iter().filter(|e| e.kind == "retry").count(), 1);
+        assert_eq!(events.iter().filter(|e| e.kind == "user_message").count(), 1);
+        assert_eq!(events.iter().filter(|e| e.kind == "handoff").count(), 1);
+        let response = events.iter().find(|e| e.kind == "agent_message").unwrap();
+        let observed: serde_json::Value = serde_json::from_str(response.payload["text"].as_str().unwrap()).unwrap();
+        let prompt = observed["prompt"].as_str().unwrap();
+        assert!(prompt.starts_with("Goal: Do the task\n"), "retry kept the Goal wrapper: {prompt}");
+        assert!(prompt.contains("\nFiles:\n- src/a.rs\n"), "retry kept the file list: {prompt}");
+        assert!(prompt.contains("\nWorktree: "), "retry kept the worktree line: {prompt}");
+    });
+}
+
+#[test]
+fn retry_marker_failure_rolls_back_task_transition() { // [ADR-0027.D3]
+    let (runner, session, _control, _, task) = setup();
+    session::propose(&runner.store, session, vec![task]).unwrap();
+    session::approve(&runner.store, session, 1).unwrap();
+    session::transition(&runner.store, session, "task", "running").unwrap();
+    session::transition(&runner.store, session, "task", "failed").unwrap();
+    let writer = EventWriter::new(runner.store.clone(), session, "task".into(), runner.emit.clone());
+    writer.append("user_message", json!({"text": "follow up"})).unwrap();
+    writer.append("task_state", json!({"status": "failed"})).unwrap();
+    runner.registry.lock().unwrap().running.clear();
+    runner.store.connection().unwrap().execute_batch("CREATE TRIGGER reject_retry BEFORE INSERT ON events WHEN NEW.kind = 'retry' BEGIN SELECT RAISE(ABORT, 'retry rejected'); END;").unwrap();
+    assert!(runner.retry(session, "task").is_err());
+    assert_eq!(runner.plan(session).unwrap().unwrap().tasks[0].status, "failed");
+    assert!(!runner.store.events(session, 0, 100).unwrap().iter().any(|event| event.kind == "retry"));
+}

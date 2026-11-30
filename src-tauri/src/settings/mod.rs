@@ -19,6 +19,7 @@ struct SettingDef { key: &'static str, value_type: SettingType }
 const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "routing.default_effort", value_type: SettingType::String },
     SettingDef { key: "routing.unavailable_action", value_type: SettingType::String },
+    SettingDef { key: "chat.show_activity", value_type: SettingType::Boolean },
     SettingDef { key: "settings.section", value_type: SettingType::String },
     SettingDef { key: "general.theme", value_type: SettingType::String },
     SettingDef { key: "general.editor", value_type: SettingType::String },

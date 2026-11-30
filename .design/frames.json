@@ -1525,7 +1525,7 @@
           "rules": [
             "Error banner remains visible at top until user takes action or error resolves"
           ],
-          "data": "none yet: needs session error recovery endpoint",
+          "data": "runnerRetry (src/features/runner/api.ts)",
           "adr": "ADR-0034.D1"
         },
         {
