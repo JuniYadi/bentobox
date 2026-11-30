@@ -10,7 +10,6 @@
 mod notify;
 // @adr ADR-0022.D3
 mod events;
-
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, LineDirection, schema::ProtocolVersion};
 use agent_client_protocol::v1::{
@@ -102,6 +101,8 @@ struct TaskControl {
     prompt_notify: Arc<tokio::sync::Notify>,
     abort: Mutex<Option<tokio::task::AbortHandle>>,
     preserve_worktree: AtomicBool,
+    /// Set only by a user Stop: the task's worktree and branch stay on disk until the session is cancelled or closed.
+    keep_worktree: AtomicBool,
     revision: u64,
     stop: watch::Sender<bool>,
 }
@@ -259,6 +260,7 @@ impl Runner {
                 prompt_notify: Arc::new(tokio::sync::Notify::new()),
                 abort: Mutex::new(None),
                 preserve_worktree: AtomicBool::new(false),
+                keep_worktree: AtomicBool::new(false),
                 revision: plan.revision,
                 stop,
             });
@@ -280,12 +282,9 @@ impl Runner {
 
     fn stop(&self, session_id: i64, task_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
-        let should_preserve = self.plan(session_id).ok().flatten().map_or(true, |plan| {
-            !plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "running" | "queued"))
-        });
-        if should_preserve {
-            control.preserve_worktree.store(true, Ordering::Relaxed);
-        }
+        // A task-level Stop never deletes the worktree (ADR-0035.D4); session cancel and accept clear this and clean up.
+        control.preserve_worktree.store(true, Ordering::Relaxed);
+        control.keep_worktree.store(true, Ordering::Relaxed);
         Self::stop_control(&control)
     }
 
@@ -333,6 +332,7 @@ impl Runner {
         };
         let mut failure = None;
         for (task_id, control) in &running {
+            control.keep_worktree.store(false, Ordering::Relaxed);
             let should_preserve = plan_before.as_ref().map_or(true, |plan| {
                 !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
             });
@@ -385,6 +385,7 @@ impl Runner {
         };
         let mut failure = None;
         for (task_id, control) in &running {
+            control.keep_worktree.store(false, Ordering::Relaxed);
             let should_preserve = plan_before.as_ref().map_or(true, |plan| {
                 !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
             });
@@ -666,7 +667,7 @@ impl Runner {
 
     async fn run_task(&self, session_id: i64, task: PlanTask, workspace_path: String, control: Arc<TaskControl>, stop: watch::Receiver<bool>) {
         let result = self.run_task_attempts(session_id, &task, &workspace_path, control.clone(), stop).await;
-        if *control.stop.borrow() {
+        if *control.stop.borrow() && !control.keep_worktree.load(Ordering::Relaxed) {
             let runner = self.clone();
             let mut cleanup_task = task.clone();
             if control.preserve_worktree.load(Ordering::Relaxed) { cleanup_task.status = "review".into(); }

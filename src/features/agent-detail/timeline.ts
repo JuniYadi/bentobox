@@ -188,8 +188,8 @@ export function buildTimeline(events: DbEvent[], task: PlanTask): TimelineItem[]
 }
 
 /**
- * Derives diff counts from the latest applied change for each file path.
- * Returns null if no applied file change contains diff information.
+ * Aggregates recorded diffs and retains latest legacy per-file snapshots.
+ * Returns null when counts are unavailable.
  *
  * @adr ADR-0016.D4
  */
@@ -201,6 +201,12 @@ export function deriveDiffStats(events: DbEvent[], task: PlanTask): { additions:
       ? event.payload as Record<string, JsonValue>
       : null;
     if (!payload || typeof payload.path !== "string") continue;
+    if (event.kind === "file_changed" && typeof payload.diff === "string") {
+      if (typeof payload.additions !== "number" || typeof payload.deletions !== "number") return null;
+      const previous = files.get(payload.path);
+      files.set(payload.path, { id: event.id, additions: (previous?.additions ?? 0) + payload.additions, deletions: (previous?.deletions ?? 0) + payload.deletions });
+      continue;
+    }
     const additions = payload.additions ?? payload.diff_additions;
     const deletions = payload.deletions ?? payload.diff_deletions;
     if (typeof additions !== "number" && typeof deletions !== "number") continue;
@@ -263,6 +269,24 @@ export function deriveTimer(events: DbEvent[], task: PlanTask): string | null {
   return null;
 }
 
+/** @adr ADR-0035.D1 */
+export function progressElapsed(events: DbEvent[], task: PlanTask, now: number): string | null {
+  const states = taskEvents(events, task).filter((event) => event.kind === "task_state" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload));
+  const start = states.find((event) => (event.payload as Record<string, JsonValue>).status === "running");
+  if (!start) return null;
+  const startMs = Date.parse(start.created_at);
+  if (!Number.isFinite(startMs)) return null;
+  let endMs = now;
+  if (task.status !== "running") {
+    const end = [...states].reverse().find((event) => (event.payload as Record<string, JsonValue>).status === task.status);
+    if (!end) return null;
+    endMs = Date.parse(end.created_at);
+    if (!Number.isFinite(endMs)) return null;
+  }
+  const seconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 /** @adr ADR-0017.D2 */
 export interface IncrementalEventsResult {
   events: DbEvent[];
@@ -302,11 +326,11 @@ export function mergeEvents(existing: DbEvent[], incoming: DbEvent[], cap = 5000
 }
 
 /**
- * Fetches session events across pages, rejecting logs exceeding 5,000 events.
+ * Fetches session events across pages, retaining the first 5,000 and reporting truncation.
  *
  * @adr ADR-0016.D4
  */
-export async function loadSessionEvents(sessionId: number): Promise<DbEvent[]> {
+export async function loadSessionEvents(sessionId: number): Promise<IncrementalEventsResult> {
   const events: DbEvent[] = [];
   const limit = 200;
   const maxEvents = 5000;
@@ -315,15 +339,12 @@ export async function loadSessionEvents(sessionId: number): Promise<DbEvent[]> {
   while (events.length < maxEvents) {
     const fetchCount = Math.min(limit, maxEvents - events.length);
     const page = await dbEvents(sessionId, afterId, fetchCount);
-    if (page.length === 0) return events;
+    if (page.length === 0) return { events, truncated: false };
     events.push(...page);
     afterId = page[page.length - 1].id;
-    if (page.length < fetchCount) return events;
+    if (page.length < fetchCount) return { events, truncated: false };
   }
-  if ((await dbEvents(sessionId, afterId, 1)).length > 0) {
-    throw new Error("Event log exceeds 5,000 events and was truncated.");
-  }
-  return events;
+  return { events, truncated: (await dbEvents(sessionId, afterId, 1)).length > 0 };
 }
 
 /**

@@ -44,6 +44,7 @@ fn tool_call_and_diffs_carry_parent_tool_call_id() {
     let mut meta = serde_json::Map::new();
     meta.insert("claudeCode".into(), serde_json::json!({ "parentToolUseId": "parent-123" }));
     let mut call = ToolCall::new(ToolCallId::new("subtool-1"), "Edit file");
+    call.status = agent_client_protocol::v1::schema::ToolCallStatus::Completed;
     call.content = vec![ToolCallContent::Diff(Diff::new("src/main.rs", "+hello"))];
     call.meta = Some(meta);
     writer.update(SessionUpdate::ToolCall(call)).unwrap();
@@ -132,4 +133,198 @@ fn agent_message_and_thought_chunks_carry_parent_tool_call_id_and_separate_by_pa
     assert_eq!(msgs[0].payload["parent_tool_call_id"], "parent-A");
     assert_eq!(msgs[1].payload["text"], "hello from subagent 2");
     assert_eq!(msgs[1].payload["parent_tool_call_id"], "parent-B");
+}
+
+#[test]
+fn persists_plan_updates_and_preserves_entries() {
+    // [ADR-0035.D1] SessionUpdate::Plan entries are persisted as plan_update events.
+    use agent_client_protocol::v1::schema::{Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-plan".into(), Arc::new(|_, _| {}));
+
+    let entries = vec![
+        PlanEntry::new("Inspect code", PlanEntryPriority::High, PlanEntryStatus::Completed),
+        PlanEntry::new("Apply patch", PlanEntryPriority::Medium, PlanEntryStatus::InProgress),
+        PlanEntry::new("Run tests", PlanEntryPriority::Low, PlanEntryStatus::Pending),
+    ];
+    writer.update(SessionUpdate::Plan(Plan::new(entries))).unwrap();
+
+    let events = store.events(session_id, 0, 100).unwrap();
+    let plan_event = events.iter().find(|e| e.kind == "plan_update").expect("plan_update event persisted");
+    assert_eq!(plan_event.payload["plan_task_id"], "task-plan");
+    let entries_val = plan_event.payload["entries"].as_array().expect("entries array");
+    assert_eq!(entries_val.len(), 3);
+    assert_eq!(entries_val[0]["content"], "Inspect code");
+    assert_eq!(entries_val[0]["status"], "completed");
+    assert_eq!(entries_val[1]["status"], "in_progress");
+    assert_eq!(entries_val[2]["status"], "pending");
+}
+
+#[test]
+fn records_tool_start_and_finish_timestamps() {
+    // [ADR-0035.D2] Tool start and finish timestamps are recorded on tool_call events.
+    use agent_client_protocol::v1::schema::{ToolCall, ToolCallId, ToolCallUpdate, ToolCallUpdateFields};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-tool".into(), Arc::new(|_, _| {}));
+
+    let id = "tool-timing-1";
+    let mut call = ToolCall::new(ToolCallId::new(id), "read_file");
+    call.status = agent_client_protocol::v1::schema::ToolCallStatus::InProgress;
+    writer.update(SessionUpdate::ToolCall(call)).unwrap();
+
+    let events = store.events(session_id, 0, 100).unwrap();
+    let start_event = events.iter().find(|e| e.kind == "tool_call").expect("tool_call start event");
+    assert!(start_event.payload.get("started_at_ms").is_some());
+    assert!(start_event.payload.get("finished_at_ms").is_none());
+
+    let mut update_fields = ToolCallUpdateFields::default();
+    update_fields.status = Some(agent_client_protocol::v1::schema::ToolCallStatus::Completed);
+    let update = ToolCallUpdate::new(ToolCallId::new(id), update_fields);
+    writer.update(SessionUpdate::ToolCallUpdate(update)).unwrap();
+
+    let events2 = store.events(session_id, 0, 100).unwrap();
+    let finish_event = events2.iter().filter(|e| e.kind == "tool_call").last().expect("tool_call finish event");
+    assert!(finish_event.payload.get("started_at_ms").is_some());
+    assert!(finish_event.payload.get("finished_at_ms").is_some());
+}
+
+#[test]
+fn emits_unified_diff_with_additions_and_deletions_counts() {
+    // [ADR-0035.D2] File changed events contain unified diff with additions and deletions counts.
+    use agent_client_protocol::v1::schema::{Diff, ToolCall, ToolCallContent, ToolCallId};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-diff".into(), Arc::new(|_, _| {}));
+
+    let mut call = ToolCall::new(ToolCallId::new("diff-tool-1"), "apply_patch");
+    call.status = agent_client_protocol::v1::schema::ToolCallStatus::Completed;
+    let diff = Diff::new("src/lib.rs", "line 1\nline 2 modified\nline 3\nline 4\n")
+        .old_text(Some("line 1\nline 2\nline 3\n".to_string()));
+    call.content = vec![ToolCallContent::Diff(diff)];
+    writer.update(SessionUpdate::ToolCall(call)).unwrap();
+
+    let events = store.events(session_id, 0, 100).unwrap();
+    let file_event = events.iter().find(|e| e.kind == "file_changed").expect("file_changed event");
+    assert_eq!(file_event.payload["path"], "src/lib.rs");
+    let diff_text = file_event.payload["diff"].as_str().expect("diff string");
+    assert!(diff_text.contains("--- a/src/lib.rs"));
+    assert!(diff_text.contains("+++ b/src/lib.rs"));
+    assert!(diff_text.contains("@@ -1,3 +1,4 @@"));
+    assert_eq!(file_event.payload["additions"], 2);
+    assert_eq!(file_event.payload["deletions"], 1);
+}
+
+#[test]
+fn records_acp_usage_update_as_context_snapshot() {
+    // [ADR-0035.D3] ACP context snapshots retain task scoping without inventing token totals.
+    use agent_client_protocol::v1::schema::{Cost, UsageUpdate};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-usage".into(), Arc::new(|_, _| {}));
+
+    let usage = UsageUpdate::new(1200, 200_000).cost(Cost::new(0.05, "USD"));
+    writer.update(SessionUpdate::UsageUpdate(usage)).unwrap();
+
+    let events = store.events(session_id, 0, 100).unwrap();
+    let usage_event = events.iter().find(|e| e.kind == "acp_usage_snapshot").expect("snapshot event");
+    assert_eq!(usage_event.payload["used"], 1200);
+    assert!(usage_event.payload.get("input_tokens").is_none());
+    assert!(usage_event.payload.get("output_tokens").is_none());
+    assert_eq!(usage_event.payload["plan_task_id"], "task-usage");
+    assert_eq!(usage_event.payload["cost"]["amount"], 0.05);
+    assert_eq!(usage_event.payload["cost"]["currency"], "USD");
+    writer.update(SessionUpdate::UsageUpdate(UsageUpdate::new(2400, 200_000).cost(Cost::new(0.08, "USD")))).unwrap();
+    let totals = crate::usage::aggregate(&store, session_id).unwrap();
+    let task = &totals.tasks_by_plan_id["task-usage"];
+    assert!(!task.tokens_reported);
+    assert_eq!(task.costs["USD"], 0.08);
+    assert_eq!(totals.total.costs["USD"], 0.08);
+}
+
+#[test]
+fn deduplicates_identical_diff_events_and_bounds_oversized_diff() {
+    // [ADR-0035.D2] Identical diffs are not emitted twice, and oversized inputs are bounded.
+    use agent_client_protocol::v1::schema::{Diff, ToolCall, ToolCallContent, ToolCallId, ToolCallUpdate, ToolCallUpdateFields};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-diff-dedup".into(), Arc::new(|_, _| {}));
+
+    let mut call = ToolCall::new(ToolCallId::new("call-1"), "edit");
+    let diff = Diff::new("file.rs", "line 1\nline 2\n").old_text(Some("line 1\n".to_string()));
+    call.content = vec![ToolCallContent::Diff(diff.clone())];
+    writer.update(SessionUpdate::ToolCall(call)).unwrap();
+
+    // The same diff repeated while completing the call is recorded once.
+    for _ in 0..2 {
+        let mut update_fields = ToolCallUpdateFields::default();
+        update_fields.status = Some(agent_client_protocol::v1::schema::ToolCallStatus::Completed);
+        update_fields.content = Some(vec![ToolCallContent::Diff(diff.clone())]);
+        writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("call-1"), update_fields))).unwrap();
+    }
+
+    let events = store.events(session_id, 0, 100).unwrap();
+    let file_events: Vec<_> = events.iter().filter(|e| e.kind == "file_changed").collect();
+    assert_eq!(file_events.len(), 1, "Duplicate diff should be ignored");
+
+    // Test bounded oversized diff
+    let large_old = "a\n".repeat(2000);
+    let large_new = "b\n".repeat(2000);
+    let (diff_text, add, del) = compute_unified_diff("large.txt", Some(&large_old), &large_new);
+    assert!(diff_text.contains("size limit"));
+    assert_eq!(add, None);
+    assert_eq!(del, None);
+}
+
+#[test]
+fn proposed_and_failed_edits_are_not_recorded_as_file_changes() {
+    // [ADR-0035.D2] A diff is a change only once its tool call completed; pending, denied and failed edits are not listed.
+    use agent_client_protocol::v1::schema::{Diff, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-pending-diff".into(), Arc::new(|_, _| {}));
+    let changes = |store: &Store| store.events(session_id, 0, 100).unwrap().into_iter().filter(|e| e.kind == "file_changed").collect::<Vec<_>>();
+
+    // Proposed while pending (before permission): nothing recorded.
+    let mut denied = ToolCall::new(ToolCallId::new("denied"), "edit");
+    denied.status = ToolCallStatus::Pending;
+    denied.content = vec![ToolCallContent::Diff(Diff::new("denied.rs", "new\n"))];
+    writer.update(SessionUpdate::ToolCall(denied)).unwrap();
+    assert!(changes(&store).is_empty());
+
+    // Failed update: the proposed diff is discarded, even if the tool is reported again.
+    let mut failed = ToolCallUpdateFields::default();
+    failed.status = Some(ToolCallStatus::Failed);
+    writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("denied"), failed))).unwrap();
+    assert!(changes(&store).is_empty());
+
+    // A call that completes through an update without repeating its content records the earlier proposal.
+    let mut accepted = ToolCall::new(ToolCallId::new("accepted"), "edit");
+    accepted.status = ToolCallStatus::InProgress;
+    accepted.content = vec![ToolCallContent::Diff(Diff::new("accepted.rs", "new\n"))];
+    writer.update(SessionUpdate::ToolCall(accepted)).unwrap();
+    assert!(changes(&store).is_empty());
+    let mut done = ToolCallUpdateFields::default();
+    done.status = Some(ToolCallStatus::Completed);
+    writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("accepted"), done))).unwrap();
+    let recorded = changes(&store);
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].payload["path"], "accepted.rs");
+}
+
+#[test]
+fn acp_update_without_cost_keeps_the_last_known_cost() {
+    // [ADR-0035.D3] An omitted ACP cost is unchanged, not reset to unknown.
+    use agent_client_protocol::v1::schema::{Cost, UsageUpdate};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-cost".into(), Arc::new(|_, _| {}));
+    writer.update(SessionUpdate::UsageUpdate(UsageUpdate::new(100, 1000).cost(Cost::new(0.012, "USD")))).unwrap();
+    writer.update(SessionUpdate::UsageUpdate(UsageUpdate::new(200, 1000))).unwrap();
+    let snapshots: Vec<_> = store.events(session_id, 0, 100).unwrap().into_iter().filter(|e| e.kind == "acp_usage_snapshot").collect();
+    assert!(snapshots[1].payload.get("cost").is_none(), "an omitted cost must not be stored as null");
+    let usage = crate::usage::aggregate(&store, session_id).unwrap();
+    assert_eq!(usage.tasks_by_plan_id["task-cost"].costs["USD"], 0.012);
+    assert_eq!(usage.total.costs["USD"], 0.012);
 }

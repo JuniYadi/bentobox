@@ -116,6 +116,8 @@ pub fn run() {
             github::gh_get_detail,
             github::gh_item_action,
             github::gh_workspace_status,
+            workspace::open_worktree_in_editor,
+            workspace::worktree_editor_available,
             runner::runner_reset_model,
             runner::runner_retry
         ])

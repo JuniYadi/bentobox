@@ -324,6 +324,7 @@ fn setup() -> (Runner, i64, Arc<TaskControl>, watch::Receiver<bool>, PlanTask) {
         prompt_notify: Arc::new(tokio::sync::Notify::new()),
         abort: Mutex::new(None),
         preserve_worktree: AtomicBool::new(false),
+        keep_worktree: AtomicBool::new(false),
         dequeue_hook: Mutex::new(None),
         revision: 1,
         stop,
@@ -864,6 +865,7 @@ fn send_in_review_does_not_stick_in_running_if_revision_mismatches() { // [ADR-0
         prompt_notify: Arc::new(tokio::sync::Notify::new()),
         abort: Mutex::new(None),
         preserve_worktree: AtomicBool::new(false),
+        keep_worktree: AtomicBool::new(false),
         dequeue_hook: Mutex::new(None),
         revision: 999,
         stop,
@@ -997,7 +999,7 @@ fn harness_override_read_failure_is_logged() { // [ADR-0026.D1]
 }
 
 #[test]
-fn stopping_task_removes_its_worktree_after_agent_exits() { // [ADR-0026.D1]
+fn stopping_task_keeps_its_worktree_until_the_session_is_cancelled() { // [ADR-0035.D4]
     tauri::async_runtime::block_on(async {
         let root = std::env::temp_dir().join(format!("bentobox-cancel-{}-{:?}", std::process::id(), std::thread::current().id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1017,10 +1019,18 @@ fn stopping_task_removes_its_worktree_after_agent_exits() { // [ADR-0026.D1]
         session::approve(&store, session_id, 1).unwrap();
         runner.start(session_id).unwrap();
         let events = wait_for(&store, session_id, "permission_request", 1).await;
-        let path = events.iter().find(|event| event.kind == "handoff").unwrap().payload["handoff"]["worktree_path"].as_str().unwrap().to_owned();
+        let path = PathBuf::from(events.iter().find(|event| event.kind == "handoff").unwrap().payload["handoff"]["worktree_path"].as_str().unwrap());
+        std::fs::write(path.join("work.txt"), "uncommitted agent work").unwrap();
         runner.stop(session_id, "task").unwrap();
         tokio::time::timeout(Duration::from_secs(5), async { while runner.running_count().unwrap() != 0 { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
-        assert!(!PathBuf::from(path).exists());
+        // Stop keeps committed and uncommitted work in place so it can still be opened in the editor.
+        assert_eq!(std::fs::read_to_string(path.join("work.txt")).unwrap(), "uncommitted agent work");
+        assert!(std::process::Command::new("git").args(["show-ref", "--verify", "--quiet", "refs/heads/bentobox/task"]).current_dir(&repo).status().unwrap().success());
+        // Cancelling the session is the fail-closed removal, and it backs the work up first.
+        runner.cancel_session(session_id).unwrap();
+        assert!(!path.exists());
+        let backups: Vec<_> = std::fs::read_dir(root.join("worktree-backups")).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert!(backups.iter().any(|backup| std::fs::read_to_string(backup).is_ok_and(|text| text.contains("uncommitted agent work"))));
         drop(runner);
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
