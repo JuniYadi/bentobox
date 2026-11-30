@@ -30,6 +30,9 @@ agent-client-protocol = { version = "=5.6.1", features = ["process"] }
 tokio = { version = "1", features = ["sync", "time", "macros"] }
 uuid = { version = "1", features = ["v4"] }
 tauri-plugin-autostart = "2.7.0"
+# @adr ADR-0039.D1
+# Registered only under debug_assertions in lib.rs; pinned with Tauri 2.12.
+tauri-plugin-mcp-bridge = "=0.13.2"
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
