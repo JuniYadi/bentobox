@@ -63,7 +63,7 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
         try { return { harnessId: harness.capabilities.harness_id, quota: await getAccountQuota(harness.capabilities.harness_id), reason: "" }; }
         catch (error) { return { harnessId: harness.capabilities.harness_id, quota: null, reason: error instanceof Error ? error.message : String(error) }; }
       }));
-      const gh = await checkGitHubStatus().catch(() => null);
+      const gh = await checkGitHubStatus().catch((error: unknown): GhStatus => ({ installed: false, authenticated: false, message: error instanceof Error ? error.message : String(error) }));
       if (current && request === generation) { setHarnesses(states); setHarnessError(detectionError); setQuotaStates(quotas); setGithub(gh); setStatusLoading(false); }
     };
     void refresh();

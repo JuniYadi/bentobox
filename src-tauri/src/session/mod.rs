@@ -371,7 +371,8 @@ fn search(store: &Store, query: &str) -> Result<Vec<SearchResult>, String> {
 /// @adr ADR-0037.D5
 #[tauri::command]
 pub async fn session_search(store: State<'_, Store>, query: String) -> Result<Vec<SearchResult>, String> {
-    search(&store, &query)
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || search(&store, &query)).await.map_err(|e| e.to_string())?
 }
 
 fn rename(store: &Store, id: i64, title: &str) -> Result<(), String> {
@@ -412,15 +413,24 @@ fn delete(store: &Store, id: i64) -> Result<(), String> {
 
 /// @adr ADR-0037.D6
 #[tauri::command]
-pub async fn session_rename(store: State<'_, Store>, session_id: i64, title: String) -> Result<(), String> { rename(&store, session_id, &title) }
+pub async fn session_rename(store: State<'_, Store>, session_id: i64, title: String) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || rename(&store, session_id, &title)).await.map_err(|e| e.to_string())?
+}
 
 /// @adr ADR-0037.D6
 #[tauri::command]
-pub async fn session_archive(store: State<'_, Store>, session_id: i64, archived: bool) -> Result<(), String> { archive(&store, session_id, archived) }
+pub async fn session_archive(store: State<'_, Store>, session_id: i64, archived: bool) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || archive(&store, session_id, archived)).await.map_err(|e| e.to_string())?
+}
 
 /// @adr ADR-0037.D6
 #[tauri::command]
-pub async fn session_delete(store: State<'_, Store>, session_id: i64) -> Result<(), String> { delete(&store, session_id) }
+pub async fn session_delete(store: State<'_, Store>, session_id: i64) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || delete(&store, session_id)).await.map_err(|e| e.to_string())?
+}
 
 #[cfg(test)]
 #[path = "session_test.rs"]

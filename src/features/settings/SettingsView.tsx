@@ -26,7 +26,7 @@ export function SettingsView({ onClose, onHarnessesChanged, checkStatus = checkG
   const [githubError, setGithubError] = useState<string | null>(null);
 
   useEffect(() => {
-    const navigate = () => { if (window.location.hash.toLowerCase() === "#teams") setSection("Teams"); };
+    const navigate = () => { const hash = window.location.hash.toLowerCase(); if (hash === "#teams") setSection("Teams"); else if (hash === "#harnesses") setSection("Harnesses"); };
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
   }, []);

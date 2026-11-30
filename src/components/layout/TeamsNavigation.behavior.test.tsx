@@ -34,6 +34,14 @@ test("[ADR-0027.D1] sidebar team controls open the Teams settings section even w
   expect(container.querySelector('section[aria-label="Teams"]')).toBeNull();
   await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "reviewers")!.click());
   expect(container.querySelector('section[aria-label="Teams"]')).not.toBeNull();
+  await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Settings ⌘,"))!.click());
+  expect(window.location.hash).toBe("#harnesses");
+  expect(container.querySelector('section[aria-label="Teams"]')).toBeNull();
+  expect([...container.querySelectorAll<HTMLButtonElement>("nav button")].find((button) => button.textContent === "Harnesses")?.getAttribute("aria-current")).toBe("page");
+  await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Manage teams")!.click());
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.getAttribute("aria-label") === "Close settings")!.click());
+  await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Settings ⌘,"))!.click());
+  expect(container.querySelector('section[aria-label="Teams"]')).toBeNull();
   await act(async () => root.unmount());
   container.remove();
 });

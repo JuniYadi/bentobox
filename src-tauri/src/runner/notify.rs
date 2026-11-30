@@ -28,7 +28,7 @@ impl Context {
                 }
             }
             Action::Open => if let Some(window) = self.app.get_webview_window("main") {
-                if let Err(error) = window.show().and_then(|_| window.set_focus()) { eprintln!("Could not focus BentoBox: {error}"); }
+                if let Err(error) = window.show().and_then(|_| window.unminimize()).and_then(|_| window.set_focus()) { eprintln!("Could not focus BentoBox: {error}"); }
                 if let Err(error) = self.app.emit("navigate_session", self.session_id) { eprintln!("Could not navigate to session: {error}"); }
             },
             Action::Ignore => {}
@@ -50,6 +50,11 @@ pub(super) fn dispatch(app: tauri::AppHandle, runner: Runner, session_id: i64, t
 #[cfg(target_os = "macos")]
 fn send(context: Context, harness: &str, operation: &str) {
     use mac_notification_sys::{MainButton, Notification, NotificationResponse, send_notification};
+    static APPLICATION: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    if let Err(error) = APPLICATION.get_or_init(|| mac_notification_sys::set_application(&context.app.config().identifier).map_err(|error| error.to_string())) {
+        eprintln!("Could not set notification application: {error}");
+        return;
+    }
     let mut options = Notification::new();
     options.wait_for_click(true);
     if context.can_allow { options.main_button(MainButton::SingleAction("Allow")); }
@@ -61,10 +66,29 @@ fn send(context: Context, harness: &str, operation: &str) {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn linux_body(harness: &str, operation: &str) -> String {
+    let mut body = String::with_capacity(harness.len() + operation.len() + 2);
+    for (index, text) in [harness, operation].iter().enumerate() {
+        if index != 0 { body.push_str(": "); }
+        for ch in text.chars() {
+            match ch {
+                '&' => body.push_str("&amp;"),
+                '<' => body.push_str("&lt;"),
+                '>' => body.push_str("&gt;"),
+                '"' => body.push_str("&quot;"),
+                '\'' => body.push_str("&apos;"),
+                _ => body.push(ch),
+            }
+        }
+    }
+    body
+}
+
 #[cfg(target_os = "linux")]
 fn send(context: Context, harness: &str, operation: &str) {
     let mut notification = notify_rust::Notification::new();
-    notification.appname("BentoBox").summary("Permission requested").body(&format!("{harness}: {operation}")).action("default", "Open");
+    notification.appname("BentoBox").summary("Permission requested").body(&linux_body(harness, operation)).action("default", "Open");
     if context.can_allow { notification.action("allow", "Allow"); }
     match notification.show() {
         Ok(handle) => handle.wait_for_action(|action| context.act(action)),
@@ -92,5 +116,12 @@ mod tests {
         assert_eq!(decision(false, "allow", false), Action::Ignore);
         assert_eq!(decision(false, "default", true), Action::Open);
         assert_eq!(decision(false, "closed", true), Action::Ignore);
+    }
+
+    #[test]
+    fn permission_notification_escapes_linux_markup() {
+        // [ADR-0037.D6] Agent-controlled content must remain literal in permission prompts.
+        assert_eq!(linux_body("A&B", "<a href=\"x\">'open'</a>"), "A&amp;B: &lt;a href=&quot;x&quot;&gt;&apos;open&apos;&lt;/a&gt;");
+        assert_eq!(linux_body("Claude", "Read café.txt"), "Claude: Read café.txt");
     }
 }
