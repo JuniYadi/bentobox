@@ -51,6 +51,10 @@ for line in sys.stdin:
             send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32000,'message':'Authentication required'}})
             continue
         res = {'sessionId': sess_id}
+        if scenario.startswith('orch_') and scenario != 'orch_nomode':
+            res['modes'] = {'currentModeId':'default','availableModes':[{'id':'default','name':'Default'},{'id':'auto','name':'Auto'},{'id':'plan','name':'Plan'}]}
+        elif scenario == 'orch_nomode':
+            res['modes'] = {'currentModeId':'default','availableModes':[{'id':'default','name':'Default'},{'id':'acceptEdits','name':'Accept Edits'}]}
         if scenario in ('modes', 'multi_turn') and session_counter == 1:
             res['modes'] = {
                 'currentModeId': 'default',
@@ -225,6 +229,25 @@ for line in sys.stdin:
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
         turn += 1
+        if scenario.startswith('orch_'):
+            plan_json = '```json\n' + json.dumps([{'id':'a','title':'Revised A','harness':'codex'},{'id':'b','title':'New B','harness':'codex','dependencies':['a']}]) + '\n```'
+            if selected_mode != 'plan':
+                send({'jsonrpc':'2.0','id':prompt_id,'error':{'code':-32000,'message':'not in plan mode: '+str(selected_mode)}})
+                continue
+            if scenario == 'orch_malformed':
+                update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'I would split the work but here is no plan.'}})
+                reply(prompt_id, {'stopReason':'end_turn'})
+                continue
+            if scenario == 'orch_mutate':
+                with open(os.path.join(cwd, 'stray.txt'), 'w') as stray: stray.write('changed')
+            if scenario == 'orch_slow': time.sleep(0.8)
+            if scenario == 'orch_write':
+                orch_pending = (prompt_id, prompt_session, plan_json)
+                send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'sessionId':prompt_session,'toolCall':{'toolCallId':'edit-1','title':'Edit src/main.rs','kind':'edit'},'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Deny','kind':'reject_once'}]}})
+                continue
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Plan:\n' + plan_json}})
+            reply(prompt_id, {'stopReason':'end_turn'})
+            continue
         if scenario == 'native_mode_notification':
             update(prompt_session, {'sessionUpdate':'current_mode_update','currentModeId':'other'})
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Mode updated'}})
@@ -302,6 +325,10 @@ for line in sys.stdin:
             text = 'correct' if a.get('optionId') == 'yes' and b.get('optionId') == 'no' else 'incorrect'
             update(sess_id, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':text}})
             if p_id: reply(p_id, {'stopReason':'end_turn'})
+        elif scenario == 'orch_write':
+            if msg['result']['outcome'].get('optionId') != 'no': sys.exit(8)
+            update(orch_pending[1], {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Edit was denied.\n' + orch_pending[2]}})
+            reply(orch_pending[0], {'stopReason':'end_turn'})
         elif scenario in ('allow','deny','deny_only','steer','allow_always'):
             opt = msg['result']['outcome'].get('optionId')
             expected = 'no' if scenario in ('deny','deny_only') else ('always' if scenario == 'allow_always' else 'yes')
@@ -3226,4 +3253,116 @@ fn retry_marker_failure_rolls_back_task_transition() { // [ADR-0027.D3]
     assert!(runner.retry(session, "task").is_err());
     assert_eq!(runner.plan(session).unwrap().unwrap().tasks[0].status, "failed");
     assert!(!runner.store.events(session, 0, 100).unwrap().iter().any(|event| event.kind == "retry"));
+}
+
+fn orchestrator_fixture(scenario: &'static str) -> (PathBuf, Store, Runner, i64) {
+    let root = std::env::temp_dir().join(format!("bentobox-orch-{scenario}-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&root).status().unwrap().success());
+    }
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![root.to_string_lossy().to_string(), session_id]).unwrap();
+    store.set_session_harness(session_id, Some("codex")).unwrap();
+    let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+    runner.launch = Arc::new(move |_| Some(launch(scenario)));
+    let (_, _, _, _, mut task) = setup();
+    task.id = "a".into();
+    task.harness = "claude".into();
+    task.pinned = true;
+    task.status = "queued".into();
+    session::propose(&store, session_id, vec![task]).unwrap();
+    (root, store, runner, session_id)
+}
+
+fn current_plan(store: &Store, session_id: i64) -> Plan {
+    serde_json::from_str::<Plan>(&store.load_plan(session_id).unwrap().unwrap()).unwrap()
+}
+
+// [ADR-0028.D3] A read-only orchestrator reply becomes the next revision; pinned assignments survive.
+#[test]
+fn orchestrator_reply_becomes_a_new_revision() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_valid");
+        let plan = runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1).await.unwrap();
+        assert_eq!(plan.revision, 2);
+        assert_eq!(plan.tasks.iter().map(|task| task.title.as_str()).collect::<Vec<_>>(), ["Revised A", "New B"]);
+        assert_eq!(plan.tasks[0].harness, "claude", "pinned task keeps its harness");
+        assert!(plan.tasks[0].pinned);
+        assert_eq!(plan.tasks[1].harness, "codex");
+        assert_eq!(plan.tasks[1].dependencies, ["a"]);
+        assert!(!plan.approved);
+        assert!(runner.registry.lock().unwrap().orchestrating.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0028.D3] Malformed orchestrator output is an error and the previous plan stays.
+#[test]
+fn malformed_orchestrator_output_leaves_the_plan_unchanged() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_malformed");
+        let before = current_plan(&store, session_id);
+        let error = runner.revise_plan(session_id, before.tasks.clone(), "split it".into(), 1).await.unwrap_err();
+        assert!(error.contains("exactly one fenced JSON block"), "{error}");
+        assert_eq!(current_plan(&store, session_id), before);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] The orchestrator's write permission requests are rejected through ToolPolicy.
+#[test]
+fn orchestrator_write_permission_is_denied() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_write");
+        let plan = runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1).await.unwrap();
+        assert_eq!(plan.revision, 2);
+        let events = store.events(session_id, 0, 1000).unwrap();
+        assert!(events.iter().any(|event| event.kind == "agent_log" && event.payload["text"].as_str().is_some_and(|text| text.contains("denied: Edit src/main.rs"))));
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] A workspace change during the orchestrator call fails it and keeps the previous plan.
+#[test]
+fn changed_workspace_snapshot_fails_the_orchestrator_call() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_mutate");
+        let before = current_plan(&store, session_id);
+        let error = runner.revise_plan(session_id, before.tasks.clone(), "split it".into(), 1).await.unwrap_err();
+        assert!(error.contains("changed the workspace"), "{error}");
+        assert_eq!(current_plan(&store, session_id), before);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0028.D3] A revision that finishes after the user approved is rejected; the approved plan stays.
+#[test]
+fn stale_orchestrator_revision_after_approval_is_rejected() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_slow");
+        let tasks = current_plan(&store, session_id).tasks;
+        let worker = runner.clone();
+        let revision = tauri::async_runtime::spawn(async move { worker.revise_plan(session_id, tasks, "split it".into(), 1).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let approved = session::approve(&store, session_id, 1).unwrap();
+        let error = revision.await.unwrap().unwrap_err();
+        assert!(error.contains("before approval"), "{error}");
+        assert_eq!(current_plan(&store, session_id), approved);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+// [ADR-0010.D1] A harness that advertises no read-only mode is refused before any prompt.
+#[test]
+fn orchestrator_refuses_a_harness_without_read_only_mode() {
+    tauri::async_runtime::block_on(async {
+        let (root, store, runner, session_id) = orchestrator_fixture("orch_nomode");
+        let error = runner.revise_plan(session_id, current_plan(&store, session_id).tasks, "split it".into(), 1).await.unwrap_err();
+        assert!(error.contains("no read-only mode"), "{error}");
+        assert_eq!(current_plan(&store, session_id).revision, 1);
+        std::fs::remove_dir_all(root).unwrap();
+    });
 }

@@ -11,6 +11,8 @@ mod notify;
 // @adr ADR-0013.D4
 // @adr ADR-0022.D3
 mod events;
+// @adr ADR-0028.D3
+mod orchestrator;
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, LineDirection, schema::ProtocolVersion};
 use agent_client_protocol::v1::{
@@ -112,6 +114,8 @@ struct TaskControl {
 struct Registry {
     running: HashMap<TaskKey, Arc<TaskControl>>,
     sessions: HashSet<i64>,
+    /// Sessions with an orchestrator call in flight; at most one per session.
+    orchestrating: HashSet<i64>,
     shutting_down: bool,
 }
 
@@ -146,6 +150,7 @@ pub struct Runner {
     harness_slots: Arc<HarnessSlots>,
     launch: Arc<dyn Fn(&str) -> Option<agent::LaunchSpec> + Send + Sync>,
     handshake_timeout: Duration,
+    orchestrate_timeout: Duration,
 }
 
 #[derive(Clone, Serialize)]
@@ -203,7 +208,7 @@ impl Runner {
             emit,
             title_emit,
             app: None,
-            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), shutting_down: false })),
+            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), sessions: HashSet::new(), orchestrating: HashSet::new(), shutting_down: false })),
             harness_slots: Arc::new(HarnessSlots::default()),
             launch: {
                 let launch_store = store.clone();
@@ -215,6 +220,7 @@ impl Runner {
                 })
             },
             handshake_timeout: HANDSHAKE_TIMEOUT,
+            orchestrate_timeout: orchestrator::ORCHESTRATE_TIMEOUT,
         }
     }
 

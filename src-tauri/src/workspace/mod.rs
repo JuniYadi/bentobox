@@ -342,6 +342,27 @@ pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_comm
     git(repo, &["branch", "-D", "--", &branch])?;
     Ok(())
 }
+
+/// Fingerprint of a repository's HEAD, status and the content of every changed or untracked path.
+/// Equal fingerprints mean nothing tracked or untracked (outside ignored paths) changed between them.
+/// @adr ADR-0003.D1
+pub(crate) fn snapshot(repo: &Path) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    let head = git_output(repo, &["rev-parse", "--verify", "-q", "HEAD"], true)?.unwrap_or_default();
+    let status = git(repo, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut entries = status.split('\0').filter(|entry| !entry.is_empty());
+    while let Some(entry) = entries.next() {
+        let Some(path) = entry.get(3..) else { continue };
+        if matches!(entry.as_bytes()[0], b'R' | b'C') { entries.next(); }
+        path.hash(&mut hasher);
+        match std::fs::read(repo.join(path)) {
+            Ok(bytes) => bytes.hash(&mut hasher),
+            Err(error) => error.kind().hash(&mut hasher),
+        }
+    }
+    Ok(format!("{}\n{status}\n{:016x}", head.trim(), hasher.finish()))
+}
 pub(crate) fn prune_candidates(repo: &Path, protected: &std::collections::HashSet<String>) -> Result<Vec<Worktree>, String> {
     Ok(list(repo, true)?.into_iter().filter(|worktree| Path::new(&worktree.path).file_name().and_then(|name| name.to_str()).is_some_and(|id| !protected.contains(id))).collect())
 }
