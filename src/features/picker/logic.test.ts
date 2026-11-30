@@ -1,6 +1,6 @@
-import { expect, mock, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { ModelCatalog } from "../agent/api";
-import { commitFavorite, computeFlyoutPosition, effortChoices, favoriteRows, liveFavoriteAdvertised, pickerRows, retainEffort, searchHarnesses } from "./logic";
+import { computeFlyoutPosition, effortChoices, favoriteRows, pickerRows, retainEffort, searchHarnesses } from "./logic";
 
 const catalog: ModelCatalog = { status: "ready", note: null, currentModel: null, models: [{ id: "one", name: "First" }, { id: "two", name: "Second" }], effort: { configId: "thought", kind: "select", current: null, options: [{ id: "minimal", name: "Minimal", description: "Fast" }, { id: "xhigh", name: "Extra high", description: null }] } };
 const harnesses = [{ id: "a", name: "Alpha", catalog }, { id: "b", name: "Beta", catalog: { ...catalog, models: [{ id: "three", name: "First other" }] } }];
@@ -29,20 +29,6 @@ test("[ADR-0024.D2] favorites remain selectable rows when model or effort is sta
   expect(favoriteRows(harnesses, favorites).map((row) => [row.model, row.effort, row.stale])).toEqual([["old", "minimal", true], ["one", "old", true]]);
   expect(pickerRows(harnesses[0], favorites).map((row) => row.name)).toEqual(["Default model", "Old", "First", "First", "Second"]);
   expect(favoriteRows([{ ...harnesses[0], catalog: { ...catalog, status: "auth_required", models: [] } }], favorites).every((row) => !row.stale)).toBe(true);
-});
-
-test("[ADR-0024.D2] a stale live favorite is rejected without changing model or effort", () => {
-  const favorite = { id: 1, harness: "a", model: "one", effort: "xhigh", name: "First" };
-  expect(liveFavoriteAdvertised(favorite, catalog)).toBe(true);
-  expect(liveFavoriteAdvertised({ ...favorite, model: "missing" }, catalog)).toBe(false);
-  expect(liveFavoriteAdvertised({ ...favorite, effort: "missing" }, catalog)).toBe(false);
-  const commit = mock((_harness: string, _model: string | null, _effort: string | null) => {});
-  expect(commitFavorite({ ...favorite, effort: "missing" }, true, "a", catalog, commit)).toBe(false);
-  expect(commitFavorite({ ...favorite, model: "missing" }, true, "a", catalog, commit)).toBe(false);
-  expect(commit).not.toHaveBeenCalled();
-  expect(commitFavorite(favorite, true, "a", catalog, commit)).toBe(true);
-  expect(commit).toHaveBeenCalledWith("a", "one", "xhigh");
-  expect(commitFavorite({ ...favorite, model: "missing" }, false, "a", catalog, commit)).toBe(true);
 });
 
 const rect = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom } as DOMRect);

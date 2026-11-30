@@ -952,10 +952,13 @@ impl Runner {
                             let applied = if let Some(id) = &mode_config_id {
                                 match connection.send_request(SetSessionConfigOptionRequest::new(session.session_id.clone(), id.clone(), SessionConfigOptionValue::from(SessionConfigValueId::new(target_mode)))).block_task().await {
                                     Ok(response) => { returned_modes = Some(find_mode_config(&response.config_options)); session_configs = Some(response.config_options); true },
-                                    Err(_) => false,
+                                    Err(error) => { if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Could not apply session mode {target_mode}: {error}")})); } false },
                                 }
                             } else {
-                                connection.send_request(SetSessionModeRequest::new(session.session_id.clone(), SessionModeId::new(target_mode))).block_task().await.is_ok()
+                                match connection.send_request(SetSessionModeRequest::new(session.session_id.clone(), SessionModeId::new(target_mode))).block_task().await {
+                                    Ok(_) => true,
+                                    Err(error) => { if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Could not apply session mode {target_mode}: {error}")})); } false },
+                                }
                             };
                             if applied {
                                 current_id = target_mode.to_string();

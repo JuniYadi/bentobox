@@ -29,18 +29,6 @@ export function favoriteStale(favorite: Favorite, catalog: ModelCatalog | null):
   return !!catalog && (catalog.status === "ready" || catalog.status === "unadvertised") && (favorite.model !== null && !catalog.models.some((model) => model.id === favorite.model) || !effortAdvertised(favorite.effort, catalog.effort));
 }
 
-/** @adr ADR-0024.D2 */
-export function liveFavoriteAdvertised(favorite: Favorite, catalog: ModelCatalog | null): boolean {
-  return !!catalog && (favorite.model === null || catalog.models.some((option) => option.id === favorite.model)) && effortAdvertised(favorite.effort, catalog.effort);
-}
-
-/** @adr ADR-0024.D2 */
-export function commitFavorite(favorite: Favorite, live: boolean, selectedHarness: string | null, catalog: ModelCatalog | null, commit: (harness: string, model: string | null, effort: string | null) => void): boolean {
-  if (live && (favorite.harness !== selectedHarness || !liveFavoriteAdvertised(favorite, catalog))) return false;
-  commit(favorite.harness, favorite.model, favorite.effort);
-  return true;
-}
-
 /** @adr ADR-0024.D1 */
 export function pickerRows(harness: PickerHarness, favorites: Favorite[]): PickerRow[] {
   const favoriteRows = favorites.filter((favorite) => favorite.harness === harness.id).map((favorite) => ({ ...favorite, favorite, stale: favoriteStale(favorite, harness.catalog) }));
