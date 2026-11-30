@@ -31,15 +31,26 @@ D2: **Every UI item in this backlog links to a draft design frame in `.design/fr
 
 ### Design frames
 
-Preview with `python3 -m http.server 4173 -d .design` and open `http://localhost:4173`. All five frames are `approved` (2026-11-30). Each frame labels its callouts with the item ids below.
+Preview with `python3 -m http.server 4173 -d .design` and open `http://localhost:4173`. All twelve frames are `approved` and follow design-studio 2.0.0: Tailwind utilities only, a `data-feature` id on every control, and a behavior spec per frame. The five frames marked new were drawn for this ADR and label their callouts with the item ids below. The seven others are the earlier approved frames, converted to the same rules with their look unchanged.
 
-| Frame | File | Covers |
-|:--|:--|:--|
-| Chat v2 | [`chat-v2.html`](../../.design/frames/chat-v2.html) | U-M1, U-M2, U2, U4, U5, U6, U7, U9, E3 |
-| Agent progress panel | [`agent-progress.html`](../../.design/frames/agent-progress.html) | U-M3, E3, E4, U1 (Stop) |
-| GitHub issue and PR detail | [`github-detail.html`](../../.design/frames/github-detail.html) | U-M4, E5, B10 (error state) |
-| Onboarding and dialogs | [`onboarding-and-dialogs.html`](../../.design/frames/onboarding-and-dialogs.html) | U1, U2, U3, U8, U10, E2, E6, E7 |
-| Plan and worktree | [`plan-and-worktree.html`](../../.design/frames/plan-and-worktree.html) | E1, E8, E9, E10 |
+Each frame's feature breakdown is exported to `docs/design/<frame>.md` and is generated from `.design/frames.json`, so change the features there and re-export. Each feature id is also a use case in `docs/PRD.md` section 8. Each frame has one proposed ADR whose decisions cite those ids. Features whose data source does not exist yet are listed as Open tasks in that ADR and are not built until the ADR is accepted.
+
+| Frame | Design | Feature breakdown | Features | Proposed ADR | Covers |
+|:--|:--|:--|:--|:--|:--|
+| App shell and project tree | [`project-tree-shadcn`](../../.design/frames/project-tree-shadcn.html) | [spec](../design/project-tree-shadcn.md) | 17 (`TREE`) | [0027](./0027-app-shell-project-tree.md) | earlier frame |
+| Plan approval card | [`project-tree-plan-approve`](../../.design/frames/project-tree-plan-approve.html) | [spec](../design/project-tree-plan-approve.md) | 9 (`PLAN`) | [0028](./0028-plan-approval-card.md) | earlier frame |
+| Agent detail | [`agent-detail`](../../.design/frames/agent-detail.html) | [spec](../design/agent-detail.md) | 9 (`AGENT`) | [0029](./0029-agent-detail-view.md) | earlier frame |
+| Settings: teams | [`settings-teams`](../../.design/frames/settings-teams.html) | [spec](../design/settings-teams.md) | 11 (`TEAMS`) | [0030](./0030-settings-teams.md) | earlier frame |
+| Chat | [`chat`](../../.design/frames/chat.html) | [spec](../design/chat.md) | 10 (`CHAT`) | [0031](./0031-chat-session.md) | earlier frame; U-M2 replaces its Activity card |
+| Composer picker | [`composer-picker`](../../.design/frames/composer-picker.html) | [spec](../design/composer-picker.md) | 11 (`PICK`) | [0032](./0032-composer-picker.md) | earlier frame |
+| Settings: harnesses | [`settings-harnesses`](../../.design/frames/settings-harnesses.html) | [spec](../design/settings-harnesses.md) | 8 (`HARN`) | [0033](./0033-settings-harnesses.md) | earlier frame |
+| Chat v2 (new) | [`chat-v2`](../../.design/frames/chat-v2.html) | [spec](../design/chat-v2.md) | 11 (`CHAT2`) | [0034](./0034-chat-v2.md) | U-M1, U-M2, U2, U4, U5, U6, U7, U9, E3 |
+| Agent progress panel (new) | [`agent-progress`](../../.design/frames/agent-progress.html) | [spec](../design/agent-progress.md) | 9 (`PROG`) | [0035](./0035-agent-progress-panel.md) | U-M3, E3, E4, U1 (Stop) |
+| GitHub issue and PR detail (new) | [`github-detail`](../../.design/frames/github-detail.html) | [spec](../design/github-detail.md) | 13 (`GH`) | [0036](./0036-github-issue-pr-detail.md) | U-M4, E5, B10 (error state) |
+| Onboarding and dialogs (new) | [`onboarding-and-dialogs`](../../.design/frames/onboarding-and-dialogs.html) | [spec](../design/onboarding-and-dialogs.md) | 13 (`ONB`) | [0037](./0037-onboarding-and-dialogs.md) | U1, U2, U3, U8, U10, E2, E6, E7 |
+| Plan and worktree (new) | [`plan-and-worktree`](../../.design/frames/plan-and-worktree.html) | [spec](../design/plan-and-worktree.md) | 12 (`WT`) | [0038](./0038-plan-editing-and-worktrees.md) | E1, E8, E9, E10 |
+
+133 features in total. The per-frame ADRs stay `proposed`: approving a frame fixes how it looks, accepting its ADR is the separate human step that unlocks building its behavior.
 
 ### Must-fix UX (user-reported)
 
