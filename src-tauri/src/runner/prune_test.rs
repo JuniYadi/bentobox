@@ -23,7 +23,7 @@ fn running_and_review_worktrees_are_never_pruned() { // [ADR-0030.D4]
     session::transition(&store, session, "review", "review").unwrap();
     let runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
     let (stop, _) = watch::channel(false);
-    let control = Arc::new(TaskControl { events: Arc::new(Mutex::new(EventWriter::new(store, session, "task".into(), runner.emit.clone()))), pending: Mutex::new(HashMap::new()), active_session: Mutex::new(None), send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }), dequeue_hook: Mutex::new(None), prompt_notify: Arc::new(tokio::sync::Notify::new()), abort: Mutex::new(None), preserve_worktree: AtomicBool::new(false), revision: 1, stop });
+    let control = Arc::new(TaskControl { events: Arc::new(Mutex::new(EventWriter::new(store, session, "task".into(), runner.emit.clone()))), pending: Mutex::new(HashMap::new()), active_session: Mutex::new(None), send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }), dequeue_hook: Mutex::new(None), prompt_notify: Arc::new(tokio::sync::Notify::new()), abort: Mutex::new(None), preserve_worktree: AtomicBool::new(false), keep_worktree: AtomicBool::new(false), revision: 1, stop });
     runner.registry.lock().unwrap().running.insert((session, "task".into()), control);
     let candidates = runner.prune_candidates(repo.to_str().unwrap()).unwrap();
     assert_eq!(candidates.len(), 1);

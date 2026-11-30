@@ -16,6 +16,7 @@ enum SettingType { Boolean, String }
 struct SettingDef { key: &'static str, value_type: SettingType }
 
 const REGISTRY: &[SettingDef] = &[
+    SettingDef { key: "general.editor", value_type: SettingType::String },
     SettingDef { key: "routing.default_effort", value_type: SettingType::String },
     SettingDef { key: "routing.unavailable_action", value_type: SettingType::String },
     SettingDef { key: "settings.section", value_type: SettingType::String },
@@ -133,6 +134,9 @@ impl Store {
         if id.starts_with("custom-") { return Ok(true); }
         let key = format!("harness.{id}.enabled");
         Ok(self.setting_get_with(REGISTRY, &key)?.and_then(|value| value.as_bool()).unwrap_or(true))
+    }
+    pub(crate) fn get_setting(&self, key: &str) -> Result<Option<Value>, String> {
+        self.setting_get_with(REGISTRY, key)
     }
 
     fn setting_get_with(&self, registry: &[SettingDef], key: &str) -> Result<Option<Value>, String> {

@@ -5,10 +5,11 @@ import type { Plan, PlanTask, Session } from "../session/types";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../components/ui/alert-dialog";
 import { Skeleton } from "../../components/ui/skeleton";
+import { StopDialog } from "./StopDialog";
 import {
   runnerRespondPermission,
+  runnerSend,
   runnerStop,
 } from "../runner/api";
 import {
@@ -43,11 +44,14 @@ export function AgentDetailView({
   eventsTruncated,
 }: AgentDetailViewProps) {
   const [actionError, setActionError] = useState<string | null>(null);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [confirmStop, setConfirmStop] = useState(false);
-  const stoppingRef = useRef(false);
+  const [stopOpen, setStopOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const stopTriggerRef = useRef<HTMLButtonElement | null>(null);
   const pendingPermissions = useRef(new Set<string>());
   const [permissionsInFlight, setPermissionsInFlight] = useState<Set<string>>(() => new Set());
+  const [steerText, setSteerText] = useState("");
+  const [steering, setSteering] = useState(false);
+  const steeringPending = useRef(false);
 
   const allEvents = events ?? [];
   const timeline = buildTimeline(allEvents, task);
@@ -71,22 +75,6 @@ export function AgentDetailView({
   const agentLabel = `${task.harness || task.team} · ${task.title}`;
   const canStop = task.status === "running" || task.status === "review";
 
-  async function handleStop() {
-    if (stoppingRef.current) return;
-    stoppingRef.current = true;
-    setActionError(null);
-    setBusyAction("stop");
-    try {
-      await runnerStop(session.id, task.id);
-    } catch (err) {
-      setActionError(`Could not stop task: ${String(err)}`);
-    } finally {
-      stoppingRef.current = false;
-      setConfirmStop(false);
-      setBusyAction(null);
-    }
-  }
-
   async function handleRespondPermission(requestId: string, decision: "allow" | "deny" | "allow_always") {
     if (pendingPermissions.current.has(requestId)) return;
     pendingPermissions.current.add(requestId);
@@ -99,6 +87,23 @@ export function AgentDetailView({
     } finally {
       pendingPermissions.current.delete(requestId);
       setPermissionsInFlight(new Set(pendingPermissions.current));
+    }
+  }
+
+  async function handleSteer() {
+    const text = steerText.trim();
+    if (!text || steeringPending.current || !canStop) return;
+    steeringPending.current = true;
+    setSteering(true);
+    setActionError(null);
+    try {
+      await runnerSend(session.id, task.id, text);
+      setSteerText("");
+    } catch (err) {
+      setActionError(`Could not steer task: ${String(err)}`);
+    } finally {
+      steeringPending.current = false;
+      setSteering(false);
     }
   }
 
@@ -183,15 +188,16 @@ export function AgentDetailView({
                 Pause
               </Button>
               <Button
+                ref={stopTriggerRef}
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={!canStop || busyAction === "stop"}
-                onClick={() => setConfirmStop(true)}
+                disabled={!canStop || stopping}
+                onClick={() => setStopOpen(true)}
                 title={canStop ? "Stop task" : disabledAgentControls.Stop}
                 aria-label="Stop"
               >
-                {busyAction === "stop" ? "Stopping…" : "Stop"}
+                {stopping ? "Stopping…" : "Stop"}
               </Button>
               <Button
                 type="button"
@@ -523,9 +529,27 @@ export function AgentDetailView({
           })
         )}
       </div>
-      <AlertDialog open={confirmStop} onOpenChange={(open) => { if (!open && !stoppingRef.current) setConfirmStop(false); }}>
-        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Stop this agent?</AlertDialogTitle><AlertDialogDescription>The current run will stop. Completed work remains saved.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={busyAction === "stop"}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={busyAction === "stop"} onClick={() => void handleStop()}>Stop agent</Button></AlertDialogFooter></AlertDialogContent>
-      </AlertDialog>
+      <form className="border-t border-border p-3" onSubmit={(event) => { event.preventDefault(); void handleSteer(); }}>
+        <textarea aria-label="Steer this agent" placeholder="Steer this agent…" value={steerText} onChange={(event) => setSteerText(event.target.value)} disabled={!canStop || steering} className="w-full resize-y rounded border border-input bg-background p-2 text-xs" />
+        <Button type="submit" size="sm" disabled={!canStop || steering || !steerText.trim()}>{steering ? "Sending…" : "Send"}</Button>
+      </form>
+      {stopOpen && (
+        <StopDialog
+          onConfirm={async () => {
+            setStopping(true);
+            try {
+              await runnerStop(session.id, task.id);
+            } finally {
+              setStopping(false);
+            }
+          }}
+          onClose={() => {
+            setStopOpen(false);
+            const trigger = stopTriggerRef.current;
+            if (trigger && !trigger.disabled) trigger.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

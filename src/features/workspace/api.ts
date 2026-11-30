@@ -42,3 +42,22 @@ export function pruneWorktrees(repoPath: string): Promise<PruneResult> {
 export function pruneCandidates(repoPath: string): Promise<Worktree[]> {
   return invoke("workspace_prune_candidates", { repoPath });
 }
+
+/** @adr ADR-0035.D4 */
+export function openWorktreeInEditor(path: string): Promise<void> {
+  return invoke("open_worktree_in_editor", { path });
+}
+
+/** @adr ADR-0035.D4 */
+export type EditorBlock = "no_editor" | "editor_missing" | "invalid_worktree";
+
+/** @adr ADR-0035.D4 */
+export interface EditorStatus {
+  available: boolean;
+  reason: EditorBlock | null;
+}
+
+/** @adr ADR-0035.D4 */
+export function worktreeEditorAvailable(path: string): Promise<EditorStatus> {
+  return invoke("worktree_editor_available", { path });
+}

@@ -48,16 +48,18 @@ pub struct ReportedCost {
 pub struct UsageTotals {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub tokens_reported: bool,
     /// Costs are grouped by currency and only include explicitly reported values.
     pub costs: BTreeMap<String, f64>,
 }
 
 impl UsageTotals {
     fn empty() -> Self {
-        Self { input_tokens: 0, output_tokens: 0, costs: BTreeMap::new() }
+        Self { input_tokens: 0, output_tokens: 0, tokens_reported: false, costs: BTreeMap::new() }
     }
 
     fn add(&mut self, usage: &UsageAmounts) -> Result<(), String> {
+        self.tokens_reported = true;
         self.input_tokens = self.input_tokens.checked_add(usage.input_tokens).ok_or("input token total overflow")?;
         self.output_tokens = self.output_tokens.checked_add(usage.output_tokens).ok_or("output token total overflow")?;
         if let Some(cost) = &usage.cost {
@@ -74,6 +76,7 @@ pub struct SessionUsage {
     pub session_id: i64,
     pub total: UsageTotals,
     pub tasks: BTreeMap<i64, UsageTotals>,
+    pub tasks_by_plan_id: BTreeMap<String, UsageTotals>,
     pub skipped_events: u64,
     pub reported_events: u64,
 }
@@ -94,24 +97,42 @@ pub struct AccountQuota {
     pub remaining: QuotaValue,
 }
 
-fn record(store: &Store, session_id: i64, task_id: Option<i64>, usage: UsageAmounts) -> Result<i64, String> {
+pub(crate) fn record(store: &Store, session_id: i64, task_id: Option<i64>, usage: UsageAmounts, plan_task_id: Option<String>) -> Result<i64, String> {
     usage.validate()?;
-    let payload = serde_json::to_value(usage).map_err(|e| e.to_string())?;
+    let mut payload = serde_json::to_value(usage).map_err(|e| e.to_string())?;
+    if let Some(plan_id) = plan_task_id {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("task".into(), serde_json::json!(plan_id));
+            obj.insert("plan_task_id".into(), serde_json::json!(plan_id));
+        }
+    }
     store.append_event(session_id, task_id, USAGE_EVENT, payload)
 }
 
-fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, String> {
-    let mut result = SessionUsage { session_id, total: UsageTotals::empty(), tasks: BTreeMap::new(), skipped_events: 0, reported_events: 0 };
+pub(crate) fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, String> {
+    let mut result = SessionUsage { session_id, total: UsageTotals::empty(), tasks: BTreeMap::new(), tasks_by_plan_id: BTreeMap::new(), skipped_events: 0, reported_events: 0 };
     let mut after_id = 0;
     let mut report_ids = HashSet::new();
+    let mut acp_task_snapshots: BTreeMap<Option<String>, Option<ReportedCost>> = BTreeMap::new();
+
     loop {
         let events = store.events(session_id, after_id, PAGE_SIZE)?;
         if events.is_empty() { break; }
         let count = events.len();
         for event in events {
             after_id = event.id;
+            if event.kind == "acp_usage_snapshot" {
+                let key = event.payload.get("plan_task_id").and_then(|v| v.as_str()).map(str::to_owned);
+                let cost = event.payload.get("cost").and_then(|v| serde_json::from_value::<ReportedCost>(v.clone()).ok());
+                if cost.as_ref().is_some_and(|c| !c.amount.is_finite() || c.amount < 0.0 || c.currency.trim().is_empty()) { result.skipped_events += 1; continue; }
+                let snapshot = acp_task_snapshots.entry(key).or_insert(None);
+                // A snapshot without a cost leaves the last known cost unchanged.
+                if cost.is_some() { *snapshot = cost; }
+                result.reported_events += 1;
+                continue;
+            }
             if event.kind != USAGE_EVENT { continue; }
-            let usage: UsageAmounts = match serde_json::from_value(event.payload) {
+            let usage: UsageAmounts = match serde_json::from_value(event.payload.clone()) {
                 Ok(usage) => usage,
                 Err(_) => { result.skipped_events += 1; continue; }
             };
@@ -120,15 +141,36 @@ fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, String> {
                 continue;
             }
             if report_ids.contains(&usage.report_id) { continue; }
-            result.total.add(&usage)?;
-            if let Some(task_id) = event.task_id {
-                result.tasks.entry(task_id).or_insert_with(UsageTotals::empty).add(&usage)?;
-            }
-            report_ids.insert(usage.report_id);
+            report_ids.insert(usage.report_id.clone());
             result.reported_events += 1;
+
+            let plan_task = event.payload.get("task").or_else(|| event.payload.get("plan_task_id")).and_then(|v| v.as_str());
+            if usage.provenance == "acp_usage_update" {
+                let snapshot = acp_task_snapshots.entry(plan_task.map(str::to_owned)).or_insert(None);
+                if usage.cost.is_some() { *snapshot = usage.cost; }
+            } else {
+                result.total.add(&usage)?;
+                if let Some(task_id) = event.task_id {
+                    result.tasks.entry(task_id).or_insert_with(UsageTotals::empty).add(&usage)?;
+                }
+                if let Some(plan_id) = plan_task {
+                    result.tasks_by_plan_id.entry(plan_id.to_string()).or_insert_with(UsageTotals::empty).add(&usage)?;
+                }
+            }
         }
         if count < PAGE_SIZE as usize { break; }
     }
+
+    for (key, cost) in acp_task_snapshots {
+        if let Some(plan_id) = &key { result.tasks_by_plan_id.entry(plan_id.clone()).or_insert_with(UsageTotals::empty); }
+        if let Some(cost) = cost {
+            *result.total.costs.entry(cost.currency.clone()).or_default() += cost.amount;
+            if let Some(plan_id) = key {
+                *result.tasks_by_plan_id.entry(plan_id).or_insert_with(UsageTotals::empty).costs.entry(cost.currency).or_default() += cost.amount;
+            }
+        }
+    }
+
     Ok(result)
 }
 
@@ -142,7 +184,7 @@ fn quota(harness_id: String) -> Result<AccountQuota, String> {
 
 #[tauri::command]
 pub async fn record_session_usage(app: AppHandle, session_id: i64, task_id: Option<i64>, usage: UsageAmounts) -> Result<i64, String> {
-    tauri::async_runtime::spawn_blocking(move || record(&app.state::<Store>(), session_id, task_id, usage)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || record(&app.state::<Store>(), session_id, task_id, usage, None)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

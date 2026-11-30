@@ -5,10 +5,16 @@ import { listen } from "@tauri-apps/api/event";
 export function runnerStart(sessionId: number): Promise<string[]> {
   return invoke("runner_start", { sessionId });
 }
+const stopping = new Map<string, Promise<void>>();
 
 /** @adr ADR-0017.D3 */
 export function runnerStop(sessionId: number, taskId: string): Promise<void> {
-  return invoke("runner_stop", { sessionId, taskId });
+  const key = `${sessionId}:${taskId}`;
+  const pending = stopping.get(key);
+  if (pending) return pending;
+  const request = invoke<void>("runner_stop", { sessionId, taskId }).finally(() => stopping.delete(key));
+  stopping.set(key, request);
+  return request;
 }
 
 /** @adr ADR-0018.D3 */
@@ -29,6 +35,11 @@ export function runnerSetMode(sessionId: number, taskId: string, modeId: string)
 /** @adr ADR-0021.D2 */
 export function runnerSetModel(sessionId: number, taskId: string, modelId: string): Promise<void> {
   return invoke("runner_set_model", { sessionId, taskId, modelId });
+}
+
+/** @adr ADR-0032.D2 */
+export function runnerResetModel(sessionId: number, taskId: string): Promise<void> {
+  return invoke("runner_reset_model", { sessionId, taskId });
 }
 
 /** @adr ADR-0022.D1 */
