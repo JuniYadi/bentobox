@@ -35,6 +35,8 @@ dist-ssr
 .design/*
 !.design/frames.json
 !.design/tokens.css
+!.design/theme.css
+!.design/tailwind.js
 .design/frames/*
 !.design/frames/
 !.design/frames/project-tree-shadcn.html
@@ -44,5 +46,10 @@ dist-ssr
 !.design/frames/composer-picker.html
 !.design/frames/settings-harnesses.html
 !.design/frames/chat.html
+!.design/frames/chat-v2.html
+!.design/frames/agent-progress.html
+!.design/frames/github-detail.html
+!.design/frames/onboarding-and-dialogs.html
+!.design/frames/plan-and-worktree.html
 screenshoots/
 .worktrees/
