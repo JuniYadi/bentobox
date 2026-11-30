@@ -363,7 +363,7 @@ pub(crate) fn uncommitted(dir: &Path) -> Result<bool, String> {
 pub(crate) fn branch_changed_files(repo: &Path, task_id: &str) -> Result<Vec<String>, String> {
     validate_task_id(task_id)?;
     let range = format!("HEAD...bentobox/{task_id}");
-    Ok(git(repo, &["diff", "--name-only", "--no-renames", "--diff-filter=d", &range])?.lines().filter(|line| !line.is_empty()).map(str::to_owned).collect())
+    Ok(git(repo, &["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", &range])?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
 }
 
 /// Fingerprint of a repository's HEAD, status and the content of every changed or untracked path.
