@@ -61,7 +61,6 @@ export interface ChatProps {
   onMode?: (taskId: string, modeId: string) => void;
   stoppingTaskId?: string | null;
   onStop?: (taskId: string) => void;
-  availableSessions?: string[];
   defaultHarness?: string;
   defaultTeam?: string;
   onSubmitHandoff?: (handoffData: Handoff) => void;
@@ -216,7 +215,6 @@ export function Chat({
   stoppingTaskId = null,
   onStop,
   onPlanChange,
-  availableSessions,
   defaultHarness,
   defaultTeam,
   onSubmitHandoff,
@@ -405,7 +403,7 @@ export function Chat({
 
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
           {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} error={defaultsError ?? undefined} onApprove={onApprove} onPlanChange={onPlanChange} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} reviseUnavailableReason="Orchestrator revision is not available yet; edit tasks directly and Approve" />}
-          {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} workspaceRoot={session.workspacePath} sessionTitle={session.title} availableSessions={availableSessions} onSubmitHandoff={onSubmitHandoff} />)}
+          {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} workspaceRoot={session.workspacePath} onSubmitHandoff={onSubmitHandoff} />)}
           {task && plan?.tasks_started && (
             <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">
               <div className="flex items-center gap-2 text-muted-foreground">

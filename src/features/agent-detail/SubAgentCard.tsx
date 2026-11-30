@@ -16,13 +16,11 @@ export interface SubAgentCardProps {
   onHandoff?: (task: PlanTask) => void;
   onSubmitHandoff?: (handoffData: Handoff) => void;
   workspaceRoot?: string;
-  sessionTitle?: string;
-  availableSessions?: string[];
 }
 
 /** @adr ADR-0035.D1 */
 /** @adr ADR-0038.D1 */
-export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff, workspaceRoot, sessionTitle, availableSessions }: SubAgentCardProps) {
+export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff, workspaceRoot }: SubAgentCardProps) {
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -120,8 +118,6 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
         isOpen={handoffOpen}
         onClose={() => setHandoffOpen(false)}
         workspaceRoot={workspaceRoot}
-        sessionTitle={sessionTitle}
-        availableSessions={availableSessions}
         onSubmit={onSubmitHandoff}
       />
     </Card>

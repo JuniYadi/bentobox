@@ -12,9 +12,6 @@ export interface HandoffModalProps {
   isOpen: boolean;
   onClose: () => void;
   workspaceRoot?: string;
-  sessionTitle?: string;
-  availableSessions?: string[];
-  availableHarnesses?: string[];
   onSubmit?: (handoffData: Handoff) => void;
 }
 
@@ -24,13 +21,8 @@ export function HandoffModal({
   isOpen,
   onClose,
   workspaceRoot,
-  availableSessions = [],
-  availableHarnesses = [],
   onSubmit,
 }: HandoffModalProps) {
-  const sessions = availableSessions;
-  const [targetSession, setTargetSession] = useState(sessions[0] ?? "");
-  const [targetHarness, setTargetHarness] = useState(availableHarnesses[0] ?? "");
   const [includedFiles, setIncludedFiles] = useState<string[]>(task.files);
   const [constraints, setConstraints] = useState("");
   const [acceptance, setAcceptance] = useState("");
@@ -75,7 +67,7 @@ export function HandoffModal({
   };
 
   const handleCreateHandoff = () => {
-    if (!onSubmit) { setPreviewText("Handoff submission is unavailable."); return; }
+    if (!onSubmit) return;
     onSubmit({
       goal: `Continue from completed task: ${task.title}`,
       non_goals: [],
@@ -103,7 +95,7 @@ export function HandoffModal({
               Hand off completed task
             </h2>
             <p className="text-xs text-muted-foreground">
-              {task.title} · choose context for the next agent
+              {task.title}
             </p>
           </div>
           <Button
@@ -119,39 +111,8 @@ export function HandoffModal({
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <label className="grid gap-1 text-xs">
-              <span>Target session</span>
-              <select
-                id="target-session"
-                className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                value={targetSession}
-                onChange={(e) => setTargetSession(e.target.value)}
-              >
-                {sessions.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="grid gap-1 text-xs">
-              <span>Target harness</span>
-              <select
-                id="target-harness"
-                className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                value={targetHarness}
-                onChange={(e) => setTargetHarness(e.target.value)}
-              >
-                {availableHarnesses.map((h) => (
-                  <option key={h} value={h}>
-                    {h}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          {!onSubmit && <p role="status" className="text-xs text-muted-foreground">Handoff submission is unavailable.</p>}
+          {onSubmit && <>
 
           <fieldset className="rounded-md border border-border p-3">
             <legend className="px-1 text-xs font-medium">Changed files to include</legend>
@@ -196,6 +157,7 @@ export function HandoffModal({
               className="h-8 text-xs font-mono"
             />
           </label>
+          </>}
 
           <div className="grid gap-1 text-xs">
             <span className="font-medium">Rendered handoff prompt</span>
@@ -212,13 +174,7 @@ export function HandoffModal({
           <Button variant="outline" size="sm" data-dialog-close onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            id="handoff-submit"
-            size="sm"
-            onClick={handleCreateHandoff}
-          >
-            Create handoff
-          </Button>
+          {onSubmit && <Button id="handoff-submit" size="sm" onClick={handleCreateHandoff}>Create handoff</Button>}
         </div>
       </div>
     </div>

@@ -51,7 +51,16 @@ const completedTask: PlanTask = {
   status: "completed",
 };
 
-test("[ADR-0038.D5] HandoffModal live preview reactively updates with files, constraints, and sessions", async () => {
+test("[ADR-0038.D5] without dispatch, handoff shows a preview and an explanation", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => root!.render(<HandoffModal task={completedTask} isOpen onClose={() => {}} workspaceRoot="/repo" />));
+  expect(container.querySelector("#preview")?.textContent).toContain("Detect agent binaries");
+  expect(container.textContent).toContain("Handoff submission is unavailable.");
+  expect(container.textContent).not.toContain("Create handoff");
+  expect(container.querySelector("#target-session, #target-harness, #handoff-submit, #constraints, #acceptance, #files-list")).toBeNull();
+});
+
+test("[ADR-0038.D5] HandoffModal live preview reactively updates with files and constraints", async () => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -68,8 +77,7 @@ test("[ADR-0038.D5] HandoffModal live preview reactively updates with files, con
         isOpen={isOpen}
         onClose={onClose}
         workspaceRoot="/repo"
-        availableSessions={["Session A", "Session B"]}
-        availableHarnesses={["Codex", "omp"]}
+        onSubmit={mock(() => {})}
       />
     );
   });
@@ -127,8 +135,6 @@ test("[ADR-0038.D5] HandoffModal submits structured handoff context on create ha
           submitted.filesCount = data.files.length;
         }}
         workspaceRoot="/repo"
-        availableSessions={["Session A", "Session B"]}
-        availableHarnesses={["omp", "claude"]}
       />
     );
   });
