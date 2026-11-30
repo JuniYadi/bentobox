@@ -1,5 +1,7 @@
 // @adr ADR-0003.D1
 // @adr ADR-0026.D1
+use crate::db::Store;
+use tauri::State;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -87,6 +89,18 @@ fn managed_root(repo: &Path) -> Result<PathBuf, String> {
     Ok(parent.join(".bentobox-worktrees").join(name))
 }
 
+fn is_managed(root: &Path, item: &Worktree) -> bool {
+    let path = Path::new(&item.path);
+    let Some(id) = path.file_name().and_then(|name| name.to_str()) else { return false; };
+    let Some(parent) = path.parent() else { return false; };
+    validate_task_id(id).is_ok() && item.branch.as_deref() == Some(&format!("bentobox/{id}"))
+        && (parent == root || (parent.file_name() == root.file_name()
+            && parent.parent().and_then(Path::file_name).is_some_and(|name| name == ".bentobox-worktrees")
+            && std::fs::read_to_string(parent.join(".bentobox-owner")).ok().as_deref() == root.to_str()))
+}
+
+static CREATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn list_all(repo: &Path) -> Result<Vec<Worktree>, String> {
     let output = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
     let mut result = Vec::new();
@@ -103,11 +117,16 @@ fn list_all(repo: &Path) -> Result<Vec<Worktree>, String> {
     Ok(result)
 }
 
-pub(crate) fn create(repo: &Path, task_id: &str, base_branch: &str, enabled: bool) -> Result<Option<CreateWorktreeResult>, String> {
+pub(crate) fn create_configured(repo: &Path, task_id: &str, base_branch: &str, enabled: bool, base: Option<&Path>, max_parallel: usize, projects: &[PathBuf]) -> Result<Option<CreateWorktreeResult>, String> {
     if !enabled { return Ok(None); }
     validate_task_id(task_id)?;
     validate_branch(base_branch)?;
-    let root = managed_root(repo)?;
+    let _creation = CREATE_LOCK.lock().map_err(|_| "Worktree creation lock poisoned")?;
+    let default_root = managed_root(repo)?;
+    let root = match base {
+        Some(base) => base.canonicalize().map_err(|e| format!("Cannot resolve worktree base directory: {e}"))?.join(".bentobox-worktrees").join(default_root.file_name().ok_or("Cannot determine project name")?),
+        None => default_root.clone(),
+    };
     let path = root.join(task_id);
     let path_str = path.to_str().ok_or("Worktree path is not UTF-8")?;
     let branch = format!("bentobox/{task_id}");
@@ -116,35 +135,60 @@ pub(crate) fn create(repo: &Path, task_id: &str, base_branch: &str, enabled: boo
     let branch_exists = git_output(repo, &["show-ref", "--verify", "--quiet", &branch_ref], true)?.is_some();
     if branch_exists {
         if let Some(item) = worktrees.iter().find(|item| item.branch.as_deref() == Some(&branch)) {
-            if Path::new(&item.path) == path {
+            if is_managed(&default_root, item) {
                 return Ok(Some(CreateWorktreeResult { worktree: item.clone(), warnings: Vec::new() }));
             }
             return Err(format!("Branch {branch} is already checked out at {}", item.path));
         }
     }
+    let mut count = worktrees.iter().filter(|item| is_managed(&default_root, item)).count();
+    let mut seen = std::collections::HashSet::from([default_root.clone()]);
+    for project in projects {
+        let project_root = managed_root(project)?;
+        if seen.insert(project_root.clone()) { count += list_all(project)?.iter().filter(|item| is_managed(&project_root, item)).count(); }
+    }
+    if count >= max_parallel { return Err("Maximum parallel worktrees reached".into()); }
     let warnings = worktrees.into_iter().filter(|item| item.branch.as_deref() == Some(base_branch))
         .map(|item| format!("Base branch {base_branch} is already checked out at {}", item.path)).collect();
     std::fs::create_dir_all(&root).map_err(|e| format!("Cannot create managed worktree directory: {e}"))?;
+    if root != default_root {
+        let marker = root.join(".bentobox-owner");
+        let expected = default_root.to_str().ok_or("Worktree root is not UTF-8")?;
+        match std::fs::read_to_string(&marker) {
+            Ok(owner) if owner == expected => {},
+            Ok(_) => return Err("Worktree directory belongs to another project".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if std::fs::read_dir(&root).map_err(|e| e.to_string())?.next().is_some() { return Err("Worktree directory is not owned by BentoBox".into()); }
+                use std::io::Write;
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&marker).map_err(|e| e.to_string())?;
+                file.write_all(expected.as_bytes()).map_err(|e| e.to_string())?;
+            }
+            Err(error) => return Err(format!("Cannot read worktree ownership marker: {error}")),
+        }
+    }
     if branch_exists { git(repo, &["worktree", "add", "--", path_str, &branch])?; }
     else { git(repo, &["worktree", "add", "-b", &branch, "--", path_str, base_branch])?; }
     Ok(Some(CreateWorktreeResult { worktree: Worktree { path: path_str.to_owned(), branch: Some(branch) }, warnings }))
 }
 
+#[cfg(test)]
+pub(crate) fn create(repo: &Path, task_id: &str, base_branch: &str, enabled: bool) -> Result<Option<CreateWorktreeResult>, String> {
+    create_configured(repo, task_id, base_branch, enabled, None, usize::MAX, &[])
+}
+
 fn list(repo: &Path, enabled: bool) -> Result<Vec<Worktree>, String> {
     if !enabled { return Ok(Vec::new()); }
     let root = managed_root(repo)?;
-    Ok(list_all(repo)?.into_iter().filter(|item| Path::new(&item.path).parent() == Some(root.as_path())).collect())
+    Ok(list_all(repo)?.into_iter().filter(|item| is_managed(&root, item)).collect())
 }
 
 fn remove(repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), String> {
     if !enabled { return Ok(()); }
     validate_task_id(task_id)?;
     let root = managed_root(repo)?;
-    let path = root.join(task_id);
-    let path_str = path.to_str().ok_or("Worktree path is not UTF-8")?;
-    if !list_all(repo)?.iter().any(|item| Path::new(&item.path) == path) {
-        return Err("Managed worktree not found".into());
-    }
+    let branch = format!("bentobox/{task_id}");
+    let item = list_all(repo)?.into_iter().find(|item| item.branch.as_deref() == Some(&branch) && is_managed(&root, item)).ok_or("Managed worktree not found")?;
+    let path_str = item.path.as_str();
     // Git itself checks tracked and untracked changes atomically with its removal operation.
     if force { git(repo, &["worktree", "remove", "--force", "--", path_str])?; }
     else { git(repo, &["worktree", "remove", "--", path_str])?; }
@@ -153,10 +197,10 @@ fn remove(repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), 
 
 pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_committed: bool) -> Result<(), String> {
     validate_task_id(task_id)?;
-    let path = managed_root(repo)?.join(task_id);
+    let root = managed_root(repo)?;
     let worktrees = list_all(repo)?;
-    let Some(item) = worktrees.iter().find(|item| Path::new(&item.path) == path) else { return Ok(()); };
-    if item.branch.as_deref() != Some(&format!("bentobox/{task_id}")) { return Err("Managed worktree is not on its task branch".into()); }
+    let Some(item) = worktrees.iter().find(|item| item.branch.as_deref() == Some(&format!("bentobox/{task_id}")) && is_managed(&root, item)) else { return Ok(()); };
+    let path = PathBuf::from(&item.path);
     let branch = format!("bentobox/{task_id}");
     let range = format!("HEAD..{branch}");
     let commits: u64 = git(repo, &["rev-list", "--count", &range])?.trim().parse().map_err(|_| "Invalid Git commit count")?;
@@ -186,10 +230,25 @@ pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_comm
     git(repo, &["branch", "-D", "--", &branch])?;
     Ok(())
 }
+pub(crate) fn prune_candidates(repo: &Path, protected: &std::collections::HashSet<String>) -> Result<Vec<Worktree>, String> {
+    Ok(list(repo, true)?.into_iter().filter(|worktree| Path::new(&worktree.path).file_name().and_then(|name| name.to_str()).is_some_and(|id| !protected.contains(id))).collect())
+}
+
+pub(crate) fn prune(repo: &Path, protected: &std::collections::HashSet<String>, data_dir: &Path) -> Result<usize, String> {
+    let mut removed = 0;
+    for worktree in prune_candidates(repo, protected)? {
+        let Some(task_id) = Path::new(&worktree.path).file_name().and_then(|name| name.to_str()) else { continue; };
+        cleanup(repo, task_id, data_dir, false)?;
+        removed += 1;
+    }
+    Ok(removed)
+}
 
 #[tauri::command]
-pub async fn create_worktree(repo_path: String, task_id: String, base_branch: String, enabled: bool) -> Result<Option<CreateWorktreeResult>, String> {
-    tauri::async_runtime::spawn_blocking(move || create(Path::new(&repo_path), &task_id, &base_branch, enabled)).await.map_err(|e| e.to_string())?
+pub async fn create_worktree(store: State<'_, Store>, repo_path: String, task_id: String, base_branch: String, enabled: bool) -> Result<Option<CreateWorktreeResult>, String> {
+    if !enabled { return Ok(None); }
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || { let (base, limit, projects) = store.worktree_config()?; create_configured(Path::new(&repo_path), &task_id, &base_branch, enabled, base.as_deref(), limit, &projects) }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -205,3 +264,7 @@ pub async fn remove_worktree(repo_path: String, task_id: String, force: bool, en
 #[cfg(test)]
 #[path = "workspace_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "worktree_policy_test.rs"]
+mod worktree_policy_tests;

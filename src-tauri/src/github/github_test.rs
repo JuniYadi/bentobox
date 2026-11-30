@@ -35,7 +35,7 @@ fn gh_output_limit_reports_error() {
 #[test]
 fn gh_list_items_handles_arguments() {
     for kind in ["issue", "pr"] {
-        let args = list_args(kind, Some("some query".into()), Some("closed".into()), Some(true));
+        let args = list_args(&ListDefaults { repository: None, state: None, assigned: false }, kind, Some("some query".into()), Some("closed".into()), Some(true));
         assert_eq!(&args[..2], [kind, "list"]);
         assert!(args.windows(2).any(|pair| pair == ["--search", "some query"]));
         assert!(args.windows(2).any(|pair| pair == ["--state", "closed"]));
@@ -51,4 +51,29 @@ fn gh_unsupported_action_rejected() {
     let res = rt.block_on(gh_item_action("/tmp".into(), "issue".into(), 1, "invalid_action".into()));
     assert!(res.is_err());
     assert!(res.unwrap_err().contains("Unsupported GitHub action"));
+}
+
+#[test]
+fn saved_github_defaults_are_used_for_issue_and_pr_lists() { // [ADR-0036.D1]
+    let store = Store::open(":memory:").unwrap();
+    let defaults = list_defaults(&store).unwrap();
+    let args = list_args(&defaults, "issue", None, None, None);
+    assert!(args.windows(2).any(|pair| pair == ["--state", "open"]));
+    assert!(!args.contains(&"--repo".to_string()) && !args.contains(&"--assignee".to_string()));
+    let conn = store.connection().unwrap();
+    for (key, value_type, value) in [("github.default_repository", "string", "\"owner/repository\""), ("github.default_state", "string", "\"closed\""), ("github.assigned_to_me", "boolean", "true")] {
+        conn.execute("INSERT INTO settings (key, value_type, value) VALUES (?1, ?2, ?3)", rusqlite::params![key, value_type, value]).unwrap();
+    }
+    drop(conn);
+    let defaults = list_defaults(&store).unwrap();
+    for kind in ["issue", "pr"] {
+        let args = list_args(&defaults, kind, None, None, None);
+        assert!(args.windows(2).any(|pair| pair == ["--repo", "owner/repository"]));
+        assert!(args.windows(2).any(|pair| pair == ["--state", "closed"]));
+        assert!(args.windows(2).any(|pair| pair == ["--assignee", "@me"]));
+        // An explicit caller choice wins over the saved default.
+        let args = list_args(&defaults, kind, None, Some("all".into()), Some(false));
+        assert!(args.windows(2).any(|pair| pair == ["--state", "all"]));
+        assert!(!args.contains(&"--assignee".to_string()));
+    }
 }

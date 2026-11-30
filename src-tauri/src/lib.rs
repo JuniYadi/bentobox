@@ -43,6 +43,7 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             greet,
@@ -115,7 +116,10 @@ pub fn run() {
             session::session_delete,
             github::gh_get_detail,
             github::gh_item_action,
-            github::gh_workspace_status
+            github::gh_workspace_status,
+            runner::workspace_prune_worktrees,
+            runner::updater_check_beta,
+            runner::workspace_prune_candidates
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

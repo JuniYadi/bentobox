@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
-import { getAuthStatus, type AuthStatus } from "../auth/api";
+import { getAuthStatus, startAuthLogin, type AuthStatus } from "../auth/api";
+import { agentListModels, type ModelCatalog } from "../agent/api";
 import {
   harnessPathClear,
   harnessPathSet,
@@ -11,6 +12,8 @@ import {
   type HarnessSettingsEntry,
   type PathField,
 } from "../harness-paths/api";
+import { settingsGetAll, settingsSet } from "./api";
+import { parseModelEfforts, type ModelEffortOverrides } from "./model-efforts";
 
 /** @adr ADR-0025.D1 */
 export type HarnessCardStatus = "ok" | "warn" | "bad";
@@ -279,13 +282,47 @@ export interface HarnessesSectionProps {
   initialEntries?: HarnessSettingsEntry[];
 }
 
+function catalogMessage(catalog: ModelCatalog): string {
+  if (catalog.note) return catalog.note;
+  switch (catalog.status) {
+    case "auth_required": return "Sign in to list models.";
+    case "timeout": return "Model discovery timed out.";
+    case "unavailable": return "Model discovery is unavailable.";
+    case "unadvertised": return "Model selection is not advertised by this agent.";
+    default: return "No models advertised.";
+  }
+}
+
 /** @adr ADR-0025.D1 */
+/** @adr ADR-0030.D3 */
+/** @adr ADR-0033.D1 */
+/** @adr ADR-0033.D2 */
+/** @adr ADR-0033.D3 */
 export function HarnessesSection({ onHarnessesChanged, initialEntries }: HarnessesSectionProps) {
   const [entries, setEntries] = useState<HarnessSettingsEntry[] | null>(initialEntries ?? null);
   const [authMap, setAuthMap] = useState<Record<string, AuthStatus | null>>({});
   const [error, setError] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState<Record<string, boolean>>({});
+  const [efforts, setEfforts] = useState<Record<string, string>>({});
+  const [concurrency, setConcurrency] = useState<Record<string, string>>({});
+  const [modelEfforts, setModelEfforts] = useState<ModelEffortOverrides>({});
+  const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
+  const [modelChoices, setModelChoices] = useState<Record<string, string>>({});
+  const [modelCatalogs, setModelCatalogs] = useState<Record<string, ModelCatalog>>({});
+  const modelGenerations = useRef<Record<string, number>>({});
+  const [savingEnabled, setSavingEnabled] = useState<string | null>("loading");
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsLoadError, setSettingsLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
+    setSettingsLoadError(false); setSavingEnabled("loading"); setError(null);
+    void settingsGetAll().then((values) => {
+      if (active) setEnabled(Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith("harness.") && key.endsWith(".enabled") && typeof value === "boolean").map(([key, value]) => [key.slice(8, -8), value as boolean])));
+      if (active) setEfforts(Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith("harness.") && key.endsWith(".effort") && typeof value === "string").map(([key, value]) => [key.slice(8, -7), value as string])));
+      if (active) setConcurrency(Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith("harness.") && key.endsWith(".concurrency") && typeof value === "string").map(([key, value]) => [key.slice(8, -12), value as string])));
+      if (active) { setModelEfforts(parseModelEfforts(values["harness.model_efforts"])); setSavingEnabled(null); setSettingsError(null); }
+    }).catch((cause) => { if (active) { setSettingsError(String(cause)); setSettingsLoadError(true); } });
     let active = true;
     harnessSettingsList()
       .then(async (list) => {
@@ -317,32 +354,106 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
     return () => {
       active = false;
     };
-  }, []);
+  }, [retry]);
+
+  async function changeEnabled(id: string, value: boolean) {
+    setSavingEnabled(id);
+    try {
+      await settingsSet(`harness.${id}.enabled`, value);
+      setEnabled((previous) => ({ ...previous, [id]: value }));
+      setSettingsError(null);
+      onHarnessesChanged?.();
+    } catch (cause) { setSettingsError(String(cause)); }
+    finally { setSavingEnabled(null); }
+  }
+  async function changeEffort(id: string, value: string) {
+    setSavingEnabled(id);
+    try { await settingsSet(`harness.${id}.effort`, value); setEfforts((previous) => ({ ...previous, [id]: value })); setSettingsError(null); }
+    catch (cause) { setSettingsError(String(cause)); }
+    finally { setSavingEnabled(null); }
+  }
+  async function changeModelEffort(id: string, model: string, effort: string | null) {
+    const name = model.trim();
+    if (!name) { setSettingsError("Enter a model ID."); return; }
+    const models = { ...modelEfforts[id] };
+    if (effort === null) delete models[name]; else models[name] = effort;
+    const next = { ...modelEfforts, [id]: models };
+    if (!Object.keys(models).length) delete next[id];
+    setSavingEnabled(id);
+    try { await settingsSet("harness.model_efforts", JSON.stringify(next)); setModelEfforts(next); setModelDrafts((previous) => ({ ...previous, [id]: "" })); setSettingsError(null); }
+    catch (cause) { setSettingsError(String(cause)); }
+    finally { setSavingEnabled(null); }
+  }
+  async function loadModels(id: string) {
+    const generation = modelGenerations.current[id] ?? 0;
+    setSavingEnabled(id);
+    try { const catalog = await agentListModels(id, true); if ((modelGenerations.current[id] ?? 0) === generation) { setModelCatalogs((previous) => ({ ...previous, [id]: catalog })); setSettingsError(null); } }
+    catch (cause) { if ((modelGenerations.current[id] ?? 0) === generation) setSettingsError(String(cause)); }
+    finally { setSavingEnabled(null); }
+  }
+  async function saveConcurrency(id: string) {
+    const value = concurrency[id] ?? "3";
+    if (!/^[1-9]\d*$/.test(value) || Number(value) > 4294967295) { setSettingsError("Concurrency must be a positive integer."); return; }
+    setSavingEnabled(id);
+    try { await settingsSet(`harness.${id}.concurrency`, value); setSettingsError(null); }
+    catch (cause) { setSettingsError(String(cause)); }
+    finally { setSavingEnabled(null); }
+  }
+
+  async function login(id: string) {
+    setSavingEnabled(id);
+    try { await startAuthLogin(id); setSettingsError(null); }
+    catch (cause) { setSettingsError(String(cause)); }
+    finally { setSavingEnabled(null); }
+  }
+  async function recheckAuth(id: string) {
+    setSavingEnabled(id);
+    try {
+      const updated = (await harnessSettingsList()).find((entry) => entry.harnessId === id);
+      if (!updated) throw new Error("Harness is no longer registered");
+      replaceEntry(updated);
+      invalidateModels(id);
+      const auth = updated.detected ? await getAuthStatus(id) : null;
+      setAuthMap((previous) => ({ ...previous, [id]: auth }));
+      setSettingsError(null);
+      onHarnessesChanged?.();
+    }
+    catch (cause) { setSettingsError(String(cause)); }
+    finally { setSavingEnabled(null); }
+  }
+
+
 
   function replaceEntry(updated: HarnessSettingsEntry) {
     setEntries((prev) =>
       prev ? prev.map((entry) => (entry.harnessId === updated.harnessId ? updated : entry)) : [updated]
     );
   }
+  function invalidateModels(id: string) {
+    modelGenerations.current[id] = (modelGenerations.current[id] ?? 0) + 1;
+    setModelCatalogs((previous) => { const next = { ...previous }; delete next[id]; return next; });
+  }
 
   async function handleCommitPath(harnessId: string, kind: HarnessPathKind, newPath: string) {
     const updated = await harnessPathSet(harnessId, kind, newPath);
     replaceEntry(updated);
-    if (updated.detected && !authMap[harnessId]) {
-      try {
-        const auth = await getAuthStatus(harnessId);
-        setAuthMap((prev) => ({ ...prev, [harnessId]: auth }));
-      } catch {
-        // Auth status remains null
-      }
-    }
+    invalidateModels(harnessId);
     onHarnessesChanged?.();
+    if (kind === "executable") {
+      const auth = updated.detected ? await getAuthStatus(harnessId).catch(() => null) : null;
+      setAuthMap((prev) => ({ ...prev, [harnessId]: auth }));
+    }
   }
 
   async function handleResetPath(harnessId: string, kind: HarnessPathKind) {
     const updated = await harnessPathClear(harnessId, kind);
     replaceEntry(updated);
+    invalidateModels(harnessId);
     onHarnessesChanged?.();
+    if (kind === "executable") {
+      const auth = updated.detected ? await getAuthStatus(harnessId).catch(() => null) : null;
+      setAuthMap((prev) => ({ ...prev, [harnessId]: auth }));
+    }
   }
 
   if (error) {
@@ -355,6 +466,7 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
         <p role="alert" className="text-sm text-destructive">
           Unable to detect harnesses: {error}
         </p>
+        <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry detection</Button>
       </section>
     );
   }
@@ -389,6 +501,8 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
       <p className="mb-4 text-sm text-muted-foreground">
         Authentication is managed by each agent's own login.
       </p>
+      {settingsError && <p role="alert" className="text-sm text-destructive">{settingsError}</p>}
+      {settingsLoadError && <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry loading harness settings</Button>}
 
       <div className="space-y-3">
         {entries.map((entry) => {
@@ -411,6 +525,7 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
                   <span className="inline-flex h-5 items-center rounded-md border border-border px-1.5 text-xs text-muted-foreground">
                     {entry.transport === "acp" ? "ACP" : "Native process"}
                   </span>
+                  <label className="ml-auto flex items-center gap-1 text-xs"><input type="checkbox" aria-label={`Enable ${entry.displayName}`} checked={enabled[entry.harnessId] !== false} disabled={savingEnabled !== null} onChange={(event) => void changeEnabled(entry.harnessId, event.target.checked)} /> Enabled</label>
                   <div className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                     <span
                       aria-hidden="true"
@@ -427,6 +542,13 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
                 </header>
 
                 <div className="grid gap-3 px-4 py-3">
+                  <fieldset disabled={!entry.detected || !entry.runnable} title={!entry.detected || !entry.runnable ? "Harness is unavailable" : undefined}>
+                  <label className="text-xs">Default effort <select aria-label={`Default effort for ${entry.displayName}`} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} value={efforts[entry.harnessId] ?? "default"} onChange={(event) => void changeEffort(entry.harnessId, event.target.value)} className="rounded border bg-background px-2 py-1"><option value="default">Agent default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+                  <details className="text-xs"><summary className="cursor-pointer">Per-model effort defaults</summary><div className="mt-2 flex flex-wrap items-center gap-2"><input aria-label={`Model ID for ${entry.displayName}`} placeholder="Model ID" value={modelDrafts[entry.harnessId] ?? ""} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onChange={(event) => setModelDrafts((previous) => ({ ...previous, [entry.harnessId]: event.target.value }))} className="rounded border bg-background px-2 py-1" /><select aria-label={`Model effort for ${entry.displayName}`} value={modelChoices[entry.harnessId] ?? "medium"} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onChange={(event) => setModelChoices((previous) => ({ ...previous, [entry.harnessId]: event.target.value }))} className="rounded border bg-background px-2 py-1"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select><Button type="button" variant="outline" size="sm" disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onClick={() => void changeModelEffort(entry.harnessId, modelDrafts[entry.harnessId] ?? "", modelChoices[entry.harnessId] ?? "medium")}>Save model default</Button></div>{Object.entries(modelEfforts[entry.harnessId] ?? {}).map(([model, effort]) => <div key={model} className="mt-1 flex items-center gap-2"><span>{model}: {effort}</span><button type="button" disabled={savingEnabled !== null} onClick={() => void changeModelEffort(entry.harnessId, model, null)} aria-label={`Remove effort default for ${model}`}>Remove</button></div>)}</details>
+                  <div className="mt-2 text-xs"><Button type="button" variant="outline" size="sm" disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onClick={() => void loadModels(entry.harnessId)}>List models</Button>{modelCatalogs[entry.harnessId] && <div className="mt-1">{modelCatalogs[entry.harnessId].models.length ? modelCatalogs[entry.harnessId].models.map((model) => <button type="button" key={model.id} className="mr-2 underline" onClick={() => setModelDrafts((previous) => ({ ...previous, [entry.harnessId]: model.id }))}>{model.name}</button>) : <span>{catalogMessage(modelCatalogs[entry.harnessId])}</span>}</div>}</div>
+                  </fieldset>
+                  <label className="text-xs">Concurrency <input type="number" min="1" aria-label={`Concurrency for ${entry.displayName}`} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} value={concurrency[entry.harnessId] ?? "3"} onChange={(event) => setConcurrency((previous) => ({ ...previous, [entry.harnessId]: event.target.value }))} onBlur={() => void saveConcurrency(entry.harnessId)} className="rounded border bg-background px-2 py-1" /></label>
+                  <div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={savingEnabled !== null} onClick={() => void recheckAuth(entry.harnessId)}>Re-check detection and authentication</Button>{["claude", "codex"].includes(entry.harnessId) && <Button type="button" variant="outline" size="sm" disabled={!entry.detected || savingEnabled !== null} onClick={() => void login(entry.harnessId)}>Open login in terminal</Button>}</div>
                   <PathFieldControl
                     harnessId={entry.harnessId}
                     kind="executable"

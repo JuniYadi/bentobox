@@ -1,6 +1,7 @@
 // @adr ADR-0001.D1
 // @adr ADR-0021.D1
 // @adr ADR-0022.D1
+// @adr ADR-0030.D3
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, schema::ProtocolVersion};
 use agent_client_protocol::v1::schema::{
     ClientCapabilities, Implementation, InitializeRequest, NewSessionRequest,
@@ -70,6 +71,35 @@ pub struct DetectedHarness {
     pub executable_path: PathBuf,
     pub runnable: bool,
     pub launch_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CustomHarness { pub id: String, pub name: String, pub command: String, pub args: Vec<String> }
+
+impl CustomHarness {
+    pub(crate) fn valid(&self) -> bool {
+        self.id.starts_with("custom-") && self.id.len() > 7 && self.id.len() <= 80 && self.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && !self.name.trim().is_empty() && self.name.len() <= 128 && !self.command.trim().is_empty() && self.command.len() <= 4096 && !self.command.contains('\0')
+            && self.args.len() <= 64 && self.args.iter().all(|arg| arg.len() <= 4096 && !arg.contains('\0'))
+    }
+}
+
+fn custom_launch(item: &CustomHarness, path: &OsStr) -> Option<LaunchSpec> {
+    let candidate = Path::new(&item.command);
+    let program = if candidate.is_absolute() && is_executable(candidate) { candidate.to_owned() } else { find_executable(&item.command, path)? };
+    Some(LaunchSpec { program, args: item.args.clone() })
+}
+
+pub(crate) fn custom_launch_for(store: &Store, id: &str, path: &OsStr) -> Result<Option<LaunchSpec>, String> {
+    Ok(store.custom_harnesses()?.iter().find(|item| item.id == id).and_then(|item| custom_launch(item, path)))
+}
+
+fn detect_custom(store: &Store, path: &OsStr) -> Result<Vec<DetectedHarness>, String> {
+    Ok(store.custom_harnesses()?.into_iter().filter_map(|item| {
+        let spec = custom_launch(&item, path)?;
+        let version = probe_version(&spec.program);
+        Some(DetectedHarness { capabilities: CapabilityDescriptor { harness_id: item.id, display_name: item.name, executable: item.command, transport: TransportKind::Acp, transport_args: item.args, binary_version: version, models: None, effort_levels: None, features: Features::UNKNOWN, known_limitations: vec!["Capabilities have not been verified".into()] }, executable_path: spec.program, runnable: true, launch_note: None })
+    }).collect())
 }
 
 /// @adr ADR-0021.D1
@@ -194,6 +224,7 @@ pub(crate) fn read_cached_model_catalog(store: &Store, harness: &str, binary_ver
     serde_json::from_value(val).ok()
 }
 
+#[cfg(test)]
 /// @adr ADR-0021.D1
 pub(crate) fn write_cached_model_catalog(store: &Store, harness: &str, binary_version: Option<&str>, catalog: &ModelCatalog) {
     if (catalog.status == "ready" && !catalog.models.is_empty()) || catalog.status == "unadvertised" {
@@ -202,6 +233,19 @@ pub(crate) fn write_cached_model_catalog(store: &Store, harness: &str, binary_ve
             let _ = store.set_capability(&key, &val);
         }
     }
+}
+
+pub(crate) fn catalog_generation(store: &Store, harness: &str) -> Result<u64, String> {
+    Ok(store.capability(&format!("acp_models_generation:{harness}"))?.and_then(|value| value.as_u64()).unwrap_or(0))
+}
+
+pub(crate) fn cache_probe_if_current(store: &Store, harness: &str, version: Option<&str>, generation: u64, catalog: &ModelCatalog) -> Result<(), String> {
+    if !((catalog.status == "ready" && !catalog.models.is_empty()) || catalog.status == "unadvertised") { return Ok(()); }
+    let key = model_cache_key(harness, version);
+    let generation_key = format!("acp_models_generation:{harness}");
+    let value = serde_json::to_string(catalog).map_err(|e| e.to_string())?;
+    store.connection()?.execute("INSERT INTO capability_cache (key, value) SELECT ?1, ?2 WHERE COALESCE((SELECT CAST(value AS INTEGER) FROM capability_cache WHERE key = ?3), 0) = ?4 ON CONFLICT(key) DO UPDATE SET value = excluded.value", rusqlite::params![key, value, generation_key, generation]).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 struct FlightGuard {
@@ -223,13 +267,18 @@ pub async fn list_models_with(
     probe_timeout: Duration,
     path_os: Option<OsString>,
 ) -> Result<ModelCatalog, String> {
+    let generation = catalog_generation(&store, &harness)?;
+    let flight_key = format!("{harness}:{generation}");
     let overrides = store.harness_overrides()?;
     let path_val = path_os.or_else(|| std::env::var_os("PATH")).unwrap_or_default();
     let path_detect = path_val.clone();
     let overrides_detect = overrides.clone();
+    let detect_store = store.clone();
     let detected = tauri::async_runtime::spawn_blocking(move || {
-        CapabilityRegistry::detect(&path_detect, &overrides_detect)
-    }).await.map_err(|e| e.to_string())?;
+        let mut entries = CapabilityRegistry::detect(&path_detect, &overrides_detect);
+        entries.extend(detect_custom(&detect_store, &path_detect)?);
+        Ok::<_, String>(entries)
+    }).await.map_err(|e| e.to_string())??;
     let harness_info = detected.into_iter().find(|d| d.capabilities.harness_id == harness);
 
     let Some(detected_harness) = harness_info else {
@@ -261,12 +310,12 @@ pub async fn list_models_with(
 
     let (tx, mut rx, _leader_guard) = {
         let mut flights = FLIGHTS.lock().map_err(|_| "flights lock poisoned")?;
-        if let Some(existing) = flights.get(&harness) {
+        if let Some(existing) = flights.get(&flight_key) {
             (existing.clone(), existing.subscribe(), None)
         } else {
             let (sender, receiver) = broadcast::channel(1);
-            flights.insert(harness.clone(), sender.clone());
-            let guard = FlightGuard { harness: harness.clone() };
+            flights.insert(flight_key.clone(), sender.clone());
+            let guard = FlightGuard { harness: flight_key };
             (sender, receiver, Some(guard))
         }
     };
@@ -279,12 +328,13 @@ pub async fn list_models_with(
         };
     }
 
-    let probe_res = probe_harness_catalog(&harness, &path_val, &overrides, probe_timeout).await;
+    let spec = match launch_spec(&harness, &path_val, &overrides) { Some(spec) => Some(spec), None => custom_launch_for(&store, &harness, &path_val)? };
+    let probe_res = probe_harness_catalog(&harness, spec, probe_timeout).await;
     drop(_leader_guard);
 
     match &probe_res {
         Ok(catalog) => {
-            write_cached_model_catalog(&store, &harness, binary_version.as_deref(), catalog);
+            cache_probe_if_current(&store, &harness, binary_version.as_deref(), generation, catalog)?;
             let _ = tx.send(FlightOutcome::Success(catalog.clone()));
             Ok(catalog.clone())
         }
@@ -295,8 +345,8 @@ pub async fn list_models_with(
     }
 }
 
-async fn probe_harness_catalog(harness: &str, path: &OsStr, overrides: &crate::harness_paths::HarnessOverrides, timeout: Duration) -> Result<ModelCatalog, String> {
-    let spec = match launch_spec(harness, path, overrides) {
+async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout: Duration) -> Result<ModelCatalog, String> {
+    let spec = match spec {
         Some(s) => s,
         None => {
             return Ok(ModelCatalog {
@@ -685,9 +735,17 @@ pub async fn list_detected_harnesses(store: State<'_, Store>) -> Result<Vec<Dete
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let overrides = store.harness_overrides()?;
-        Ok(std::env::var_os("PATH")
+        let mut detected = std::env::var_os("PATH")
             .map(|path| CapabilityRegistry::detect(&path, &overrides))
-            .unwrap_or_default())
+            .unwrap_or_default();
+        detected.extend(detect_custom(&store, &std::env::var_os("PATH").unwrap_or_default())?);
+        for harness in &mut detected {
+            if !store.harness_enabled(&harness.capabilities.harness_id)? {
+                harness.runnable = false;
+                harness.launch_note = Some("Disabled in settings".into());
+            }
+        }
+        Ok(detected)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -696,3 +754,11 @@ pub async fn list_detected_harnesses(store: State<'_, Store>) -> Result<Vec<Dete
 #[cfg(test)]
 #[path = "agent_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "custom_harness_test.rs"]
+mod custom_harness_tests;
+
+#[cfg(test)]
+#[path = "catalog_invalidation_test.rs"]
+mod catalog_invalidation_tests;

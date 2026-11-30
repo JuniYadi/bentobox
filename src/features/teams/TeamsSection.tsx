@@ -71,6 +71,7 @@ function validateTeamName(name: string): string | null {
 
 /** @adr ADR-0011.D1 */
 /** @adr ADR-0037.D2 */
+/** @adr ADR-0030.D2 */
 export function TeamsSection(props?: TeamsSectionProps) {
   const [teams, setTeams] = useState<Team[] | null>(props?.initialTeams ?? null);
   const [teamsError, setTeamsError] = useState<string | null>(null);
@@ -86,6 +87,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
   const [preferLocalSubagents, setPreferLocalSubagents] = useState(false);
   const [noFrontierSubagents, setNoFrontierSubagents] = useState(true);
   const [maxDepth, setMaxDepth] = useState(3);
+  const validDepth = Number.isInteger(maxDepth) && maxDepth >= 1 && maxDepth <= 10;
   const [previewDiffs, setPreviewDiffs] = useState<GeneratedTeamDiff[] | null>(
     props?.initialPreview ?? null
   );
@@ -173,6 +175,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
   }, [props?.initialTeams, props?.initialSubscriptions, props?.initialDefaultEffort, props?.initialUnavailableAction]);
 
   const handleGeneratePreview = async () => {
+    if (!validDepth) { setTeamsError("Fallback depth must be an integer from 1 to 10."); return; }
     setIsGenerating(true);
     try {
       const rules: GenerateTeamsRules = {
@@ -180,7 +183,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
         preferSubscriptions,
         preferLocalSubagents,
         noFrontierSubagents,
-        maxDepth: Math.max(1, Math.min(10, maxDepth || 3)),
+        maxDepth,
       };
       const diffs = await teamsGeneratePreview(rules);
       previewDiffsRef.current = diffs;
@@ -194,7 +197,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
 
   const handleApplyPreview = async () => {
     const currentDiffs = previewDiffsRef.current ?? previewDiffs;
-    if (!currentDiffs) return;
+    if (!currentDiffs?.length) return;
     setIsApplying(true);
     try {
       const teamsToApply = currentDiffs.map((d) => d.team);
@@ -426,11 +429,12 @@ export function TeamsSection(props?: TeamsSectionProps) {
                   min={1}
                   max={10}
                   value={maxDepth}
-                  onChange={(e) => setMaxDepth(parseInt(e.target.value, 10) || 1)}
+                  onChange={(e) => setMaxDepth(Number(e.target.value))}
                   className="h-8 w-16 rounded border px-2 text-sm"
                   aria-label="Max fallback depth"
                 />
               </div>
+              {!validDepth && <p role="alert" className="text-xs text-destructive">Fallback depth must be an integer from 1 to 10.</p>}
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -438,7 +442,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
                 variant="default"
                 size="sm"
                 onClick={handleGeneratePreview}
-                disabled={isGenerating}
+                disabled={isGenerating || isApplying || !validDepth}
               >
                 {isGenerating ? "Generating…" : "Generate teams"}
               </Button>
@@ -456,6 +460,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
               >
                 <div className="font-medium">Preview changes</div>
                 <div className="space-y-2 text-xs">
+                  {previewDiffs.length === 0 && <p>No suggested changes.</p>}
                   {previewDiffs.map((diff, idx) => (
                     <div key={idx} className="rounded border bg-background p-2.5">
                       <div className="flex items-center gap-2">
@@ -481,7 +486,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
                     variant="default"
                     size="sm"
                     onClick={handleApplyPreview}
-                    disabled={isApplying}
+                    disabled={isApplying || isGenerating || previewDiffs.length === 0}
                   >
                     {isApplying ? "Applying…" : "Apply"}
                   </Button>
@@ -489,7 +494,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
                     variant="outline"
                     size="sm"
                     onClick={handleDiscardPreview}
-                    disabled={isApplying}
+                    disabled={isApplying || isGenerating}
                   >
                     Discard
                   </Button>

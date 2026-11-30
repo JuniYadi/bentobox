@@ -101,3 +101,15 @@ fn routing_settings_validate_values() {
         }
     }
 }
+
+#[test]
+fn github_repository_preference_rejects_malformed_values() { // [ADR-0030.D4]
+    let store = Store::open(":memory:").unwrap();
+    for value in ["", "owner/repository", "some-org/repo_name.v2"] {
+        store.setting_set_with(REGISTRY, "github.default_repository", &json!(value)).unwrap();
+        assert_eq!(store.setting_value("github.default_repository").unwrap(), Some(json!(value)));
+    }
+    for value in ["owner", "/repo", "owner/", "owner/repo/extra", "owner/repo --flag", "owner/\0repo", "-option/repo", "owner/.."] {
+        assert!(store.setting_set_with(REGISTRY, "github.default_repository", &json!(value)).is_err());
+    }
+}

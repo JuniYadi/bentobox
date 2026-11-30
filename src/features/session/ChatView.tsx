@@ -37,6 +37,8 @@ export interface ChatProps {
   onSelectPicker?: (harnessId: string, modelId: string | null, effort: string | null) => void;
   onProbePicker?: (harnessId: string, refresh?: boolean) => void;
   onPickerSettings?: () => void;
+  openPickerSignal?: number;
+  onPickerSignalHandled?: () => void;
   pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
   modelCatalog?: ModelCatalog | "loading" | "error";
   onSend?: () => void;
@@ -121,6 +123,8 @@ export function Chat({
   onSelectPicker,
   onProbePicker,
   onPickerSettings,
+  openPickerSignal,
+  onPickerSignalHandled,
   pickerCatalogs,
   onSend,
   events = null,
@@ -294,7 +298,7 @@ export function Chat({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <ComposerPicker harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && modelCatalog ? { [selectedHarness]: typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
+          <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && modelCatalog ? { [selectedHarness]: typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
           <label className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={session?.conciseReplies ?? false} onCheckedChange={onToggleConcise} disabled={!session} />Concise</label>
           <label title={nonGit ? "Not a git repository: worktree isolation is unavailable" : undefined} className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={!nonGit && (session?.optInWorktree ?? false)} onCheckedChange={onToggleWorktree} disabled={!session || nonGit} />Worktree{nonGit && <span>Not a git repository: worktree isolation is unavailable</span>}</label>
           <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>

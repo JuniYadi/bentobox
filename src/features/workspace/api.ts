@@ -26,3 +26,13 @@ export function listWorktrees(repoPath: string, enabled: boolean): Promise<Workt
 export function removeWorktree(repoPath: string, taskId: string, force: boolean, enabled: boolean): Promise<void> {
   return invoke("remove_worktree", { repoPath, taskId, force, enabled });
 }
+
+/** @adr ADR-0030.D4 */
+export function pruneWorktrees(repoPath: string): Promise<number> {
+  return invoke("workspace_prune_worktrees", { repoPath });
+}
+
+/** @adr ADR-0030.D4 */
+export function pruneCandidates(repoPath: string): Promise<Worktree[]> {
+  return invoke("workspace_prune_candidates", { repoPath });
+}
