@@ -125,14 +125,15 @@ impl Store {
                  CREATE VIRTUAL TABLE search_index USING fts5(source UNINDEXED, source_id UNINDEXED, content);
                  INSERT INTO search_index SELECT 'project', id, name FROM projects;
                  INSERT INTO search_index SELECT 'session', id, title FROM sessions;
-                 INSERT INTO search_index SELECT 'message', id, json_extract(payload, '$.text') FROM events WHERE kind IN ('user_message', 'agent_message') AND json_valid(payload) AND json_type(payload, '$.text') = 'text';
+                 INSERT INTO search_index SELECT 'message', id, json_extract(payload, '$.text') FROM events WHERE json_valid(payload) AND json_type(payload, '$.text') = 'text';
                  CREATE TRIGGER search_project_insert AFTER INSERT ON projects BEGIN INSERT INTO search_index VALUES ('project', new.id, new.name); END;
                  CREATE TRIGGER search_project_update AFTER UPDATE OF name ON projects BEGIN DELETE FROM search_index WHERE source = 'project' AND source_id = old.id; INSERT INTO search_index VALUES ('project', new.id, new.name); END;
                  CREATE TRIGGER search_project_delete AFTER DELETE ON projects BEGIN DELETE FROM search_index WHERE source = 'project' AND source_id = old.id; END;
                  CREATE TRIGGER search_session_insert AFTER INSERT ON sessions BEGIN INSERT INTO search_index VALUES ('session', new.id, new.title); END;
                  CREATE TRIGGER search_session_update AFTER UPDATE OF title ON sessions BEGIN DELETE FROM search_index WHERE source = 'session' AND source_id = old.id; INSERT INTO search_index VALUES ('session', new.id, new.title); END;
                  CREATE TRIGGER search_session_delete AFTER DELETE ON sessions BEGIN DELETE FROM search_index WHERE source = 'session' AND source_id = old.id; END;
-                 CREATE TRIGGER search_event_insert AFTER INSERT ON events WHEN new.kind IN ('user_message', 'agent_message') AND json_valid(new.payload) AND json_type(new.payload, '$.text') = 'text' BEGIN INSERT INTO search_index VALUES ('message', new.id, json_extract(new.payload, '$.text')); END;
+                 CREATE TRIGGER search_event_insert AFTER INSERT ON events WHEN json_valid(new.payload) AND json_type(new.payload, '$.text') = 'text' BEGIN INSERT INTO search_index VALUES ('message', new.id, json_extract(new.payload, '$.text')); END;
+                 CREATE TRIGGER search_event_update AFTER UPDATE OF payload ON events BEGIN DELETE FROM search_index WHERE source = 'message' AND source_id = old.id; INSERT INTO search_index SELECT 'message', new.id, json_extract(new.payload, '$.text') WHERE json_valid(new.payload) AND json_type(new.payload, '$.text') = 'text'; END;
                  CREATE TRIGGER search_event_delete AFTER DELETE ON events BEGIN DELETE FROM search_index WHERE source = 'message' AND source_id = old.id; END;
                  PRAGMA user_version = 10;"
             ).map_err(|e| e.to_string())?;

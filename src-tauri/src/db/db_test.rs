@@ -79,7 +79,7 @@ fn version_six_database_upgrades_to_v7_preserving_rows() {
     {
         let store = Store::open(&path).unwrap();
         let conn = store.connection().unwrap();
-        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 9);
+        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), LATEST_SCHEMA_VERSION);
         let (title, concise, model): (String, bool, Option<String>) = conn.query_row(
             "SELECT title, concise_replies = 1, model FROM sessions WHERE id = 42",
             [],
@@ -92,6 +92,20 @@ fn version_six_database_upgrades_to_v7_preserving_rows() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+fn create_v7_fixture(conn: &Connection) {
+    conn.execute_batch("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+        CREATE TABLE sessions (id INTEGER PRIMARY KEY, state TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', workspace_path TEXT NOT NULL DEFAULT '', opt_in_worktree INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT '', project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, concise_replies INTEGER NOT NULL DEFAULT 0, model TEXT);
+        CREATE TABLE tasks (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id), title TEXT NOT NULL, state TEXT NOT NULL, UNIQUE(id, session_id));
+        CREATE TABLE task_dependencies (session_id INTEGER NOT NULL, task_id INTEGER NOT NULL, depends_on_id INTEGER NOT NULL, PRIMARY KEY(task_id, depends_on_id), FOREIGN KEY(task_id, session_id) REFERENCES tasks(id, session_id), FOREIGN KEY(depends_on_id, session_id) REFERENCES tasks(id, session_id), CHECK(task_id != depends_on_id));
+        CREATE TABLE events (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id), task_id INTEGER, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), FOREIGN KEY(task_id, session_id) REFERENCES tasks(id, session_id));
+        CREATE INDEX events_session_id_id ON events(session_id, id);
+        CREATE TABLE capability_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE session_plans (session_id INTEGER PRIMARY KEY REFERENCES sessions(id), plan TEXT NOT NULL);
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value_type TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+        CREATE TABLE session_title_state (session_id INTEGER PRIMARY KEY REFERENCES sessions(id), custom INTEGER NOT NULL DEFAULT 0);
+        PRAGMA user_version = 7;").unwrap();
+}
+
 // [ADR-0011.D1] Upgrading a v7 database preserves existing session data.
 #[test]
 fn version_seven_database_preserves_session() {
@@ -100,14 +114,16 @@ fn version_seven_database_preserves_session() {
     let path = root.join("db.sqlite");
     {
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("CREATE TABLE sessions (id INTEGER PRIMARY KEY, state TEXT NOT NULL, model TEXT); INSERT INTO sessions VALUES (42, 'active', 'existing-model'); PRAGMA user_version = 7;").unwrap();
+        create_v7_fixture(&conn);
+        conn.execute_batch("INSERT INTO sessions (id, state, title, model) VALUES (42, 'active', 'Legacy title', 'existing-model'); INSERT INTO events (session_id, kind, payload) VALUES (42, 'user_message', '{\"text\":\"legacy message\"}');").unwrap();
     }
     {
         let store = Store::open(&path).unwrap();
         let conn = store.connection().unwrap();
-        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 9);
+        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), LATEST_SCHEMA_VERSION);
         let row: (String, String, Option<String>) = conn.query_row("SELECT state, model, team FROM sessions WHERE id = 42", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
         assert_eq!(row, ("active".into(), "existing-model".into(), None));
+        assert_eq!(conn.query_row("SELECT count(*) FROM search_index WHERE search_index MATCH 'legacy'", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
     }
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -120,14 +136,22 @@ fn version_eight_database_upgrades_preserving_session() {
     let path = root.join("db.sqlite");
     {
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("CREATE TABLE sessions (id INTEGER PRIMARY KEY, state TEXT NOT NULL); INSERT INTO sessions VALUES (42, 'active'); PRAGMA user_version = 8;").unwrap();
+        create_v7_fixture(&conn);
+        conn.execute_batch("CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('orchestrator','sub_agents','review')), is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+            CREATE UNIQUE INDEX teams_default_role ON teams(role) WHERE is_default = 1;
+            CREATE TABLE team_steps (team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE, position INTEGER NOT NULL, harness TEXT NOT NULL, model TEXT, effort TEXT CHECK(effort IN ('low','medium','high') OR effort IS NULL), PRIMARY KEY(team_id, position));
+            ALTER TABLE sessions ADD COLUMN team TEXT;
+            INSERT INTO sessions (id, state, title) VALUES (42, 'active', 'Legacy session');
+            INSERT INTO events (session_id, kind, payload) VALUES (42, 'agent_message', '{\"text\":\"legacy event\"}');
+            PRAGMA user_version = 8;").unwrap();
     }
     {
         let store = Store::open(&path).unwrap();
         let conn = store.connection().unwrap();
-        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 9);
+        assert_eq!(conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), LATEST_SCHEMA_VERSION);
         let row: (String, Option<String>) = conn.query_row("SELECT state, effort FROM sessions WHERE id = 42", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
         assert_eq!(row, ("active".into(), None));
+        assert_eq!(conn.query_row("SELECT count(*) FROM search_index WHERE search_index MATCH 'legacy'", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
         for table in ["favorite_models", "harness_paths"] {
             assert!(conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", [table], |_| Ok(())).is_ok());
         }

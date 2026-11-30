@@ -8,6 +8,7 @@ export interface Project {
   name: string;
   rootPath: string;
   isGit: boolean;
+  branch?: string | null;
   createdAt: string;
 }
 

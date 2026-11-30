@@ -23,3 +23,16 @@ test("[ADR-0037.D6] archived sessions are hidden until Show archived is selected
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0037.D3] the project tree replaces its busy skeleton when loading completes", async () => {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  const props = { projects: [], sessionsByProject: {}, activeSessionId: null, filter: "", expanded: {}, onAddProject: () => {}, onToggleProject: () => {}, onSelectSession: () => {}, onCreateSession: () => {} };
+  await act(async () => root.render(<SidebarProvider><ProjectTree {...props} loading /></SidebarProvider>));
+  expect(container.querySelector('[aria-label="Loading project tree"]')?.getAttribute("aria-busy")).toBe("true");
+  await act(async () => root.render(<SidebarProvider><ProjectTree {...props} loading={false} /></SidebarProvider>));
+  expect(container.querySelector('[aria-label="Loading project tree"]')).toBeNull();
+  expect(container.textContent).toContain("No projects registered");
+  await act(async () => root.unmount());
+  container.remove();
+});

@@ -1,6 +1,7 @@
 // @adr ADR-0016.D2
 // @adr ADR-0019.D1
 // @adr ADR-0019.D2
+// @adr ADR-0027.D1
 use crate::db::Store;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ pub struct Project {
     pub name: String,
     pub root_path: String,
     pub is_git: bool,
+    pub branch: Option<String>,
     pub created_at: String,
 }
 
@@ -161,7 +163,8 @@ fn project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRow> {
 
 fn project_with_git_status(row: ProjectRow) -> Project {
     let is_git = is_git_repo(Path::new(&row.root_path));
-    Project { id: row.id, name: row.name, root_path: row.root_path, is_git, created_at: row.created_at }
+    let branch = if is_git { std::process::Command::new("git").arg("-C").arg(&row.root_path).args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output().ok().filter(|output| output.status.success()).and_then(|output| String::from_utf8(output.stdout).ok()).map(|branch| branch.trim().to_owned()).filter(|branch| !branch.is_empty()) } else { None };
+    Project { id: row.id, name: row.name, root_path: row.root_path, is_git, branch, created_at: row.created_at }
 }
 
 fn session_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<ProjectSession> {
