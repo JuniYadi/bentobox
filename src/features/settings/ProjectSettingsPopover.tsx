@@ -117,6 +117,7 @@ export function ProjectSettingsPopover({
     setSaveError(null);
     try {
       await projectSettingsSet(projectId, settings);
+      window.dispatchEvent(new Event("bentobox-project-settings-changed"));
       onChanged?.(settings);
     } catch (e) {
       setSaveError(`Failed to save settings: ${String(e)}`);

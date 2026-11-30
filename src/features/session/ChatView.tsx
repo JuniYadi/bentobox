@@ -20,7 +20,7 @@ import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
 import { runnerRetry } from "../runner/api";
-import { settingsGet, settingsSet } from "../settings/api";
+import { projectSettingsGet, settingsGet, settingsSet, type ProjectSettings } from "../settings/api";
 import { isMacPlatform } from "../../components/layout/keyboard";
 
 /** @adr ADR-0018.D1 */
@@ -55,6 +55,7 @@ export interface ChatProps {
   eventsTruncated?: boolean;
   scrollRef?: React.Ref<HTMLElement>;
   nonGit?: boolean;
+  projectId?: number;
   onPermission?: (taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always") => void;
   permissionsInFlight?: ReadonlySet<string>;
   onMode?: (taskId: string, modeId: string) => void;
@@ -208,6 +209,7 @@ export function Chat({
   eventsTruncated,
   scrollRef,
   nonGit = false,
+  projectId,
   onPermission,
   permissionsInFlight,
   onMode,
@@ -222,6 +224,25 @@ export function Chat({
   const { teams } = useContext(RoutingContext);
   const [editedTasks, setEditedTasks] = useState<PlanTask[]>(plan?.tasks ?? []);
   const [planFeedback, setPlanFeedback] = useState<string>("");
+  const [taskDefaults, setTaskDefaults] = useState<{ projectId: number; settings: ProjectSettings; effort: string | null } | null>(null);
+  const [defaultsError, setDefaultsError] = useState<string | null>(null);
+  useEffect(() => {
+    if (projectId === undefined) return;
+    let active = true;
+    let generation = 0;
+    const load = () => {
+      const current = ++generation;
+      setTaskDefaults(null);
+      setDefaultsError(null);
+      void Promise.all([projectSettingsGet(projectId), settingsGet("worktrees.default_opt_in"), settingsGet("routing.default_effort")]).then(([settings, worktree, effort]) => {
+        if (!active || current !== generation) return;
+        setTaskDefaults({ projectId, settings: settings ?? { harness: null, model: null, effort: null, team: null, worktree: worktree === true }, effort: typeof effort === "string" ? effort : null });
+      }).catch((reason) => { if (active && current === generation) setDefaultsError(`Could not load project defaults: ${String(reason)}`); });
+    };
+    load();
+    window.addEventListener("bentobox-project-settings-changed", load);
+    return () => { active = false; window.removeEventListener("bentobox-project-settings-changed", load); };
+  }, [projectId]);
 
   useEffect(() => {
     setEditedTasks(plan?.tasks ?? []);
@@ -383,7 +404,7 @@ export function Chat({
         )}
 
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
-          {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} onApprove={onApprove} onPlanChange={onPlanChange} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? session.team ?? undefined} />}
+          {showsPlanCard(plan) && plan && <PlanCard plan={plan} busy={busy} error={defaultsError ?? undefined} onApprove={onApprove} onPlanChange={onPlanChange} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
           {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} workspaceRoot={session.workspacePath} sessionTitle={session.title} availableSessions={availableSessions} onSubmitHandoff={onSubmitHandoff} />)}
           {task && plan?.tasks_started && (
             <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">

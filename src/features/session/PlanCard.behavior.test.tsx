@@ -84,6 +84,17 @@ const samplePlan: Plan = {
   ],
 };
 
+test("[ADR-0038.D3] new plan tasks inherit project defaults including disabled worktrees", async () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  let tasks = [...samplePlan.tasks];
+  const defaults = { harness: "codex", model: "model-a", effort: "high", team: "team-id", worktree: false };
+  await act(async () => root!.render(<PlanCard plan={samplePlan} tasks={tasks} onTasksChange={(next) => { tasks = next; }} onApprove={() => {}} taskDefaults={defaults} />));
+  await act(async () => container.querySelector<HTMLButtonElement>("#add-task")!.click());
+  expect(tasks[tasks.length - 1]).toMatchObject(defaults);
+});
+
 test("[ADR-0038.D4] in-place plan editing: add, remove, and renumber tasks", async () => {
   container = document.createElement("div");
   document.body.append(container);

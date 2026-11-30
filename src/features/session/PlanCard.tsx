@@ -10,6 +10,7 @@ import type { Plan, PlanTask } from "./types";
 import { revisePlan } from "./api";
 import type { DetectedHarness, ModelCatalog } from "../agent/api";
 import type { Team } from "../teams/api";
+import type { ProjectSettings } from "../settings/api";
 
 /** @adr ADR-0016.D3 */
 export const PLAN_COMPOSER_PLACEHOLDER = "Reply to revise the plan, or approve above…";
@@ -36,6 +37,8 @@ export interface PlanCardProps {
   pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
   defaultHarness?: string;
   defaultTeam?: string;
+  taskDefaults?: ProjectSettings;
+  taskDefaultsUnavailable?: boolean;
 }
 
 /** @adr ADR-0018.D1 */
@@ -63,6 +66,8 @@ export function PlanCard({
   pickerCatalogs = {},
   defaultHarness,
   defaultTeam,
+  taskDefaults,
+  taskDefaultsUnavailable = false,
 }: PlanCardProps) {
   const [internalTasks, setInternalTasks] = useState<PlanTask[]>(plan.tasks);
   const [internalFeedback, setInternalFeedback] = useState<string>("");
@@ -120,19 +125,18 @@ export function PlanCard({
     while (existingIds.has(`task-${counter}`)) {
       counter++;
     }
-    const targetTeam = defaultTeam || availableTeams[0]?.id || "";
+    const targetTeam = taskDefaults?.team ?? defaultTeam ?? "";
     const targetHarness =
-      defaultHarness ||
-      harnesses.find((h) => h.runnable)?.capabilities.harness_id ||
-      (harnesses[0]?.capabilities.harness_id ?? "omp");
+      taskDefaults?.harness ?? defaultHarness ??
+      harnesses.find((h) => h.runnable)?.capabilities.harness_id ?? "";
     const newTask: PlanTask = {
       id: `task-${counter}`,
       title: "New task",
       team: targetTeam,
       harness: targetHarness,
-      model: null,
-      effort: null,
-      worktree: true,
+      model: taskDefaults?.model ?? null,
+      effort: taskDefaults?.effort ?? null,
+      worktree: taskDefaults?.worktree ?? false,
       files: [],
       dependencies: [],
       estimated_tokens: null,
@@ -375,6 +379,7 @@ export function PlanCard({
             data-feature="WT-8"
             variant="outline"
             size="sm"
+            disabled={taskDefaultsUnavailable}
             onClick={addTask}
           >
             + Add task
