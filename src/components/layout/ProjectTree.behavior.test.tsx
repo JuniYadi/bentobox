@@ -36,3 +36,18 @@ test("[ADR-0037.D3] the project tree replaces its busy skeleton when loading com
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0027.D1] selecting a project session opens that session", async () => {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  let selected = 0;
+  const project = { id: 1, name: "Project", rootPath: "/project", isGit: true, branch: "main", createdAt: "" };
+  const session = { id: 7, title: "Build feature", phase: null, lastActivityAt: "", state: "active" as const, taskStatuses: ["running"] };
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: [session] }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={(id) => { selected = id; }} onCreateSession={() => {}} /></SidebarProvider>));
+  expect(container.textContent).toContain("main");
+  expect(container.querySelector('[aria-label="running"]')).not.toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('button[title="Build feature"]')!.click());
+  expect(selected).toBe(7);
+  await act(async () => root.unmount());
+  container.remove();
+});
