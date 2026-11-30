@@ -16,6 +16,27 @@ fn task(id: &str, dependencies: &[&str]) -> PlanTask {
 }
 fn cleanup(root: &std::path::Path) { std::fs::remove_dir_all(root).unwrap(); }
 
+// [ADR-0037.D5] Projects, sessions and message bodies remain searchable as data changes.
+#[test]
+fn full_text_search_indexes_project_session_and_message() {
+    let (store, root) = store();
+    let id = store.create_session("active").unwrap();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("INSERT INTO projects (name, root_path) VALUES ('Orchid garden', '/search-test')", []).unwrap();
+        conn.execute("UPDATE sessions SET title = 'Investigate regression', project_id = 1 WHERE id = ?1", [id]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload) VALUES (?1, 'agent_message', '{\"text\":\"Permission request details\"}')", [id]).unwrap();
+    }
+    assert_eq!(search(&store, "orch").unwrap()[0].kind, "project");
+    assert_eq!(search(&store, "regression").unwrap()[0].session_id, Some(id));
+    assert_eq!(search(&store, "permission").unwrap()[0].kind, "message");
+    assert!(search(&store, "\" OR *").unwrap().is_empty());
+    store.connection().unwrap().execute("UPDATE sessions SET archived = 1 WHERE id = ?1", [id]).unwrap();
+    assert!(search(&store, "permission").unwrap().is_empty());
+    drop(store);
+    cleanup(&root);
+}
+
 // [ADR-0022.D1] Session effort persists across reopen and unknown sessions are rejected.
 #[test]
 fn session_effort_persists() {

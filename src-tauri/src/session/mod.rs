@@ -3,6 +3,7 @@
 // @adr ADR-0021.D2
 // @adr ADR-0011.D1
 // @adr ADR-0022.D1
+// @adr ADR-0037.D5
 mod store;
 use crate::db::Store;
 use serde::{Deserialize, Serialize};
@@ -330,6 +331,46 @@ pub async fn session_set_effort(store: State<'_, Store>, session_id: i64, effort
 pub async fn session_set_team(store: State<'_, Store>, session_id: i64, team_id: Option<String>) -> Result<(), String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || store.set_session_team(session_id, team_id.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0037.D5
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    pub kind: String,
+    pub session_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub text: String,
+    pub project_name: Option<String>,
+}
+
+fn search(store: &Store, query: &str) -> Result<Vec<SearchResult>, String> {
+    let conn = store.connection()?;
+    let words = query.split_whitespace().map(|word| format!("\"{}\"*", word.replace('"', "\"\""))).collect::<Vec<_>>().join(" AND ");
+    let sql = if words.is_empty() {
+        "SELECT 'session', s.id, s.project_id, s.title, p.name FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.archived = 0 ORDER BY s.id DESC LIMIT 30"
+    } else {
+        "SELECT i.source, CASE WHEN i.source = 'session' THEN s.id WHEN i.source = 'message' THEN e.session_id ELSE NULL END, COALESCE(s.project_id, es.project_id, p.id), i.content, COALESCE(sp.name, ep.name, p.name)
+         FROM search_index i
+         LEFT JOIN sessions s ON i.source = 'session' AND s.id = i.source_id
+         LEFT JOIN projects sp ON sp.id = s.project_id
+         LEFT JOIN events e ON i.source = 'message' AND e.id = i.source_id
+         LEFT JOIN sessions es ON es.id = e.session_id
+         LEFT JOIN projects ep ON ep.id = es.project_id
+         LEFT JOIN projects p ON i.source = 'project' AND p.id = i.source_id
+         WHERE search_index MATCH ?1 AND (i.source = 'project' OR s.archived = 0 OR es.archived = 0)
+         ORDER BY rank LIMIT 50"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let map = |row: &rusqlite::Row<'_>| Ok(SearchResult { kind: row.get(0)?, session_id: row.get(1)?, project_id: row.get(2)?, text: row.get(3)?, project_name: row.get(4)? });
+    let rows = if words.is_empty() { stmt.query_map([], map) } else { stmt.query_map([words], map) }.map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// @adr ADR-0037.D5
+#[tauri::command]
+pub async fn session_search(store: State<'_, Store>, query: String) -> Result<Vec<SearchResult>, String> {
+    search(&store, &query)
 }
 
 #[cfg(test)]

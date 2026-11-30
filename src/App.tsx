@@ -1,8 +1,8 @@
 import { Chat, RoutingContext } from "./features/session/ChatView";
+import { CommandPalette } from "./features/session/CommandPalette";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, GitBranch, PanelRight, Search, Settings2 } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
 import { Dialog } from "radix-ui";
@@ -101,13 +101,11 @@ export default function App() {
   const eventsRef = useRef(events);
   eventsRef.current = events;
   const eventsGeneration = useRef(0);
-  const [filter, setFilter] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const focusSearch = useRef(false);
   const [leftCollapsed, setLeftCollapsed] = useState(() => storedBool(storage.leftCollapsed, false));
   const [rightCollapsed, setRightCollapsed] = useState(() => storedBool(storage.rightCollapsed, false));
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
@@ -319,9 +317,6 @@ export default function App() {
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
-  useEffect(() => {
-    if (!leftCollapsed && focusSearch.current) { searchRef.current?.focus(); focusSearch.current = false; }
-  }, [leftCollapsed]);
   useEffect(() => { window.addEventListener("bentobox-width", refreshWidths); return () => window.removeEventListener("bentobox-width", refreshWidths); }, []);
 
   useEffect(() => {
@@ -331,7 +326,7 @@ export default function App() {
       const action = shortcut(event, /Mac|iPhone|iPad/.test(navigator.platform));
       if (!action) return;
       event.preventDefault();
-      if (action === "search") { if (leftCollapsed) { focusSearch.current = true; setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); } else searchRef.current?.focus(); }
+      if (action === "search") setPaletteOpen(true);
       else if (action === "right") { event.stopImmediatePropagation(); setRightCollapsed(!rightCollapsed); localStorage.setItem(storage.rightCollapsed, String(!rightCollapsed)); }
       else if (action === "left") { event.stopImmediatePropagation(); const next = !leftCollapsed; setLeftCollapsed(next); localStorage.setItem(storage.leftCollapsed, String(next)); }
       else if (action === "settings") setView({ kind: "settings" });
@@ -520,8 +515,8 @@ export default function App() {
       <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
-            <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <div className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</div> : <><div className="flex h-8 items-center gap-2 px-1"><span className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</span><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><div className="relative"><Search className="absolute left-2 top-2.5 size-4 text-muted-foreground" /><Input ref={searchRef} aria-label="Search sessions" placeholder="Search sessions ⌘K" value={filter} onChange={(event) => setFilter(event.target.value)} className="h-8 pl-8" /></div></>}</SidebarHeader>
-            <SidebarContent className="min-h-0 overflow-auto px-2">{!leftCollapsed && <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter={filter} loading={loading} expanded={expanded} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} />}</SidebarContent>
+            <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <div className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</div> : <><div className="flex h-8 items-center gap-2 px-1"><span className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</span><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions ⌘K</Button></>}</SidebarHeader>
+            <SidebarContent className="min-h-0 overflow-auto px-2">{!leftCollapsed && <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} />}</SidebarContent>
             <SidebarFooter className="border-t p-2">{!leftCollapsed && <Button variant="ghost" className="justify-start" onClick={() => setView({ kind: "settings" })}><Settings2 /><span>Settings ⌘,</span></Button>}<Tooltip><TooltipTrigger asChild><Button variant="ghost" className="justify-start" aria-label={leftCollapsed ? "Expand sidebar ⌘B" : "Collapse sidebar ⌘B"} onClick={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }}><PanelRight />{!leftCollapsed && <span>Collapse ⌘B</span>}</Button></TooltipTrigger><TooltipContent>{leftCollapsed ? "Expand sidebar ⌘B" : "Collapse sidebar ⌘B"}</TooltipContent></Tooltip></SidebarFooter>
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
@@ -535,6 +530,7 @@ export default function App() {
         <AlertDialog open={stopCandidate !== null} onOpenChange={(open) => { if (!open && !stoppingRef.current) setStopCandidate(null); }}>
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Stop this agent?</AlertDialogTitle><AlertDialogDescription>The current run will stop. Completed work remains saved.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={stoppingTaskId !== null}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={stoppingTaskId !== null} onClick={() => void confirmStopChatTask()}>Stop agent</Button></AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
+        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onSelect={(result) => { if (result.projectId !== null) { setExpanded((value) => ({ ...value, [result.projectId!]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); } if (result.sessionId !== null) setActiveSessionId(result.sessionId); setView({ kind: "main" }); }} />
         <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" /><Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg"><Dialog.Title className="text-lg font-semibold">Keyboard shortcuts</Dialog.Title><Dialog.Description className="sr-only">BentoBox keyboard shortcuts</Dialog.Description><ul className="my-4 space-y-2 text-sm">{[["Search", "K"], ["New session", "N"], ["Toggle sidebar", "B"], ["Toggle agent panel", "⌥B"], ["Settings", ","], ["Keyboard shortcuts", "/"]].map(([label, key]) => <li key={label} className="flex justify-between"><span>{label}</span><kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+"}{key}</kbd></li>)}<li className="flex justify-between"><span>Send message</span><kbd>Enter</kbd></li><li className="flex justify-between"><span>New line</span><kbd>Shift+Enter</kbd></li></ul><Dialog.Close asChild><Button variant="outline" aria-label="Close shortcuts">Close</Button></Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root>
       </div>
     </TooltipProvider>

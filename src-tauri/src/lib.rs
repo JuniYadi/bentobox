@@ -108,7 +108,8 @@ pub fn run() {
             usage::record_session_usage,
             usage::get_session_usage,
             usage::get_account_quota,
-            db::db_capability
+            db::db_capability,
+            session::session_search
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
