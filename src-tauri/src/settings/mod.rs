@@ -19,7 +19,6 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "routing.default_effort", value_type: SettingType::String },
     SettingDef { key: "routing.unavailable_action", value_type: SettingType::String },
     SettingDef { key: "chat.show_activity", value_type: SettingType::Boolean },
-    SettingDef { key: "general.show_activity", value_type: SettingType::Boolean },
 ];
 
 fn validate<'a>(registry: &'a [SettingDef], key: &str, value: Option<&Value>) -> Result<&'a SettingDef, String> {

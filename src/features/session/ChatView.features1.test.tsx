@@ -163,3 +163,39 @@ test("[ADR-0034.D5] in-flight permissions disable all decision buttons", async (
   }
   expect(container.textContent).toContain("Answering…");
 });
+
+async function renderActivityToggle(handlers: { get: () => unknown; set: (args: unknown) => unknown }) {
+  const calls: Array<{ cmd: string; args: unknown }> = [];
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string, args: unknown) => {
+    calls.push({ cmd, args });
+    if (cmd === "settings_get") return handlers.get();
+    if (cmd === "settings_set") return handlers.set(args);
+    return null;
+  } } });
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<TooltipProvider><Chat session={session} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  return { calls, box: () => container.querySelector<HTMLInputElement>("#show-activity")! };
+}
+
+test("[ADR-0034.D3] Show activity reads and writes only chat.show_activity", async () => {
+  const view = await renderActivityToggle({ get: () => true, set: () => null });
+  try {
+    expect(view.calls.filter((call) => call.cmd === "settings_get").map((call) => call.args)).toEqual([{ key: "chat.show_activity" }]);
+    expect(view.box().checked).toBe(true);
+    await act(async () => { view.box().click(); });
+    expect(view.calls.filter((call) => call.cmd === "settings_set").map((call) => call.args)).toEqual([{ key: "chat.show_activity", value: false }]);
+    expect(view.box().checked).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+});
+
+test("[ADR-0034.D3] Show activity shows save and load failures instead of swallowing them", async () => {
+  const failing = await renderActivityToggle({ get: () => { throw new Error("store offline"); }, set: () => { throw new Error("disk full"); } });
+  try {
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Show activity unavailable: Error: store offline");
+    await act(async () => { failing.box().click(); });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not save Show activity: Error: disk full");
+    expect(failing.box().checked).toBe(false);
+  } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+});

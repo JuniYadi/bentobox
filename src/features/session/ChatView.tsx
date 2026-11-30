@@ -269,12 +269,13 @@ export function Chat({
 
 
   const [showActivity, setShowActivity] = useState(false);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const activityWrite = useRef(0);
   useEffect(() => {
     let active = true;
-    void settingsGet("general.show_activity")
-      .then((val) => (val !== null ? val : settingsGet("chat.show_activity")))
+    void settingsGet("chat.show_activity")
       .then((value) => { if (active && typeof value === "boolean") setShowActivity(value); })
-      .catch(() => {});
+      .catch((reason: unknown) => { if (active) setActivityError(`Show activity unavailable: ${String(reason)}`); });
     return () => { active = false; };
   }, []);
   const currentSendState = sendState({
@@ -536,14 +537,20 @@ export function Chat({
               checked={showActivity}
               onChange={(event) => {
                 const next = event.target.checked;
+                const previous = showActivity;
+                const write = ++activityWrite.current;
                 setShowActivity(next);
-                void settingsSet("general.show_activity", next).catch(() => {
-                  void settingsSet("chat.show_activity", next).catch(() => {});
+                setActivityError(null);
+                void settingsSet("chat.show_activity", next).catch((reason: unknown) => {
+                  if (write !== activityWrite.current) return;
+                  setShowActivity(previous);
+                  setActivityError(`Could not save Show activity: ${String(reason)}`);
                 });
               }}
             />
             Show activity
           </label>
+          {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
           <label className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={session?.conciseReplies ?? false} onCheckedChange={onToggleConcise} disabled={!session} />Concise</label>
           {nonGit ? (
             <span className="group relative inline-flex items-center gap-1.5 text-xs text-muted-foreground opacity-55 cursor-help" tabIndex={0} aria-label="Worktree disabled: this project is not a Git repository" data-feature="CHAT2-9">

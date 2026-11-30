@@ -104,13 +104,13 @@ fn routing_settings_validate_values() {
 #[test]
 fn activity_setting_validates_boolean() {
     let store = Store::open(":memory:").unwrap();
-    for key in ["chat.show_activity", "general.show_activity"] {
-        assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), None);
-        store.setting_set_with(REGISTRY, key, &json!(true)).unwrap();
-        assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), Some(json!(true)));
-        store.setting_set_with(REGISTRY, key, &json!(false)).unwrap();
-        assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), Some(json!(false)));
-        assert!(store.setting_set_with(REGISTRY, key, &json!("invalid")).is_err());
-    }
+    let key = "chat.show_activity";
+    assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), None);
+    store.setting_set_with(REGISTRY, key, &json!(true)).unwrap();
+    assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), Some(json!(true)));
+    store.setting_set_with(REGISTRY, key, &json!(false)).unwrap();
+    assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), Some(json!(false)));
+    assert!(store.setting_set_with(REGISTRY, key, &json!("invalid")).is_err());
+    assert!(store.setting_set_with(REGISTRY, "general.show_activity", &json!(true)).is_err(), "the duplicate key is no longer registered");
 }
 }
