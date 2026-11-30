@@ -20,7 +20,13 @@ struct Context { app: tauri::AppHandle, runner: Runner, session_id: i64, task_id
 impl Context {
     fn act(&self, action: &str) {
         match decision(false, action, self.can_allow) {
-            Action::Allow => { let _ = self.runner.respond(self.session_id, &self.task_id, &self.request_id, "allow"); }
+            Action::Allow => {
+                if let Err(error) = self.runner.respond(self.session_id, &self.task_id, &self.request_id, "allow") {
+                    if error != "permission request is not pending" && error != "task is not running" {
+                        eprintln!("Could not allow permission from notification: {error}");
+                    }
+                }
+            }
             Action::Open => if let Some(window) = self.app.get_webview_window("main") {
                 if let Err(error) = window.show().and_then(|_| window.set_focus()) { eprintln!("Could not focus BentoBox: {error}"); }
                 if let Err(error) = self.app.emit("navigate_session", self.session_id) { eprintln!("Could not navigate to session: {error}"); }
