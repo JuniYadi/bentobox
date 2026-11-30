@@ -3366,3 +3366,83 @@ fn orchestrator_refuses_a_harness_without_read_only_mode() {
         std::fs::remove_dir_all(root).unwrap();
     });
 }
+
+fn handoff_fixture(name: &str) -> (PathBuf, PathBuf, Store, i64, PathBuf) {
+    let root = std::env::temp_dir().join(format!("bentobox-handoff-{name}-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(dir).status().unwrap().success());
+    for args in [&["init", "-q"][..], &["config", "user.email", "test@example.invalid"], &["config", "user.name", "Test"], &["commit", "--allow-empty", "-qm", "initial"]] { git(&repo, args); }
+    let store = Store::open(":memory:").unwrap();
+    let source = store.create_session("active").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), source]).unwrap();
+    let worktree = PathBuf::from(workspace::create_configured(&repo, "src", "HEAD", true, None, 10, &[]).unwrap().unwrap().worktree.path).canonicalize().unwrap();
+    std::fs::write(worktree.join("lib.txt"), "source work\n").unwrap();
+    git(&worktree, &["add", "lib.txt"]);
+    git(&worktree, &["commit", "-qm", "source work"]);
+    let (_, _, _, _, mut task) = setup();
+    task.id = "src".into();
+    task.worktree = true;
+    task.status = "queued".into();
+    session::propose(&store, source, vec![task]).unwrap();
+    session::approve(&store, source, 1).unwrap();
+    for next in ["running", "review", "completed"] { session::transition(&store, source, "src", next).unwrap(); }
+    (root, repo, store, source, worktree)
+}
+
+fn handoff_input() -> crate::handoff::Handoff {
+    crate::handoff::Handoff { goal: "Continue the source work".into(), non_goals: vec!["No redesign".into()], files: vec![], constraints: vec!["Keep focused".into()], acceptance_commands: vec!["cargo test".into()], worktree_path: "ignored-client-path".into() }
+}
+
+// [ADR-0038.D5] The handoff source is the task's managed worktree, resolved on the backend, and only for finished tasks.
+#[test]
+fn handoff_source_resolves_to_the_task_worktree() {
+    let (root, _repo, store, source, worktree) = handoff_fixture("resolve");
+    let resolved = crate::handoff::dispatch::resolve_source(&store, source, "src").unwrap();
+    assert_eq!(resolved.dir, worktree);
+    assert_eq!(resolved.base_branch.as_deref(), Some("bentobox/src"));
+    let (text, _) = crate::handoff::dispatch::render_for(&store, source, "src", handoff_input()).unwrap();
+    assert!(text.contains(&format!("Worktree:\n{}", worktree.display())), "{text}");
+    assert!(text.contains("- lib.txt"), "changed files come from the source branch: {text}");
+    assert!(crate::handoff::dispatch::resolve_source(&store, source, "missing").is_err());
+    session::transition(&store, source, "src", "completed").unwrap_err();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// [ADR-0038.D5] A source worktree with uncommitted changes is refused.
+#[test]
+fn handoff_refuses_uncommitted_source_changes() {
+    let (root, _repo, store, source, worktree) = handoff_fixture("dirty");
+    std::fs::write(worktree.join("draft.txt"), "uncommitted").unwrap();
+    let error = crate::handoff::dispatch::resolve_source(&store, source, "src").err().unwrap();
+    assert!(error.contains("commit source changes first"), "{error}");
+    let error = crate::handoff::dispatch::render_for(&store, source, "src", handoff_input()).err().unwrap();
+    assert!(error.contains("commit source changes first"), "{error}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// [ADR-0038.D5] A dispatched task starts with the envelope as its prompt, in a worktree branched from the source task.
+#[test]
+fn dispatched_handoff_starts_with_its_prompt_and_base_branch() {
+    tauri::async_runtime::block_on(async {
+        let (root, repo, store, source, _worktree) = handoff_fixture("dispatch");
+        let target = store.create_session("active").unwrap();
+        store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), target]).unwrap();
+        let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+        runner.launch = Arc::new(|_| Some(launch("inspect")));
+        let dispatched = crate::handoff::dispatch::dispatch(&store, &runner, source, "src", Some(target), "codex", None, handoff_input()).unwrap();
+        assert_eq!(dispatched.session_id, target);
+        let plan = current_plan(&store, target);
+        let task = plan.tasks.iter().find(|task| task.id == dispatched.task_id).unwrap();
+        assert_eq!(task.base_branch.as_deref(), Some("bentobox/src"));
+        assert!(task.prompt.as_deref().is_some_and(|prompt| prompt.starts_with("Goal:\nContinue the source work")));
+        let events = wait_for(&store, target, "agent_message", 1).await;
+        let received: serde_json::Value = serde_json::from_str(events.iter().find(|event| event.kind == "agent_message").unwrap().payload["text"].as_str().unwrap()).unwrap();
+        assert_eq!(received["prompt"].as_str(), task.prompt.as_deref());
+        let cwd = PathBuf::from(received["cwd"].as_str().unwrap());
+        assert_eq!(std::fs::read_to_string(cwd.join("lib.txt")).unwrap(), "source work\n", "the receiving worktree starts from the source branch");
+        runner.shutdown();
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
