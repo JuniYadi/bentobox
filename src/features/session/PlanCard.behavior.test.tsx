@@ -91,7 +91,7 @@ test("[ADR-0038.D3] new plan tasks inherit project defaults including disabled w
   let tasks = [...samplePlan.tasks];
   const defaults = { harness: "codex", model: "model-a", effort: "high", team: "team-id", worktree: false };
   await act(async () => root!.render(<PlanCard plan={samplePlan} tasks={tasks} onTasksChange={(next) => { tasks = next; }} onApprove={() => {}} taskDefaults={defaults} />));
-  await act(async () => container.querySelector<HTMLButtonElement>("#add-task")!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>("[id=\"add-task\"]")!.click());
   expect(tasks[tasks.length - 1]).toMatchObject(defaults);
 });
 
