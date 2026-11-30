@@ -101,7 +101,7 @@ pub(crate) fn dispatch(store: &Store, runner: &crate::runner::Runner, source_ses
         }
     };
     let mut revision = None;
-    let result = (|| {
+    let result: Result<Dispatched, String> = (|| {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis();
         let task = PlanTask {
             id: format!("handoff-{task_id}-{stamp}"), title: goal, team: String::new(), harness: harness.to_owned(), model, effort: None,

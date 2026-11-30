@@ -105,3 +105,13 @@ fn handoff_failed_start_allows_existing_target_retry() {
         runner.shutdown();
     });
 }
+
+// [ADR-0038.D5] A selected changed file is retained in the rendered envelope.
+#[test]
+fn handoff_accepts_selected_changed_file() {
+    let fixture = Fixture::new(); fixture.finish();
+    let mut handoff = input();
+    handoff.files.push(super::super::FileReference { path: "changed.txt".into(), lines: None });
+    let (rendered, _) = render_for(&fixture.store, fixture.source, "source-task", handoff).unwrap();
+    assert!(rendered.contains("- changed.txt"), "{rendered}");
+}
