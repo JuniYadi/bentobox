@@ -40,6 +40,13 @@ pub fn run() {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
                 app.handle().plugin(tauri_plugin_process::init())?;
             }
+            // ADR-0039.D1: AI UI inspection bridge, debug builds only, localhost only.
+            #[cfg(debug_assertions)]
+            app.handle().plugin(
+                tauri_plugin_mcp_bridge::Builder::new()
+                    .bind_address("127.0.0.1")
+                    .build(),
+            )?;
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
