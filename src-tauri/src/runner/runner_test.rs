@@ -618,11 +618,60 @@ fn queued_messages_survive_shutdown_abort() { // [ADR-0026.D1]
 #[test]
 fn session_controls_stop_on_unreadable_plan() { // [ADR-0026.D1]
     for accept in [false, true] {
-        let (runner, session_id, control, _, _) = setup();
+        let (runner, session_id, control, _, task) = setup();
+        session::propose(&runner.store, session_id, vec![task]).unwrap();
+        runner.store.connection().unwrap().execute("UPDATE session_plans SET plan = 'not json' WHERE session_id = ?1", [session_id]).unwrap();
         assert!(if accept { runner.accept_session(session_id) } else { runner.cancel_session(session_id) }.is_err());
         assert!(*control.stop.borrow());
         assert!(control.preserve_worktree.load(Ordering::Relaxed));
     }
+}
+
+#[test]
+fn session_controls_do_not_stop_on_rejected_validation() { // [ADR-0026.D1]
+    let (runner, session_id, control, _, task) = setup();
+    session::propose(&runner.store, session_id, vec![task]).unwrap();
+    session::approve(&runner.store, session_id, 1).unwrap();
+    assert!(runner.accept_session(session_id).is_err());
+    assert!(!*control.stop.borrow());
+    runner.store.connection().unwrap().execute("UPDATE session_plans SET plan = json_set(plan, '$.approved', json('false')) WHERE session_id = ?1", [session_id]).unwrap();
+    assert!(runner.cancel_session(session_id).is_err());
+    assert!(!*control.stop.borrow());
+}
+
+#[test]
+fn schedule_ignores_sessions_removed_from_registry() { // [ADR-0026.D1]
+    let (runner, session_id, _, _, task) = setup();
+    session::propose(&runner.store, session_id, vec![task]).unwrap();
+    session::approve(&runner.store, session_id, 1).unwrap();
+    runner.registry.lock().unwrap().sessions.remove(&session_id);
+    let started = runner.schedule(session_id).unwrap();
+    assert!(started.is_empty());
+}
+
+#[test]
+fn send_in_review_does_not_stick_in_running_if_revision_mismatches() { // [ADR-0026.D1]
+    let (runner, session_id, _, _, task) = setup();
+    session::propose(&runner.store, session_id, vec![task.clone()]).unwrap();
+    session::approve(&runner.store, session_id, 1).unwrap();
+    session::transition(&runner.store, session_id, "task", "running").unwrap();
+    session::transition(&runner.store, session_id, "task", "review").unwrap();
+    let (stop, _) = watch::channel(false);
+    let mismatched = Arc::new(TaskControl {
+        events: Arc::new(Mutex::new(EventWriter::new(runner.store.clone(), session_id, "task".into(), runner.emit.clone()))),
+        pending: Mutex::new(HashMap::new()),
+        active_session: Mutex::new(None),
+        send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
+        prompt_notify: Arc::new(tokio::sync::Notify::new()),
+        abort: Mutex::new(None),
+        preserve_worktree: AtomicBool::new(false),
+        revision: 999,
+        stop,
+    });
+    runner.registry.lock().unwrap().running.insert((session_id, "task".into()), mismatched);
+    assert!(runner.send(session_id, "task", "hello".into()).is_err());
+    let plan = runner.plan(session_id).unwrap().unwrap();
+    assert_eq!(plan.tasks[0].status, "review");
 }
 
 #[test]

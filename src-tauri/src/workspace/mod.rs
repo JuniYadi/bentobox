@@ -162,7 +162,9 @@ pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_comm
     let commits: u64 = git(repo, &["rev-list", "--count", &range])?.trim().parse().map_err(|_| "Invalid Git commit count")?;
     if preserve_committed && commits > 0 { return Ok(()); }
     let porcelain = git(&path, &["status", "--porcelain", "--ignored", "--untracked-files=all"])?;
-    if porcelain.lines().any(|line| line.starts_with("!! ")) { return Ok(()); }
+    if porcelain.lines().any(|line| line.starts_with("!! ")) {
+        return Err(format!("worktree has ignored files; preserved at {}", path.display()));
+    }
     let dirty = !porcelain.lines().all(|line| line.trim().is_empty());
     let backup_dir = data_dir.join("worktree-backups");
     let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();

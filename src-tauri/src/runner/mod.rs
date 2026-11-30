@@ -216,7 +216,7 @@ impl Runner {
 
     fn schedule(&self, session_id: i64) -> Result<Vec<String>, String> {
         let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
-        if registry.shutting_down { return Ok(Vec::new()); }
+        if registry.shutting_down || !registry.sessions.contains(&session_id) { return Ok(Vec::new()); }
         let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
         if !plan.approved { return Ok(Vec::new()); }
         let workspace_path = self.store.list_sessions()?.into_iter().find(|s| s.id == session_id).ok_or("unknown session")?.workspace_path;
@@ -281,15 +281,21 @@ impl Runner {
 
     /// @adr ADR-0017.D2
     pub(crate) fn cancel_session(&self, session_id: i64) -> Result<Plan, String> {
+        let plan_res = self.plan(session_id);
+        let plan_opt = plan_res.as_ref().ok().and_then(|p| p.as_ref());
+        if let Some(plan) = plan_opt {
+            if !plan.approved || !matches!(plan.phase.as_str(), "Approve" | "Build" | "Review") {
+                return Err("plan cannot be cancelled in its current phase".into());
+            }
+        }
         let running = {
             let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
             registry.sessions.remove(&session_id);
             registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
         };
-        let plan_opt = self.plan(session_id).ok().flatten();
         let mut failure = None;
         for (task_id, control) in &running {
-            let should_preserve = plan_opt.as_ref().map_or(true, |plan| {
+            let should_preserve = plan_opt.map_or(true, |plan| {
                 !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
             });
             if should_preserve {
@@ -297,8 +303,7 @@ impl Runner {
             }
             if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
         }
-        let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
-        if !plan.approved || !matches!(plan.phase.as_str(), "Approve" | "Build" | "Review") { return Err("plan cannot be cancelled in its current phase".into()); }
+        let plan = plan_res?.ok_or("plan does not exist")?;
         for (task_id, control) in &running {
             if control.revision != plan.revision { continue; }
             match session::transition_at_revision(&self.store, session_id, task_id, "cancelled", control.revision) {
@@ -316,15 +321,21 @@ impl Runner {
     }
 
     pub(crate) fn accept_session(&self, session_id: i64) -> Result<Plan, String> {
+        let plan_res = self.plan(session_id);
+        let plan_opt = plan_res.as_ref().ok().and_then(|p| p.as_ref());
+        if let Some(plan) = plan_opt {
+            if plan.phase != "Review" {
+                return Err("only a plan in Review can be accepted".into());
+            }
+        }
         let running = {
             let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
             registry.sessions.remove(&session_id);
             registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
         };
-        let plan_opt = self.plan(session_id).ok().flatten();
         let mut failure = None;
         for (task_id, control) in &running {
-            let should_preserve = plan_opt.as_ref().map_or(true, |plan| {
+            let should_preserve = plan_opt.map_or(true, |plan| {
                 !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
             });
             if should_preserve {
@@ -332,8 +343,7 @@ impl Runner {
             }
             if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
         }
-        let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
-        if plan.phase != "Review" { return Err("only a plan in Review can be accepted".into()); }
+        let plan = plan_res?.ok_or("plan does not exist")?;
         let accepted = session::accept(&self.store, session_id)?;
         let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
         self.cleanup_inactive_worktrees(session_id, &plan, &running_ids);
@@ -366,15 +376,18 @@ impl Runner {
                 if queue.closed || *control.stop.borrow() { return Err("task is stopping".into()); }
                 control.events.lock().map_err(|_| "event lock poisoned")?.append("queued_message", json!({"text": text}))?;
                 queue.messages.push_back(text);
+                control.prompt_notify.notify_one();
                 Ok(())
             }
             "review" => {
                 let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
                 if queue.closed || *control.stop.borrow() { return Err("task is stopping".into()); }
-                session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision)?;
                 let events = control.events.lock().map_err(|_| "event lock poisoned")?;
-                events.append("task_state", json!({"status": "running"}))?;
                 events.append("queued_message", json!({"text": text}))?;
+                if let Err(e) = session::transition_at_revision(&self.store, session_id, task_id, "running", control.revision) {
+                    return Err(e);
+                }
+                let _ = events.append("task_state", json!({"status": "running"}));
                 queue.messages.push_back(text);
                 control.prompt_notify.notify_one();
                 Ok(())
