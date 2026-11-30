@@ -788,7 +788,8 @@ impl Runner {
             let _ = self.store.set_placeholder_title(session_id, &placeholder);
         }
         let mut after = 0;
-        let mut retry_prompt = None;
+        let mut first_user_message = None;
+        let mut retry: Option<(String, bool)> = None;
         loop {
             let page = self.store.events(session_id, after, 500)?;
             if page.is_empty() { break; }
@@ -796,13 +797,21 @@ impl Runner {
             for event in page {
                 after = event.id;
                 if event.payload.get("plan_task_id").and_then(|v| v.as_str()) != Some(task.id.as_str()) { continue; }
-                if event.kind == "retry" { retry_prompt = event.payload.get("text").and_then(|v| v.as_str()).map(str::to_owned); }
-                else if event.kind == "user_message" { retry_prompt = None; }
+                match event.kind.as_str() {
+                    // A retried initial turn keeps the Goal/Files/Worktree prompt; only a retried follow-up replays its own text.
+                    "retry" => {
+                        let initial = event.payload.get("user_message_event_id").and_then(|v| v.as_i64()).is_some_and(|id| Some(id) == first_user_message);
+                        retry = event.payload.get("text").and_then(|v| v.as_str()).map(|text| (text.to_owned(), initial));
+                    }
+                    "user_message" => { first_user_message.get_or_insert(event.id); retry = None; }
+                    _ => {}
+                }
             }
             if count < 500 { break; }
         }
+        let follow_up_text = retry.as_ref().filter(|(_, initial)| !initial).map(|(text, _)| text.clone());
         let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.len() == 1 && task.files.is_empty()).unwrap_or(false);
-        let mut prompt = if let Some(text) = &retry_prompt { text.clone() } else if is_single_task_chat {
+        let mut prompt = if let Some(text) = follow_up_text { text } else if is_single_task_chat {
             task.title.clone()
         } else {
             let mut wrapped = format!("Goal: {}\n", task.title);
@@ -816,10 +825,12 @@ impl Runner {
         if first_attempt {
             let mut events = control.events.lock().map_err(|_| "event lock poisoned")?;
             events.set_branch(branch);
-            if retry_prompt.is_none() { events.append("user_message", json!({"text": task.title}))?; }
-            let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
-            if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
-            events.append("handoff", json!({"handoff": handoff}))?;
+            if retry.is_none() {
+                events.append("user_message", json!({"text": task.title}))?;
+                let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
+                if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
+                events.append("handoff", json!({"handoff": handoff}))?;
+            }
         }
         let (incoming, mut receiver) = mpsc::unbounded_channel::<Incoming>();
         let worker_control = control.clone();
