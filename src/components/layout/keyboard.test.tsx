@@ -35,3 +35,10 @@ describe("[ADR-0016.D5] settings keyboard control", () => {
     expect(shortcut({ ...event, shiftKey: true }, true)).toBeNull();
   });
 });
+
+test("[ADR-0037.D4] shortcuts sheet uses the platform modifier", () => {
+  const event = { code: "Slash", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
+  expect(shortcut(event, true)).toBe("shortcuts");
+  expect(shortcut({ ...event, metaKey: false, ctrlKey: true }, false)).toBe("shortcuts");
+  expect(shortcut({ ...event, altKey: true }, true)).toBeNull();
+});

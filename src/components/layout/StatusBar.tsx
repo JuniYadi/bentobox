@@ -3,6 +3,7 @@ import { getAuthStatus, type AuthStatus } from "../../features/auth/api";
 import { listDetectedHarnesses, type DetectedHarness } from "../../features/agent/api";
 import { checkGitHubStatus, type GhStatus } from "../../features/github/api";
 import { getAccountQuota, getSessionUsage, type AccountQuota, type SessionUsage } from "../../features/usage/api";
+import { onRunnerEvent } from "../../features/runner/api";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 
 /** @adr ADR-0016.D2 */
@@ -56,7 +57,7 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
           try { return { harnessId: harness.capabilities.harness_id, quota: await getAccountQuota(harness.capabilities.harness_id), reason: "" }; }
           catch (error) { return { harnessId: harness.capabilities.harness_id, quota: null, reason: error instanceof Error ? error.message : String(error) }; }
         }));
-        const gh = await checkGitHubStatus();
+        const gh = await checkGitHubStatus().catch(() => null);
         if (current) { setHarnesses(states); setQuotaStates(quotas); setGithub(gh); }
       } catch {
         if (current) setBackendUnavailable(true);
@@ -69,12 +70,15 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
     let current = true;
     setUsage(null);
     if (selectedSessionId == null) { setUsageReason("No session selected"); return () => { current = false; }; }
-    void getSessionUsage(selectedSessionId).then((result) => {
+    const refresh = () => { void getSessionUsage(selectedSessionId).then((result) => {
       if (current) { setUsage(result); setUsageReason(""); }
     }).catch((error: unknown) => {
       if (current) setUsageReason(error instanceof Error ? error.message : String(error));
-    });
-    return () => { current = false; };
+    }); };
+    refresh();
+    let unlisten: (() => void) | undefined;
+    void onRunnerEvent(({ sessionId }) => { if (sessionId === selectedSessionId) refresh(); }).then((cleanup) => { if (current) unlisten = cleanup; else cleanup(); }).catch(() => {});
+    return () => { current = false; unlisten?.(); };
   }, [selectedSessionId]);
 
   if (backendUnavailable) return <footer data-region="status" className="flex h-7 shrink-0 items-center border-t px-3 text-[11px] text-muted-foreground">Backend unavailable</footer>;
@@ -83,9 +87,9 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
   return <TooltipProvider><footer data-region="status" className="flex h-7 shrink-0 items-center gap-4 overflow-hidden border-t px-3 text-[11px] text-muted-foreground">
     {harnesses.length === 0 ? <Tooltip><TooltipTrigger asChild><span className="truncate">Harnesses unavailable</span></TooltipTrigger><TooltipContent>No harnesses detected</TooltipContent></Tooltip> : harnesses.map(({ harness, auth, reason }) => {
       const state = auth?.state;
-      const dot = state === "authenticated" ? "bg-success" : state === "unauthenticated" ? "bg-warning" : "bg-muted-foreground";
-      const message = reason || (state === "authenticated" ? "Signed in" : state === "unauthenticated" ? "Not signed in" : "Authentication status unknown");
-      return <Tooltip key={harness.capabilities.harness_id}><TooltipTrigger asChild><span className="flex shrink-0 items-center gap-1.5"><span className={`size-1.5 rounded-full ${dot}`} />{harness.capabilities.display_name}</span></TooltipTrigger><TooltipContent>{message}</TooltipContent></Tooltip>;
+      const dot = !harness.runnable ? "bg-warning" : state === "authenticated" ? "bg-success" : state === "unauthenticated" ? "bg-warning" : "bg-muted-foreground";
+      const message = !harness.runnable ? harness.launch_note ?? "Harness unavailable" : reason || (state === "authenticated" ? "Ready · signed in" : state === "unauthenticated" ? "Not signed in" : "Authentication status unavailable");
+      return <Tooltip key={harness.capabilities.harness_id}><TooltipTrigger asChild><span className="flex shrink-0 items-center gap-1.5"><span className={`size-1.5 rounded-full ${dot}`} />{harness.capabilities.display_name}{!harness.runnable && " unavailable"}</span></TooltipTrigger><TooltipContent>{message}</TooltipContent></Tooltip>;
     })}
     <span className="flex-1" />
     <Tooltip><TooltipTrigger asChild><span className="shrink-0">{selectedSessionId == null ? "No session" : usage ? `${usage.total.input_tokens + usage.total.output_tokens} tokens` : "Usage Unavailable"}</span></TooltipTrigger><TooltipContent>{selectedSessionId == null ? "No session selected" : usageReason || "Session usage"}</TooltipContent></Tooltip>

@@ -113,7 +113,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [leftCollapsed, setLeftCollapsed] = useState(() => storedBool(storage.leftCollapsed, false));
-  const [rightCollapsed, setRightCollapsed] = useState(() => storedBool(storage.rightCollapsed, false));
+  const [rightCollapsed, setRightCollapsed] = useState(() => storedBool(storage.rightCollapsed, window.innerWidth < 1200));
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   const [leftFraction, setLeftFraction] = useState(() => readFraction(storage.left));
   const [rightFraction, setRightFraction] = useState(() => readFraction(storage.right));
@@ -123,7 +123,7 @@ export default function App() {
   const chatScrollRef = useRef<HTMLElement>(null);
   const activePlan = plan?.session_id === activeSessionId ? plan : null;
   const activeTask = view.kind === "agent" ? activePlan?.tasks.find((task) => task.id === view.taskId) : undefined;
-  const effectiveRightCollapsed = rightCollapsed || windowWidth < 1200;
+  const effectiveRightCollapsed = rightCollapsed;
   const widths = regionWidths(windowWidth, { leftFraction, rightFraction, leftCollapsed, rightCollapsed: effectiveRightCollapsed });
   const refreshWidths = () => { setLeftFraction(readFraction(storage.left)); setRightFraction(readFraction(storage.right)); };
 
@@ -145,7 +145,7 @@ export default function App() {
       setTree(Object.fromEntries(entries.map((entry) => [entry.project.id, applyRecentTitles(entry.sessions, titleUpdates.current.titles, titleSequence)])));
       setUnassigned(applyRecentTitles(orphaned, titleUpdates.current.titles, titleSequence));
       setConversation((current) => ({ ...current, sessions: applyRecentTitles(allSessions, titleUpdates.current.titles, titleSequence).map((item) => ({ ...item, subAgents: [] })) }));
-      const assigned = new Set(entries.flatMap((entry) => entry.sessions.map((session) => session.id)));
+      const assigned = new Set(entries.flatMap((entry) => entry.sessions.filter((session) => !session.archived).map((session) => session.id)));
       setActiveSessionId(allSessions.find((session) => assigned.has(session.id))?.id ?? null);
     }).catch(() => { if (!cancelled) setError("Backend isn't available."); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
