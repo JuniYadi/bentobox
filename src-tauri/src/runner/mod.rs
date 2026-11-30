@@ -9,7 +9,6 @@
 // @adr ADR-0037.D6
 mod notify;
 mod events;
-
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, LineDirection, schema::ProtocolVersion};
 use agent_client_protocol::v1::{

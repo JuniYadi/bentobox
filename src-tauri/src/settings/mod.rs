@@ -1,5 +1,6 @@
 // @adr ADR-0016.D5
 // @adr ADR-0012.D1
+// @adr ADR-0030.D3
 use crate::db::Store;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
@@ -14,6 +15,7 @@ enum SettingType { Boolean, String }
 struct SettingDef { key: &'static str, value_type: SettingType }
 
 const REGISTRY: &[SettingDef] = &[
+    SettingDef { key: "general.editor", value_type: SettingType::String },
     SettingDef { key: "routing.default_effort", value_type: SettingType::String },
     SettingDef { key: "routing.unavailable_action", value_type: SettingType::String },
 ];
@@ -28,6 +30,10 @@ fn validate<'a>(registry: &'a [SettingDef], key: &str, value: Option<&Value>) ->
 }
 
 impl Store {
+    pub(crate) fn get_setting(&self, key: &str) -> Result<Option<Value>, String> {
+        self.setting_get_with(REGISTRY, key)
+    }
+
     fn setting_get_with(&self, registry: &[SettingDef], key: &str) -> Result<Option<Value>, String> {
         let def = validate(registry, key, None)?;
         let conn = self.connection()?;

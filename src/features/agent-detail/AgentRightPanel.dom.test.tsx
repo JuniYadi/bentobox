@@ -1,0 +1,430 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+GlobalRegistrator.register({ url: "http://localhost/" });
+// @ts-expect-error React act testing environment flag
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+import { describe, test, expect, beforeAll, afterAll, mock } from "bun:test";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import type { AgentRightPanel as AgentRightPanelType } from "./AgentRightPanel";
+import type { SubAgentCard as SubAgentCardType } from "./SubAgentCard";
+import type { createRoot as CreateRootFn } from "react-dom/client";
+import type { DbEvent } from "../../../src-tauri/src/db/api";
+import type { Plan, PlanTask, Session } from "../session/types";
+import type { SessionUsage } from "../usage/api";
+import { deriveDiffStats } from "./timeline";
+
+let createRoot: typeof CreateRootFn;
+let AgentRightPanel: typeof AgentRightPanelType;
+let SubAgentCard: typeof SubAgentCardType;
+
+beforeAll(async () => {
+  // React DOM and app components must load after HappyDOM registration for native window bindings
+  ({ createRoot } = await import("react-dom/client"));
+  ({ AgentRightPanel } = await import("./AgentRightPanel"));
+  ({ SubAgentCard } = await import("./SubAgentCard"));
+});
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister();
+});
+
+const sampleSession: Session = {
+  id: 1,
+  title: "Test session",
+  workspacePath: "/tmp/test",
+  optInWorktree: false,
+  conciseReplies: false,
+  model: null,
+  team: null,
+  effort: null,
+  subAgents: [],
+};
+
+const samplePlan: Plan = {
+  session_id: 1,
+  revision: 1,
+  phase: "Build",
+  approved: true,
+  tasks: [],
+  tasks_started: true,
+  estimated_tokens: 0,
+};
+
+const sampleTask: PlanTask = {
+  id: "task-prog-1",
+  title: "Implement ACP plan updates",
+  harness: "claude-code",
+  model: "claude-sonnet-4-5",
+  effort: "high",
+  team: "orchestrator",
+  status: "running",
+  worktree: true,
+  files: [],
+  dependencies: [],
+  estimated_tokens: 0,
+};
+
+describe("[ADR-0035.D1] Agent progress panel and card identity and plan", () => {
+  test("[ADR-0035.D1] renders plan checklist k of n and shows current work Now", async () => {
+    const events: DbEvent[] = [
+      {
+        id: 1,
+        session_id: 1,
+        task_id: null,
+        kind: "plan_update",
+        payload: {
+          plan_task_id: "task-prog-1",
+          entries: [
+            { content: "Inspect session updates", status: "completed" },
+            { content: "Trace runner event handling", status: "completed" },
+            { content: "Capture plan updates", status: "in_progress" },
+            { content: "Verify checklist", status: "pending" },
+          ],
+        },
+        created_at: "2026-11-30T10:00:00Z",
+      },
+      {
+        id: 2,
+        session_id: 1,
+        task_id: null,
+        kind: "tool_call",
+        payload: {
+          plan_task_id: "task-prog-1",
+          tool_call_id: "tool-1",
+          tool: "Edit",
+          target: "src-tauri/src/runner/events.rs",
+          status: "in_progress",
+        },
+        created_at: "2026-11-30T10:01:00Z",
+      },
+    ];
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let root: Root | null = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <AgentRightPanel
+          session={sampleSession}
+          plan={samplePlan}
+          task={sampleTask}
+          events={events}
+        />
+      );
+    });
+
+    expect(container.textContent).toContain("Implement ACP plan updates");
+    expect(container.textContent).toContain("Now: Edit src-tauri/src/runner/events.rs");
+    expect(container.textContent).toContain("2 of 4");
+    expect(container.textContent).toContain("Inspect session updates");
+    expect(container.textContent).toContain("Capture plan updates");
+
+    // Test SubAgentCard shows progress summary and does not expose raw task ID
+    await act(async () => {
+      root!.render(
+        <SubAgentCard
+          task={sampleTask}
+          events={events}
+          onOpen={() => {}}
+        />
+      );
+    });
+
+    expect(container.textContent).toContain("Implement ACP plan updates");
+    expect(container.textContent).toContain("2 of 4");
+    expect(container.textContent).toContain("Now: Edit src-tauri/src/runner/events.rs");
+    expect(container.textContent).not.toContain("task-prog-1");
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+  });
+  test("[ADR-0035.D1] completed tool updates are not current work in panel or card", async () => {
+    const events: DbEvent[] = ["in_progress", "completed"].map((status, index) => ({
+      id: index + 1, session_id: 1, task_id: null, kind: "tool_call",
+      payload: { plan_task_id: sampleTask.id, tool_call_id: "same", tool: "Edit", status },
+      created_at: "2026-11-30T10:00:00Z",
+    }));
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} usage={null} />); });
+    expect(container.textContent).toContain("None in progress");
+    await act(async () => { root.render(<SubAgentCard task={sampleTask} events={events} onOpen={() => {}} />); });
+    expect(container.textContent).not.toContain("Now: Edit");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+});
+
+describe("[ADR-0035.D2] Grouped steps and per-file unified diffs", () => {
+  test("[ADR-0035.D2] expands tool output and renders unified diffs with line counts", async () => {
+    const events: DbEvent[] = [
+      {
+        id: 10,
+        session_id: 1,
+        task_id: null,
+        kind: "tool_call",
+        payload: {
+          plan_task_id: "task-prog-1",
+          tool_call_id: "tool-test-1",
+          tool: "Ran cargo test",
+          status: "failed",
+          started_at_ms: 1000,
+          finished_at_ms: 37000,
+          output: "failures: 2; passed: 10",
+        },
+        created_at: "2026-11-30T10:00:00Z",
+      },
+      {
+        id: 11,
+        session_id: 1,
+        task_id: null,
+        kind: "file_changed",
+        payload: {
+          plan_task_id: "task-prog-1",
+          path: "src-tauri/src/runner/events.rs",
+          diff: "@@ -10,3 +10,4 @@\n+line 4",
+          additions: 1,
+          deletions: 0,
+        },
+        created_at: "2026-11-30T10:02:00Z",
+      },
+    ];
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let root: Root | null = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <AgentRightPanel
+          session={sampleSession}
+          plan={samplePlan}
+          task={sampleTask}
+          events={events}
+        />
+      );
+    });
+
+    expect(container.textContent).toContain("Ran cargo test");
+    expect(container.textContent).toContain("failures: 2; passed: 10");
+    expect(container.textContent).toContain("src-tauri/src/runner/events.rs");
+    expect(container.textContent).toContain("+1 −0");
+    expect(container.textContent).toContain("+line 4");
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+  });
+  test("[ADR-0035.D2] aggregates multiple edits to same file and renders line numbers", async () => {
+    const events: DbEvent[] = [
+      {
+        id: 20,
+        session_id: 1,
+        task_id: null,
+        kind: "file_changed",
+        payload: {
+          plan_task_id: sampleTask.id,
+          path: "src/file.rs",
+          diff: "@@ -1,2 +1,3 @@\n line 1\n+line 1.5\n line 2",
+          additions: 1,
+          deletions: 0,
+        },
+        created_at: "2026-11-30T10:00:00Z",
+      },
+      {
+        id: 21,
+        session_id: 1,
+        task_id: null,
+        kind: "file_changed",
+        payload: {
+          plan_task_id: sampleTask.id,
+          path: "src/file.rs",
+          diff: "@@ -2,2 +3,2 @@\n-line 2\n+line 2 mod",
+          additions: 1,
+          deletions: 1,
+        },
+        created_at: "2026-11-30T10:01:00Z",
+      },
+    ];
+    // [ADR-0035.D2] Header counts include both recorded edits.
+    expect(deriveDiffStats(events, sampleTask)).toEqual({ additions: 2, deletions: 1 });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <AgentRightPanel
+          session={sampleSession}
+          plan={samplePlan}
+          task={sampleTask}
+          events={events}
+        />
+      );
+    });
+
+    expect(container.textContent).toContain("src/file.rs");
+    // Aggregated counts: +2 −1
+    expect(container.textContent).toContain("+2 −1");
+    // Rendered with line numbers
+    const pre = container.querySelector("pre");
+    expect(pre).not.toBeNull();
+    expect(pre!.textContent).toMatch(/\b1\s+1\s+line 1/);
+    expect(pre!.textContent).toMatch(/\+\s*line 1\.5/);
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+});
+
+describe("[ADR-0035.D3] Task usage and raw events modal", () => {
+  test("[ADR-0035.D3] displays task-scoped usage from tasksByPlanId and opens/dismisses raw log", async () => {
+    const usage: SessionUsage = {
+      session_id: 1,
+      total: { input_tokens: 2000, output_tokens: 500, costs: {} },
+      tasks: {},
+      tasksByPlanId: {
+        "task-prog-1": { input_tokens: 800, output_tokens: 150, costs: { USD: 0.12 } },
+      },
+      skipped_events: 0,
+      reported_events: 1,
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let root: Root | null = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <AgentRightPanel
+          session={sampleSession}
+          plan={samplePlan}
+          task={sampleTask}
+          events={[]}
+          usage={usage}
+        />
+      );
+    });
+
+    expect(container.textContent).toContain("800");
+    expect(container.textContent).toContain("150");
+    expect(container.textContent).toContain("USD 0.12");
+
+    // Open raw log dialog
+    const rawLogTrigger = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Raw log"));
+    expect(rawLogTrigger).toBeDefined();
+
+    await act(async () => {
+      rawLogTrigger!.click();
+    });
+
+    const dialog = container.querySelector("div[role='dialog']");
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Raw log");
+    expect(dialog?.contains(document.activeElement)).toBe(true);
+
+    // Dismiss dialog via Escape key
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    expect(container.querySelector("div[role='dialog']")).toBeNull();
+    expect(document.activeElement).toBe(rawLogTrigger!);
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+  });
+});
+
+test("[ADR-0035.D3] raw log discloses its event bound", async () => {
+  const events: DbEvent[] = Array.from({ length: 1001 }, (_, index) => ({ id: index + 1, session_id: 1, task_id: null, kind: "agent_log", payload: { plan_task_id: sampleTask.id, text: String(index) }, created_at: "2026-11-30T10:00:00Z" }));
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} usage={null} />); });
+  await act(async () => { Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Raw log")!.click(); });
+  expect(container.textContent).toContain("Showing the first 1,000 events.");
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
+
+describe("[ADR-0035.D4] Stop confirmation and editor actions", () => {
+  test("[ADR-0035.D4] requires confirmation before stopping agent and supports cancel/escape", async () => {
+    const stopMock = mock(() => Promise.resolve());
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let root: Root | null = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <AgentRightPanel
+          session={sampleSession}
+          plan={samplePlan}
+          task={sampleTask}
+          events={[]}
+          onStopAgent={stopMock}
+        />
+      );
+    });
+
+    const stopButton = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Stop");
+    expect(stopButton).toBeDefined();
+
+    // Click Stop opens confirmation dialog, does not stop immediately
+    await act(async () => {
+      stopButton!.click();
+    });
+
+    expect(stopMock).not.toHaveBeenCalled();
+    const dialog = container.querySelector("div[role='dialog']");
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Stop this agent?");
+    expect(dialog?.contains(document.activeElement)).toBe(true);
+    // [ADR-0035.D3] Shift-Tab from the first control wraps to the last control.
+    await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true })); });
+    expect(document.activeElement?.textContent).toBe("Stop agent");
+    await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(stopMock).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(stopButton!);
+    await act(async () => { stopButton!.click(); });
+
+    // Cancel closes dialog without stopping
+    const cancelBtn = Array.from(container.querySelector("div[role='dialog']")!.querySelectorAll("button")).find((b) => b.textContent === "Cancel");
+    expect(cancelBtn).toBeDefined();
+    await act(async () => {
+      cancelBtn!.click();
+    });
+    expect(stopMock).not.toHaveBeenCalled();
+    expect(container.querySelector("div[role='dialog']")).toBeNull();
+
+    // Reopen and confirm stop
+    await act(async () => {
+      stopButton!.click();
+    });
+    const confirmBtn = Array.from(container.querySelector("div[role='dialog']")!.querySelectorAll("button")).find(
+      (b) => b.textContent === "Stop agent"
+    );
+    await act(async () => {
+      confirmBtn!.click();
+    });
+
+    expect(stopMock).toHaveBeenCalledTimes(1);
+    expect(stopMock).toHaveBeenCalledWith("task-prog-1");
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+  });
+});

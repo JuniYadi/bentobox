@@ -1,16 +1,58 @@
+import { useEffect, useState } from "react";
+import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "../session/types";
 import { Card } from "../../components/ui/card";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { progressElapsed, taskEvents } from "./timeline";
 
-/** @adr ADR-0016.D4 */
+/** @adr ADR-0035.D1 */
 export interface SubAgentCardProps {
   task: PlanTask;
+  events?: DbEvent[] | null;
   onOpen: () => void;
 }
 
-/** @adr ADR-0016.D4 */
-export function SubAgentCard({ task, onOpen }: SubAgentCardProps) {
+/** @adr ADR-0035.D1 */
+export function SubAgentCard({ task, events, onOpen }: SubAgentCardProps) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (task.status !== "running") return;
+    const interval = setInterval(() => setTick((value) => value + 1), 1000);
+    return () => clearInterval(interval);
+  }, [task.status]);
+  const allEvents = events ?? [];
+  const relevant = taskEvents(allEvents, task);
+  const elapsed = progressElapsed(allEvents, task, Date.now());
+
+  let planSummary: string | null = null;
+  let nowWork: string | null = null;
+  const seenTools = new Set<string>();
+
+  for (let i = relevant.length - 1; i >= 0; i--) {
+    const e = relevant[i];
+    if (!planSummary && e.kind === "plan_update") {
+      const p = e.payload as Record<string, unknown> | null;
+      if (p && Array.isArray(p.entries)) {
+        const total = p.entries.length;
+        const done = p.entries.filter((entry: { status?: string }) => entry.status === "completed").length;
+        planSummary = `${done} of ${total}`;
+      }
+    }
+    if (!nowWork && task.status === "running" && e.kind === "tool_call") {
+      const p = e.payload as Record<string, unknown> | null;
+      if (!p) continue;
+      const id = String(p.tool_call_id ?? e.id);
+      if (seenTools.has(id)) continue;
+      seenTools.add(id);
+      if (p.status === "in_progress") {
+        const tool = (p.tool as string) || (p.name as string) || "Tool";
+        const target = (p.target as string) || "";
+        nowWork = target ? `${tool} ${target}` : tool;
+      }
+    }
+  }
+
   return (
     <Card className="flex flex-col gap-2 p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
@@ -33,11 +75,26 @@ export function SubAgentCard({ task, onOpen }: SubAgentCardProps) {
                 : "bg-muted-foreground"
             }`}
           />
-          <span>{task.status}</span>
+          <span className="capitalize">{task.status}</span>
+          {elapsed && <time className="ml-1 font-mono text-muted-foreground">{elapsed}</time>}
         </div>
       </div>
-      <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-        <span className="text-muted-foreground">{task.id}</span>
+
+      {planSummary && (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1">Plan progress</span>
+          <span>{planSummary}</span>
+        </div>
+      )}
+
+      {nowWork && (
+        <div className="text-xs text-muted-foreground truncate">
+          <span>Now: </span>
+          <span className="text-foreground">{nowWork}</span>
+        </div>
+      )}
+
+      <div className="flex items-center justify-end gap-2 pt-1 text-xs">
         <Button
           type="button"
           variant="ghost"

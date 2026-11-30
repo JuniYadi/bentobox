@@ -23,6 +23,7 @@ export interface UsageAmounts {
 export interface UsageTotals {
   input_tokens: number;
   output_tokens: number;
+  tokens_reported?: boolean;
   costs: Record<string, number>;
 }
 
@@ -31,6 +32,8 @@ export interface SessionUsage {
   session_id: number;
   total: UsageTotals;
   tasks: Record<number, UsageTotals>;
+  tasks_by_plan_id?: Record<string, UsageTotals>;
+  tasksByPlanId?: Record<string, UsageTotals>;
   skipped_events: number;
   reported_events: number;
 }

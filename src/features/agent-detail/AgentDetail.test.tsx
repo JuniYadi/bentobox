@@ -19,7 +19,7 @@ import {
   taskEvents,
   mergeEvents,
 } from "./index";
-import { partitionChatTimeline } from "./timeline";
+import { partitionChatTimeline, progressElapsed } from "./timeline";
 
 const sampleTask: PlanTask = {
   id: "task-1",
@@ -125,6 +125,15 @@ const sampleEvents: DbEvent[] = [
     created_at: "2026-11-28T14:19:42Z",
   },
 ];
+
+test("[ADR-0035.D1] elapsed ticks while running and stops at the terminal state", () => {
+  const state = (id: number, status: string, created_at: string): DbEvent => ({ id, session_id: 42, task_id: null, kind: "task_state", payload: { plan_task_id: sampleTask.id, status }, created_at });
+  const start = state(1, "running", "2026-01-01T00:00:00Z");
+  const end = state(2, "completed", "2026-01-01T00:01:00Z");
+  expect(progressElapsed([start], sampleTask, Date.parse("2026-01-01T00:00:30Z"))).toBe("0:30");
+  expect(progressElapsed([start, end], { ...sampleTask, status: "completed" }, Date.parse("2026-01-01T00:02:00Z"))).toBe("1:00");
+  expect(progressElapsed([], sampleTask, Date.now())).toBeNull();
+});
 test("[ADR-0018.D4] partitions conversation, pending permissions and parent activity", () => {
   const make = (id: number, kind: string, payload: Record<string, string | boolean>): DbEvent => ({ id, session_id: 42, task_id: null, kind, payload: { plan_task_id: sampleTask.id, ...payload }, created_at: "2026-11-28T14:19:00Z" });
   const events = [make(1, "user_message", { text: "hello" }), make(2, "agent_message", { text: "hi" }), make(3, "permission_request", { request_id: "pending" }), make(4, "permission_request", { request_id: "done" }), make(5, "permission_resolved", { request_id: "done" }), make(6, "agent_message", { text: "child", parent_tool_call_id: "parent" }), make(7, "tool_call", { tool: "read" }), make(8, "steer_sent", { text: "old" })];
@@ -710,26 +719,31 @@ describe("[ADR-0016.D4] agent detail navigation and presentation", () => {
   });
 });
 
-describe("[ADR-0016.D4] AgentRightPanel tabs", () => {
-  test("renders real overview data with structured labels and values", () => {
+describe("[ADR-0035.D1, ADR-0035.D2, ADR-0035.D3] AgentRightPanel unified progress panel", () => {
+  test("renders task identity, current work and usage from tasksByPlanId", () => {
     const usage: SessionUsage = {
       session_id: 42,
       total: { input_tokens: 1000, output_tokens: 200, costs: {} },
-      tasks: {
-        1: { input_tokens: 500, output_tokens: 100, costs: { USD: 0.02 } },
+      tasks: {},
+      tasksByPlanId: {
+        "task-1": { input_tokens: 500, output_tokens: 100, costs: { USD: 0.02 } },
       },
       skipped_events: 0,
       reported_events: 1,
     };
 
-    const taskWithFiles = { ...sampleTask, id: "1", files: ["src-tauri/src/github/mod.rs"] };
     const matchingEvents: DbEvent[] = [
       {
         id: 101,
         session_id: 42,
-        task_id: 1,
-        kind: "tool",
-        payload: { plan_task_id: "1", usage_task_id: 1 },
+        task_id: null,
+        kind: "tool_call",
+        payload: {
+          plan_task_id: "task-1",
+          tool: "Edit",
+          target: "src/lib.rs",
+          status: "in_progress",
+        },
         created_at: "2026-11-28T14:19:00Z",
       },
     ];
@@ -737,24 +751,28 @@ describe("[ADR-0016.D4] AgentRightPanel tabs", () => {
       <AgentRightPanel
         session={sampleSession}
         plan={samplePlan}
-        task={taskWithFiles}
+        task={sampleTask}
         events={matchingEvents}
         usage={usage}
       />
     );
 
-    expect(html).toContain("Team");
-    expect(html).toContain("cheaper");
-    expect(html).toContain("Harness");
+    expect(html).toContain("Scaffold GitHub bridge");
     expect(html).toContain("codex");
-    expect(html).toContain("Input tokens");
+    expect(html).toContain("Now:");
+    expect(html).toContain("Edit src/lib.rs");
+    expect(html).toContain("Tokens in");
     expect(html).toContain("500");
-    expect(html).toContain("Output tokens");
+    expect(html).toContain("Tokens out");
     expect(html).toContain("100");
-    expect(html).toContain("Cost (USD)");
-    expect(html).toContain("0.0200");
-    expect(html).toContain("Files touched");
-    expect(html).toContain("src-tauri/src/github/mod.rs");
+    expect(html).toContain("USD 0.02");
+  });
+
+  test("[ADR-0035.D3] does not display usage from a different session", () => {
+    const usage: SessionUsage = { session_id: 99, total: { input_tokens: 98765, output_tokens: 10, costs: {} }, tasks: {}, tasksByPlanId: { [sampleTask.id]: { input_tokens: 98765, output_tokens: 10, costs: {} } }, skipped_events: 0, reported_events: 1 };
+    const html = renderToStaticMarkup(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={[]} usage={usage} />);
+    expect(html).not.toContain("98,765");
+    expect(html).toContain("Unavailable");
   });
 
   test("renders visible events error instead of empty state when eventsError is provided", () => {
@@ -783,10 +801,25 @@ describe("[ADR-0016.D4] AgentRightPanel tabs", () => {
       />
     );
     expect(panelHtml).toContain(errorMsg);
-    expect(panelHtml).not.toContain("No log events recorded for this task.");
   });
 
-  test("diff tab shows empty state when no diff events are present", () => {
+  test("[ADR-0035.D1] loading and failed events do not appear empty", () => {
+    const render = (eventsError?: string) => renderToStaticMarkup(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={null} eventsError={eventsError} usage={null} />);
+    const loading = render();
+    expect(loading).toContain("Loading plan");
+    expect(loading).not.toContain("No files changed yet");
+    const failed = render("offline");
+    expect(failed).toContain("Changes unavailable");
+    expect(failed).not.toContain("has not published a plan");
+    expect(failed).not.toContain("None in progress");
+  });
+
+  test("[ADR-0035.D1] warns when displayed event history is truncated", () => {
+    const html = renderToStaticMarkup(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={sampleEvents} eventsTruncated usage={null} />);
+    expect(html).toContain("Showing the first 5,000 events");
+  });
+
+  test("shows empty changes state when no file_changed events exist", () => {
     const html = renderToStaticMarkup(
       <AgentRightPanel
         session={sampleSession}
@@ -797,18 +830,21 @@ describe("[ADR-0016.D4] AgentRightPanel tabs", () => {
       />
     );
 
-    expect(html).toContain("No diff events recorded for this task.");
+    expect(html).toContain("No files changed yet");
   });
 
-  test("diff tab displays recorded diff when provided by an event", () => {
+  test("displays changed files and unified diffs with line counts from file_changed events", () => {
     const diffEvent: DbEvent = {
       id: 99,
       session_id: 42,
       task_id: null,
-      kind: "tool",
+      kind: "file_changed",
       payload: {
         plan_task_id: "task-1",
-        diff: "diff --git a/src/lib.rs b/src/lib.rs\n+mod github;",
+        path: "src-tauri/src/runner/events.rs",
+        diff: "@@ -123,4 +123,8 @@\n+mod plan;",
+        additions: 18,
+        deletions: 3,
       },
       created_at: "2026-11-28T14:19:30Z",
     };
@@ -823,7 +859,20 @@ describe("[ADR-0016.D4] AgentRightPanel tabs", () => {
       />
     );
 
-    expect(html).toContain("+mod github;");
+    expect(html).toContain("src-tauri/src/runner/events.rs");
+    expect(html).toContain("+18 −3");
+    expect(html).toContain("+mod plan;");
+  });
+  test("[ADR-0035.D2] groups adjacent matching calls while retaining output", () => {
+    const events: DbEvent[] = ["first output", "second output"].map((output, index) => ({
+      id: index + 1, session_id: 42, task_id: null, kind: "tool_call",
+      payload: { plan_task_id: sampleTask.id, tool_call_id: String(index), tool: "Read", status: "completed", output },
+      created_at: "2026-01-01T00:00:00Z",
+    }));
+    const html = renderToStaticMarkup(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} usage={null} />);
+    expect(html).toContain("Read (2 calls)");
+    expect(html).toContain("first output");
+    expect(html).toContain("second output");
   });
 });
 
@@ -837,7 +886,7 @@ describe("[ADR-0016.D4] design constraints source scan", () => {
     /GitBranch/i,
     /diffStats/i,
     /recordedDiff/i,
-    /timer/i,
+    /timer|elapsed|duration/i,
     /worktreePath/i,
     /files/i,
     /acceptanceCommands/i,

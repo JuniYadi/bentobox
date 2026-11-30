@@ -191,3 +191,72 @@ fn non_git_directory_returns_clear_error() { // [ADR-0003.D1]
     assert!(error.contains("Not a Git repository"), "{error}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn resolves_editor_precedence_without_os_fallback() {
+    // [ADR-0035.D4] A missing editor must not silently launch a file manager.
+    let store = Store::open(":memory:").unwrap();
+
+    assert!(resolve_editor_with(&store, None, None).is_none());
+
+    // With $EDITOR
+    assert!(resolve_editor_with(&store, None, Some("nano")).is_none());
+
+    // With $VISUAL and $EDITOR
+    let (prog, args) = resolve_editor_with(&store, Some("code --wait"), Some("nano")).unwrap();
+    assert_eq!(prog, "code");
+    assert_eq!(args, vec!["--wait"]);
+    // [ADR-0035.D4] Quoted editor paths preserve spaces and arguments.
+    let (prog, args) = resolve_editor_with(&store, Some("\"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code\" --wait"), None).unwrap();
+    assert_eq!(prog, "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code");
+    // [ADR-0035.D4] A configured but missing editor is not available.
+    assert!(!editor_program_available("/definitely-missing-bentobox-editor"));
+    assert_eq!(args, vec!["--wait"]);
+
+    // With general.editor setting overriding env
+    store.connection().unwrap().execute(
+        "INSERT INTO settings (key, value_type, value) VALUES ('general.editor', 'string', '\"subl -n\"')",
+        [],
+    ).unwrap();
+    let (prog, args) = resolve_editor_with(&store, Some("code --wait"), Some("nano")).unwrap();
+    assert_eq!(prog, "subl");
+    assert_eq!(args, vec!["-n"]);
+}
+
+#[test]
+fn validates_registered_project_root_and_managed_worktree_paths() {
+    // [ADR-0035.D4] Path must be a directory that is a registered project root or managed worktree.
+    let store = Store::open(":memory:").unwrap();
+    let repo = Repo::new();
+    let repo_canonical = repo.0.canonicalize().unwrap();
+    let repo_str = repo_canonical.to_str().unwrap();
+
+    // Not registered yet
+    assert!(validate_editor_path(&store, repo_str).is_err());
+
+    // Register project root
+    store.connection().unwrap().execute(
+        "INSERT INTO projects (name, root_path) VALUES ('test-proj', ?1)",
+        [repo_str],
+    ).unwrap();
+
+    // Registered project root is allowed
+    let validated_root = validate_editor_path(&store, repo_str).unwrap();
+    assert_eq!(validated_root, repo_canonical);
+
+    // Create a managed worktree
+    let created = create(&repo.0, "editor-task", "main", true).unwrap().unwrap();
+    let wt_path = created.worktree.path;
+
+    // Managed worktree is allowed
+    let validated_wt = validate_editor_path(&store, &wt_path).unwrap();
+    assert_eq!(validated_wt, Path::new(&wt_path).canonicalize().unwrap());
+
+    // Arbitrary external directory is rejected
+    let temp_dir = std::env::temp_dir();
+    assert!(validate_editor_path(&store, temp_dir.to_str().unwrap()).is_err());
+
+    // Non-existent path is rejected
+    let non_existent = repo.0.join("does-not-exist");
+    assert!(validate_editor_path(&store, non_existent.to_str().unwrap()).is_err());
+}
