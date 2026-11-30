@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import type { Plan, PlanTask } from "./types";
 import { revisePlan } from "./api";
+import { validateHarnessRoute } from "./composer";
 import type { DetectedHarness, ModelCatalog } from "../agent/api";
 import type { Team } from "../teams/api";
 import type { ProjectSettings } from "../settings/api";
@@ -32,6 +33,7 @@ export interface PlanCardProps {
   onFeedbackChange?: (feedback: string) => void;
   onRevisionBusyChange?: (busy: boolean) => void;
   pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
+  onProbeCatalog?: (harnessId: string, refresh?: boolean) => void;
   defaultHarness?: string;
   defaultTeam?: string;
   taskDefaults?: ProjectSettings;
@@ -61,6 +63,7 @@ export function PlanCard({
   onFeedbackChange,
   onRevisionBusyChange,
   pickerCatalogs = {},
+  onProbeCatalog,
   defaultHarness,
   defaultTeam,
   taskDefaults,
@@ -78,6 +81,16 @@ export function PlanCard({
 
   const tasks = propTasks ?? internalTasks;
   const feedback = propFeedback ?? internalFeedback;
+
+  useEffect(() => {
+    if (!onProbeCatalog) return;
+    const needed = new Set(tasks.map((task) => task.harness));
+    for (const harnessId of needed) {
+      if (harnessId && !pickerCatalogs[harnessId] && harnesses.some((h) => h.runnable && h.capabilities.harness_id === harnessId)) {
+        onProbeCatalog(harnessId);
+      }
+    }
+  }, [tasks, harnesses, pickerCatalogs, onProbeCatalog]);
 
   const setTasks = (next: PlanTask[]) => {
     if (onTasksChange) {
@@ -222,10 +235,12 @@ export function PlanCard({
                 : task.estimated_tokens.toLocaleString();
 
             const currentCatalog = pickerCatalogs[task.harness];
+            const canProbeCatalog = !!onProbeCatalog && harnesses.some((h) => h.runnable && h.capabilities.harness_id === task.harness);
             const advertisedModels =
-              currentCatalog && typeof currentCatalog === "object" && "models" in currentCatalog
+              currentCatalog && typeof currentCatalog === "object" && currentCatalog.status === "ready"
                 ? currentCatalog.models
                 : [];
+            const modelError = task.model ? validateHarnessRoute({ kind: "harness", harness: task.harness, model: task.model, effort: null }, currentCatalog) : null;
 
             return (
               <div
@@ -282,22 +297,36 @@ export function PlanCard({
                     </select>
                   </label>
 
-                  {advertisedModels.length > 0 && (
+                  {currentCatalog === "loading" || (!currentCatalog && task.harness && canProbeCatalog) ? (
+                    <span role="status">Loading models for {task.harness}…{task.model && ` Assigned model: ${task.model}.`}</span>
+                  ) : currentCatalog === "error" || (currentCatalog && currentCatalog.status !== "ready") || !currentCatalog ? (
+                    <span>
+                      {task.harness ? `Models unavailable for ${task.harness}` : "Models unavailable: no harness assigned"}{typeof currentCatalog === "object" && currentCatalog.note ? `: ${currentCatalog.note}` : "."}
+                      {task.model && ` Assigned model: ${task.model}.`}
+                      {onProbeCatalog && currentCatalog && <button type="button" onClick={() => onProbeCatalog(task.harness, true)}> Retry</button>}
+                    </span>
+                  ) : currentCatalog && (
                     <label className="inline-flex items-center gap-1.5 text-muted-foreground">
                       <span>Model</span>
                       <select
                         aria-label="Task model"
                         className="rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground"
                         value={task.model ?? ""}
-                        onChange={(e) => updateTask(index, { model: e.target.value || null })}
+                        onChange={(e) => {
+                          const model = e.target.value;
+                          if (!model || !validateHarnessRoute({ kind: "harness", harness: task.harness, model, effort: null }, currentCatalog)) {
+                            updateTask(index, { model: model || null });
+                          }
+                        }}
                       >
                         <option value="">Default model</option>
+                        {task.model && modelError && <option value={task.model} disabled>{task.model} (not advertised)</option>}
                         {advertisedModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name}
-                          </option>
+                          <option key={m.id} value={m.id}>{m.name}</option>
                         ))}
                       </select>
+                      {advertisedModels.length === 0 && <span>No models advertised</span>}
+                      {modelError && <span role="alert">{modelError}</span>}
                     </label>
                   )}
 

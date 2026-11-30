@@ -107,6 +107,24 @@ function plannedTasks(count: number): Plan {
 }
 function flush(ms = 20) { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); return promise; }
 
+test("[ADR-0033.D4] closing settings returns focus to the session composer", async () => {
+  await mount();
+  for (const close of ["Back to session", "Close settings"]) {
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Settings ")));
+    const button = close === "Close settings" ? container.querySelector('button[aria-label="Close settings"]') : [...container.querySelectorAll("button")].find((item) => item.textContent === close);
+    await click(button);
+    expect(document.activeElement).toBe(container.querySelector('textarea[aria-label="Prompt"]'));
+  }
+});
+
+test("[ADR-0033.D4] returning from picker settings retains picker search focus", async () => {
+  await mount();
+  await click(container.querySelector('button[aria-haspopup="dialog"]'));
+  await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Harness settings…"));
+  await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Back to session"));
+  expect(document.activeElement).toBe(container.querySelector('input[aria-label="Search models"]'));
+});
+
 test("[ADR-0035.D1] opening an agent reveals progress without changing the session panel preference", async () => {
   const originalWidth = window.innerWidth;
   try {

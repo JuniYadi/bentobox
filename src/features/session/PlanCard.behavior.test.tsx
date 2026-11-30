@@ -84,6 +84,92 @@ const samplePlan: Plan = {
   ],
 };
 
+test("[ADR-0028.D2] task catalogs load for assigned and newly selected harnesses without changing other assignments", async () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const harnesses = ["omp", "codex"].map((id) => ({
+    executable_path: id, runnable: true, launch_note: null,
+    capabilities: { harness_id: id, display_name: id, executable: id, transport: "acp" as const, transport_args: [], binary_version: null, models: [], effort_levels: null, features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null }, known_limitations: [] },
+  }));
+  const tasks = samplePlan.tasks.map((task) => ({ ...task, harness: "codex", model: "old-model" }));
+  const plan = { ...samplePlan, tasks };
+  const probe = mock((_id: string, _refresh?: boolean) => {});
+  const catalog = { status: "ready" as const, models: [{ id: "new-model", name: "New model" }], currentModel: null, note: null, effort: null };
+  const render = async (catalogs: Record<string, typeof catalog | "loading" | "error">) => {
+    await act(async () => root!.render(<PlanCard plan={plan} onApprove={() => {}} harnesses={harnesses} pickerCatalogs={catalogs} onProbeCatalog={probe} />));
+  };
+  await render({ omp: catalog });
+  expect(probe.mock.calls).toEqual([["codex"]]);
+  expect(container.textContent).toContain("Loading models for codex");
+  await render({ omp: catalog, codex: "loading" });
+  expect(container.querySelectorAll('[role="status"]').length).toBe(2);
+  await render({ omp: catalog, codex: "error" });
+  expect(container.textContent).toContain("Models unavailable for codex");
+  await act(async () => (Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Retry")) as HTMLButtonElement).click());
+  expect(probe.mock.calls[probe.mock.calls.length - 1]).toEqual(["codex", true]);
+  await render({ omp: catalog, codex: catalog });
+  const models = container.querySelectorAll<HTMLSelectElement>('select[aria-label="Task model"]');
+  expect(models[0].value).toBe("old-model");
+  expect(models[0].selectedOptions[0].disabled).toBe(true);
+  expect(container.textContent).toContain("Model old-model is not advertised by codex");
+  await act(async () => { models[0].value = "new-model"; models[0].dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(models[1].value).toBe("old-model");
+  const selects = container.querySelectorAll<HTMLSelectElement>('select[aria-label="Task harness"]');
+  await act(async () => { selects[0].value = "omp"; selects[0].dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(selects[1].value).toBe("codex");
+  expect(container.querySelectorAll<HTMLSelectElement>('select[aria-label="Task model"]')[1].value).toBe("old-model");
+});
+
+test("[ADR-0028.D2] unavailable task catalogs do not appear to load and retain saved models", async () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const harness = { executable_path: "omp", runnable: false, launch_note: null, capabilities: { harness_id: "omp", display_name: "omp", executable: "omp", transport: "acp" as const, transport_args: [], binary_version: null, models: [], effort_levels: null, features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null }, known_limitations: [] } };
+  const plan = { ...samplePlan, tasks: [{ ...samplePlan.tasks[0], model: "saved-model" }] };
+  const probe = mock((_id: string) => {});
+  for (const props of [
+    { harnesses: [harness], onProbeCatalog: probe },
+    { harnesses: [], onProbeCatalog: probe },
+    { harnesses: [{ ...harness, runnable: true }] },
+  ]) {
+    await act(async () => root!.render(<PlanCard plan={plan} onApprove={() => {}} {...props} />));
+    expect(container.textContent).toContain("Models unavailable for omp");
+    expect(container.textContent).toContain("saved-model");
+    expect(container.textContent).not.toContain("Loading models");
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Task harness"]')?.value).toBe("omp");
+  }
+  expect(probe).not.toHaveBeenCalled();
+  await act(async () => root!.render(<PlanCard plan={plan} onApprove={() => {}} pickerCatalogs={{ omp: "error" }} />));
+  expect(container.textContent).toContain("Models unavailable for omp");
+  expect(container.textContent).toContain("saved-model");
+  expect(container.textContent).not.toContain("Loading models");
+  const unassignedPlan = { ...plan, tasks: [{ ...plan.tasks[0], harness: "" }] };
+  await act(async () => root!.render(<PlanCard plan={unassignedPlan} tasks={unassignedPlan.tasks} onApprove={() => {}} />));
+  expect(container.textContent).toContain("Models unavailable: no harness assigned");
+  expect(container.textContent).toContain("saved-model");
+  expect(container.textContent).not.toContain("Loading models");
+  await act(async () => root!.render(<PlanCard plan={plan} onApprove={() => {}} pickerCatalogs={{ omp: "loading" }} />));
+  expect(container.textContent).toContain("Loading models for omp");
+  expect(container.textContent).toContain("saved-model");
+});
+
+test("[ADR-0028.D2] selecting another task harness requests its catalog and preserves the other task", async () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const harnesses = ["omp", "codex"].map((id) => ({ executable_path: id, runnable: true, launch_note: null, capabilities: { harness_id: id, display_name: id, executable: id, transport: "acp" as const, transport_args: [], binary_version: null, models: [], effort_levels: null, features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null }, known_limitations: [] } }));
+  const plan = { ...samplePlan, tasks: samplePlan.tasks.map((task) => ({ ...task, harness: "omp" })) };
+  const probe = mock((_id: string) => {});
+  const catalog = { status: "ready" as const, models: [{ id: "omp-model", name: "OMP model" }], currentModel: null, note: null, effort: null };
+  await act(async () => root!.render(<PlanCard plan={plan} onApprove={() => {}} harnesses={harnesses} pickerCatalogs={{ omp: catalog }} onProbeCatalog={probe} />));
+  const selects = container.querySelectorAll<HTMLSelectElement>('select[aria-label="Task harness"]');
+  await act(async () => { selects[0].value = "codex"; selects[0].dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(probe.mock.calls).toEqual([["codex"]]);
+  expect(container.textContent).toContain("Loading models for codex");
+  expect(selects[1].value).toBe("omp");
+});
+
 test("[ADR-0038.D3] new plan tasks inherit project defaults including disabled worktrees", async () => {
   container = document.createElement("div");
   document.body.append(container);

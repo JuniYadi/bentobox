@@ -54,3 +54,38 @@ test("[ADR-0033.D2] resetting a path rejects an in-flight old model catalog", as
   expect(node.textContent).not.toContain("Old model");
   await act(async () => root.unmount()); node.remove();
 });
+
+test("[ADR-0033.D2] Browse cancellation preserves the path while dialog failures are displayed", async () => {
+  let dialogResult: "cancel" | "error" | "selected" = "cancel";
+  const saved: unknown[] = [];
+  ipc.handler = async (command, args) => {
+    if (command === "settings_get_all") return {};
+    if (command === "harness_settings_list") return [entry];
+    if (command === "plugin:dialog|open") {
+      if (dialogResult === "error") throw new Error("Dialog unavailable");
+      return dialogResult === "cancel" ? null : "/chosen";
+    }
+    if (command === "harness_path_set") { saved.push(args); return { ...entry, executable: { ...entry.executable, effective: "/chosen", override: "/chosen" } }; }
+    if (command === "auth_status") return { state: "authenticated" };
+    return null;
+  };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  const browse = Array.from(node.querySelectorAll("button")).find((button) => button.textContent === "Browse…")!;
+  const input = node.querySelector<HTMLInputElement>("#claude-executable")!;
+  await act(async () => { browse.click(); });
+  expect(input.value).toBe("/custom");
+  expect(saved).toHaveLength(0);
+  expect(node.textContent).not.toContain("Unable to open file browser");
+  dialogResult = "error";
+  await act(async () => { browse.click(); });
+  expect(node.textContent).toContain("Unable to open file browser: Dialog unavailable");
+  expect(input.value).toBe("/custom");
+  expect(saved).toHaveLength(0);
+  dialogResult = "selected";
+  await act(async () => { browse.click(); });
+  expect(saved).toHaveLength(1);
+  expect(input.value).toBe("/chosen");
+  expect(node.textContent).not.toContain("Dialog unavailable");
+  await act(async () => root.unmount()); node.remove();
+});
