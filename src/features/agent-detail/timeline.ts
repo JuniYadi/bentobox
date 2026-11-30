@@ -9,7 +9,11 @@ export type TimelineItemType =
   | "permission"
   | "task_state"
   | "agent_message"
-  | "agent_thought";
+  | "agent_thought"
+  | "queued_message"
+  | "user_message"
+  | "undelivered_message"
+  | "diff";
 
 /** @adr ADR-0017.D2 */
 export interface TimelineItem {
@@ -94,6 +98,7 @@ export function partitionChatTimeline(events: DbEvent[], task: PlanTask): { chat
   }
 
   for (const event of relevant) {
+    if (event.kind === "team_runtime_changed" || event.kind === "team_step") continue;
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
     const requestId = String(payload.request_id ?? event.id);
     const chat = typeof payload.parent_tool_call_id !== "string" && (event.kind === "user_message" || event.kind === "queued_message" || event.kind === "agent_message" || event.kind === "undelivered_message" || (event.kind === "permission_request" && isPermissionPending(relevant, requestId, task.status)));
@@ -167,12 +172,33 @@ export function mappedTaskId(events: DbEvent[], task: PlanTask): number | null {
 export function buildTimeline(events: DbEvent[], task: PlanTask): TimelineItem[] {
   const relevant = taskEvents(events, task);
   const items: TimelineItem[] = [];
+  const toolIndexes = new Map<string, number>();
+  const queuedIds = new Set(partitionChatTimeline(events, task).chatItems.filter((event) => event.kind === "queued_message").map((event) => event.id));
 
   for (const event of relevant) {
     if (event.kind === "handoff") {
       items.push({ type: "handoff", event });
-    } else if (event.kind === "tool" || event.kind === "tool_call" || event.kind === "tool_activity") {
+    } else if (event.kind === "tool_call") {
+      const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
+      const id = typeof payload.tool_call_id === "string" && payload.tool_call_id ? payload.tool_call_id : null;
+      const index = id === null ? undefined : toolIndexes.get(id);
+      if (index === undefined) {
+        if (id !== null) toolIndexes.set(id, items.length);
+        items.push({ type: "tool", event });
+      } else {
+        const previous = items[index].event;
+        const previousPayload = previous.payload && typeof previous.payload === "object" && !Array.isArray(previous.payload) ? previous.payload as Record<string, JsonValue> : {};
+        const updates = Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== null));
+        items[index] = { type: "tool", event: { ...previous, payload: { ...previousPayload, ...updates } } };
+      }
+    } else if (event.kind === "tool" || event.kind === "tool_activity") {
       items.push({ type: "tool", event });
+    } else if (event.kind === "queued_message" && queuedIds.has(event.id)) {
+      items.push({ type: "queued_message", event });
+    } else if (event.kind === "user_message" || event.kind === "undelivered_message") {
+      items.push({ type: event.kind, event });
+    } else if (event.kind === "file_changed" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.diff === "string") {
+      items.push({ type: "diff", event });
     } else if (event.kind === "permission_request" || event.kind === "permission") {
       items.push({ type: "permission", event });
     } else if (event.kind === "task_state") {

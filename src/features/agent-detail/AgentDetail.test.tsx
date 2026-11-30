@@ -150,6 +150,20 @@ test("[ADR-0018.D4] sub-agent messages and thoughts are always activity", () => 
   expect(result.activityItems).toEqual(events);
 });
 
+test("[ADR-0018.D4] internal team runtime events do not split chat or hide fallbacks", () => {
+  const make = (id: number, kind: string, payload: Record<string, string>): DbEvent => ({ id, session_id: 42, task_id: null, kind, payload: { plan_task_id: sampleTask.id, ...payload }, created_at: "2026-11-28T14:19:00Z" });
+  const result = partitionChatTimeline([
+    make(1, "agent_message", { text: "First " }),
+    make(2, "team_runtime_changed", {}),
+    make(3, "team_step", { status: "active" }),
+    make(4, "agent_message", { text: "second" }),
+    make(5, "team_fallback", { reason: "process_exited" }),
+  ], sampleTask);
+  expect(result.chatItems).toHaveLength(1);
+  expect(result.chatItems[0].payload).toMatchObject({ text: "First second" });
+  expect(result.activityItems.map((event) => event.kind)).toEqual(["team_fallback"]);
+});
+
 test("[ADR-0018.D4] consecutive agent_message events merge into one chat item and a tool_call between them keeps them separate", () => {
   const make = (id: number, kind: string, payload: Record<string, string | boolean>): DbEvent => ({
     id,
@@ -190,6 +204,27 @@ test("[ADR-0018.D4] consecutive agent_message events merge into one chat item an
   const secondPayload = split.chatItems[1].payload;
   const secondText = secondPayload && typeof secondPayload === "object" && !Array.isArray(secondPayload) && "text" in secondPayload ? secondPayload.text : null;
   expect(secondText).toBe("Second reply");
+});
+
+test("[ADR-0029.D3] tool updates merge at the first occurrence without losing earlier fields", () => {
+  const make = (id: number, payload: DbEvent["payload"]): DbEvent => ({ id, session_id: 42, task_id: null, kind: "tool_call", payload, created_at: "2026-11-28T14:19:00Z" });
+  const timeline = buildTimeline([
+    make(1, { plan_task_id: sampleTask.id, tool_call_id: "a", tool: "Read", status: "in_progress", target: "file" }),
+    make(2, { plan_task_id: sampleTask.id, tool_call_id: "b", tool: "Edit", status: "in_progress" }),
+    make(3, { plan_task_id: sampleTask.id, tool_call_id: "a", status: "completed", output: "done", target: null }),
+    make(4, { plan_task_id: sampleTask.id, tool_call_id: "b", tool: "Write", status: "failed" }),
+    make(5, { plan_task_id: sampleTask.id, tool: "No ID" }),
+    make(6, { plan_task_id: sampleTask.id, tool: "No ID" }),
+  ], sampleTask);
+  expect(timeline.map((item) => item.event.id)).toEqual([1, 2, 5, 6]);
+  expect(timeline[0].event.payload).toMatchObject({ tool: "Read", target: "file", status: "completed", output: "done" });
+  expect(timeline[1].event.payload).toMatchObject({ tool: "Write", status: "failed" });
+});
+
+test("[ADR-0029.D2] resolved steers replace only their matching queued message", () => {
+  const make = (id: number, kind: string, messageId: string): DbEvent => ({ id, session_id: 42, task_id: null, kind, payload: { plan_task_id: sampleTask.id, message_id: messageId, text: "same text" }, created_at: "2026-11-28T14:19:00Z" });
+  const timeline = buildTimeline([make(1, "queued_message", "one"), make(2, "queued_message", "two"), make(3, "user_message", "one")], sampleTask);
+  expect(timeline.map((item) => [item.event.id, item.type])).toEqual([[2, "queued_message"], [3, "user_message"]]);
 });
 
 describe("[ADR-0016.D4] timeline construction", () => {

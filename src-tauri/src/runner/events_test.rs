@@ -72,11 +72,11 @@ fn completed_and_failed_tool_calls_are_evicted_after_their_final_event() { // [A
     let mut writer = EventWriter::new(store.clone(), session_id, "task".into(), Arc::new(|_, _| {}));
     for (id, status) in [("completed", ToolCallStatus::Completed), ("failed", ToolCallStatus::Failed)] {
         writer.update(SessionUpdate::ToolCall(ToolCall::new(ToolCallId::new(id), "Edit"))).unwrap();
-        assert!(writer.tools.contains_key(id));
+        assert!(writer.tools.contains_key(&scoped_tool_id("", id)));
         let mut fields = ToolCallUpdateFields::default();
         fields.status = Some(status);
         writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new(id), fields))).unwrap();
-        assert!(!writer.tools.contains_key(id));
+        assert!(!writer.tools.contains_key(&scoped_tool_id("", id)));
     }
     let events = store.events(session_id, 0, 100).unwrap();
     assert!(events.iter().any(|event| event.payload["status"] == "completed"));
@@ -311,6 +311,180 @@ fn proposed_and_failed_edits_are_not_recorded_as_file_changes() {
     let recorded = changes(&store);
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0].payload["path"], "accepted.rs");
+}
+
+#[test]
+fn permission_preview_uses_latest_snapshot_and_bounds_buffer() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, ToolCallContent};
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store, session, "task".into(), Arc::new(|_, _| {}));
+    let first = vec![ToolCallContent::Diff(Diff::new("file\nforged", "first\n"))];
+    writer.record_diffs("tool", Some(&first), None, None).unwrap();
+    let second = vec![ToolCallContent::Diff(Diff::new("file\nforged", "second\n"))];
+    writer.record_diffs("tool", Some(&second), Some("parent"), None).unwrap();
+    let buffered = writer.pending_diffs.iter().find(|entry| entry.tool_id == "tool").unwrap();
+    assert!(!buffered.truncated);
+    let diffs: Vec<_> = buffered.diffs.iter().map(|(_, payload)| payload).collect();
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0]["path"], "file\\nforged");
+    assert_eq!(diffs[0]["path_escaped"], true);
+    let text = diffs[0]["diff"].as_str().unwrap();
+    assert!(text.contains("+second"));
+    assert!(!text.contains("first"));
+    assert!(!text.contains("file\nforged"));
+    let no_final_newline = vec![ToolCallContent::Diff(Diff::new("file", "line").old_text(Some("line\n".into())))];
+    let (preview, _) = writer.proposed_diffs("tool", &no_final_newline);
+    assert_eq!(preview[0]["line_endings_incomplete"], true);
+    assert!(preview[0].get("parent_tool_call_id").is_none());
+    assert_eq!(writer.pending_diffs.iter().find(|entry| entry.tool_id == "tool").unwrap().diffs[0].1["parent_tool_call_id"], "parent");
+    assert!(preview[0]["additions"].is_null());
+    assert!(preview[0]["deletions"].is_null());
+    assert!(writer.proposed_diffs("tool", &[]).0.is_empty());
+    assert!(!writer.pending_diffs.iter().any(|entry| entry.tool_id == "tool"));
+
+    let many: Vec<_> = (0..20).map(|i| ToolCallContent::Diff(Diff::new(format!("file-{i}"), "x".repeat(40000)))).collect();
+    writer.record_diffs("tool", Some(&many), None, None).unwrap();
+    let buffered = writer.pending_diffs.iter().find(|entry| entry.tool_id == "tool").unwrap();
+    assert!(buffered.truncated);
+    let diffs: Vec<_> = buffered.diffs.iter().map(|(_, payload)| payload).collect();
+    assert!(serde_json::to_string(&diffs).unwrap().len() <= PREVIEW_BYTES);
+    writer.discard_diffs("tool");
+    assert!(!writer.pending_diffs.iter().any(|entry| entry.tool_id == "tool"));
+}
+
+#[test]
+fn permission_preview_bounds_and_discloses_escaped_paths() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, ToolCallContent};
+    let unicode = vec![ToolCallContent::Diff(Diff::new("é".repeat(500), "new\n"))];
+    let preview = build_preview("tool", &unicode, None);
+    assert!(!preview.truncated);
+    assert_eq!(preview.diffs.len(), 1);
+    assert_eq!(preview.diffs[0].1["path_escaped"], true);
+    assert!(preview.diffs[0].1.to_string().len() <= PREVIEW_BYTES);
+
+    let too_long = vec![ToolCallContent::Diff(Diff::new("é".repeat(513), "new\n"))];
+    let preview = build_preview("tool", &too_long, None);
+    assert!(preview.truncated);
+    assert!(preview.diffs.is_empty());
+}
+
+#[test]
+fn permission_preview_uses_last_revision_for_duplicate_path() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, ToolCallContent};
+    let contents = vec![
+        ToolCallContent::Diff(Diff::new("file", "first\n")),
+        ToolCallContent::Diff(Diff::new("file", "second\n")),
+    ];
+    let preview = build_preview("tool", &contents, None);
+    assert!(preview.truncated, "omitted earlier versions must be disclosed");
+    assert_eq!(preview.diffs.len(), 1);
+    let text = preview.diffs[0].1["diff"].as_str().unwrap();
+    assert!(text.contains("+second"));
+    assert!(!text.contains("first"));
+    let repeated: Vec<_> = (0..300).map(|index| ToolCallContent::Diff(Diff::new("file", format!("revision-{index}\n")))).collect();
+    let limited = build_preview("tool", &repeated, None);
+    assert!(limited.truncated);
+    assert_eq!(limited.diffs.len(), 1);
+    assert!(limited.diffs[0].1["diff"].as_str().unwrap().contains("revision-299"));
+    let oversized = vec![
+        ToolCallContent::Diff(Diff::new("file", "old revision\n")),
+        ToolCallContent::Diff(Diff::new("file", "x".repeat(PREVIEW_BYTES + 1))),
+    ];
+    let limited = build_preview("tool", &oversized, None);
+    assert!(limited.truncated);
+    assert_eq!(limited.diffs.len(), 1);
+    assert_eq!(limited.diffs[0].1["diff"], "Diff unavailable: size limit exceeded");
+}
+
+#[test]
+fn permission_preview_discloses_excessive_diff_work() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, ToolCallContent};
+    let old = "old\n".repeat(1500);
+    let new = "new\n".repeat(1500);
+    let contents = vec![ToolCallContent::Diff(Diff::new("file", new).old_text(Some(old)))];
+    let preview = build_preview("tool", &contents, None);
+    assert!(preview.truncated);
+    assert!(preview.diffs.is_empty());
+}
+
+#[test]
+fn oversized_diffs_keep_distinct_tool_and_parent_attribution() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, ToolCallContent};
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session, "task".into(), Arc::new(|_, _| {}));
+    let content = vec![ToolCallContent::Diff(Diff::new("file", "x".repeat(PREVIEW_BYTES + 1)))];
+    writer.record_diffs("first", Some(&content), Some("parent"), Some("completed")).unwrap();
+    writer.record_diffs("second", Some(&content), Some("parent"), Some("completed")).unwrap();
+    let events = store.events(session, 0, 10).unwrap();
+    let changes: Vec<_> = events.iter().filter(|event| event.kind == "file_changed").collect();
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|event| event.payload["parent_tool_call_id"] == "parent"));
+    let long_parent = "p".repeat(1025);
+    let preview = build_preview("third", &content, Some(&long_parent));
+    assert!(preview.truncated);
+    assert!(preview.diffs.is_empty());
+}
+
+#[test]
+fn redacted_permission_preview_remains_bounded() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, ToolCallContent};
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session, "task".into(), Arc::new(|_, _| {}));
+    let contents = vec![ToolCallContent::Diff(Diff::new("file", "pwd=x\n".repeat(9000)))];
+    let (diffs, truncated) = writer.proposed_diffs("tool", &contents);
+    assert!(!truncated);
+    writer.append("permission_request", json!({"proposed_diffs": diffs})).unwrap();
+    let events = store.events(session, 0, 10).unwrap();
+    let diffs = &events.iter().find(|event| event.kind == "permission_request").unwrap().payload["proposed_diffs"];
+    let text = diffs[0]["diff"].as_str().unwrap();
+    assert!(text.contains("[REDACTED]"));
+    assert!(!text.contains("pwd=x"));
+    assert!(diffs.to_string().len() <= 2 * PREVIEW_BYTES);
+}
+
+#[test]
+fn permission_diff_buffer_is_bounded_across_tools() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, ToolCallContent};
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store, session, "task".into(), Arc::new(|_, _| {}));
+    let contents = vec![ToolCallContent::Diff(Diff::new("file", "x".repeat(4096)))];
+    for index in 0..100 {
+        writer.record_diffs(&format!("tool-{index}"), Some(&contents), None, None).unwrap();
+    }
+    assert!(writer.proposed_diffs("empty", &[]).0.is_empty());
+    assert!(writer.pending_diffs.iter().any(|entry| entry.tool_id == "tool-36"));
+    assert_eq!(writer.pending_diffs.len(), 64);
+    assert!(!writer.pending_diffs.iter().any(|entry| entry.tool_id == "tool-0"));
+    assert!(writer.pending_diffs.iter().any(|entry| entry.tool_id == "tool-99"));
+    let total: usize = writer.pending_diffs.iter().flat_map(|entry| &entry.diffs)
+        .map(|(_, payload)| payload.to_string().len()).sum();
+    assert!(total <= 64 * PREVIEW_BYTES);
+}
+
+#[test]
+fn pending_diffs_are_isolated_by_acp_session() { // [ADR-0027.D3]
+    use agent_client_protocol::v1::schema::{Diff, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session, "task".into(), Arc::new(|_, _| {}));
+    for (scope, text) in [("first", "alpha"), ("second", "beta")] {
+        let mut call = ToolCall::new(ToolCallId::new("same"), "edit");
+        call.content = vec![ToolCallContent::Diff(Diff::new("file", text))];
+        writer.update_scoped(SessionUpdate::ToolCall(call), scope).unwrap();
+    }
+    writer.discard_diffs(&scoped_tool_id("first", "same"));
+    let mut done = ToolCallUpdateFields::default();
+    done.status = Some(ToolCallStatus::Completed);
+    writer.update_scoped(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("same"), done)), "second").unwrap();
+    let events = store.events(session, 0, 100).unwrap();
+    let changes: Vec<_> = events.iter().filter(|event| event.kind == "file_changed").collect();
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].payload["diff"].as_str().unwrap().contains("+beta"));
+    assert!(!changes[0].payload["diff"].as_str().unwrap().contains("alpha"));
 }
 
 #[test]

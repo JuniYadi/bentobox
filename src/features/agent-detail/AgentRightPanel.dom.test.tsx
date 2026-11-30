@@ -186,6 +186,36 @@ describe("[ADR-0035.D1] Agent progress panel and card identity and plan", () => 
 });
 
 describe("[ADR-0035.D2] Grouped steps and per-file unified diffs", () => {
+  test("[ADR-0029.D3] inspector retains status across partial updates and displays the latest tool name", async () => {
+    const event = (id: number, payload: Record<string, JsonValue>): DbEvent => ({ id, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: sampleTask.id, tool_call_id: "one", ...payload }, created_at: "2026-11-30T10:00:00Z" });
+    const events = [event(1, { tool: "Read", status: "in_progress", target: "a.ts" }), event(2, { tool: "Edit" })];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} usage={null} />); });
+    expect(container.textContent).toContain("Now: Edit a.ts");
+    const steps = container.querySelector('[aria-label="Tool steps"]')!;
+    expect(steps.querySelectorAll("details")).toHaveLength(1);
+    expect(steps.textContent).toContain("Edit");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
+  test("[ADR-0029.D3] missing tool IDs do not collide with a call ID equal to an event ID", async () => {
+    const events: DbEvent[] = [
+      { id: 1, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: sampleTask.id, tool_call_id: "2", tool: "Read", status: "in_progress" }, created_at: "2026-11-30T10:00:00Z" },
+      { id: 2, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: sampleTask.id, tool: "Edit", status: "completed" }, created_at: "2026-11-30T10:00:01Z" },
+    ];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={events} usage={null} />); });
+    expect(container.textContent).toContain("Now: Read");
+    expect(container.querySelectorAll('[aria-label="Tool steps"] details')).toHaveLength(2);
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
   test("[ADR-0035.D2] pending tool values are not unavailable until the call finishes", async () => {
     const event = (id: number, status: string): DbEvent => ({ id, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: sampleTask.id, tool_call_id: "one", tool: "Read", status }, created_at: "2026-11-30T10:00:00Z" });
     const container = document.createElement("div");

@@ -71,9 +71,18 @@ impl UsageTotals {
     }
 }
 
+/// Latest reported ACP context window, not an incremental token total.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ContextUsage {
+    pub used: u64,
+    pub size: u64,
+    pub plan_task_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SessionUsage {
     pub session_id: i64,
+    pub context: Option<ContextUsage>,
     pub total: UsageTotals,
     pub tasks: BTreeMap<i64, UsageTotals>,
     pub tasks_by_plan_id: BTreeMap<String, UsageTotals>,
@@ -110,7 +119,7 @@ pub(crate) fn record(store: &Store, session_id: i64, task_id: Option<i64>, usage
 }
 
 pub(crate) fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, String> {
-    let mut result = SessionUsage { session_id, total: UsageTotals::empty(), tasks: BTreeMap::new(), tasks_by_plan_id: BTreeMap::new(), skipped_events: 0, reported_events: 0 };
+    let mut result = SessionUsage { session_id, context: None, total: UsageTotals::empty(), tasks: BTreeMap::new(), tasks_by_plan_id: BTreeMap::new(), skipped_events: 0, reported_events: 0 };
     let mut after_id = 0;
     let mut report_ids = HashSet::new();
     let mut acp_task_snapshots: BTreeMap<Option<String>, Option<ReportedCost>> = BTreeMap::new();
@@ -123,8 +132,17 @@ pub(crate) fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, 
             after_id = event.id;
             if event.kind == "acp_usage_snapshot" {
                 let key = event.payload.get("plan_task_id").and_then(|v| v.as_str()).map(str::to_owned);
-                let cost = event.payload.get("cost").and_then(|v| serde_json::from_value::<ReportedCost>(v.clone()).ok());
-                if cost.as_ref().is_some_and(|c| !c.amount.is_finite() || c.amount < 0.0 || c.currency.trim().is_empty()) { result.skipped_events += 1; continue; }
+                // Context windows belong to individual ACP sessions; never sum them.
+                // An incomplete latest snapshot must not leave a stale value visible.
+                result.context = event.payload.get("used").and_then(|v| v.as_u64()).zip(event.payload.get("size").and_then(|v| v.as_u64()))
+                    .map(|(used, size)| ContextUsage { used, size, plan_task_id: key.clone() });
+                let cost = match event.payload.get("cost") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(value) => match serde_json::from_value::<ReportedCost>(value.clone()) {
+                        Ok(cost) if cost.amount.is_finite() && cost.amount >= 0.0 && !cost.currency.trim().is_empty() => Some(cost),
+                        _ => { result.skipped_events += 1; continue; }
+                    },
+                };
                 let snapshot = acp_task_snapshots.entry(key).or_insert(None);
                 // A snapshot without a cost leaves the last known cost unchanged.
                 if cost.is_some() { *snapshot = cost; }

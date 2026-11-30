@@ -1,6 +1,7 @@
 // @adr ADR-0028.D3
 // @adr ADR-0018.D3
 // @adr ADR-0017.D1
+// @adr ADR-0030.D2
 //! One read-only ACP call that plans or revises a session's tasks (ADR-0010.D1 orchestrator boundary).
 //!
 //! Read-only rests on three checks: an advertised read-only mode, denial of every mutating permission request,
@@ -30,10 +31,11 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
 /// What the snapshot check covers, for error messages.
 const SNAPSHOT_SCOPE: &str = "the check covers HEAD, git status and changed or untracked files; it cannot see ignored files, paths outside the repository or .git hooks and config";
 
-struct Flight { registry: Arc<Mutex<Registry>>, session_id: i64 }
+struct Flight { registry: Arc<Mutex<Registry>>, session_id: i64, events: Arc<Mutex<EventWriter>> }
 impl Drop for Flight {
     fn drop(&mut self) {
         self.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner).orchestrating.remove(&self.session_id);
+        if let Ok(events) = self.events.lock() { let _ = events.append("team_runtime_changed", json!({})); }
     }
 }
 
@@ -197,22 +199,23 @@ impl Runner {
     /// Runs one read-only orchestrator prompt and returns its reply text. At most one call runs per session.
     /// @adr ADR-0028.D3
     pub(crate) async fn orchestrate(&self, session_id: i64, prompt: String) -> Result<String, String> {
+        let events = Arc::new(Mutex::new(EventWriter::new(self.store.clone(), session_id, ORCHESTRATOR_TASK.into(), self.emit.clone())));
         let _flight = {
             let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
             if registry.shutting_down { return Err("runner is shutting down".into()); }
             if registry.orchestrating.contains_key(&session_id) { return Err("an orchestrator revision is already running for this session".into()); }
             let cancel = Arc::new(tokio::sync::Notify::new());
             registry.orchestrating.insert(session_id, cancel.clone());
-            (Flight { registry: self.registry.clone(), session_id }, cancel)
+            (Flight { registry: self.registry.clone(), session_id, events: events.clone() }, cancel)
         };
         let (_flight, cancel) = _flight;
+        if let Ok(events) = events.lock() { let _ = events.append("team_runtime_changed", json!({})); }
         let session = self.store.list_sessions()?.into_iter().find(|item| item.id == session_id).ok_or("unknown session")?;
         let root = PathBuf::from(&session.workspace_path).canonicalize().map_err(|error| error.to_string())?;
         if !crate::project::is_git_repo(&root) {
             return Err("The orchestrator needs a git workspace so BentoBox can verify it changed nothing; planning is unavailable here".into());
         }
         let candidates = self.orchestrator_candidates(&session)?;
-        let events = Arc::new(Mutex::new(EventWriter::new(self.store.clone(), session_id, ORCHESTRATOR_TASK.into(), self.emit.clone())));
         let log = |level: &str, text: String| { if let Ok(events) = events.lock() { let _ = events.append("agent_log", json!({"level": level, "text": text})); } };
         let mut refused = Vec::new();
         for candidate in candidates {

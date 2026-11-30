@@ -362,6 +362,7 @@ export function AgentDetailView({
                 : null;
               const output = typeof payload.output === "string" ? payload.output : null;
 
+              const status = typeof payload.status === "string" ? payload.status : null;
               return (
                 <div key={item.event.id} className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -373,15 +374,34 @@ export function AgentDetailView({
                       <span className="font-medium">
                         {toolName} {toolTarget && <span className="font-mono font-normal text-muted-foreground">{toolTarget}</span>}
                       </span>
+                      {status && <span className="capitalize text-muted-foreground">{status === "in_progress" ? "Running" : status.replace(/_/g, " ")}</span>}
                     </div>
                     {output && (
                       <pre className="overflow-x-auto rounded bg-muted/50 p-2 text-xs">
                         {output}
                       </pre>
                     )}
+                    {(output === "" || (output === null && (status === "completed" || status === "failed"))) && <span className="text-muted-foreground">No output recorded</span>}
                   </Card>
                 </div>
               );
+            }
+
+            if (item.type === "diff") {
+              const diff = typeof payload.diff === "string" ? payload.diff : "";
+              const path = typeof payload.path === "string" ? payload.path : "Diff";
+              return (
+                <details key={item.event.id} className="rounded border border-border p-3 text-xs">
+                  <summary className="cursor-pointer font-mono">{path}</summary>
+                  {diff ? <pre className="mt-2 overflow-x-auto">{diff.split("\n").map((line, index) => <span key={index} className={`block ${line.startsWith("+") && !line.startsWith("+++") ? "bg-success/10" : line.startsWith("-") && !line.startsWith("---") ? "bg-danger/10" : ""}`}>{line || " "}</span>)}</pre> : <p className="mt-2 text-muted-foreground">No diff content</p>}
+                </details>
+              );
+            }
+
+            if (item.type === "queued_message" || item.type === "user_message" || item.type === "undelivered_message") {
+              const text = typeof payload.text === "string" ? payload.text : "";
+              const status = item.type === "queued_message" ? "Queued" : item.type === "undelivered_message" ? "Undelivered" : "Sent";
+              return <Card key={item.event.id} className="p-3 text-xs"><span className="inline-flex items-center gap-1.5 text-muted-foreground"><span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${item.type === "undelivered_message" ? "bg-danger" : item.type === "queued_message" ? "bg-warning" : "bg-success"}`} />{status}: </span><span className="whitespace-pre-wrap">{text}</span></Card>;
             }
 
             if (item.type === "permission") {
@@ -530,7 +550,7 @@ export function AgentDetailView({
         )}
       </div>
       <form className="border-t border-border p-3" onSubmit={(event) => { event.preventDefault(); void handleSteer(); }}>
-        <textarea aria-label="Steer this agent" placeholder="Steer this agent…" value={steerText} onChange={(event) => setSteerText(event.target.value)} disabled={!canStop || steering} className="w-full resize-y rounded border border-input bg-background p-2 text-xs" />
+        <textarea aria-label="Steer this agent" placeholder="Steer this agent…" value={steerText} onChange={(event) => setSteerText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void handleSteer(); } }} disabled={!canStop || steering} className="w-full resize-y rounded border border-input bg-background p-2 text-xs" />
         <Button type="submit" size="sm" disabled={!canStop || steering || !steerText.trim()}>{steering ? "Sending…" : "Send"}</Button>
       </form>
       {stopOpen && (

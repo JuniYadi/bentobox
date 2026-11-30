@@ -1,5 +1,35 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { TeamStep } from "../teams/api";
+
+/** @adr ADR-0017.D3 */
+export interface TeamStepRuntimeStatus {
+  stepIndex: number;
+  step: TeamStep;
+  reason: string | null;
+}
+
+/** @adr ADR-0017.D3 */
+export interface RunningTeamStatus {
+  sessionId: number;
+  taskId: string;
+  teamId: string;
+  teamName: string;
+  active: TeamStepRuntimeStatus | null;
+  skipped: TeamStepRuntimeStatus[];
+}
+
+/** @adr ADR-0017.D3 */
+export interface TeamRuntimeSnapshot {
+  tasks: RunningTeamStatus[];
+  orchestrating: boolean;
+  unattributedTasks: boolean;
+}
+
+/** @adr ADR-0017.D3 */
+export function runnerRunningTeamStatus(): Promise<TeamRuntimeSnapshot> {
+  return invoke("runner_running_team_status");
+}
 
 /** @adr ADR-0017.D3 */
 export function runnerStart(sessionId: number): Promise<string[]> {

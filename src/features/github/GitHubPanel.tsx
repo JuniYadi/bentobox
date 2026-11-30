@@ -143,11 +143,11 @@ export function GitHubPanel({
     let active = true;
     setSettingsLoaded(false);
     setLoading(true);
-    setError(null);
 
     getSettings()
       .then((values) => {
         if (!active) return;
+        setError(null);
         let nextTab: "issue" | "pr" = "issue";
         let nextState: "open" | "closed" | "all" = "open";
         let nextAssigned = false;
@@ -240,7 +240,6 @@ export function GitHubPanel({
   const loadData = async (query = submittedQuery) => {
     const request = ++listRequestRef.current;
     setLoading(true);
-    setError(null);
     try {
       const statusRequest = statusRequestRef.current ?? checkStatus();
       statusRequestRef.current = statusRequest;
@@ -252,6 +251,7 @@ export function GitHubPanel({
       if (request !== listRequestRef.current) return;
       setStatus(st);
       if (!st.installed || !st.authenticated) {
+        setError(null);
         setItems([]);
         return;
       }
@@ -259,7 +259,7 @@ export function GitHubPanel({
       if (number && projectPath) {
         const item = await getGitHubDetail(projectPath, tab, Number(number[1]));
         const itemState = item.state.toLowerCase();
-        const matchesState = stateFilter === "all" || (stateFilter === "open" ? itemState === "open" : itemState === "closed" || itemState === "merged");
+        const matchesState = stateFilter === "all" || itemState === stateFilter;
         const matchesAssignee = !assignedToMe || !!st.username && !!item.assignees?.some((assignee) => assignee.login?.toLowerCase() === st.username?.toLowerCase());
         if (request === listRequestRef.current) setItems(matchesState && matchesAssignee ? [{ ...item, kind: tab }] : []);
       } else if (tab === "issue") {
@@ -269,6 +269,7 @@ export function GitHubPanel({
         const prs = await listGitHubPullRequests(projectPath, query, stateFilter, assignedToMe);
         if (request === listRequestRef.current) setItems(prs.map((p) => ({ ...p, kind: "pr" })));
       }
+      if (request === listRequestRef.current) setError(null);
     } catch (err: unknown) {
       if (request === listRequestRef.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -557,10 +558,10 @@ export function GitHubPanel({
                       <dd className="col-span-3">
                         <span
                           className={`inline-block size-2 shrink-0 rounded-full mr-1.5 ${
-                            detail.mergeable === "MERGEABLE" ? "bg-success" : "bg-danger"
+                            detail.mergeable === "MERGEABLE" ? "bg-success" : detail.mergeable === "CONFLICTING" ? "bg-danger" : "bg-warning"
                           }`}
                         />
-                        {detail.mergeable === "MERGEABLE" ? "No conflicts" : "Conflicting"}
+                        {detail.mergeable === "MERGEABLE" ? "No conflicts" : detail.mergeable === "CONFLICTING" ? "Conflicting" : "Unknown"}
                       </dd>
                     </>
                   )}
@@ -840,6 +841,7 @@ export function GitHubPanel({
                   size="sm"
                   variant="outline"
                   className="h-6 px-2 text-xs"
+                  disabled={loading}
                   onClick={handleRetry}
                   data-feature="GH-5"
                 >

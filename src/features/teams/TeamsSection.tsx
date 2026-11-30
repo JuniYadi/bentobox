@@ -7,6 +7,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { listDetectedHarnesses, agentListModels, type DetectedHarness } from "../agent/api";
 import { getAuthStatus, type AuthStatus } from "../auth/api";
 import { settingsGet, settingsSet } from "../settings/api";
+import { onRunnerEvent, runnerRunningTeamStatus, type TeamRuntimeSnapshot } from "../runner/api";
 import {
   teamsList,
   teamsUpsert,
@@ -43,6 +44,7 @@ export interface TeamsSectionController {
 export interface TeamsSectionProps {
   initialTeams?: Team[];
   initialSubscriptions?: SubscriptionEntry[];
+  initialRunningTeams?: TeamRuntimeSnapshot;
   initialPreview?: GeneratedTeamDiff[];
   initialDefaultEffort?: "low" | "medium" | "high";
   initialUnavailableAction?: "ask" | "fallback";
@@ -78,6 +80,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
   const [subscriptions, setSubscriptions] = useState<SubscriptionEntry[] | null>(
     props?.initialSubscriptions ?? null
   );
+  const [runningTeams, setRunningTeams] = useState<TeamRuntimeSnapshot | null>(props?.initialRunningTeams ?? null);
   const [catalogs, setCatalogs] = useState<Record<string, string[]>>(() => {
     const initial: Record<string, string[]> = {};
     if (props?.initialSubscriptions) {
@@ -154,8 +157,10 @@ export function TeamsSection(props?: TeamsSectionProps) {
             let models: string[] = [];
             try {
               const catalog = await agentListModels(hid, false);
-              models = catalog.models.map((m) => m.id);
-              catMap[hid] = models;
+              if (catalog.status === "ready") {
+                models = catalog.models.map((m) => m.id);
+                catMap[hid] = models;
+              }
             } catch {
               // Leave the catalog unknown when the probe fails.
             }
@@ -189,6 +194,41 @@ export function TeamsSection(props?: TeamsSectionProps) {
       active = false;
     };
   }, [props?.initialTeams, props?.initialSubscriptions, props?.initialDefaultEffort, props?.initialUnavailableAction]);
+
+  useEffect(() => {
+    if (props?.initialRunningTeams !== undefined) {
+      setRunningTeams(props.initialRunningTeams);
+      return;
+    }
+    let active = true;
+    let inFlight = false;
+    let dirty = false;
+    let timer: number | undefined;
+    let unlisten: (() => void) | undefined;
+    const schedule = () => {
+      if (!active || timer !== undefined) return;
+      timer = window.setTimeout(() => { timer = undefined; refresh(); }, 50);
+    };
+    const refresh = () => {
+      if (!active || inFlight) return;
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      inFlight = true;
+      dirty = false;
+      runnerRunningTeamStatus().then((statuses) => {
+        if (active) setRunningTeams(statuses);
+      }).catch(() => { if (active) setRunningTeams(null); }).finally(() => {
+        inFlight = false;
+        if (active && dirty) schedule();
+      });
+    };
+    const onEvent = () => { dirty = true; schedule(); };
+    onRunnerEvent(onEvent).then((stop) => {
+      if (!active) { stop(); return; }
+      unlisten = stop;
+      refresh();
+    }).catch(() => { if (active) setRunningTeams(null); });
+    return () => { active = false; clearTimeout(timer); unlisten?.(); };
+  }, [props?.initialRunningTeams]);
 
   const handleGeneratePreview = async () => {
     if (!validDepth) { setTeamsError("Fallback depth must be an integer from 1 to 10."); return; }
@@ -325,8 +365,26 @@ export function TeamsSection(props?: TeamsSectionProps) {
       setTeamsError(err instanceof Error ? err.message : String(err));
     }
   };
-  if (props?.onStateReady) {
-    props.onStateReady({
+  const actions = useRef<TeamsSectionController>({
+    generatePreview: handleGeneratePreview,
+    applyPreview: handleApplyPreview,
+    discardPreview: handleDiscardPreview,
+    getPreview: () => previewDiffsRef.current,
+    createTeam: handleCreateTeam,
+    deleteTeam: handleDeleteTeam,
+    setDefaultRole: handleSetDefault,
+  });
+  const [controller] = useState<TeamsSectionController>(() => ({
+    generatePreview: () => actions.current.generatePreview(),
+    applyPreview: () => actions.current.applyPreview(),
+    discardPreview: () => actions.current.discardPreview(),
+    getPreview: () => actions.current.getPreview(),
+    createTeam: () => actions.current.createTeam(),
+    deleteTeam: (id) => actions.current.deleteTeam(id),
+    setDefaultRole: (id) => actions.current.setDefaultRole(id),
+  }));
+  useEffect(() => {
+    actions.current = {
       generatePreview: handleGeneratePreview,
       applyPreview: handleApplyPreview,
       discardPreview: handleDiscardPreview,
@@ -334,8 +392,11 @@ export function TeamsSection(props?: TeamsSectionProps) {
       createTeam: handleCreateTeam,
       deleteTeam: handleDeleteTeam,
       setDefaultRole: handleSetDefault,
-    });
-  }
+    };
+  });
+  useEffect(() => {
+    props?.onStateReady?.(controller);
+  }, [props?.onStateReady, controller]);
 
 
   return (
@@ -641,6 +702,14 @@ export function TeamsSection(props?: TeamsSectionProps) {
                     const isMissingHarness = Boolean(subscriptions !== null && !availableHarnesses.includes(step.harness));
                     const catalogModels = catalogs[step.harness];
                     const isMissingModel = Boolean(step.model && !catalogModels?.includes(step.model));
+                    const detected = subscriptions?.find((entry) => entry.harness.capabilities.harness_id === step.harness);
+                    const matches = (runtime: { stepIndex: number; step: TeamStep }) => runtime.stepIndex === sIdx && runtime.step.harness === step.harness && runtime.step.model === step.model && runtime.step.effort === step.effort;
+                    const teamRuns = runningTeams?.tasks.filter((run) => run.teamId === team.id) ?? [];
+                    const live = teamRuns.some((run) => run.active !== null && matches(run.active));
+                    const skipped = teamRuns.flatMap((run) => run.skipped).find(matches);
+                    const offline = detected !== undefined && (!detected.harness.runnable || detected.auth?.state === "unauthenticated" || (step.model !== null && catalogModels !== undefined && !catalogModels.includes(step.model)));
+                    const available = detected?.harness.runnable && detected.auth?.state === "authenticated" && (step.model === null || (catalogModels !== undefined && catalogModels.includes(step.model)));
+                    const status = live ? "Live" : !runningTeams || runningTeams.orchestrating || runningTeams.unattributedTasks ? "Unknown" : skipped ? "Skipped" : offline ? "Offline" : available ? "Standby" : "Unknown";
 
                     return (
                       <div
@@ -662,7 +731,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
                         >
                           {isMissingHarness && (
                             <option key={step.harness} value={step.harness}>
-                              {step.harness} (unavailable)
+                              {step.harness} (not detected)
                             </option>
                           )}
                           {subscriptions
@@ -719,6 +788,7 @@ export function TeamsSection(props?: TeamsSectionProps) {
                           <option value="medium">Medium</option>
                           <option value="high">High</option>
                         </select>
+                        <span aria-label={`Step ${sIdx + 1} status`} title={status === "Skipped" ? skipped?.reason ?? undefined : undefined}>{status}{status === "Skipped" && skipped?.reason ? `: ${skipped.reason}` : ""}</span>
 
                         <div className="ml-auto flex items-center gap-1">
                           <Button

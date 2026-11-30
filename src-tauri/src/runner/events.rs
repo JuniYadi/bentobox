@@ -3,6 +3,7 @@
 // @adr ADR-0026.D1
 // @adr ADR-0035.D1
 // @adr ADR-0035.D2
+// @adr ADR-0027.D3
 use crate::db::Store;
 use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate, ToolCallContent};
 use std::collections::{HashMap, VecDeque};
@@ -13,6 +14,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const CHUNK_LIMIT: usize = 4096;
 const STDERR_LIMIT: usize = 500;
+const PREVIEW_BYTES: usize = 256 * 1024;
+const PREVIEW_FILES: usize = 32;
+
+struct PendingDiffs {
+    tool_id: String,
+    diffs: Vec<(u64, Value)>,
+    truncated: bool,
+}
+
+pub(crate) fn scoped_tool_id(session: &str, tool: &str) -> String {
+    format!("{}:{}{}", session.len(), session, tool)
+}
 
 /// @adr ADR-0017.D3
 pub(crate) type Emit = Arc<dyn Fn(i64, i64) + Send + Sync>;
@@ -32,7 +45,7 @@ pub(crate) struct EventWriter {
     recent_tools: VecDeque<(String, Value)>,
     diff_hashes: std::collections::HashSet<u64>,
     /// Diffs proposed by tool calls that have not completed yet, bounded; emitted as file_changed on completion.
-    pending_diffs: Vec<(String, Vec<(u64, Value)>)>,
+    pending_diffs: Vec<PendingDiffs>,
     output_count: std::cell::Cell<u64>,
 }
 
@@ -97,7 +110,12 @@ impl EventWriter {
     }
 
     /// @adr ADR-0017.D3
+    #[cfg(test)]
     pub(crate) fn update(&mut self, update: SessionUpdate) -> Result<(), String> {
+        self.update_scoped(update, "")
+    }
+
+    pub(crate) fn update_scoped(&mut self, update: SessionUpdate, session: &str) -> Result<(), String> {
         match update {
             SessionUpdate::AgentMessageChunk(chunk) => {
                 let parent = extract_parent_tool_call_id(&chunk.meta);
@@ -118,6 +136,7 @@ impl EventWriter {
             SessionUpdate::ToolCall(call) => {
                 self.flush()?;
                 let id = call.tool_call_id.0.to_string();
+                let key = scoped_tool_id(session, &id);
                 let mut fields = serde_json::to_value(&call).map_err(|e| e.to_string())?;
                 let parent = extract_parent_tool_call_id(&call.meta);
                 let object = fields.as_object_mut().ok_or("invalid ACP tool call")?;
@@ -125,26 +144,28 @@ impl EventWriter {
                 object.insert("kind".into(), json!(call.kind));
                 object.insert("status".into(), json!(call.status));
                 let status = object.get("status").and_then(Value::as_str).map(str::to_owned);
-                self.record_diffs(&id, &call.content, parent.as_deref(), status.as_deref())?;
+                self.record_diffs(&key, Some(&call.content), parent.as_deref(), status.as_deref())?;
                 if !matches!(object.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
                     object.insert("started_at_ms".into(), json!(timestamp_ms()));
                 }
                 object.insert("tool".into(), json!(call.name.unwrap_or(call.title)));
                 self.tool_event(&id, &fields)?;
+                if let Some(object) = fields.as_object_mut() { object.remove("content"); }
                 if matches!(fields.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
-                    self.remember_tool(id, &fields);
+                    self.remember_tool(key, &fields);
                 } else {
-                    self.tools.insert(id, fields);
+                    self.tools.insert(key, fields);
                 }
             },
             SessionUpdate::ToolCallUpdate(call) => {
                 self.flush()?;
                 let id = call.tool_call_id.0.to_string();
+                let key_id = scoped_tool_id(session, &id);
                 let update_meta = extract_parent_tool_call_id(&call.meta);
                 let update = serde_json::to_value(&call.fields).map_err(|e| e.to_string())?;
-                let recent = self.recent_tools.iter().position(|(key, _)| key == &id).and_then(|index| self.recent_tools.remove(index));
+                let recent = self.recent_tools.iter().position(|(key, _)| key == &key_id).and_then(|index| self.recent_tools.remove(index));
                 let was_recent = recent.is_some();
-                let mut fields = self.tools.remove(&id).or_else(|| recent.map(|(_, fields)| fields)).unwrap_or_else(|| json!({}));
+                let mut fields = self.tools.remove(&key_id).or_else(|| recent.map(|(_, fields)| fields)).unwrap_or_else(|| json!({}));
                 let object = fields.as_object_mut().ok_or("invalid ACP tool call")?;
                 if let Some(update) = update.as_object() {
                     for (key, value) in update { if !value.is_null() { object.insert(key.clone(), value.clone()); } }
@@ -152,17 +173,18 @@ impl EventWriter {
                 if let Some(parent_id) = update_meta { object.insert("parent_tool_call_id".into(), json!(parent_id)); }
                 let parent = object.get("parent_tool_call_id").and_then(Value::as_str);
                 let status = object.get("status").and_then(Value::as_str).map(str::to_owned);
-                self.record_diffs(&id, call.fields.content.as_deref().unwrap_or(&[]), parent, status.as_deref())?;
+                self.record_diffs(&key_id, call.fields.content.as_deref(), parent, status.as_deref())?;
                 if let Some(name) = object.get("name").or_else(|| object.get("title")).cloned() { object.insert("tool".into(), name); }
                 if !object.contains_key("started_at_ms") && !matches!(object.get("status").and_then(Value::as_str), Some("completed" | "failed")) { object.insert("started_at_ms".into(), json!(timestamp_ms())); }
                 if matches!(object.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
                     object.insert("finished_at_ms".into(), json!(timestamp_ms()));
                 }
                 self.tool_event(&id, &fields)?;
+                if let Some(object) = fields.as_object_mut() { object.remove("content"); }
                 if matches!(fields.get("status").and_then(Value::as_str), Some("completed" | "failed")) || (was_recent && fields.get("status").is_none()) {
-                    self.remember_tool(id, &fields);
+                    self.remember_tool(key_id, &fields);
                 } else {
-                    self.tools.insert(id, fields);
+                    self.tools.insert(key_id, fields);
                 }
             },
             SessionUpdate::UsageUpdate(usage) => {
@@ -177,46 +199,51 @@ impl EventWriter {
         Ok(())
     }
 
-    fn record_diffs(&mut self, tool_id: &str, contents: &[ToolCallContent], parent: Option<&str>, status: Option<&str>) -> Result<(), String> {
-        for content in contents {
-            let ToolCallContent::Diff(diff) = content else { continue };
-            let path_str = diff.path.to_string_lossy();
-            let old_ref = diff.old_text.as_deref();
-            let new_ref = &diff.new_text;
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (tool_id, &diff.path, old_ref, new_ref).hash(&mut hasher);
-            let key = hasher.finish();
-            let already_pending = self.pending_diffs.iter().any(|(id, diffs)| id == tool_id && diffs.iter().any(|(existing, _)| *existing == key));
-            if self.diff_hashes.contains(&key) || already_pending { continue; }
-            let (diff_text, additions, deletions) = compute_unified_diff(&path_str, old_ref, new_ref);
-            let mut payload = json!({
-                "path": diff.path,
-                "diff": diff_text,
-                "additions": additions,
-                "deletions": deletions,
-            });
-            if let Some(parent) = parent { payload["parent_tool_call_id"] = json!(parent); }
-            if !self.pending_diffs.iter().any(|(id, _)| id == tool_id) {
+    // Explicit content, including an empty list, supersedes the buffered proposal.
+    pub(crate) fn proposed_diffs(&mut self, tool_id: &str, contents: &[ToolCallContent]) -> (Vec<Value>, bool) {
+        let parent = self.pending_diffs.iter().find(|entry| entry.tool_id == tool_id)
+            .and_then(|entry| entry.diffs.first())
+            .and_then(|(_, payload)| payload.get("parent_tool_call_id"))
+            .and_then(Value::as_str).map(str::to_owned);
+        let preview = build_preview(tool_id, contents, parent.as_deref());
+        self.discard_diffs(tool_id);
+        if preview.diffs.is_empty() && !preview.truncated { return (Vec::new(), false); }
+        if self.pending_diffs.len() >= 64 { self.pending_diffs.remove(0); }
+        self.pending_diffs.push(preview);
+        self.pending_diffs.iter().find(|entry| entry.tool_id == tool_id)
+            .map(|entry| (entry.diffs.iter().map(|(_, payload)| {
+                let mut payload = payload.clone();
+                if let Some(object) = payload.as_object_mut() { object.remove("parent_tool_call_id"); }
+                payload
+            }).collect(), entry.truncated)).unwrap_or_default()
+    }
+
+    pub(crate) fn discard_diffs(&mut self, tool_id: &str) {
+        self.pending_diffs.retain(|entry| entry.tool_id != tool_id);
+    }
+
+    fn record_diffs(&mut self, tool_id: &str, contents: Option<&[ToolCallContent]>, parent: Option<&str>, status: Option<&str>) -> Result<(), String> {
+        if let Some(contents) = contents {
+            // ACP content updates are authoritative snapshots, not append-only history.
+            let preview = build_preview(tool_id, contents, parent);
+            self.discard_diffs(tool_id);
+            if !preview.diffs.is_empty() || preview.truncated {
                 if self.pending_diffs.len() >= 64 { self.pending_diffs.remove(0); }
-                self.pending_diffs.push((tool_id.to_owned(), Vec::new()));
-            }
-            if let Some((_, diffs)) = self.pending_diffs.iter_mut().find(|(id, _)| id == tool_id) {
-                if diffs.len() < 32 { diffs.push((key, payload)); }
+                self.pending_diffs.push(preview);
             }
         }
         match status {
             Some("completed") => self.emit_pending_diffs(tool_id)?,
-            // A failed or denied edit never changed the file.
-            Some("failed") => self.pending_diffs.retain(|(id, _)| id != tool_id),
+            Some("failed") => self.discard_diffs(tool_id),
             _ => {}
         }
         Ok(())
     }
 
     fn emit_pending_diffs(&mut self, tool_id: &str) -> Result<(), String> {
-        let Some(index) = self.pending_diffs.iter().position(|(id, _)| id == tool_id) else { return Ok(()) };
-        let (_, diffs) = self.pending_diffs.remove(index);
-        for (key, payload) in diffs {
+        let Some(index) = self.pending_diffs.iter().position(|entry| entry.tool_id == tool_id) else { return Ok(()) };
+        let entry = self.pending_diffs.remove(index);
+        for (key, payload) in entry.diffs {
             if self.diff_hashes.contains(&key) { continue; }
             if self.diff_hashes.len() >= 4096 { self.diff_hashes.clear(); }
             self.diff_hashes.insert(key);
@@ -253,6 +280,59 @@ impl EventWriter {
         self.stderr_lines = self.stderr_lines.saturating_add(1);
         Ok(())
     }
+}
+
+// Bound the aggregate serialized preview and diff work, not just each input.
+fn build_preview(tool_id: &str, contents: &[ToolCallContent], parent: Option<&str>) -> PendingDiffs {
+    let mut preview = PendingDiffs { tool_id: tool_id.to_owned(), diffs: Vec::new(), truncated: false };
+    if parent.is_some_and(|value| value.len() > 1024) { preview.truncated = true; return preview; }
+    let mut bytes = 0usize;
+    let mut input_bytes = 0usize;
+    let mut cells = 0usize;
+    for (index, content) in contents.iter().rev().enumerate() {
+        if index >= 256 { preview.truncated = true; break; }
+        let ToolCallContent::Diff(diff) = content else { continue };
+        let path = diff.path.to_string_lossy();
+        let input = diff.old_text.as_ref().map_or(0, String::len).saturating_add(diff.new_text.len());
+        let safe_path: String = path.chars().take(1025).flat_map(|c| c.escape_default()).collect();
+        let path_escaped = safe_path.as_str() != &*path;
+        if preview.diffs.iter().any(|(_, value)| value["path"] == safe_path) { preview.truncated = true; continue; }
+        if preview.diffs.len() >= PREVIEW_FILES || path.len() > 1024 || input_bytes.saturating_add(input) > PREVIEW_BYTES {
+            if preview.diffs.is_empty() && path.len() <= 1024 && input > PREVIEW_BYTES {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                (tool_id, &diff.path, diff.old_text.as_ref().map(String::len), diff.new_text.len()).hash(&mut hasher);
+                let mut payload = json!({"path": safe_path, "path_escaped": path_escaped, "diff": "Diff unavailable: size limit exceeded"});
+                if let Some(parent) = parent { payload["parent_tool_call_id"] = json!(parent); }
+                preview.diffs.push((hasher.finish(), payload));
+                if contents.len() > 1 { preview.truncated = true; }
+            } else { preview.truncated = true; }
+            break;
+        }
+        input_bytes += input;
+        let old_lines = diff.old_text.as_deref().map_or(0, |text| text.lines().count());
+        let new_lines = diff.new_text.lines().count();
+        let work = old_lines.saturating_mul(new_lines);
+        if cells.saturating_add(work) > 2_000_000 { preview.truncated = true; break; }
+        cells += work;
+        let (text, additions, deletions) = compute_unified_diff(&safe_path, diff.old_text.as_deref(), &diff.new_text);
+        let mut payload = json!({"path": safe_path, "path_escaped": path_escaped, "diff": text, "additions": additions, "deletions": deletions});
+        let normalized = |text: &str| text.contains('\r') || (!text.is_empty() && !text.ends_with('\n'));
+        if normalized(&diff.new_text) || diff.old_text.as_deref().is_some_and(normalized) {
+            payload["line_endings_incomplete"] = json!(true);
+            payload["additions"] = Value::Null;
+            payload["deletions"] = Value::Null;
+        }
+        if let Some(parent) = parent { payload["parent_tool_call_id"] = json!(parent); }
+        let size = payload.to_string().len();
+        if bytes.saturating_add(size) > PREVIEW_BYTES - 1024 { preview.truncated = true; break; }
+        bytes += size;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (tool_id, &diff.path, diff.old_text.as_deref(), &diff.new_text).hash(&mut hasher);
+        let key = hasher.finish();
+        preview.diffs.push((key, payload));
+    }
+    preview.diffs.reverse();
+    preview
 }
 
 fn timestamp_ms() -> u128 {

@@ -7,6 +7,7 @@ import { act } from "react";
 import type { createRoot as CreateRootFn } from "react-dom/client";
 import type { AgentDetailView as AgentDetailViewType } from "./AgentDetailView";
 import type { Plan, PlanTask, Session } from "../session/types";
+import type { DbEvent } from "../../../src-tauri/src/db/api";
 
 type Call = { cmd: string; args: Record<string, unknown> };
 const calls: Call[] = [];
@@ -77,12 +78,12 @@ const task: PlanTask = {
   estimated_tokens: 0,
 };
 
-async function mount(status: PlanTask["status"] = "running") {
+async function mount(status: PlanTask["status"] = "running", events: DbEvent[] = []) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(<AgentDetailView session={session} plan={plan} task={{ ...task, status }} events={[]} onBack={() => {}} />);
+    root.render(<AgentDetailView session={session} plan={plan} task={{ ...task, status }} events={events} onBack={() => {}} />);
   });
   return {
     container,
@@ -91,6 +92,9 @@ async function mount(status: PlanTask["status"] = "running") {
     dialog: () => container.querySelector("div[role='dialog']"),
     stops: () => calls.filter((call) => call.cmd === "runner_stop"),
     sends: () => calls.filter((call) => call.cmd === "runner_send"),
+    async updateEvents(nextEvents: DbEvent[]) {
+      await act(async () => root.render(<AgentDetailView session={session} plan={plan} task={{ ...task, status }} events={nextEvents} onBack={() => {}} />));
+    },
     async unmount() {
       await act(async () => root.unmount());
       container.remove();
@@ -169,6 +173,23 @@ describe("[ADR-0035.D4] header Stop uses the confirmed single-flight dialog", ()
   });
 });
 
+test("[ADR-0029.D3] timeline shows live status, missing output, and recorded diff", async () => {
+  const event = (id: number, kind: string, payload: DbEvent["payload"]): DbEvent => ({ id, session_id: session.id, task_id: null, kind, payload, created_at: "2026-11-30T10:00:00Z" });
+  const view = await mount("running", [
+    event(1, "tool_call", { plan_task_id: task.id, tool_call_id: "a", tool: "Check", status: "in_progress" }),
+    event(2, "tool_call", { plan_task_id: task.id, tool_call_id: "b", tool: "Read", status: "completed" }),
+    event(3, "file_changed", { plan_task_id: task.id, path: "src/a.ts", diff: "@@ -1 +1 @@\n-old\n+new" }),
+    event(4, "queued_message", { plan_task_id: task.id, message_id: "queued", text: "next instruction" }),
+  ]);
+  expect(view.container.textContent).toContain("Running");
+  expect(view.container.textContent).toContain("No output recorded");
+  expect(view.container.textContent).toContain("next instruction");
+  expect(view.container.querySelector("details summary")?.textContent).toBe("src/a.ts");
+  expect(view.container.querySelector("[class~='bg-success/10']")?.textContent).toBe("+new");
+  expect(view.container.querySelector("[class~='bg-danger/10']")?.textContent).toBe("-old");
+  await view.unmount();
+});
+
 describe("[ADR-0017.D2] steering a running agent from its detail view", () => {
   function type(field: HTMLTextAreaElement, value: string) {
     return act(async () => {
@@ -198,15 +219,64 @@ describe("[ADR-0017.D2] steering a running agent from its detail view", () => {
     await view.unmount();
   });
 
-  test("[ADR-0017.D2] a failed steer keeps the text and reports the error", async () => {
+  test("[ADR-0029.D2] Enter sends while Shift+Enter and IME composition do not", async () => {
+    const view = await mount();
+    const field = view.container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Steer this agent']")!;
+    await type(field, "steer");
+    const shiftEnter = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true });
+    await act(async () => { field.dispatchEvent(shiftEnter); });
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    const composing = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+    await act(async () => { field.dispatchEvent(composing); });
+    expect(composing.defaultPrevented).toBe(false);
+    const webkitComposition = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: false, bubbles: true, cancelable: true });
+    await act(async () => { field.dispatchEvent(webkitComposition); });
+    expect(webkitComposition.defaultPrevented).toBe(false);
+    expect(view.sends()).toHaveLength(0);
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => { field.dispatchEvent(enter); });
+    expect(enter.defaultPrevented).toBe(true);
+    expect(view.sends()).toHaveLength(1);
+    await view.unmount();
+  });
+
+  test("[ADR-0029.D2] queued steers remain visible once sent or undelivered", async () => {
+    const event = (id: number, kind: string, messageId: string, text: string): DbEvent => ({ id, session_id: session.id, task_id: null, kind, payload: { plan_task_id: task.id, message_id: messageId, text }, created_at: "2026-11-30T10:00:00Z" });
+    const queuedSent = event(1, "queued_message", "sent", "first instruction");
+    const queuedFailed = event(2, "queued_message", "failed", "second instruction");
+    const view = await mount("running", [queuedSent, queuedFailed]);
+    expect(view.container.textContent).toContain("Queued: first instruction");
+    expect(view.container.textContent).toContain("Queued: second instruction");
+
+    const sent = event(3, "user_message", "sent", "first instruction");
+    await view.updateEvents([queuedSent, queuedFailed, sent]);
+    expect(view.container.textContent).toContain("Sent: first instruction");
+    expect(view.container.textContent).not.toContain("Queued: first instruction");
+    expect(view.container.textContent).toContain("Queued: second instruction");
+    expect(view.container.textContent!.split("first instruction")).toHaveLength(2);
+
+    const failed = event(4, "undelivered_message", "failed", "second instruction");
+    await view.updateEvents([queuedSent, queuedFailed, sent, failed]);
+    expect(view.container.textContent).toContain("Undelivered: second instruction");
+    expect(view.container.textContent).not.toContain("Queued: second instruction");
+    expect(view.container.textContent!.split("second instruction")).toHaveLength(2);
+    await view.unmount();
+  });
+
+  test("[ADR-0029.D2] a rejected steer preserves the draft for retry and reports the error", async () => {
     respond = (call) => (call.cmd === "runner_send" ? Promise.reject(new Error("not accepting input")) : Promise.resolve());
     const view = await mount();
     const field = view.container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Steer this agent']")!;
 
-    await type(field, "try this");
+    await type(field, "  try this  ");
     await submit(view.container);
     expect(view.container.querySelector("[role='alert']")!.textContent).toContain("not accepting input");
-    expect(field.value).toBe("try this");
+    expect(field.value).toBe("  try this  ");
+    respond = () => Promise.resolve();
+    await submit(view.container);
+    expect(view.sends()).toHaveLength(2);
+    expect(view.sends()[1].args).toEqual({ sessionId: 7, taskId: "task-header", text: "try this" });
+    expect(field.value).toBe("");
     await view.unmount();
   });
 

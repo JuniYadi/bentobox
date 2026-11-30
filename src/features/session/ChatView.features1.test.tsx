@@ -181,6 +181,51 @@ test("[ADR-0034.D5] in-flight permissions disable all decision buttons", async (
   expect(container.textContent).toContain("Answering…");
 });
 
+test("[ADR-0027.D3] proposed permission diffs disclose only supplied content without changing responses", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r1", operation: "Write", proposed_diffs_truncated: true, proposed_diffs: [{ path: "file\n.txt", diff: "-old\n+new\n+[REDACTED]\n+\u202evalue\n+\\u202e literal\n+\tindent\n+\u200bhidden\n", line_endings_incomplete: true }, { path: "large\\n.txt", path_escaped: true, diff: "Diff unavailable: size limit exceeded" }] }, created_at: "2026-11-28" },
+    { id: 2, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r2", operation: "Run" }, created_at: "2026-11-28" },
+    { id: 3, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r3", operation: "Write", proposed_diffs: [{ path: "large.txt", diff: "Diff unavailable: size limit exceeded" }] }, created_at: "2026-11-28" },
+    { id: 4, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r4", operation: "Write", target: "file\nforged\u200f", proposed_diffs_unavailable: true }, created_at: "2026-11-28" },
+  ];
+  const answers: string[] = [];
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} onPermission={(taskId, requestId, decision) => answers.push(`${taskId}:${requestId}:${decision}`)} /></TooltipProvider>));
+  const cards = container.querySelectorAll<HTMLElement>('[aria-label="Pending permission"]');
+  expect(cards.length).toBe(4);
+  expect(cards[0].textContent).toContain("Preview incomplete: some proposed changes were omitted");
+  expect(cards[0].textContent).toContain("Preview contains redacted content and cannot be fully reviewed here.");
+  expect(cards[0].textContent).toContain("Preview incomplete: line endings or the final newline are not represented exactly.");
+  expect(cards[0].textContent).toContain("Special characters in the preview are shown using escapes.");
+  const details = cards[0].querySelector("details")!;
+  expect(details.open).toBe(false);
+  expect(details.querySelector("summary")?.textContent).toBe("View diff");
+  await act(async () => { details.querySelector("summary")!.click(); });
+  expect(details.querySelectorAll("pre")[1]?.textContent).toContain("Diff unavailable: size limit exceeded");
+  expect(details.open).toBe(true);
+  expect(details.querySelector("pre")?.textContent).toContain("+new");
+  expect(details.querySelector("pre")?.textContent).toContain("+\\u202evalue");
+  expect(details.querySelector("pre")?.textContent).toContain("+\\\\u202e literal");
+  expect(details.querySelector("pre")?.textContent).toContain("+\\u0009indent");
+  expect(details.querySelector("pre")?.textContent).toContain("+\\u200bhidden");
+  expect(details.querySelector("strong")?.textContent).toBe("file\\u000a.txt");
+  expect(cards[1].querySelector("details")).toBeNull();
+  expect(cards[1].textContent).toContain("No proposed diff provided by the agent.");
+  expect(cards[3].textContent).toContain("Proposed diff unavailable: the permission request did not include content.");
+  expect(cards[3].textContent).toContain("file\\u000aforged\\u200f");
+  expect(cards[2].querySelector("details")).toBeNull();
+  expect(cards[2].textContent).toContain("Proposed diff unavailable: size limit exceeded.");
+  const allow = [...cards[0].querySelectorAll("button")].find((button) => button.textContent === "Allow")!;
+  const deny = [...cards[1].querySelectorAll("button")].find((button) => button.textContent === "Deny")!;
+  await act(async () => { allow.click(); deny.click(); });
+  expect(answers).toEqual(["t1:r1:allow", "t1:r2:deny"]);
+});
+
 async function renderActivityToggle(handlers: { get: () => unknown; set: (args: unknown) => unknown }) {
   const calls: Array<{ cmd: string; args: unknown }> = [];
   Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string, args: unknown) => {
