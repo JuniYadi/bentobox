@@ -1,0 +1,119 @@
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act } from "react";
+import type { Root, createRoot as CreateRootType } from "react-dom/client";
+import type { DbEvent } from "../../../src-tauri/src/db/api";
+
+GlobalRegistrator.register({ url: "http://localhost/" });
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+let root: Root | undefined;
+let container: HTMLDivElement;
+let createRoot: typeof CreateRootType;
+let Chat: typeof import("./ChatView").Chat;
+let TooltipProvider: typeof import("../../components/ui/tooltip").TooltipProvider;
+
+beforeAll(async () => {
+  ({ createRoot } = await import("react-dom/client"));
+  ({ TooltipProvider } = await import("../../components/ui/tooltip"));
+  ({ Chat } = await import("./ChatView"));
+});
+
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount());
+  root = undefined;
+  container?.remove();
+});
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister();
+});
+
+test("[ADR-0034.D4] route chip displays and can be removed with the × action", async () => {
+  let promptText = "@codex/gpt-5:high please inspect";
+  const setPrompt = (next: string) => { promptText = next; };
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [] };
+
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  await act(async () => {
+    root!.render(
+      <TooltipProvider>
+        <Chat session={session} plan={plan} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={promptText} onPromptChange={setPrompt} error={null} loading={false} />
+      </TooltipProvider>
+    );
+  });
+
+  const chip = container.querySelector("#route");
+  expect(chip?.textContent).toContain("@codex/gpt-5:high");
+  const removeBtn = container.querySelector<HTMLButtonElement>("#remove-route");
+  expect(removeBtn).toBeTruthy();
+  await act(async () => { removeBtn!.click(); });
+  expect(promptText).toBe("please inspect");
+});
+
+test("[ADR-0034.D1] dismissible error banner and retry action appear on failure", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "failed" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "user_message", payload: { plan_task_id: "t1", text: "Do something" }, created_at: "2026-11-28" },
+    { id: 2, session_id: 1, task_id: null, kind: "task_state", payload: { plan_task_id: "t1", status: "failed" }, created_at: "2026-11-28" },
+  ];
+
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  await act(async () => {
+    root!.render(
+      <TooltipProvider>
+        <Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} />
+      </TooltipProvider>
+    );
+  });
+
+  const banner = container.querySelector("#error-banner");
+  expect(banner).toBeTruthy();
+  const retryBtn = container.querySelector<HTMLButtonElement>("#retry");
+  const dismissBtn = container.querySelector<HTMLButtonElement>("#dismiss");
+  expect(retryBtn && dismissBtn).toBeTruthy();
+  await act(async () => { dismissBtn!.click(); });
+  expect(container.querySelector("#error-banner")).toBeNull();
+});
+
+test("[ADR-0034.D1] streaming preserves a reader above the 24px threshold", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const render = (events: DbEvent[]) => <TooltipProvider><Chat session={session} plan={null} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>;
+  await act(async () => root!.render(render([])));
+  const scroll = container.querySelector<HTMLElement>("#chat")!;
+  Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 1000 });
+  Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 200 });
+  scroll.scrollTop = 775;
+  await act(async () => { scroll.dispatchEvent(new Event("scroll")); });
+  expect(container.querySelector("#jump")).not.toBeNull();
+  await act(async () => root!.render(render([{ id: 1, session_id: 1, task_id: null, kind: "agent_message", payload: {}, created_at: "2026-11-30" }])));
+  expect(scroll.scrollTop).toBe(775);
+  scroll.scrollTop = 776;
+  await act(async () => { scroll.dispatchEvent(new Event("scroll")); });
+  expect(container.querySelector("#jump")).toBeNull();
+});
+
+test("[ADR-0034.D1] a dismissed failure does not hide another session's failure", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "failed" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "task_state", payload: { plan_task_id: "t1", status: "failed" }, created_at: "2026-11-30" }, { id: 2, session_id: 1, task_id: null, kind: "usage", payload: {}, created_at: "2026-11-30" }];
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const render = (id: number) => <TooltipProvider><Chat session={{ ...session, id }} plan={{ ...plan, session_id: id }} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>;
+  await act(async () => root!.render(render(1)));
+  expect(container.querySelector("#error-banner")).not.toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>("#dismiss")!.click());
+  expect(container.querySelector("#error-banner")).toBeNull();
+  await act(async () => root!.render(render(2)));
+  expect(container.querySelector("#error-banner")).not.toBeNull();
+});

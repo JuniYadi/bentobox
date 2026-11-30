@@ -457,6 +457,57 @@ impl Runner {
             status => Err(format!("task is in state {status}, expected running or review")),
         }
     }
+    fn retry(&self, session_id: i64, task_id: &str) -> Result<(), String> {
+        let event_id = {
+            let registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+            if registry.shutting_down || registry.running.contains_key(&(session_id, task_id.to_owned())) {
+                return Err("task is running or stopping".into());
+            }
+            let mut conn = self.store.connection()?;
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+            let raw: String = tx.query_row("SELECT plan FROM session_plans WHERE session_id = ?1", [session_id], |row| row.get(0)).map_err(|e| e.to_string())?;
+            let mut plan: Plan = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            if !plan.approved || !matches!(plan.phase.as_str(), "Approve" | "Build" | "Review") { return Err("invalid task transition".into()); }
+            let task = plan.tasks.iter_mut().find(|task| task.id == task_id).ok_or("unknown task")?;
+            if task.status != "failed" { return Err("task is not failed".into()); }
+            let (message, replied, failed) = {
+                let mut stmt = tx.prepare("SELECT id, kind, payload FROM events WHERE session_id = ?1 ORDER BY id").map_err(|e| e.to_string())?;
+                let mut rows = stmt.query([session_id]).map_err(|e| e.to_string())?;
+                let mut message = None;
+                let mut replied = false;
+                let mut failed = false;
+                while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                    let id: i64 = row.get(0).map_err(|e| e.to_string())?;
+                    let kind: String = row.get(1).map_err(|e| e.to_string())?;
+                    let raw: String = row.get(2).map_err(|e| e.to_string())?;
+                    let payload: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                    if payload.get("plan_task_id").and_then(|v| v.as_str()) != Some(task_id) { continue; }
+                    match kind.as_str() {
+                        "user_message" => { message = payload.get("text").and_then(|v| v.as_str()).map(|text| (id, text.to_owned())); replied = false; failed = false; }
+                        "agent_message" if message.is_some() => replied = true,
+                        "task_state" if payload.get("status").and_then(|v| v.as_str()) == Some("failed") => failed = true,
+                        "retry" => failed = false,
+                        _ => {}
+                    }
+                }
+                (message, replied, failed)
+            };
+            let (message_id, text) = message.filter(|_| failed && !replied).ok_or("no failed response turn to retry")?;
+            task.status = "queued".into();
+            plan.phase = "Build".into();
+            let updated = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
+            tx.execute("UPDATE session_plans SET plan = ?1 WHERE session_id = ?2", rusqlite::params![updated, session_id]).map_err(|e| e.to_string())?;
+            // Text was read from an already-redacted event; no new unredacted content enters the log.
+            let payload = json!({"plan_task_id": task_id, "text": text, "user_message_event_id": message_id, "attempt_id": uuid::Uuid::new_v4().to_string()});
+            tx.execute("INSERT INTO events (session_id, task_id, kind, payload) VALUES (?1, NULL, 'retry', ?2)", rusqlite::params![session_id, payload.to_string()]).map_err(|e| e.to_string())?;
+            let event_id = tx.last_insert_rowid();
+            tx.commit().map_err(|e| e.to_string())?;
+            event_id
+        };
+        (self.emit)(session_id, event_id);
+        self.start(session_id)?;
+        Ok(())
+    }
 
     async fn set_mode(&self, session_id: i64, task_id: &str, mode_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
@@ -735,8 +786,22 @@ impl Runner {
         if !placeholder.is_empty() {
             let _ = self.store.set_placeholder_title(session_id, &placeholder);
         }
+        let mut after = 0;
+        let mut retry_prompt = None;
+        loop {
+            let page = self.store.events(session_id, after, 500)?;
+            if page.is_empty() { break; }
+            let count = page.len();
+            for event in page {
+                after = event.id;
+                if event.payload.get("plan_task_id").and_then(|v| v.as_str()) != Some(task.id.as_str()) { continue; }
+                if event.kind == "retry" { retry_prompt = event.payload.get("text").and_then(|v| v.as_str()).map(str::to_owned); }
+                else if event.kind == "user_message" { retry_prompt = None; }
+            }
+            if count < 500 { break; }
+        }
         let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.len() == 1 && task.files.is_empty()).unwrap_or(false);
-        let mut prompt = if is_single_task_chat {
+        let mut prompt = if let Some(text) = &retry_prompt { text.clone() } else if is_single_task_chat {
             task.title.clone()
         } else {
             let mut wrapped = format!("Goal: {}\n", task.title);
@@ -750,7 +815,7 @@ impl Runner {
         if first_attempt {
             let mut events = control.events.lock().map_err(|_| "event lock poisoned")?;
             events.set_branch(branch);
-            events.append("user_message", json!({"text": task.title}))?;
+            if retry_prompt.is_none() { events.append("user_message", json!({"text": task.title}))?; }
             let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
             if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
             events.append("handoff", json!({"handoff": handoff}))?;
@@ -1327,6 +1392,12 @@ pub async fn runner_reset_model(runner: State<'_, Runner>, session_id: i64, task
 #[tauri::command]
 pub async fn runner_set_effort(runner: State<'_, Runner>, session_id: i64, task_id: String, effort_id: Option<String>) -> Result<(), String> {
     runner.set_effort(session_id, &task_id, effort_id.as_deref()).await
+}
+
+/// @adr ADR-0027.D3
+#[tauri::command]
+pub fn runner_retry(runner: State<'_, Runner>, session_id: i64, task_id: String) -> Result<(), String> {
+    runner.retry(session_id, &task_id)
 }
 /// @adr ADR-0018.D5
 

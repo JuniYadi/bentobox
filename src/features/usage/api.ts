@@ -31,8 +31,16 @@ export interface SessionUsage {
   session_id: number;
   total: UsageTotals;
   tasks: Record<number, UsageTotals>;
+  tasksByPlanId?: Record<string, UsageTotals>;
+  tasks_by_plan_id?: Record<string, UsageTotals>;
   skipped_events: number;
   reported_events: number;
+}
+
+/** @adr ADR-0034.D6 */
+export interface UsageSummary {
+  total: UsageTotals;
+  tasksByPlanId: Record<string, UsageTotals>;
 }
 
 /** @adr ADR-0002.D1 */

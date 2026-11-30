@@ -333,7 +333,6 @@ export default function App() {
     return () => { subscribed = false; unlisten?.(); };
   }, []);
 
-  useEffect(() => { const element = chatScrollRef.current; if (element) element.scrollTop = element.scrollHeight; }, [events, activeSessionId, view.kind]);
 
   useEffect(() => {
     const resize = () => setWindowWidth(window.innerWidth);

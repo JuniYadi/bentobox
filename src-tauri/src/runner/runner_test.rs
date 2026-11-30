@@ -3075,3 +3075,48 @@ fn adr0022_boolean_only_mode_remains_unavailable() {
         assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
     });
 }
+
+// [ADR-0027.D3] Retrying a failed turn replays the last user turn text and records a retry marker.
+#[test]
+fn runner_retry_replays_failed_turn_and_logs_retry_event() {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session, _control, _, task) = setup();
+        runner.store.create_task(session, "task", "failed").unwrap();
+        session::propose(&runner.store, session, vec![task]).unwrap();
+        session::approve(&runner.store, session, 1).unwrap();
+        session::transition(&runner.store, session, "task", "running").unwrap();
+        assert!(runner.retry(session, "task").is_err(), "retry rejects a running task");
+        session::transition(&runner.store, session, "task", "failed").unwrap();
+        let writer = EventWriter::new(runner.store.clone(), session, "task".into(), runner.emit.clone());
+        writer.append("user_message", json!({"text": "Failed attempt prompt"})).unwrap();
+        writer.append("task_state", json!({"status": "failed", "reason": "error"})).unwrap();
+        runner.registry.lock().unwrap().running.clear();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session]).unwrap();
+        runner.launch = Arc::new(|_| Some(launch("inspect")));
+        runner.retry(session, "task").unwrap();
+        assert!(runner.retry(session, "task").is_err());
+        let events = wait_for(&runner.store, session, "agent_message", 1).await;
+        assert!(events.iter().any(|e| e.kind == "retry" && e.payload["text"] == "Failed attempt prompt"));
+        assert_eq!(events.iter().filter(|e| e.kind == "user_message").count(), 1);
+        let response = events.iter().find(|e| e.kind == "agent_message").unwrap();
+        let observed: serde_json::Value = serde_json::from_str(response.payload["text"].as_str().unwrap()).unwrap();
+        assert_eq!(observed["prompt"], "Failed attempt prompt");
+    });
+}
+
+#[test]
+fn retry_marker_failure_rolls_back_task_transition() { // [ADR-0027.D3]
+    let (runner, session, _control, _, task) = setup();
+    session::propose(&runner.store, session, vec![task]).unwrap();
+    session::approve(&runner.store, session, 1).unwrap();
+    session::transition(&runner.store, session, "task", "running").unwrap();
+    session::transition(&runner.store, session, "task", "failed").unwrap();
+    let writer = EventWriter::new(runner.store.clone(), session, "task".into(), runner.emit.clone());
+    writer.append("user_message", json!({"text": "follow up"})).unwrap();
+    writer.append("task_state", json!({"status": "failed"})).unwrap();
+    runner.registry.lock().unwrap().running.clear();
+    runner.store.connection().unwrap().execute_batch("CREATE TRIGGER reject_retry BEFORE INSERT ON events WHEN NEW.kind = 'retry' BEGIN SELECT RAISE(ABORT, 'retry rejected'); END;").unwrap();
+    assert!(runner.retry(session, "task").is_err());
+    assert_eq!(runner.plan(session).unwrap().unwrap().tasks[0].status, "failed");
+    assert!(!runner.store.events(session, 0, 100).unwrap().iter().any(|event| event.kind == "retry"));
+}

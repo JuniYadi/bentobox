@@ -116,7 +116,8 @@ pub fn run() {
             github::gh_get_detail,
             github::gh_item_action,
             github::gh_workspace_status,
-            runner::runner_reset_model
+            runner::runner_reset_model,
+            runner::runner_retry
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

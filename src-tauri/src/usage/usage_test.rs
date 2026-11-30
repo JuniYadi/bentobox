@@ -154,3 +154,28 @@ fn empty_usage_is_distinct_from_reported_zero() {
     assert_eq!(result.reported_events, 1);
     assert_eq!((result.total.input_tokens, result.total.output_tokens), (0, 0));
 }
+
+// [ADR-0002.D1] Aggregation maps plan task IDs to per-task usage totals.
+#[test]
+fn usage_aggregates_tasks_by_plan_id_and_omits_unknowns() {
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("active").unwrap();
+    let mut u1 = serde_json::to_value(usage("u1", 100, 20, Some(ReportedCost { amount: 0.05, currency: "USD".into() }))).unwrap();
+    u1.as_object_mut().unwrap().insert("plan_task_id".into(), json!("task-alpha"));
+    store.append_event(session, None, USAGE_EVENT, u1).unwrap();
+
+    let mut u2 = serde_json::to_value(usage("u2", 200, 40, None)).unwrap();
+    u2.as_object_mut().unwrap().insert("task".into(), json!("task-beta"));
+    store.append_event(session, None, USAGE_EVENT, u2).unwrap();
+
+    let result = aggregate(&store, session).unwrap();
+    assert_eq!(result.total.input_tokens, 300);
+    assert_eq!(result.total.output_tokens, 60);
+    assert_eq!(result.tasks_by_plan_id.len(), 2);
+    let alpha = result.tasks_by_plan_id.get("task-alpha").unwrap();
+    assert_eq!(alpha.input_tokens, 100);
+    assert_eq!(alpha.costs.get("USD"), Some(&0.05));
+    let beta = result.tasks_by_plan_id.get("task-beta").unwrap();
+    assert_eq!(beta.input_tokens, 200);
+    assert!(beta.costs.is_empty(), "unknown costs must be absent");
+}

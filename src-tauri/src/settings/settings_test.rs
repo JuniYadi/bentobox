@@ -100,4 +100,17 @@ fn routing_settings_validate_values() {
             assert!(store.setting_set_with(REGISTRY, key, &invalid).is_err());
         }
     }
+
+#[test]
+fn activity_setting_validates_boolean() {
+    let store = Store::open(":memory:").unwrap();
+    for key in ["chat.show_activity", "general.show_activity"] {
+        assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), None);
+        store.setting_set_with(REGISTRY, key, &json!(true)).unwrap();
+        assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), Some(json!(true)));
+        store.setting_set_with(REGISTRY, key, &json!(false)).unwrap();
+        assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), Some(json!(false)));
+        assert!(store.setting_set_with(REGISTRY, key, &json!("invalid")).is_err());
+    }
+}
 }

@@ -74,6 +74,8 @@ pub struct SessionUsage {
     pub session_id: i64,
     pub total: UsageTotals,
     pub tasks: BTreeMap<i64, UsageTotals>,
+    #[serde(rename = "tasks_by_plan_id", alias = "tasksByPlanId")]
+    pub tasks_by_plan_id: BTreeMap<String, UsageTotals>,
     pub skipped_events: u64,
     pub reported_events: u64,
 }
@@ -101,7 +103,7 @@ fn record(store: &Store, session_id: i64, task_id: Option<i64>, usage: UsageAmou
 }
 
 fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, String> {
-    let mut result = SessionUsage { session_id, total: UsageTotals::empty(), tasks: BTreeMap::new(), skipped_events: 0, reported_events: 0 };
+    let mut result = SessionUsage { session_id, total: UsageTotals::empty(), tasks: BTreeMap::new(), tasks_by_plan_id: BTreeMap::new(), skipped_events: 0, reported_events: 0 };
     let mut after_id = 0;
     let mut report_ids = HashSet::new();
     loop {
@@ -111,7 +113,7 @@ fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, String> {
         for event in events {
             after_id = event.id;
             if event.kind != USAGE_EVENT { continue; }
-            let usage: UsageAmounts = match serde_json::from_value(event.payload) {
+            let usage: UsageAmounts = match serde_json::from_value(event.payload.clone()) {
                 Ok(usage) => usage,
                 Err(_) => { result.skipped_events += 1; continue; }
             };
@@ -123,6 +125,10 @@ fn aggregate(store: &Store, session_id: i64) -> Result<SessionUsage, String> {
             result.total.add(&usage)?;
             if let Some(task_id) = event.task_id {
                 result.tasks.entry(task_id).or_insert_with(UsageTotals::empty).add(&usage)?;
+            }
+            let plan_task = event.payload.get("task").or_else(|| event.payload.get("plan_task_id")).and_then(|v| v.as_str());
+            if let Some(plan_id) = plan_task {
+                result.tasks_by_plan_id.entry(plan_id.to_string()).or_insert_with(UsageTotals::empty).add(&usage)?;
             }
             report_ids.insert(usage.report_id);
             result.reported_events += 1;
