@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, GitBranch } from "lucide-react";
 import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
 import type { Plan, PlanTask, Session } from "../session/types";
@@ -42,6 +42,8 @@ export function AgentDetailView({
 }: AgentDetailViewProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const pendingPermissions = useRef(new Set<string>());
+  const [permissionsInFlight, setPermissionsInFlight] = useState<Set<string>>(() => new Set());
 
   const allEvents = events ?? [];
   const timeline = buildTimeline(allEvents, task);
@@ -78,14 +80,17 @@ export function AgentDetailView({
   }
 
   async function handleRespondPermission(requestId: string, decision: "allow" | "deny" | "allow_always") {
+    if (pendingPermissions.current.has(requestId)) return;
+    pendingPermissions.current.add(requestId);
     setActionError(null);
-    setBusyAction(`perm-${requestId}-${decision}`);
+    setPermissionsInFlight(new Set(pendingPermissions.current));
     try {
       await runnerRespondPermission(session.id, task.id, requestId, decision);
     } catch (err) {
       setActionError(`Could not respond to permission: ${String(err)}`);
     } finally {
-      setBusyAction(null);
+      pendingPermissions.current.delete(requestId);
+      setPermissionsInFlight(new Set(pendingPermissions.current));
     }
   }
 
@@ -384,8 +389,7 @@ export function AgentDetailView({
               const pending = isPermissionPending(allEvents, requestId, task.status);
               const canAllow = payload.can_allow !== false;
               const canDeny = payload.can_deny !== false;
-              const allowBusy = busyAction === `perm-${requestId}-allow`;
-              const denyBusy = busyAction === `perm-${requestId}-deny`;
+              const permissionBusy = permissionsInFlight.has(requestId);
 
               return (
                 <Card key={item.event.id} className="flex flex-col gap-2 border-border p-3 text-xs">
@@ -411,25 +415,25 @@ export function AgentDetailView({
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={!pending || !canDeny || denyBusy}
+                        disabled={!pending || !canDeny || permissionBusy}
                         onClick={() => void handleRespondPermission(requestId, "deny")}
                         title={pending ? (canDeny ? "Deny" : "Agent did not offer a deny option") : disabledAgentControls.Deny}
                         aria-label="Deny"
                       >
-                        {denyBusy ? "Denying…" : "Deny"}
+                        Deny
                       </Button>
                       <Button
                         type="button"
                         variant="default"
                         size="sm"
-                        disabled={!pending || !canAllow || allowBusy}
+                        disabled={!pending || !canAllow || permissionBusy}
                         onClick={() => void handleRespondPermission(requestId, "allow")}
                         title={pending ? (canAllow ? "Allow" : "Agent did not offer an allow option") : disabledAgentControls.Allow}
                         aria-label="Allow"
                       >
-                        {allowBusy ? "Allowing…" : "Allow"}
+                        Allow
                       </Button>
-                      {pending && payload.allow_always === true && <Button type="button" size="sm" disabled={busyAction !== null} onClick={() => void handleRespondPermission(requestId, "allow_always")}>Always allow</Button>}
+                      {pending && payload.allow_always === true && <Button type="button" size="sm" disabled={permissionBusy} onClick={() => void handleRespondPermission(requestId, "allow_always")}>Always allow</Button>}
                     </div>
                   </div>
                   <div className="flex flex-col gap-1 text-xs text-muted-foreground">

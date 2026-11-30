@@ -25,6 +25,7 @@ describe("[ADR-0016.D2] GitHub inspector presentation", () => {
   });
 });
 
+
 describe("[ADR-0016.D2] status bar presentation", () => {
   test("renders unavailable quota with its backend reason without inventing zero", async () => {
     const source = await readFile(new URL("../../components/layout/StatusBar.tsx", import.meta.url), "utf8");

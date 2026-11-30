@@ -1,8 +1,9 @@
 // @adr ADR-0017.D3
 // @adr ADR-0011.D1
+// @adr ADR-0026.D1
 use crate::db::Store;
 use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate, ToolCallContent};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -24,13 +25,24 @@ pub(crate) struct EventWriter {
     chunk: String,
     stderr_lines: usize,
     tools: HashMap<String, Value>,
+    recent_tools: VecDeque<(String, Value)>,
     output_count: std::cell::Cell<u64>,
 }
 
 impl EventWriter {
     /// @adr ADR-0017.D3
     pub(crate) fn new(store: Store, session_id: i64, task_id: String, emit: Emit) -> Self {
-        Self { store, session_id, task_id, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), output_count: std::cell::Cell::new(0) }
+        Self { store, session_id, task_id, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), output_count: std::cell::Cell::new(0) }
+    }
+
+    fn remember_tool(&mut self, id: String, fields: &Value) {
+        let mut metadata = serde_json::Map::new();
+        for key in ["tool", "kind", "parent_tool_call_id"] {
+            if let Some(value) = fields.get(key) { metadata.insert(key.into(), value.clone()); }
+        }
+        if let Some(index) = self.recent_tools.iter().position(|(key, _)| key == &id) { self.recent_tools.remove(index); }
+        if self.recent_tools.len() == 256 { self.recent_tools.pop_front(); }
+        self.recent_tools.push_back((id, Value::Object(metadata)));
     }
 
     /// @adr ADR-0017.D3
@@ -103,15 +115,21 @@ impl EventWriter {
                 object.insert("kind".into(), json!(call.kind));
                 object.insert("status".into(), json!(call.status));
                 object.insert("tool".into(), json!(call.name.unwrap_or(call.title)));
-                self.tools.insert(id.clone(), fields.clone());
                 self.tool_event(&id, &fields)?;
+                if matches!(fields.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
+                    self.remember_tool(id, &fields);
+                } else {
+                    self.tools.insert(id, fields);
+                }
             },
             SessionUpdate::ToolCallUpdate(call) => {
                 self.flush()?;
                 let id = call.tool_call_id.0.to_string();
                 let update_meta = extract_parent_tool_call_id(&call.meta);
                 let update = serde_json::to_value(&call.fields).map_err(|e| e.to_string())?;
-                let mut fields = self.tools.remove(&id).unwrap_or_else(|| json!({}));
+                let recent = self.recent_tools.iter().position(|(key, _)| key == &id).and_then(|index| self.recent_tools.remove(index));
+                let was_recent = recent.is_some();
+                let mut fields = self.tools.remove(&id).or_else(|| recent.map(|(_, fields)| fields)).unwrap_or_else(|| json!({}));
                 let object = fields.as_object_mut().ok_or("invalid ACP tool call")?;
                 if let Some(update) = update.as_object() {
                     for (key, value) in update { if !value.is_null() { object.insert(key.clone(), value.clone()); } }
@@ -121,7 +139,11 @@ impl EventWriter {
                 if let Some(content) = &call.fields.content { self.emit_diffs(content, parent)?; }
                 if let Some(name) = object.get("name").or_else(|| object.get("title")).cloned() { object.insert("tool".into(), name); }
                 self.tool_event(&id, &fields)?;
-                self.tools.insert(id, fields);
+                if matches!(fields.get("status").and_then(Value::as_str), Some("completed" | "failed")) || (was_recent && fields.get("status").is_none()) {
+                    self.remember_tool(id, &fields);
+                } else {
+                    self.tools.insert(id, fields);
+                }
             },
             _ => {}
         }

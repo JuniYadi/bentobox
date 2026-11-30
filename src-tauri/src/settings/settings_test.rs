@@ -2,13 +2,15 @@ use super::*;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 const TEST_REGISTRY: &[SettingDef] = &[
     SettingDef { key: "test.boolean", value_type: SettingType::Boolean },
     SettingDef { key: "test.string", value_type: SettingType::String },
 ];
 
 fn temp() -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("bentobox-settings-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    let root = std::env::temp_dir().join(format!("bentobox-settings-{}-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(), NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(&root).unwrap();
     root
 }

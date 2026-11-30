@@ -39,3 +39,4 @@ describe("[ADR-0016.D5] settings view", () => {
     expect(source).not.toMatch(/style\s*=\s*\{\s*\{/);
   });
 });
+

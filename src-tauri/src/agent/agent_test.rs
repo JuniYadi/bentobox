@@ -206,14 +206,14 @@ fn detection_probes_adapters_in_parallel_and_preserves_order() {
     let dir = TestDir::new();
     for adapter in ADAPTERS {
         let executable = dir.0.join(adapter.executable);
-        std::fs::write(&executable, "#!/bin/sh\nsleep 1\necho 1.0\n").unwrap();
+        std::fs::write(&executable, "#!/bin/sh\nsleep 0.3\necho 1.0\n").unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let start = Instant::now();
     let overrides = crate::harness_paths::HarnessOverrides::default();
     let found = CapabilityRegistry::detect(dir.0.as_os_str(), &overrides);
     assert!(
-        start.elapsed() < Duration::from_secs(3),
+        start.elapsed() < Duration::from_millis(300) * (ADAPTERS.len() as u32 - 1),
         "adapter probes ran too slowly"
     );
     assert_eq!(

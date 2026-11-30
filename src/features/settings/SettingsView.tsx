@@ -15,22 +15,26 @@ type Section = (typeof settingsSections)[number];
 export interface SettingsViewProps {
   onClose: () => void;
   onHarnessesChanged?: () => void;
+  checkStatus?: () => Promise<GhStatus>;
 }
 
 /** @adr ADR-0016.D5 */
-export function SettingsView({ onClose, onHarnessesChanged }: SettingsViewProps) {
+export function SettingsView({ onClose, onHarnessesChanged, checkStatus = checkGitHubStatus }: SettingsViewProps) {
   const [section, setSection] = useState<Section>("Harnesses");
   const [github, setGithub] = useState<GhStatus | null>(null);
+  const [githubError, setGithubError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    checkGitHubStatus().then((status) => {
+    checkStatus().then((status) => {
       if (active) setGithub(status);
+    }).catch((cause) => {
+      if (active) setGithubError(cause instanceof Error ? cause.message : String(cause));
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [checkStatus]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -54,7 +58,7 @@ export function SettingsView({ onClose, onHarnessesChanged }: SettingsViewProps)
             {section === "Harnesses" && <HarnessesSection onHarnessesChanged={onHarnessesChanged} />}
             {section === "Teams" && <TeamsSection />}
             {section === "Updates" && <UpdatesSection />}
-            {section === "GitHub" && <section><h2 className="mb-2 font-medium">Connection</h2><p className="mb-4 text-sm text-muted-foreground">BentoBox uses your existing GitHub CLI authentication.</p><Card className="shadow-none"><CardContent>{github === null ? "Checking GitHub CLI…" : <><p>{github.installed ? "GitHub CLI detected" : "GitHub CLI unavailable"}</p><p className="text-sm text-muted-foreground">{github.message}</p>{!github.installed && <p className="text-sm text-muted-foreground">Install the GitHub CLI to use GitHub features.</p>}{github.installed && !github.authenticated && <p className="text-sm text-muted-foreground">Run <code>gh auth login</code> to sign in.</p>}{github.authenticated && github.username && <p className="text-sm text-muted-foreground">Signed in as {github.username}</p>}</>}</CardContent></Card></section>}
+            {section === "GitHub" && <section><h2 className="mb-2 font-medium">Connection</h2><p className="mb-4 text-sm text-muted-foreground">BentoBox uses your existing GitHub CLI authentication.</p><Card className="shadow-none"><CardContent>{githubError ? <p role="alert">GitHub status unavailable: {githubError}</p> : github === null ? "Checking GitHub CLI…" : <><p>{github.installed ? "GitHub CLI detected" : "GitHub CLI unavailable"}</p><p className="text-sm text-muted-foreground">{github.message}</p>{!github.installed && <p className="text-sm text-muted-foreground">Install the GitHub CLI to use GitHub features.</p>}{github.installed && !github.authenticated && <p className="text-sm text-muted-foreground">Run <code>gh auth login</code> to sign in.</p>}{github.authenticated && github.username && <p className="text-sm text-muted-foreground">Signed in as {github.username}</p>}</>}</CardContent></Card></section>}
           </div>
         </main>
       </div>
