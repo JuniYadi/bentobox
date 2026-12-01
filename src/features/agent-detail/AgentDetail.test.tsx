@@ -457,7 +457,7 @@ describe("[ADR-0017.D2] control enablement matrix and permissions", () => {
     expect(getPermissionResolution(events, "req-2")).toBeNull();
   });
 
-  test("Allow and Deny are enabled for pending permissions, and resolved permissions render resolution badge", () => {
+  test("[ADR-0029.D2] pending permissions offer actions and resolved permissions disappear", () => {
     const pendingEvents: DbEvent[] = [
       {
         id: 30,
@@ -513,8 +513,37 @@ describe("[ADR-0017.D2] control enablement matrix and permissions", () => {
         events={resolvedEvents}
       />
     );
-    expect(resolvedHtml).toContain("PERMISSION RESOLVED");
-    expect(resolvedHtml).toContain("allow");
+    expect(resolvedHtml).not.toContain("PERMISSION REQUIRED");
+    expect(resolvedHtml).not.toContain("PERMISSION RESOLVED");
+  });
+
+  test("[ADR-0027.D3] permission previews show the recorded diff with safety warnings", () => {
+    const events: DbEvent[] = [{ id: 50, session_id: 42, task_id: null, kind: "permission_request", created_at: "2026-11-28T14:19:00Z", payload: { plan_task_id: "task-1", request_id: "preview", proposed_diffs: [{ path: "src/file.ts", diff: "-old\n+new", line_endings_incomplete: true }], proposed_diffs_truncated: true } }];
+    const html = renderToStaticMarkup(<AgentDetailView session={sampleSession} plan={samplePlan} task={sampleTask} onBack={() => {}} events={events} />);
+    expect(html).toContain("View diff");
+    expect(html).toContain("src/file.ts");
+    expect(html).toContain("+new");
+    expect(html).toContain("omitted due to size limits");
+    expect(html).toContain("line endings");
+    expect(html).toContain("Inspect the original proposed changes before allowing");
+  });
+
+  test("[ADR-0029.D2] another task resolving the same request id does not dismiss or disable this request", () => {
+    const events: DbEvent[] = [
+      { id: 51, session_id: 42, task_id: null, kind: "permission_request", created_at: "2026-11-28T14:19:00Z", payload: { plan_task_id: "task-1", request_id: "shared", operation: "Write", can_allow: true } },
+      { id: 52, session_id: 42, task_id: null, kind: "permission_resolved", created_at: "2026-11-28T14:19:01Z", payload: { plan_task_id: "another-task", request_id: "shared", decision: "allow" } },
+    ];
+    const html = renderToStaticMarkup(<AgentDetailView session={sampleSession} plan={samplePlan} task={sampleTask} onBack={() => {}} events={events} />);
+    expect(html).toContain("PERMISSION REQUIRED");
+    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*aria-label="Allow"/);
+  });
+
+  test("[ADR-0029.D2] permission previews disclose escaped controls and redaction", () => {
+    const events: DbEvent[] = [{ id: 53, session_id: 42, task_id: null, kind: "permission_request", created_at: "2026-11-28T14:19:00Z", payload: { plan_task_id: "task-1", request_id: "escaped", proposed_diffs: [{ path: "src/\u202efile", diff: "+[REDACTED]" }] } }];
+    const html = renderToStaticMarkup(<AgentDetailView session={sampleSession} plan={samplePlan} task={sampleTask} onBack={() => {}} events={events} />);
+    expect(html).toContain("src/\\u202efile");
+    expect(html).toContain("Special characters in the preview are shown using escapes");
+    expect(html).toContain("Preview contains redacted content");
   });
 
   test("disabled reason shows visibly when can_allow or can_deny is false", () => {

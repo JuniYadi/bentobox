@@ -1,9 +1,12 @@
 // @adr ADR-0003.D1
 // @adr ADR-0026.D1
+// @adr ADR-0030.D4
 use crate::db::Store;
 use tauri::State;
 // @adr ADR-0035.D4
 // @adr ADR-0038.D2
+// @adr ADR-0038.D6
+pub(crate) mod adoption;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,6 +18,7 @@ pub struct Worktree {
     pub path: String,
     pub branch: Option<String>,
     pub task_id: Option<String>,
+    pub instance: Option<String>,
     pub updated_at_secs: Option<u64>,
 }
 
@@ -43,10 +47,17 @@ pub struct CreateWorktreeResult {
 }
 
 // Read both pipes concurrently so a verbose Git process cannot block on a full pipe.
-fn git_output(repo: &Path, args: &[&str], missing_ref_ok: bool) -> Result<Option<String>, String> {
+struct GitExecResult {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+fn git_exec(repo: &Path, args: &[&str]) -> Result<GitExecResult, String> {
     let mut child = Command::new("git")
         .current_dir(repo)
         .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -68,11 +79,19 @@ fn git_output(repo: &Path, args: &[&str], missing_ref_ok: bool) -> Result<Option
     };
     let output = out.join().map_err(|_| "Could not read git output")?.map_err(|e| e.to_string())?;
     let errors = err.join().map_err(|_| "Could not read git errors")?.map_err(|e| e.to_string())?;
-    if !status.success() {
-        if missing_ref_ok && status.code() == Some(1) && errors.is_empty() { return Ok(None); }
-        return Err(format!("Git command failed: {}", String::from_utf8_lossy(&errors).trim()));
+    let stdout = String::from_utf8(output).map_err(|_| "Git returned non-UTF-8 output".to_string())?;
+    let stderr = String::from_utf8(errors).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    Ok(GitExecResult { status, stdout, stderr })
+}
+
+// Read both pipes concurrently so a verbose Git process cannot block on a full pipe.
+fn git_output(repo: &Path, args: &[&str], missing_ref_ok: bool) -> Result<Option<String>, String> {
+    let res = git_exec(repo, args)?;
+    if !res.status.success() {
+        if missing_ref_ok && res.status.code() == Some(1) && res.stderr.is_empty() { return Ok(None); }
+        return Err(format!("Git command failed: {}", res.stderr.trim()));
     }
-    String::from_utf8(output).map(Some).map_err(|_| "Git returned non-UTF-8 output".into())
+    Ok(Some(res.stdout))
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -123,6 +142,46 @@ fn is_managed(root: &Path, item: &Worktree) -> bool {
 
 static CREATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+#[derive(Debug)]
+pub(crate) struct RepoLock { _file: std::fs::File, common: PathBuf }
+#[derive(Debug)]
+pub(crate) struct TaskLease { _file: std::fs::File, common: PathBuf, task_id: String }
+
+/// Serialize cooperating BentoBox worktree operations across processes.
+/// @adr ADR-0003.D1
+pub(crate) fn lock_repository(repo: &Path) -> Result<RepoLock, String> {
+    let common = git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .map_err(|e| format!("Not a Git repository or Git is unavailable: {e}"))?;
+    let common = Path::new(common.trim_end_matches(['\r', '\n'])).canonicalize().map_err(|e| e.to_string())?;
+    let path = common.join("bentobox-worktree.lock");
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(|e| format!("Cannot open worktree lock: {e}"))?;
+    let deadline = Instant::now() + Duration::from_secs(35);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(RepoLock { _file: file, common }),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err("Worktree operation already in progress or cannot be locked: WouldBlock".into());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(format!("Worktree operation already in progress or cannot be locked: {error}")),
+        }
+    }
+}
+
+/// A process-held lease prevents cooperating processes from operating on a running task.
+/// @adr ADR-0003.D1
+pub(crate) fn lock_task(repo: &Path, task_id: &str) -> Result<TaskLease, String> {
+    validate_task_id(task_id)?;
+    let common = git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common = Path::new(common.trim_end_matches(['\r', '\n'])).canonicalize().map_err(|e| e.to_string())?;
+    let path = common.join(format!("bentobox-task-{task_id}.lock"));
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(|e| format!("Cannot open task lease: {e}"))?;
+    file.try_lock().map_err(|e| format!("Worktree for task {task_id} is in use or cannot be locked: {e}. Review it in Settings > Worktrees."))?;
+    Ok(TaskLease { _file: file, common, task_id: task_id.to_owned() })
+}
+
 fn list_all(repo: &Path) -> Result<Vec<Worktree>, String> {
     let output = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
     let mut result = Vec::new();
@@ -132,7 +191,7 @@ fn list_all(repo: &Path) -> Result<Vec<Worktree>, String> {
             if let Some(item) = current.take() { result.push(item); }
             let task_id = Path::new(path).file_name().and_then(|n| n.to_str()).map(|s| s.to_owned());
             let metadata_time = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
-            current = Some(Worktree { path: path.to_owned(), branch: None, task_id, updated_at_secs: metadata_time });
+            current = Some(Worktree { path: path.to_owned(), branch: None, task_id, instance: None, updated_at_secs: metadata_time });
         } else if let Some(branch) = field.strip_prefix("branch refs/heads/") {
             if let Some(item) = current.as_mut() { item.branch = Some(branch.to_owned()); }
         }
@@ -140,12 +199,258 @@ fn list_all(repo: &Path) -> Result<Vec<Worktree>, String> {
     if let Some(item) = current { result.push(item); }
     Ok(result)
 }
+// A linked worktree's administrative directory must point back to its own
+// .git file. A redirected .git file must never redirect our metadata writes.
+fn linked_worktree_git_dir(path: &Path) -> Result<PathBuf, String> {
+    let dir = git(path, &["rev-parse", "--absolute-git-dir"])?;
+    let dir = Path::new(dir.trim_end_matches(['\r', '\n'])).canonicalize().map_err(|e| e.to_string())?;
+    let common = git(path, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common = Path::new(common.trim_end_matches(['\r', '\n'])).canonicalize().map_err(|e| e.to_string())?;
+    if dir.parent() != Some(common.join("worktrees").as_path()) { return Err("Worktree Git directory is not a registered linked worktree".into()); }
+    let backlink = std::fs::read_to_string(dir.join("gitdir")).map_err(|e| format!("Cannot read worktree Git backlink: {e}"))?;
+    let backlink = Path::new(backlink.trim_end_matches(['\r', '\n']));
+    let dot_git = path.join(".git");
+    let metadata = std::fs::symlink_metadata(&dot_git).map_err(|e| e.to_string())?;
+    let backlink_parent = backlink.parent().ok_or("Invalid worktree Git backlink")?.canonicalize().map_err(|e| e.to_string())?;
+    let worktree = path.canonicalize().map_err(|e| e.to_string())?;
+    if !metadata.file_type().is_file() || backlink.file_name() != Some(std::ffi::OsStr::new(".git"))
+        || backlink_parent != worktree {
+        return Err("Worktree Git directory points to another worktree".into());
+    }
+    Ok(dir)
+}
+
+fn claim_marker(path: &Path) -> Result<PathBuf, String> {
+    Ok(linked_worktree_git_dir(path)?.join("bentobox-claim"))
+}
+
+fn instance_marker(path: &Path) -> Result<PathBuf, String> {
+    Ok(linked_worktree_git_dir(path)?.join("bentobox-instance"))
+}
+
+// Called under the repository lock; removal never creates markers.
+fn issue_instance(path: &Path) -> Result<String, String> {
+    use std::io::Write;
+    let marker = instance_marker(path)?;
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&marker) {
+        Ok(mut file) => file.write_all(uuid::Uuid::new_v4().to_string().as_bytes()).map_err(|e| format!("Cannot write worktree instance: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {},
+        Err(e) => return Err(format!("Cannot create worktree instance: {e}")),
+    }
+    let value = std::fs::read_to_string(marker).map_err(|e| format!("Cannot read worktree instance: {e}"))?;
+    uuid::Uuid::parse_str(&value).map_err(|_| "Invalid worktree instance marker")?;
+    Ok(value)
+}
+
+fn verify_instance(repo: &Path, task_id: &str, path: &Path, instance: &str) -> Result<(), String> {
+    let changed = || "Worktree replaced since confirmation".to_string();
+    if task_worktree(repo, task_id).map_err(|_| changed())?.as_deref() != Some(path) { return Err(changed()); }
+    let common = |dir: &Path| -> Result<PathBuf, String> {
+        let value = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        Path::new(value.trim_end_matches(['\r', '\n'])).canonicalize().map_err(|e| e.to_string())
+    };
+    if common(repo).map_err(|_| changed())? != common(path).map_err(|_| changed())? { return Err(changed()); }
+    let marker = instance_marker(path).map_err(|_| changed())?;
+    if instance.is_empty() || std::fs::read_to_string(marker).ok().as_deref() != Some(instance) { return Err(changed()); }
+    Ok(())
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ConfirmedWorktree { pub path: String, pub instance: String }
+
+fn require_claim(path: &Path, claim: &str) -> Result<(), String> {
+    if uuid::Uuid::parse_str(claim).is_err() { return Err("Invalid worktree claim".into()); }
+    let marker = claim_marker(path)?;
+    match existing_adoption_marker(&marker, claim) {
+        Ok(true) => Ok(()),
+        _ => Err(format!("Worktree at {} belongs to another task or has unknown ownership; manage it in Settings > Worktrees", path.display())),
+    }
+}
+
+fn existing_adoption_marker(marker: &Path, claim: &str) -> Result<bool, String> {
+    let metadata = match std::fs::symlink_metadata(marker) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("Cannot inspect worktree claim: {error}")),
+    };
+    if !metadata.file_type().is_file() || metadata.len() != claim.len() as u64 || claim.len() >= 64 {
+        return Err("Worktree claim marker conflicts with existing evidence".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(marker).map_err(|e| format!("Cannot read worktree claim: {e}"))?;
+    let opened = file.metadata().map_err(|e| format!("Cannot inspect worktree claim: {e}"))?;
+    if !opened.is_file() || opened.file_type().is_symlink() || opened.len() != claim.len() as u64 { return Err("Worktree claim marker conflicts with existing evidence".into()); }
+    let mut bytes = [0u8; 64];
+    let mut reader = file.take((claim.len() + 1) as u64);
+    let mut size = 0;
+    loop {
+        let count = reader.read(&mut bytes[size..]).map_err(|e| format!("Cannot read worktree claim: {e}"))?;
+        if count == 0 { break; }
+        size += count;
+    }
+    if &bytes[..size] != claim.as_bytes() { return Err("Worktree claim marker conflicts with existing evidence".into()); }
+    Ok(true)
+}
+
+#[cfg(test)]
+fn publish_adoption_marker(path: &Path, claim: &str) -> Result<(), String> {
+    publish_marker_at(&claim_marker(path)?, claim)
+}
+
+fn sync_claim_directory(parent: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    std::fs::File::open(parent).and_then(|dir| dir.sync_all()).map_err(|e| format!("Cannot sync worktree claim directory: {e}"))?;
+    #[cfg(not(unix))]
+    let _ = parent;
+    Ok(())
+}
+
+fn publish_marker_at(marker: &Path, claim: &str) -> Result<(), String> {
+    use std::io::Write;
+    if uuid::Uuid::parse_str(claim).is_err() { return Err("Invalid worktree claim".into()); }
+    let parent = marker.parent().ok_or("Invalid worktree marker path")?;
+    if existing_adoption_marker(marker, claim)? { return sync_claim_directory(parent); }
+    let temporary = parent.join(format!(".bentobox-claim-{}", uuid::Uuid::new_v4()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)
+        .map_err(|e| format!("Cannot create temporary worktree claim: {e}"))?;
+    let result = (|| {
+        file.write_all(claim.as_bytes()).map_err(|e| format!("Cannot write worktree claim: {e}"))?;
+        file.sync_all().map_err(|e| format!("Cannot sync worktree claim: {e}"))?;
+        match std::fs::hard_link(&temporary, &marker) {
+            Ok(()) => sync_claim_directory(parent),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if existing_adoption_marker(marker, claim)? { sync_claim_directory(parent) } else { Err("Worktree claim marker disappeared during publication".into()) }
+            }
+            Err(e) => Err(format!("Cannot publish worktree claim: {e}")),
+        }
+    })();
+    drop(file);
+    let _ = std::fs::remove_file(&temporary);
+    result
+}
+
+/// Confirmed inputs must be kept in memory and used while holding both worktree locks.
+pub(crate) struct AdoptionEvidence<'a> {
+    pub session_id: i64,
+    pub incarnation: &'a str,
+    pub revision: u64,
+    pub task_id: &'a str,
+    pub task_status: &'a str,
+    pub path: &'a Path,
+    pub instance: &'a str,
+    pub head: &'a str,
+    pub recorded_baseline: Option<&'a str>,
+    pub baseline: &'a str,
+    pub claim: &'a str,
+}
+
+fn verify_adoption_evidence(repo: &Path, evidence: &AdoptionEvidence<'_>) -> Result<PathBuf, String> {
+    if uuid::Uuid::parse_str(evidence.instance).is_err() || uuid::Uuid::parse_str(evidence.claim).is_err() {
+        return Err("Invalid worktree identity evidence".into());
+    }
+    verify_instance(repo, evidence.task_id, evidence.path, evidence.instance)?;
+    if resolve_commit(evidence.path, "HEAD")? != evidence.head { return Err("Worktree HEAD changed since confirmation".into()); }
+    if resolve_commit(repo, evidence.baseline)? != evidence.baseline { return Err("Invalid worktree baseline".into()); }
+    git(repo, &["merge-base", "--is-ancestor", evidence.baseline, evidence.head])
+        .map_err(|_| "Worktree baseline is not an ancestor of HEAD".to_string())?;
+    let marker = claim_marker(evidence.path)?;
+    existing_adoption_marker(&marker, evidence.claim)?;
+    Ok(marker)
+}
+
+pub(crate) struct PreparedAdoption<'a> {
+    evidence: &'a AdoptionEvidence<'a>,
+    marker: PathBuf,
+    marker_present: bool,
+    workspace: String,
+    sessions: Vec<(i64, String)>,
+    contenders: Vec<i64>,
+    snapshot: Option<&'a str>,
+    status: Option<&'a str>,
+    evidence_kind: Option<&'a str>,
+    evidence_revision: Option<u64>,
+}
+
+impl<'a> PreparedAdoption<'a> {
+    pub(crate) fn evidence(&self) -> &AdoptionEvidence<'a> { self.evidence }
+    pub(crate) fn workspace(&self) -> &str { &self.workspace }
+    pub(crate) fn marker_present(&self) -> bool { self.marker_present }
+    pub(crate) fn sessions(&self) -> &[(i64, String)] { &self.sessions }
+    pub(crate) fn snapshot(&self) -> Option<&str> { self.snapshot }
+    pub(crate) fn evidence_kind(&self) -> Option<&str> { self.evidence_kind }
+    pub(crate) fn evidence_revision(&self) -> Option<u64> { self.evidence_revision }
+    pub(crate) fn contenders(&self) -> &[i64] { &self.contenders }
+}
+
+pub(crate) fn publish_prepared_adoption(prepared: &PreparedAdoption<'_>) -> Result<(), String> {
+    publish_marker_at(&prepared.marker, prepared.evidence.claim)
+}
+
+pub(crate) fn revalidate_prepared_adoption(prepared: &PreparedAdoption<'_>) -> Result<(), String> {
+    let marker = verify_adoption_evidence(Path::new(&prepared.workspace), prepared.evidence)?;
+    if marker != prepared.marker || existing_adoption_marker(&marker, prepared.evidence.claim)? != prepared.marker_present {
+        return Err("Worktree ownership evidence changed since confirmation".into());
+    }
+    if let Some(status) = prepared.status {
+        if git(prepared.evidence.path, &["status", "--porcelain", "-z", "--untracked-files=all"])? != status {
+            return Err("Worktree activity changed since confirmation".into());
+        }
+    }
+    if prepared.evidence_kind == Some("legacyIncarnationUnknown") && !prepared.marker_present {
+        return Err("Legacy evidence has no matching marker".into());
+    }
+    Ok(())
+}
+
+/// Holds both guards through verification, marker publication and the database commit.
+pub(crate) fn adopt_worktree_core<'a>(store: &Store, repo: &Path, evidence: &'a AdoptionEvidence<'a>, lease: &TaskLease, lock: &RepoLock) -> Result<(), String> {
+    adopt_worktree_core_snapshot(store, repo, evidence, lease, lock, None, None, None, None, None)
+}
+
+fn adopt_worktree_core_snapshot<'a>(store: &Store, repo: &Path, evidence: &'a AdoptionEvidence<'a>, lease: &TaskLease, lock: &RepoLock, snapshot: Option<&'a str>, status: Option<&'a str>, evidence_kind: Option<&'a str>, evidence_revision: Option<u64>, expected_marker: Option<bool>) -> Result<(), String> {
+    if lease.common != lock.common || lease.task_id != evidence.task_id { return Err("Worktree guards do not match adoption".into()); }
+    let common = git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common = Path::new(common.trim_end_matches(['\r', '\n'])).canonicalize().map_err(|e| e.to_string())?;
+    if common != lock.common { return Err("Repository guard does not match adoption".into()); }
+    let workspace = store.adoption_workspace(evidence.session_id)?;
+    let root = managed_root(repo)?;
+    if managed_root(Path::new(&workspace))? != root { return Err("Session belongs to another repository".into()); }
+    let sessions = store.adoption_sessions()?;
+    let contenders = sessions.iter().filter(|(id, path)| *id != evidence.session_id && managed_root(Path::new(path)).map_or(true, |candidate| candidate == root)).map(|(id, _)| *id).collect();
+    let marker = verify_adoption_evidence(repo, evidence)?;
+    let marker_present = existing_adoption_marker(&marker, evidence.claim)?;
+    if expected_marker.is_some_and(|expected| expected != marker_present) { return Err("Worktree ownership evidence changed since confirmation".into()); }
+    let prepared = PreparedAdoption { evidence, marker, marker_present, workspace, sessions, contenders, snapshot, status, evidence_kind, evidence_revision };
+    store.commit_prepared_adoption(&prepared)
+}
+
+pub(crate) fn create_claimed(repo: &Path, task_id: &str, base_branch: &str, base: Option<&Path>, max_parallel: usize, projects: &[PathBuf], claim: &str) -> Result<Option<CreateWorktreeResult>, String> {
+    create_configured_inner(repo, task_id, base_branch, true, base, max_parallel, projects, Some(claim))
+}
+
 
 pub(crate) fn create_configured(repo: &Path, task_id: &str, base_branch: &str, enabled: bool, base: Option<&Path>, max_parallel: usize, projects: &[PathBuf]) -> Result<Option<CreateWorktreeResult>, String> {
+    create_configured_inner(repo, task_id, base_branch, enabled, base, max_parallel, projects, None)
+}
+
+fn create_configured_inner(repo: &Path, task_id: &str, base_branch: &str, enabled: bool, base: Option<&Path>, max_parallel: usize, projects: &[PathBuf], claim: Option<&str>) -> Result<Option<CreateWorktreeResult>, String> {
     if !enabled { return Ok(None); }
     validate_task_id(task_id)?;
     validate_branch(base_branch)?;
     let _creation = CREATE_LOCK.lock().map_err(|_| "Worktree creation lock poisoned")?;
+    let _repository_lock = lock_repository(repo)?;
     let default_root = managed_root(repo)?;
     let root = match base {
         Some(base) => base.canonicalize().map_err(|e| format!("Cannot resolve worktree base directory: {e}"))?.join(".bentobox-worktrees").join(default_root.file_name().ok_or("Cannot determine project name")?),
@@ -160,10 +465,15 @@ pub(crate) fn create_configured(repo: &Path, task_id: &str, base_branch: &str, e
     if branch_exists {
         if let Some(item) = worktrees.iter().find(|item| item.branch.as_deref() == Some(&branch)) {
             if is_managed(&default_root, item) {
-                return Ok(Some(CreateWorktreeResult { worktree: item.clone(), warnings: Vec::new(), created_branch: false }));
+                let claim = claim.ok_or_else(|| format!("Branch {branch} is already checked out at {}", item.path))?;
+                require_claim(Path::new(&item.path), claim)?;
+                let mut worktree = item.clone();
+                worktree.instance = issue_instance(Path::new(&item.path)).ok();
+                return Ok(Some(CreateWorktreeResult { worktree, warnings: Vec::new(), created_branch: false }));
             }
             return Err(format!("Branch {branch} is already checked out at {}", item.path));
         }
+        return Err(format!("Branch {branch} already exists without a verifiable worktree; manage it in Settings > Worktrees"));
     }
     let mut count = worktrees.iter().filter(|item| is_managed(&default_root, item)).count();
     let mut seen = std::collections::HashSet::from([default_root.clone()]);
@@ -190,9 +500,21 @@ pub(crate) fn create_configured(repo: &Path, task_id: &str, base_branch: &str, e
             Err(error) => return Err(format!("Cannot read worktree ownership marker: {error}")),
         }
     }
-    if branch_exists { git(repo, &["worktree", "add", "--", path_str, &branch])?; }
-    else { git(repo, &["worktree", "add", "-b", &branch, "--", path_str, base_branch])?; }
-    Ok(Some(CreateWorktreeResult { worktree: Worktree { path: path_str.to_owned(), branch: Some(branch), task_id: Some(task_id.to_string()), updated_at_secs: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()) }, warnings, created_branch: !branch_exists }))
+    git(repo, &["worktree", "add", "-b", &branch, "--", path_str, base_branch])?;
+    let instance = issue_instance(&path).map_err(|error| format!("{error}; worktree preserved at {path_str}"))?;
+    if let Some(claim) = claim {
+        let write_claim = claim_marker(&path).and_then(|marker| publish_marker_at(&marker, claim));
+        if let Err(error) = write_claim {
+            let rollback = verify_instance(repo, task_id, &path, &instance)
+                .and_then(|()| remove(repo, task_id, false, true))
+                .and_then(|()| git(repo, &["branch", "-D", "--", &branch]).map(|_| ()));
+            return match rollback {
+                Ok(()) => Err(error),
+                Err(rollback_error) => Err(format!("{error}; could not roll back worktree at {path_str}: {rollback_error}")),
+            };
+        }
+    }
+    Ok(Some(CreateWorktreeResult { worktree: Worktree { path: path_str.to_owned(), branch: Some(branch), task_id: Some(task_id.to_string()), instance: Some(instance), updated_at_secs: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()) }, warnings, created_branch: !branch_exists }))
 }
 
 #[cfg(test)]
@@ -200,10 +522,94 @@ pub(crate) fn create(repo: &Path, task_id: &str, base_branch: &str, enabled: boo
     create_configured(repo, task_id, base_branch, enabled, None, usize::MAX, &[])
 }
 
-fn list(repo: &Path, enabled: bool) -> Result<Vec<Worktree>, String> {
+fn list_unlocked(repo: &Path, enabled: bool) -> Result<Vec<Worktree>, String> {
     if !enabled { return Ok(Vec::new()); }
     let root = managed_root(repo)?;
-    Ok(list_all(repo)?.into_iter().filter(|item| is_managed(&root, item)).collect())
+    Ok(list_all(repo)?.into_iter().filter(|item| is_managed(&root, item)).map(|mut item| {
+        item.instance = issue_instance(Path::new(&item.path)).ok();
+        item
+    }).collect())
+}
+
+fn list(repo: &Path, enabled: bool) -> Result<Vec<Worktree>, String> {
+    if !enabled { return Ok(Vec::new()); }
+    let _lock = lock_repository(repo)?;
+    list_unlocked(repo, enabled)
+}
+
+// Open directories relative to their parent with NOFOLLOW so concurrent
+// replacements cannot redirect traversal through a symlink.
+#[cfg(unix)]
+fn directory_usage(root: &Path) -> std::io::Result<u64> {
+    use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
+
+    const MAX_DEPTH: usize = 128;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    // Resolve existing ancestor aliases first, then walk the resolved path by
+    // descriptor so a later ancestor replacement cannot redirect the scan.
+    let parent = root.parent().ok_or_else(|| std::io::Error::other("Worktree has no parent"))?.canonicalize()?;
+    let name = root.file_name().ok_or_else(|| std::io::Error::other("Worktree has no name"))?;
+    let mut parent_fd = fs::open("/", flags, Mode::empty())?;
+    for component in parent.components() {
+        match component {
+            std::path::Component::RootDir => (),
+            std::path::Component::Normal(part) => parent_fd = fs::openat(&parent_fd, part, flags, Mode::empty())?,
+            _ => return Err(std::io::Error::other("Invalid worktree parent")),
+        }
+    }
+    let root = fs::openat(&parent_fd, name, flags, Mode::empty())?;
+    let mut dirs = vec![Dir::new(root)?];
+    let mut total = 0u64;
+    loop {
+        let depth = dirs.len();
+        let Some(dir) = dirs.last_mut() else { break; };
+        let Some(entry) = dir.read() else { dirs.pop(); continue; };
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(rustix::io::Errno::NOENT) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let name = entry.file_name();
+        if name.to_bytes() == b"." || name.to_bytes() == b".." { continue; }
+        let fd = dir.fd()?;
+        let metadata = match fs::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(metadata) => metadata,
+            Err(rustix::io::Errno::NOENT) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let kind = FileType::from_raw_mode(metadata.st_mode);
+        if kind.is_dir() {
+            if depth >= MAX_DEPTH {
+                return Err(std::io::Error::other("Worktree directory nesting limit exceeded"));
+            }
+            let child = match fs::openat(fd, name, flags, Mode::empty()) {
+                Ok(child) => child,
+                Err(rustix::io::Errno::NOENT) => continue,
+                Err(error) => return Err(error.into()),
+            };
+            dirs.push(Dir::new(child)?);
+        } else if kind.is_file() {
+            let size = u64::try_from(metadata.st_size).map_err(|_| std::io::Error::other("Invalid file size"))?;
+            total = total.checked_add(size).ok_or_else(|| std::io::Error::other("Worktree usage overflow"))?;
+        }
+    }
+    Ok(total)
+}
+
+#[cfg(not(unix))]
+fn directory_usage(_root: &Path) -> std::io::Result<u64> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Worktree usage is unavailable on this platform"))
+}
+
+fn managed_worktree_usage(repo: &Path, path: &Path) -> Result<Option<u64>, String> {
+    if !cfg!(unix) { return Ok(None); }
+    let root = managed_root(repo)?;
+    let managed = list_all(repo)?.into_iter().any(|item| Path::new(&item.path) == path && is_managed(&root, &item));
+    if !managed { return Ok(None); }
+    let bytes = directory_usage(path).map_err(|error| format!("Cannot measure worktree {}: {error}", path.display()))?;
+    // JavaScript numbers cannot represent larger integer byte counts exactly.
+    if bytes > 9_007_199_254_740_991 { return Err("Worktree usage exceeds the supported size".into()); }
+    Ok(Some(bytes))
 }
 
 fn remove(repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), String> {
@@ -213,6 +619,8 @@ fn remove(repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), 
     let branch = format!("bentobox/{task_id}");
     let item = list_all(repo)?.into_iter().find(|item| item.branch.as_deref() == Some(&branch) && is_managed(&root, item)).ok_or("Managed worktree not found")?;
     let path_str = item.path.as_str();
+    let status = git(Path::new(path_str), &["status", "--porcelain", "--ignored", "--untracked-files=all"])?;
+    if status.lines().any(|line| line.starts_with("!! ")) { return Err(format!("worktree has ignored files; preserved at {path_str}")); }
     // Git itself checks tracked and untracked changes atomically with its removal operation.
     if force { git(repo, &["worktree", "remove", "--force", "--", path_str])?; }
     else { git(repo, &["worktree", "remove", "--", path_str])?; }
@@ -265,22 +673,17 @@ pub fn merge_worktree(repo: &Path, task_id: &str, base_branch: &str) -> Result<M
     if !branch_exists {
         return Err(format!("Task branch {branch} does not exist"));
     }
-    // Preflight using git merge-tree base_branch branch
-    let precheck = git_output(repo, &["merge-tree", base_branch, &branch], false);
-    match precheck {
-        Err(e) => {
-            return Ok(MergeWorktreeResult {
-                success: false,
-                message: format!("Merge precheck failed with conflict: {e}"),
-            });
-        }
-        Ok(Some(output)) if output.contains("<<<<<<<") || output.contains("conflict") => {
-            return Ok(MergeWorktreeResult {
-                success: false,
-                message: "Merge precheck detected conflicts with target branch".to_string(),
-            });
-        }
-        _ => {}
+    // Preflight using git merge-tree base_branch branch.
+    let precheck = git_exec(repo, &["merge-tree", base_branch, &branch])?;
+    let combined = format!("{}\n{}", precheck.stdout, precheck.stderr);
+    if combined.contains("<<<<<<<") || combined.contains("conflict") || combined.contains("CONFLICT") {
+        return Ok(MergeWorktreeResult {
+            success: false,
+            message: "Merge precheck detected conflicts with target branch".to_string(),
+        });
+    }
+    if !precheck.status.success() {
+        return Err(format!("Merge precheck failed: Git command failed: {}", precheck.stderr.trim()));
     }
     // Check current branch of main repo
     let current_branch = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
@@ -323,6 +726,15 @@ pub(crate) fn cleanup(repo: &Path, task_id: &str, data_dir: &Path, preserve_comm
     if porcelain.lines().any(|line| line.starts_with("!! ")) {
         return Err(format!("worktree has ignored files; preserved at {}", path.display()));
     }
+    for line in porcelain.lines() {
+        if line.starts_with("?? ") {
+            let rel = line.strip_prefix("?? ").unwrap().trim();
+            let untracked_path = path.join(rel);
+            if untracked_path.is_dir() && (untracked_path.join(".git").exists() || untracked_path.join(".git").is_file()) {
+                return Err(format!("worktree has untracked nested repository at {}; preserved at {}", rel, path.display()));
+            }
+        }
+    }
     let dirty = !porcelain.lines().all(|line| line.trim().is_empty());
     let backup_dir = data_dir.join("worktree-backups");
     let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
@@ -352,6 +764,20 @@ pub(crate) fn task_worktree(repo: &Path, task_id: &str) -> Result<Option<PathBuf
     let root = managed_root(repo)?;
     let branch = format!("bentobox/{task_id}");
     Ok(list_all(repo)?.into_iter().find(|item| item.branch.as_deref() == Some(&branch) && is_managed(&root, item)).map(|item| PathBuf::from(item.path)))
+}
+
+/// Resolve only a worktree whose marker matches the current plan's backend claim.
+/// @adr ADR-0003.D1
+pub(crate) fn session_worktree(store: &Store, session_id: i64, repo: &Path, task_id: &str) -> Result<Option<PathBuf>, String> {
+    let session = store.list_sessions()?.into_iter().find(|session| session.id == session_id).ok_or("unknown session")?;
+    if managed_root(Path::new(&session.workspace_path))? != managed_root(repo)? { return Err("session belongs to another repository".into()); }
+    let raw = store.load_plan(session_id)?.ok_or("session has no plan")?;
+    let plan: crate::session::Plan = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let claim = store.worktree_claim(session_id, plan.revision, task_id, false)?.ok_or("worktree ownership is unknown")?;
+    if !store.worktree_claim_established(session_id, plan.revision, task_id)? { return Err("worktree ownership was never established".into()); }
+    let path = task_worktree(repo, task_id)?;
+    if let Some(path) = &path { require_claim(path, &claim)?; }
+    Ok(path)
 }
 
 /// Paths with uncommitted (staged, unstaged or untracked) changes in `dir`.
@@ -419,7 +845,7 @@ pub(crate) fn snapshot(repo: &Path) -> Result<String, String> {
     Ok(format!("{}\n{status}\n{:016x}", head.trim(), hasher.finish()))
 }
 pub(crate) fn prune_candidates(repo: &Path, protected: &std::collections::HashSet<String>) -> Result<Vec<Worktree>, String> {
-    Ok(list(repo, true)?.into_iter().filter(|worktree| Path::new(&worktree.path).file_name().and_then(|name| name.to_str()).is_some_and(|id| !protected.contains(id))).collect())
+    Ok(list_unlocked(repo, true)?.into_iter().filter(|worktree| Path::new(&worktree.path).file_name().and_then(|name| name.to_str()).is_some_and(|id| !protected.contains(id))).collect())
 }
 
 #[derive(Debug, Serialize)]
@@ -434,18 +860,22 @@ pub struct PruneResult {
     pub failures: Vec<PruneFailure>,
 }
 
-/// Removes every inactive worktree it can. One worktree failing (for example because it holds ignored files) is reported
-/// and the rest are still processed; only a failure to list the candidates aborts the run.
-pub(crate) fn prune(repo: &Path, protected: &std::collections::HashSet<String>, data_dir: &Path) -> Result<PruneResult, String> {
+/// Removes only the worktree instances explicitly confirmed by the user.
+pub(crate) fn prune(runner: &crate::runner::Runner, repo: &Path, confirmed: &[ConfirmedWorktree], data_dir: &Path) -> Result<PruneResult, String> {
     let mut result = PruneResult::default();
-    for worktree in prune_candidates(repo, protected)? {
-        let outcome = match Path::new(&worktree.path).file_name().and_then(|name| name.to_str()) {
-            Some(task_id) => cleanup(repo, task_id, data_dir, false),
-            None => Err("worktree path has no directory name".to_string()),
-        };
+    for worktree in confirmed {
+        let outcome = (|| {
+            let task_id = Path::new(&worktree.path).file_name().and_then(|name| name.to_str()).ok_or("worktree path has no directory name")?;
+            let _lease = lock_task(repo, task_id)?;
+            let _repository_lock = lock_repository(repo)?;
+            runner.with_lock_guard_prune(repo, task_id, || {
+                verify_instance(repo, task_id, Path::new(&worktree.path), &worktree.instance)?;
+                cleanup(repo, task_id, data_dir, false)
+            })
+        })();
         match outcome {
-            Ok(()) => result.removed.push(worktree.path),
-            Err(error) => result.failures.push(PruneFailure { path: worktree.path, error }),
+            Ok(()) => result.removed.push(worktree.path.clone()),
+            Err(error) => result.failures.push(PruneFailure { path: worktree.path.clone(), error }),
         }
     }
     Ok(result)
@@ -534,9 +964,15 @@ pub(crate) fn launch_editor_for_path(store: &Store, path_str: &str) -> Result<()
 }
 
 #[tauri::command]
-pub async fn open_worktree_in_editor(store: State<'_, Store>, path: String) -> Result<(), String> {
-    let store_clone = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || launch_editor_for_path(&store_clone, &path)).await.map_err(|e| e.to_string())?
+pub async fn open_worktree_in_editor(store: State<'_, Store>, session_id: i64, task_id: String) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = store.list_sessions()?.into_iter().find(|session| session.id == session_id).ok_or("unknown session")?;
+        let repo = Path::new(&session.workspace_path);
+        let _lock = lock_repository(repo)?;
+        let path = session_worktree(&store, session_id, repo, &task_id)?.ok_or("worktree not found")?;
+        launch_editor_for_path(&store, path.to_str().ok_or("worktree path is not UTF-8")?)
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// Why the worktree cannot be opened in an editor; absent when it can.
@@ -558,10 +994,15 @@ pub(crate) fn editor_status_with(store: &Store, path: &str, visual_env: Option<&
 }
 
 #[tauri::command]
-pub async fn worktree_editor_available(store: State<'_, Store>, path: String) -> Result<EditorStatus, String> {
+pub async fn worktree_editor_available(store: State<'_, Store>, session_id: i64, task_id: String) -> Result<EditorStatus, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || editor_status_with(&store, &path, std::env::var("VISUAL").ok().as_deref(), std::env::var("EDITOR").ok().as_deref()))
-        .await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = store.list_sessions()?.into_iter().find(|session| session.id == session_id).ok_or("unknown session")?;
+        let repo = Path::new(&session.workspace_path);
+        let _lock = lock_repository(repo)?;
+        let path = session_worktree(&store, session_id, repo, &task_id)?.ok_or("worktree not found")?;
+        Ok(editor_status_with(&store, path.to_str().ok_or("worktree path is not UTF-8")?, std::env::var("VISUAL").ok().as_deref(), std::env::var("EDITOR").ok().as_deref()))
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -576,8 +1017,39 @@ pub async fn list_worktrees(repo_path: String, enabled: bool) -> Result<Vec<Work
     tauri::async_runtime::spawn_blocking(move || list(Path::new(&repo_path), enabled)).await.map_err(|e| e.to_string())?
 }
 
-pub(crate) fn guarded_remove(runner: &crate::runner::Runner, repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), String> {
-    runner.with_lock_guard_task(repo, task_id, || remove(repo, task_id, force, enabled))
+/// @adr ADR-0003.D1
+#[tauri::command]
+pub async fn worktree_disk_usage(repo_path: String, path: String) -> Result<Option<u64>, String> {
+    tauri::async_runtime::spawn_blocking(move || managed_worktree_usage(Path::new(&repo_path), Path::new(&path)))
+        .await.map_err(|error| format!("Worktree usage task failed: {error}"))?
+}
+
+/// @adr ADR-0038.D2
+#[tauri::command]
+pub async fn list_session_worktrees(store: State<'_, Store>, repo_path: String, session_id: i64) -> Result<Vec<Worktree>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = Path::new(&repo_path);
+        let _repository_lock = lock_repository(repo)?;
+        let mut owned = Vec::new();
+        for item in list_unlocked(repo, true)? {
+            if let Some(task_id) = item.task_id.as_deref() {
+                if session_worktree(&store, session_id, repo, task_id).ok().flatten().as_deref() == Some(Path::new(&item.path)) { owned.push(item); }
+            }
+        }
+        Ok(owned)
+    }).await.map_err(|e| e.to_string())?
+}
+
+pub(crate) fn guarded_remove(runner: &crate::runner::Runner, repo: &Path, task_id: &str, path: &Path, instance: &str, force: bool, enabled: bool) -> Result<(), String> {
+    if !enabled { return Ok(()); }
+    let _task_lock = lock_task(repo, task_id)?;
+    let _repository_lock = lock_repository(repo)?;
+    runner.with_lock_guard_prune(repo, task_id, || {
+        verify_instance(repo, task_id, path, instance)?;
+        if force { return Err("Forced removal without a backup is unavailable; use Prune inactive worktrees to back up changes first".into()); }
+        remove(repo, task_id, force, enabled)
+    })
 }
 
 pub(crate) fn guarded_merge(runner: &crate::runner::Runner, repo: &Path, task_id: &str, base: &str) -> Result<MergeWorktreeResult, String> {
@@ -599,12 +1071,10 @@ pub(crate) fn guarded_discard(runner: &crate::runner::Runner, repo: &Path, task_
 }
 
 #[tauri::command]
-pub async fn remove_worktree(app: tauri::AppHandle, repo_path: String, task_id: String, force: bool, enabled: bool) -> Result<(), String> {
+pub async fn remove_worktree(app: tauri::AppHandle, repo_path: String, task_id: String, path: String, instance: String, force: bool, enabled: bool) -> Result<(), String> {
     use tauri::Manager;
-    let runner = app.try_state::<crate::runner::Runner>().ok_or("Runner unavailable; cannot remove worktree safely")?.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        guarded_remove(&runner, Path::new(&repo_path), &task_id, force, enabled)
-    }).await.map_err(|e| e.to_string())?
+    let runner = app.state::<crate::runner::Runner>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || guarded_remove(&runner, Path::new(&repo_path), &task_id, Path::new(&path), &instance, force, enabled)).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0038.D2
@@ -621,26 +1091,47 @@ pub async fn get_repo_branch(repo_path: String) -> Result<String, String> {
 
 /// @adr ADR-0038.D2
 #[tauri::command]
-pub async fn worktree_diff_command(repo_path: String, task_id: String, base_branch: String) -> Result<WorktreeDiffSummary, String> {
-    tauri::async_runtime::spawn_blocking(move || worktree_diff(Path::new(&repo_path), &task_id, &base_branch)).await.map_err(|e| e.to_string())?
+pub async fn worktree_diff_command(store: State<'_, Store>, session_id: i64, _repo_path: String, task_id: String, base_branch: String) -> Result<WorktreeDiffSummary, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = store.list_sessions()?.into_iter().find(|s| s.id == session_id).ok_or("unknown session")?;
+        let repo = Path::new(&session.workspace_path);
+        let _repository_lock = lock_repository(repo)?;
+        session_worktree(&store, session_id, repo, &task_id)?.ok_or("worktree not found")?;
+        worktree_diff(repo, &task_id, &base_branch)
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0038.D2
 #[tauri::command]
-pub async fn merge_worktree_command(app: tauri::AppHandle, repo_path: String, task_id: String, base_branch: String) -> Result<MergeWorktreeResult, String> {
+pub async fn merge_worktree_command(app: tauri::AppHandle, store: State<'_, Store>, session_id: i64, _repo_path: String, task_id: String, base_branch: String) -> Result<MergeWorktreeResult, String> {
     use tauri::Manager;
     let runner = app.try_state::<crate::runner::Runner>().ok_or("Runner unavailable; cannot merge worktree safely")?.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || guarded_merge(&runner, Path::new(&repo_path), &task_id, &base_branch)).await.map_err(|e| e.to_string())?
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = store.list_sessions()?.into_iter().find(|s| s.id == session_id).ok_or("unknown session")?;
+        let repo = Path::new(&session.workspace_path);
+        let _task_lock = lock_task(repo, &task_id)?;
+        let _repository_lock = lock_repository(repo)?;
+        session_worktree(&store, session_id, repo, &task_id)?.ok_or("worktree not found")?;
+        guarded_merge(&runner, repo, &task_id, &base_branch)
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0038.D2
 #[tauri::command]
-pub async fn discard_worktree_with_backup(app: tauri::AppHandle, repo_path: String, task_id: String) -> Result<(), String> {
+pub async fn discard_worktree_with_backup(app: tauri::AppHandle, store: State<'_, Store>, session_id: i64, _repo_path: String, task_id: String) -> Result<(), String> {
     use tauri::Manager;
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let runner = app.try_state::<crate::runner::Runner>().ok_or("Runner unavailable; cannot discard worktree safely")?.inner().clone();
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        guarded_discard(&runner, Path::new(&repo_path), &task_id, &data_dir)
+        let session = store.list_sessions()?.into_iter().find(|s| s.id == session_id).ok_or("unknown session")?;
+        let repo = Path::new(&session.workspace_path);
+        let _task_lock = lock_task(repo, &task_id)?;
+        let _repository_lock = lock_repository(repo)?;
+        session_worktree(&store, session_id, repo, &task_id)?.ok_or("worktree not found")?;
+        guarded_discard(&runner, repo, &task_id, &data_dir)
     }).await.map_err(|e| e.to_string())?
 }
 

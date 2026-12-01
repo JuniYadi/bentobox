@@ -370,3 +370,4 @@ Spec: [`docs/design/plan-and-worktree.md`](design/plan-and-worktree.md)
 | WT-10 | Plan approval and build execution | ADR-0038.D4 | session_approve_plan (src/features/session/api.ts) |
 | WT-11 | Task handoff dialog and prompt renderer | ADR-0038.D5 | render_handoff (src/features/handoff/api.ts) |
 | WT-12 | Completed task agent drill-down | ADR-0038.D1 | runner_get_events (src/features/runner/api.ts) |
+| WT-13 | Explicitly confirm adoption of a legacy or interrupted task worktree after ownership, identity, revision, and activity checks | ADR-0038.D6 | see [WT-13 behavior](design/plan-and-worktree.md#wt-13-explicit-worktree-adoption) |

@@ -316,6 +316,7 @@ dependencies = [
  "notify-rust",
  "regex",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "shell-words",

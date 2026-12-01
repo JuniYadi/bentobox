@@ -200,8 +200,11 @@ export function PlanCard({
 
   const worktreeCount = tasks.filter((task) => task.worktree).length;
 
-  const totalTokensText =
-    plan.estimated_tokens === null ? "unknown" : plan.estimated_tokens.toLocaleString();
+  const estimatesChanged = tasks.length !== plan.tasks.length || tasks.some((task, index) => task.id !== plan.tasks[index]?.id || task.estimated_tokens !== plan.tasks[index]?.estimated_tokens);
+  const totalEstimate = tasks.length === 0 || tasks.some((task) => task.estimated_tokens == null)
+    ? null
+    : estimatesChanged ? tasks.reduce((total, task) => total + (task.estimated_tokens ?? 0), 0) : plan.estimated_tokens;
+  const totalTokensText = totalEstimate == null ? "unknown" : totalEstimate.toLocaleString();
 
   const isReviseDisabled = busy || reviseLoading;
 
@@ -214,6 +217,9 @@ export function PlanCard({
         <span className="font-medium text-foreground">Plan</span>
         <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
           Editable tasks
+        </Badge>
+        <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+          Orchestrator · read-only
         </Badge>
         <span className="flex-1" />
         <span className="text-xs text-muted-foreground">

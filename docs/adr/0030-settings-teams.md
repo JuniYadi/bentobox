@@ -22,7 +22,7 @@ decisions:
   D4:
     title: Configure routing, GitHub, worktrees and keyboard bindings
     state: accepted
-    paths: ["src/features/settings/**", "src/features/teams/**", "src/features/github/**", "src/features/workspace/**", "src-tauri/src/settings/**"]
+    paths: ["src/features/settings/**", "src/features/teams/**", "src/features/github/**", "src/features/workspace/**", "src-tauri/src/settings/**", "src-tauri/src/workspace/**", "src-tauri/Cargo.toml"]
     protected: false
     use_cases: [TEAMS-8, TEAMS-9, TEAMS-10, TEAMS-11]
 ---

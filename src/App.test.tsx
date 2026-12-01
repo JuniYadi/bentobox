@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import type { Root } from "react-dom/client";
 import type AppType from "./App";
 import type { createRoot as CreateRootType } from "react-dom/client";
@@ -40,6 +40,9 @@ let catalogGate: PromiseResolvers<unknown> | null = null;
 let createSessionGate: PromiseResolvers<unknown> | null = null;
 let ghIssueDetail: Record<string, unknown> | null = null;
 let configuredTeams: Array<{ id: string; name: string; role: "orchestrator" | "sub_agents"; isDefault: boolean; steps: Array<{ harness: string; model: string | null }> }> = [];
+let layoutSettings = new Map<string, boolean | string>();
+let layoutReadGate: PromiseResolvers<boolean | string | null> | null = null;
+let planFetchGates = new Map<number, PromiseResolvers<Plan | null>>();
 Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
   transformCallback: () => 1,
@@ -54,9 +57,10 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "session_list": if (failHandoffRefresh && calls.includes("handoff_dispatch")) throw new Error("session refresh failed"); return (createdSession ? [...sessions, { id: 3, title: "New session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] }] : sessions).map((session) => ({ ...session, model: session.id === 1 ? persistedModel : session.model }));
       case "session_create": if (createSessionGate) await createSessionGate.promise; createdSession = true; return { ...sessions[0], id: 3, title: (args?.title as string) ?? "New session", optInWorktree: Boolean(args?.optInWorktree) };
       case "project_settings_get": return projectDefaults;
-      case "settings_get": return args?.key === "routing.default_effort" ? storedEffort : args?.key === "worktrees.default_opt_in" ? globalWorktree : null;
+      case "settings_get": return typeof args?.key === "string" && args.key.startsWith("layout.") ? args.key === "layout.left_collapsed" && layoutReadGate ? layoutReadGate.promise : layoutSettings.get(args.key) ?? null : args?.key === "routing.default_effort" ? storedEffort : args?.key === "worktrees.default_opt_in" ? globalWorktree : null;
+      case "settings_set": if (typeof args?.key === "string" && args.key.startsWith("layout.")) layoutSettings.set(args.key, args.value as boolean | string); return null;
       case "settings_get_all": return {};
-      case "session_get_plan": { const sid = args?.sessionId as number; return savedPlans.get(sid) ?? (sid === 1 && savedPlan ? savedPlan : (handoffPlan || revisionPlan) && sid === 1 ? { session_id: 1, revision: 7, phase: revisionPlan ? "Plan" : "Review", approved: !revisionPlan, estimated_tokens: null, tasks_started: !revisionPlan, tasks: [{ id: "t1", title: "Completed work", team: "", harness: "omp", worktree: true, files: ["src/a.ts"], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }, { id: "t2", title: "Other work", team: "", harness: "omp", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }] } : null); }
+      case "session_get_plan": { const sid = args?.sessionId as number; const gate = planFetchGates.get(sid); if (gate) return gate.promise; return savedPlans.get(sid) ?? (sid === 1 && savedPlan ? savedPlan : (handoffPlan || revisionPlan) && sid === 1 ? { session_id: 1, revision: 7, phase: revisionPlan ? "Plan" : "Review", approved: !revisionPlan, estimated_tokens: null, tasks_started: !revisionPlan, tasks: [{ id: "t1", title: "Completed work", team: "", harness: "omp", worktree: true, files: ["src/a.ts"], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }, { id: "t2", title: "Other work", team: "", harness: "omp", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }] } : null); }
       case "session_plan_goal": { const gate = planGates.get(args?.sessionId as number) ?? planGate; const result = gate ? await gate.promise : { session_id: args?.sessionId as number, goal: args?.goal as string, revision: 1, phase: "Plan" as const, approved: false, estimated_tokens: null, tasks_started: false, tasks: [] }; savedPlan = result; savedPlans.set(args?.sessionId as number, result); return result; }
       case "session_revise_plan": return { session_id: 1, revision: 8, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: args?.tasks };
       case "handoff_preview": return "Rendered handoff";
@@ -69,10 +73,10 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "session_approve_plan": return { session_id: (args?.sessionId as number) ?? 1, revision: (args?.expectedRevision as number) ?? 1, phase: "Approve", approved: true, estimated_tokens: null, tasks_started: false, tasks: [] };
       case "runner_start": return null;
       case "gh_check_status": return ghStatus;
-      case "gh_list_issues": return ghIssues;
+      case "gh_list_issues": case "gh_list_prs": return ghIssues;
       case "gh_get_issue_detail": case "gh_get_detail": return ghIssueDetail;
       case "gh_workspace_status": return ["main", false];
-      case "worktree_list": return [];
+      case "list_worktrees": return [];
       case "plugin:event|listen": return 1;
       default: return null;
     }
@@ -87,7 +91,7 @@ beforeAll(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ default: App } = await import("./App"));
 });
-afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); planGate = null; savedPlan = null; savedPlans.clear(); modelGate = null; catalogGate = null; sendGate = null; planGates.clear(); sendGates.clear(); ghStatus = { installed: false, authenticated: false, username: null, message: "Unavailable" }; ghIssues = []; ghIssueDetail = null; failSessionSetTeam = true; configuredTeams = []; detectedHarnessesList = null; createSessionGate = null; });
+afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); planGate = null; savedPlan = null; savedPlans.clear(); modelGate = null; catalogGate = null; sendGate = null; planGates.clear(); sendGates.clear(); planFetchGates.clear(); layoutSettings.clear(); layoutReadGate = null; ghStatus = { installed: false, authenticated: false, username: null, message: "Unavailable" }; ghIssues = []; ghIssueDetail = null; failSessionSetTeam = true; configuredTeams = []; detectedHarnessesList = null; createSessionGate = null; });
 async function mount() {
   calls = []; requests = []; createdSession = false; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });
@@ -106,6 +110,155 @@ function plannedTasks(count: number): Plan {
   return { session_id: 1, goal: "Build a feature", revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: Array.from({ length: count }, (_, index) => ({ id: `planned-${index}`, title: `Planned task ${index + 1}`, team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const })) };
 }
 function flush(ms = 20) { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); return promise; }
+
+test("[ADR-0034.D1] shortcut help opens and toggles closed from the composer", async () => {
+  await mount();
+  const prompt = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const toggle = async () => act(async () => {
+    prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+  });
+  await toggle();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Keyboard shortcuts");
+  await toggle();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+test("[ADR-0028.D4] layout settings restore the sidebar and migrate existing local preferences", async () => {
+  localStorage.setItem("bentobox.leftCollapsed", "true");
+  localStorage.setItem("bentobox.leftWidth", "0.21");
+  layoutSettings.set("layout.right_collapsed", true);
+  try {
+    await mount();
+    expect(container.querySelector('button[aria-label^="Expand sidebar"]')).not.toBeNull();
+    expect(container.querySelector('[data-region="right"]')).toBeNull();
+    expect(layoutSettings.get("layout.left_collapsed")).toBe(true);
+    expect(layoutSettings.get("layout.left_width")).toBe("0.21");
+    await click(container.querySelector('button[aria-label^="Expand sidebar"]'));
+    expect(layoutSettings.get("layout.left_collapsed")).toBe(false);
+  } finally {
+    localStorage.removeItem("bentobox.leftCollapsed");
+    localStorage.removeItem("bentobox.leftWidth");
+    localStorage.removeItem("bentobox.rightCollapsed");
+  }
+});
+
+test("[ADR-0028.D4] a late saved sidebar preference cannot overwrite a user toggle", async () => {
+  localStorage.removeItem("bentobox.leftCollapsed");
+  layoutReadGate = Promise.withResolvers<boolean | string | null>();
+  try {
+    await mount();
+    await click(container.querySelector('button[aria-label^="Collapse sidebar"]'));
+    await act(async () => { layoutReadGate!.resolve(false); await layoutReadGate!.promise; });
+    expect(container.querySelector('button[aria-label^="Expand sidebar"]')).not.toBeNull();
+    expect(layoutSettings.get("layout.left_collapsed")).toBe(true);
+  } finally { localStorage.removeItem("bentobox.leftCollapsed"); }
+});
+
+test("[ADR-0027.D2] resized panel width is restored from settings after restart", async () => {
+  localStorage.removeItem("bentobox.leftWidth");
+  localStorage.removeItem("bentobox.leftCollapsed");
+  layoutSettings.set("layout.left_width", "0.2");
+  layoutSettings.set("layout.left_collapsed", false);
+  try {
+    await mount();
+    const divider = container.querySelector('[aria-label="Resize project sidebar"]')!;
+    await act(async () => { divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    const saved = layoutSettings.get("layout.left_width");
+    expect(typeof saved).toBe("string");
+    expect(Number(saved)).toBeGreaterThan(0.2);
+    await act(async () => root!.unmount());
+    root = undefined;
+    localStorage.removeItem("bentobox.leftWidth");
+    root = createRoot(container);
+    await act(async () => { root!.render(<App />); });
+    expect(container.querySelector<HTMLElement>('[data-region="left"]')!.style.getPropertyValue("--sidebar-width")).toContain(String(saved));
+  } finally {
+    localStorage.removeItem("bentobox.leftWidth");
+    localStorage.removeItem("bentobox.leftCollapsed");
+  }
+});
+
+test("[ADR-0028.D4] saved sidebar state restores even when the local cache cannot be written", async () => {
+  localStorage.removeItem("bentobox.leftCollapsed");
+  layoutSettings.set("layout.left_collapsed", true);
+  const original = Storage.prototype.setItem;
+  Storage.prototype.setItem = function () { throw new Error("storage unavailable"); };
+  try {
+    await mount();
+    expect(container.querySelector('button[aria-label^="Expand sidebar"]')).not.toBeNull();
+  } finally { Storage.prototype.setItem = original; }
+});
+
+test("[ADR-0027.D2] a small window defaults the inspector closed but allows opening it", async () => {
+  const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1000 });
+  localStorage.removeItem("bentobox.rightCollapsed");
+  try {
+    await mount();
+    expect(container.querySelector('[data-region="right"]')).toBeNull();
+    await click(container.querySelector('button[aria-label^="Toggle right panel"]'));
+    expect(container.querySelector('[data-region="right"]')).not.toBeNull();
+  } finally {
+    if (originalWidth) Object.defineProperty(window, "innerWidth", originalWidth);
+    else Reflect.deleteProperty(window, "innerWidth");
+    localStorage.removeItem("bentobox.rightCollapsed");
+  }
+});
+
+test("[ADR-0027.D2] resizing below 1200px preserves an explicitly expanded inspector", async () => {
+  const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1400 });
+  layoutSettings.set("layout.right_collapsed", false);
+  try {
+    await mount();
+    expect(container.querySelector('[data-region="right"]')).not.toBeNull();
+    await act(async () => { window.innerWidth = 1000; window.dispatchEvent(new Event("resize")); });
+    expect(container.querySelector('[data-region="right"]')).not.toBeNull();
+  } finally {
+    if (originalWidth) Object.defineProperty(window, "innerWidth", originalWidth);
+    else Reflect.deleteProperty(window, "innerWidth");
+    localStorage.removeItem("bentobox.rightCollapsed");
+  }
+});
+
+test("[ADR-0028.D4] strict mode restores saved layout without overwriting it on startup", async () => {
+  localStorage.removeItem("bentobox.leftCollapsed");
+  layoutSettings.set("layout.left_collapsed", true);
+  try {
+    calls = []; requests = []; createdSession = false;
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => { root!.render(<StrictMode><App /></StrictMode>); });
+    expect(container.querySelector('button[aria-label^="Expand sidebar"]')).not.toBeNull();
+    expect(layoutSettings.get("layout.left_collapsed")).toBe(true);
+  } finally { localStorage.removeItem("bentobox.leftCollapsed"); }
+});
+
+test("[ADR-0028.D1] plan loading clears when the selected session's plan arrives", async () => {
+  const pending = Promise.withResolvers<Plan | null>();
+  planFetchGates.set(1, pending);
+  await mount();
+  expect(container.querySelector('[role="status"][aria-label="Loading plan"]')).not.toBeNull();
+  await act(async () => { pending.resolve(plannedTasks(2)); await pending.promise; });
+  expect(container.querySelector('[role="status"][aria-label="Loading plan"]')).toBeNull();
+  expect(taskTitles()).toContain("Planned task 1");
+});
+
+test("[ADR-0028.D1] plan loading follows the selected session and ignores stale fetches", async () => {
+  const first = Promise.withResolvers<Plan | null>();
+  const second = Promise.withResolvers<Plan | null>();
+  planFetchGates.set(1, first);
+  planFetchGates.set(2, second);
+  await mount();
+  expect(container.querySelector('[role="status"][aria-label="Loading plan"]')).not.toBeNull();
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { first.resolve(plannedTasks(2)); await first.promise; });
+  expect(container.querySelector('[role="status"][aria-label="Loading plan"]')).not.toBeNull();
+  expect(taskTitles()).not.toContain("Planned task 1");
+  await act(async () => { second.reject(new Error("plan unavailable")); try { await second.promise; } catch {} });
+  expect(container.querySelector('[role="status"][aria-label="Loading plan"]')).toBeNull();
+  expect(container.textContent).toContain("Could not load plan");
+});
 
 test("[ADR-0033.D4] closing settings returns focus to the session composer", async () => {
   await mount();
@@ -129,6 +282,9 @@ test("[ADR-0035.D1] opening an agent reveals progress without changing the sessi
   const originalWidth = window.innerWidth;
   try {
     for (const scenario of [{ width: 1024, preference: null }, { width: 1440, preference: "true" }, { width: 1440, preference: "false" }]) {
+      // Each scenario represents a separate persisted-settings store; migration
+      // in one scenario must not become the next scenario's saved preference.
+      layoutSettings.clear();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: scenario.width });
       if (scenario.preference === null) localStorage.removeItem("bentobox.rightCollapsed");
       else localStorage.setItem("bentobox.rightCollapsed", scenario.preference);
@@ -149,6 +305,45 @@ test("[ADR-0035.D1] opening an agent reveals progress without changing the sessi
     localStorage.removeItem("bentobox.rightCollapsed");
   }
 });
+test("[ADR-0029.D1] agent inspector toggle does not change the main panel preference", async () => {
+  localStorage.setItem("bentobox.rightCollapsed", "true");
+  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }] };
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Open agent"));
+    expect(container.querySelector('[data-region="right"] [aria-label="Task identity"]')).not.toBeNull();
+    await click(container.querySelector('button[aria-label="Hide agent inspector"]'));
+    expect(container.querySelector('[data-region="right"]')).toBeNull();
+    await click(container.querySelector('button[aria-label="Show agent inspector"]'));
+    expect(container.querySelector('[data-region="right"] [aria-label="Task identity"]')).not.toBeNull();
+    await click(container.querySelector('button[aria-label="Back to session"]'));
+    expect(container.querySelector('[data-region="right"]')).toBeNull();
+    expect(localStorage.getItem("bentobox.rightCollapsed")).toBe("true");
+  } finally { localStorage.removeItem("bentobox.rightCollapsed"); }
+});
+
+test("[ADR-0027.D4] returning from an agent preserves the selected GitHub tab and item", async () => {
+  localStorage.setItem("bentobox.rightCollapsed", "false");
+  localStorage.removeItem("bentobox:github:/repo:tab");
+  ghStatus = { installed: true, authenticated: true, username: "octocat", message: null };
+  ghIssues = [{ number: 42, title: "Navigation PR", state: "OPEN", url: "https://github.com/org/repo/pull/42", createdAt: "2026-01-01", author: "alice", headRefName: "feature" }];
+  ghIssueDetail = { number: 42, title: "Navigation PR", body: "Selected PR body", state: "OPEN", author: "alice", labels: [], assignees: [], milestone: null, comments: [], createdAt: "2026-01-01", url: "https://github.com/org/repo/pull/42", headRefName: "feature" };
+  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }] };
+  try {
+    await mount();
+    await act(async () => { await flush(); });
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "PRs"));
+    await act(async () => { await flush(); });
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Navigation PR")));
+    await act(async () => { await flush(); });
+    expect(container.querySelector('[data-region="right"]')?.textContent).toContain("Selected PR body");
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Open agent"));
+    await click(container.querySelector('button[aria-label="Hide agent inspector"]'));
+    await click(container.querySelector('button[aria-label="Back to session"]'));
+    expect(container.querySelector('[data-region="right"]')?.textContent).toContain("Selected PR body");
+  } finally { localStorage.removeItem("bentobox.rightCollapsed"); localStorage.removeItem("bentobox:github:/repo:tab"); }
+});
+
 test("[ADR-0027.D2] agent panel shortcut is independent and each opening reveals progress", async () => {
   localStorage.setItem("bentobox.rightCollapsed", "true");
   const tasks = plannedTasks(2).tasks.map((task) => ({ ...task, status: "running" as const }));
@@ -492,6 +687,27 @@ test("[ADR-0034.D1] failed send in one session does not leak error or mutate dra
   await act(async () => { sendGate2.resolve({ session_id: 2, revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: [] }); await sendGate2.promise; });
   expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("");
   expect(container.textContent).not.toContain("runner timeout on session 1");
+});
+
+test("[ADR-0020.D1] direct chat sends unchanged non-routing text and rejects empty routed messages", async () => {
+  await mount();
+  await enterPrompt("  @omp/model-a \n  ");
+  await click(container.querySelector('button[aria-label="Send"]'));
+  expect(calls).not.toContain("session_propose_plan");
+  expect(container.textContent).toContain("Describe a goal for the agent.");
+  await enterPrompt("  @omp/model-a\n  Hello @file  \n");
+  await click(container.querySelector('button[aria-label="Send"]'));
+  const tasks = requests.find(({ command }) => command === "session_propose_plan")?.args?.tasks as Plan["tasks"];
+  expect(tasks[0].title).toBe("  \n  Hello @file  \n");
+});
+
+test("[ADR-0020.D1] follow-up chat sends whitespace unchanged to the runner", async () => {
+  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "review" }] };
+  await mount();
+  const text = " \n  Follow-up @file  \n";
+  await enterPrompt(text);
+  await click(container.querySelector('button[aria-label="Send"]'));
+  expect(requests.find(({ command }) => command === "runner_send")?.args).toEqual({ sessionId: 1, taskId: "planned-0", text });
 });
 
 test("[ADR-0038.D3] GitHub-created session applies project defaults for worktree, harness, model, effort, and team to direct run", async () => {

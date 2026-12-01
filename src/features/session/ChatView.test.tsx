@@ -56,3 +56,13 @@ test("[ADR-0028.D2] chat enables orchestrator revision", () => {
   expect(html).not.toMatch(/<button[^>]*id="revise"[^>]*disabled/);
   expect(html).not.toContain("orchestrator · editable");
 });
+
+test("[ADR-0028.D1] pending plan fetch shows a loading state without inventing a phase", () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const render = (planLoading: boolean) => renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={null} planLoading={planLoading} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Inspect" onPromptChange={() => {}} error={null} loading={false} selectedHarness="omp" /></TooltipProvider>);
+  const pending = render(true);
+  expect(pending).toContain('aria-label="Loading plan"');
+  expect(pending).not.toContain("Awaiting approval");
+  expect(pending).toMatch(/<button[^>]*disabled[^>]*aria-label="Send"/);
+  expect(render(false)).not.toContain('aria-label="Loading plan"');
+});

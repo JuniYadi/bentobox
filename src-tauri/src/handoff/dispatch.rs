@@ -14,7 +14,7 @@ mod tests;
 
 /// Where a handoff reads from: the source task's directory and the branch a receiving task starts from.
 #[derive(Debug)]
-pub(crate) struct Source { pub dir: PathBuf, pub base_branch: Option<String>, pub session: session::SessionSummary, start_commit: Option<String>, tip: Option<String> }
+pub(crate) struct Source { pub dir: PathBuf, pub base_branch: Option<String>, pub session: session::SessionSummary, start_commit: Option<String>, tip: Option<String>, _worktree_lock: Option<workspace::RepoLock> }
 
 fn load_plan(store: &Store, session_id: i64) -> Result<Plan, String> {
     serde_json::from_str(&store.load_plan(session_id)?.ok_or("source session has no plan")?).map_err(|e| e.to_string())
@@ -28,14 +28,15 @@ pub(crate) fn resolve_source(store: &Store, session_id: i64, task_id: &str) -> R
     if !matches!(task.status.as_str(), "completed" | "review") { return Err("only a completed or review task can be handed off".into()); }
     let root = PathBuf::from(&session.workspace_path).canonicalize().map_err(|e| format!("source workspace cannot be resolved: {e}"))?;
     let git = crate::project::is_git_repo(&root);
+    let worktree_lock = if git && task.worktree { Some(workspace::lock_repository(&root)?) } else { None };
     let (dir, worktree) = if task.worktree && git {
-        let dir = workspace::task_worktree(&root, task_id)?.ok_or("the source task's worktree no longer exists")?;
+        let dir = workspace::session_worktree(store, session_id, &root, task_id)?.ok_or("the source task's worktree no longer exists")?;
         (dir.canonicalize().map_err(|e| e.to_string())?, true)
     } else { (root, false) };
     if git && workspace::uncommitted(&dir)? { return Err("The source task has uncommitted changes; commit source changes first".into()); }
     let tip = if git { Some(workspace::resolve_commit(&dir, "HEAD")?) } else { None };
     let base_branch = if worktree { tip.clone() } else { None };
-    Ok(Source { dir, base_branch, session, start_commit: task.start_commit, tip })
+    Ok(Source { dir, base_branch, session, start_commit: task.start_commit, tip, _worktree_lock: worktree_lock })
 }
 
 fn changed_files(source: &Source, _task_id: &str) -> Result<Vec<String>, String> {
@@ -47,7 +48,7 @@ fn changed_files(source: &Source, _task_id: &str) -> Result<Vec<String>, String>
 /// Renders only files that the backend resolved as changed by the source task.
 /// @adr ADR-0038.D5
 pub(crate) fn render_for(store: &Store, session_id: i64, task_id: &str, mut handoff: Handoff) -> Result<(String, Source), String> {
-    let source = resolve_source(store, session_id, task_id)?;
+    let mut source = resolve_source(store, session_id, task_id)?;
     let changed = changed_files(&source, task_id)?;
     if handoff.files.is_empty() {
         handoff.files = changed.into_iter().map(|path| super::FileReference { path, lines: None }).collect();
@@ -55,7 +56,9 @@ pub(crate) fn render_for(store: &Store, session_id: i64, task_id: &str, mut hand
         return Err(format!("handoff file is not a changed source file: {}", file.path));
     }
     handoff.worktree_path = ".".into();
-    Ok((handoff.render(&source.dir)?, source))
+    let rendered = handoff.render(&source.dir)?;
+    drop(source._worktree_lock.take());
+    Ok((rendered, source))
 }
 
 fn rollback_plan(store: &Store, session_id: i64, revision: u64) -> Result<(), String> {

@@ -47,6 +47,18 @@ fn rejects_wrong_type() {
     assert!(store.settings_get_all_with(TEST_REGISTRY).unwrap().is_empty());
 }
 
+// [ADR-0027.D2] Layout settings are registered and retain their typed values.
+#[test]
+fn layout_settings_roundtrip() {
+    let store = Store::open(":memory:").unwrap();
+    for (key, value) in [("layout.left_width", json!("0.2")), ("layout.right_width", json!("")), ("layout.left_collapsed", json!(true)), ("layout.right_collapsed", json!(false))] {
+        store.setting_set_with(REGISTRY, key, &value).unwrap();
+        assert_eq!(store.setting_get_with(REGISTRY, key).unwrap(), Some(value));
+    }
+    assert!(store.setting_set_with(REGISTRY, "layout.left_collapsed", &json!("true")).is_err());
+    assert!(store.setting_set_with(REGISTRY, "layout.left_width", &json!(true)).is_err());
+}
+
 // [ADR-0016.D5] Settings survive reopening the database.
 #[test]
 fn persists_after_reopen() {
@@ -69,17 +81,36 @@ fn migrates_v3() {
     let root = temp();
     let path = root.join("db.sqlite");
     {
-        let store = Store::open(&path).unwrap();
-        let conn = store.connection().unwrap();
-        conn.execute_batch("CREATE TABLE sentinel (value TEXT NOT NULL); INSERT INTO sentinel VALUES ('kept'); DROP TABLE IF EXISTS project_settings; DROP TABLE harness_paths; DROP TABLE favorite_models; DROP TABLE team_steps; DROP TABLE teams; ALTER TABLE sessions DROP COLUMN harness; ALTER TABLE sessions DROP COLUMN effort; ALTER TABLE sessions DROP COLUMN team; ALTER TABLE sessions DROP COLUMN concise_replies; ALTER TABLE sessions DROP COLUMN model; DROP TRIGGER search_project_insert; DROP TRIGGER search_project_update; DROP TRIGGER search_project_delete; DROP TRIGGER search_session_insert; DROP TRIGGER search_session_update; DROP TRIGGER search_session_delete; DROP TRIGGER search_event_insert; DROP TRIGGER search_event_update; DROP TRIGGER search_event_delete; DROP TABLE search_index; DROP INDEX sessions_archived; DROP INDEX events_session_created_at; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN archived_previous_state; DROP TABLE settings; PRAGMA user_version = 3;").unwrap();
+        // Construct the actual v3 schema, rather than rewinding a newer database
+        // and accidentally retaining tables, columns, or triggers from later versions.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, state TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', workspace_path TEXT NOT NULL DEFAULT '', opt_in_worktree INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT '', project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL);
+             CREATE TABLE tasks (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id), title TEXT NOT NULL, state TEXT NOT NULL, UNIQUE(id, session_id));
+             CREATE TABLE task_dependencies (session_id INTEGER NOT NULL, task_id INTEGER NOT NULL, depends_on_id INTEGER NOT NULL, PRIMARY KEY(task_id, depends_on_id), FOREIGN KEY(task_id, session_id) REFERENCES tasks(id, session_id), FOREIGN KEY(depends_on_id, session_id) REFERENCES tasks(id, session_id), CHECK(task_id != depends_on_id));
+             CREATE TABLE events (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id), task_id INTEGER, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), FOREIGN KEY(task_id, session_id) REFERENCES tasks(id, session_id));
+             CREATE INDEX events_session_id_id ON events(session_id, id);
+             CREATE TABLE capability_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE session_plans (session_id INTEGER PRIMARY KEY REFERENCES sessions(id), plan TEXT NOT NULL);
+             CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+             INSERT INTO projects (id, name, root_path) VALUES (1, 'Legacy project', '/legacy');
+             INSERT INTO sessions (id, state, title, workspace_path, project_id) VALUES (1, 'idle', 'Legacy session', '/legacy', 1);
+             CREATE TABLE sentinel (value TEXT NOT NULL); INSERT INTO sentinel VALUES ('kept');
+             PRAGMA user_version = 3;"
+        ).unwrap();
     }
     {
         let store = Store::open(&path).unwrap();
         let conn = store.connection().unwrap();
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         let sentinel: String = conn.query_row("SELECT value FROM sentinel", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 12);
+        let latest = Store::open(":memory:").unwrap();
+        let expected_version: i64 = latest.connection().unwrap().pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert!(expected_version >= 17);
+        assert_eq!(version, expected_version);
         assert_eq!(sentinel, "kept");
+        let session: (String, String, i64) = conn.query_row("SELECT title, workspace_path, project_id FROM sessions WHERE id = 1", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+        assert_eq!(session, ("Legacy session".to_string(), "/legacy".to_string(), 1));
         drop(conn);
         store.setting_set_with(TEST_REGISTRY, "test.boolean", &json!(true)).unwrap();
         assert_eq!(store.setting_get_with(TEST_REGISTRY, "test.boolean").unwrap(), Some(json!(true)));

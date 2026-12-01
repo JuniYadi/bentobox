@@ -24,6 +24,21 @@ afterAll(async () => { await GlobalRegistrator.unregister(); });
 const harness = (id: string, name: string): DetectedHarness => ({ capabilities: { harness_id: id, display_name: name, executable: id, transport: "acp", transport_args: [], binary_version: null, models: null, effort_levels: null, features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null }, known_limitations: [] }, executable_path: id, runnable: true, launch_note: null });
 const catalog = (id: string, name: string): ModelCatalog => ({ status: "ready", note: null, currentModel: null, models: [{ id, name }], effort: null });
 
+test("[ADR-0032.D1] trigger shows settings monograms for known and custom harnesses", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const harnesses = [harness("claude", "Claude"), harness("codex", "Codex"), harness("omp", "OMP"), harness("opencode", "OpenCode"), harness("pi", "Pi"), harness("custom-agent", "Custom Agent"), harness("CLAUDE", "Renamed Claude")];
+  for (const [id, monogram] of [["claude", "Cl"], ["codex", "Cx"], ["omp", "om"], ["opencode", "Op"], ["pi", "pi"], ["custom-agent", "cu"], ["CLAUDE", "Cl"]]) {
+    await act(async () => root.render(<ComposerPicker harnesses={harnesses} selectedHarness={id} model={null} effort={null} catalogs={{}} onProbe={() => {}} onSelect={() => {}} onEffort={() => {}} onSettings={() => {}} />));
+    expect(container.querySelector('[aria-haspopup="dialog"] span[aria-hidden="true"]')?.textContent).toBe(monogram);
+  }
+  await act(async () => root.render(<ComposerPicker harnesses={harnesses} selectedHarness={null} model={null} effort={null} catalogs={{}} onProbe={() => {}} onSelect={() => {}} onEffort={() => {}} onSettings={() => {}} />));
+  expect(container.querySelector('[aria-haspopup="dialog"]')?.textContent).toContain("Select harness");
+  expect(container.querySelector('[aria-haspopup="dialog"] span[aria-hidden="true"]')).toBeNull();
+  await act(async () => root.render(<ComposerPicker harnesses={harnesses} selectedHarness="unknown" model={null} effort={null} catalogs={{}} onProbe={() => {}} onSelect={() => {}} onEffort={() => {}} onSettings={() => {}} />));
+  expect(container.querySelector('[aria-haspopup="dialog"]')?.textContent).toContain("Select harness");
+  expect(container.querySelector('[aria-haspopup="dialog"] span[aria-hidden="true"]')).toBeNull();
+});
+
 test("[ADR-0032.D1] picker focuses search, navigates results and restores trigger focus on Escape", async () => {
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   const select = mock(() => {});

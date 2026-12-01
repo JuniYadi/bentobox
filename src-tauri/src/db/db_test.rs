@@ -30,6 +30,61 @@ fn migrations_are_idempotent() {
     std::fs::remove_file(path).unwrap();
 }
 
+#[test]
+fn adoption_session_incarnation_survives_migration_and_changes_on_id_reuse() { // [ADR-0038.D6]
+    let unique = uuid::Uuid::new_v4();
+    let path = std::env::temp_dir().join(format!("bentobox-incarnation-{unique}.sqlite"));
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE sessions (id INTEGER PRIMARY KEY, state TEXT NOT NULL); CREATE TABLE worktree_claims (session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, revision INTEGER NOT NULL, task_id TEXT NOT NULL, claim TEXT NOT NULL, established INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session_id, revision, task_id)); INSERT INTO sessions VALUES (7, 'old'), (8, 'old'); INSERT INTO worktree_claims VALUES (7, 1, 'legacy', '11111111-1111-4111-8111-111111111111', 1); PRAGMA user_version = 13;").unwrap();
+    drop(conn);
+    let store = Store::open(&path).unwrap();
+    let old = store.session_incarnation(7).unwrap();
+    assert_ne!(old, store.session_incarnation(8).unwrap());
+    assert!(!store.worktree_claim_established(7, 1, "legacy").unwrap());
+    let preserved: (String, String) = store.connection().unwrap().query_row("SELECT incarnation, claim FROM worktree_claims WHERE session_id = 7 AND task_id = 'legacy'", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(preserved, ("legacy-v14:7".into(), "11111111-1111-4111-8111-111111111111".into()));
+    assert_eq!(store.quarantined_worktree_claims(7, "legacy").unwrap(), vec![(1, "11111111-1111-4111-8111-111111111111".into(), true)]);
+    assert_eq!(old.len(), 32);
+    assert!(store.connection().unwrap().execute("UPDATE sessions SET incarnation = 'changed' WHERE id = 7", []).is_err());
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.session_incarnation(7).unwrap(), old);
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("DELETE FROM sessions WHERE id = 7", []).unwrap();
+        conn.execute("INSERT INTO sessions (id, state) VALUES (7, 'new')", []).unwrap();
+    }
+    assert_ne!(store.session_incarnation(7).unwrap(), old);
+    drop(store);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adoption_claims_are_incarnation_scoped_without_foreign_keys() { // [ADR-0038.D6]
+    let store = Store::open(":memory:").unwrap();
+    let id = store.create_session("old").unwrap();
+    let old = store.session_incarnation(id).unwrap();
+    let claim = uuid::Uuid::new_v4().to_string();
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("INSERT INTO worktree_claims (session_id, incarnation, revision, task_id, claim, established) VALUES (?1, ?2, 1, 'task', ?3, 1)", params![id, old, claim]).unwrap();
+        conn.execute("INSERT INTO worktree_claims (session_id, incarnation, revision, task_id, claim, established) VALUES (?1, ?2, 2, 'task', ?3, 1)", params![id, old, claim]).unwrap();
+        assert!(conn.execute("INSERT INTO worktree_claims (session_id, incarnation, revision, task_id, claim) VALUES (?1, ?2, 1, 'other', ?3)", params![id, old, claim]).is_err());
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        conn.execute("DELETE FROM sessions WHERE id = ?1", [id]).unwrap();
+        conn.execute("INSERT INTO sessions (id, state) VALUES (?1, 'new')", [id]).unwrap();
+    }
+    assert_ne!(store.session_incarnation(id).unwrap(), old);
+    assert!(!store.worktree_claim_established(id, 1, "task").unwrap());
+    {
+        let conn = store.connection().unwrap();
+        assert!(conn.execute("INSERT INTO worktree_claims (session_id, revision, task_id, claim) VALUES (?1, 1, 'task', ?2)", params![id, claim]).is_err());
+    }
+    crate::session::delete(&store, id).unwrap();
+    let remaining: i64 = store.connection().unwrap().query_row("SELECT count(*) FROM worktree_claims WHERE session_id = ?1", [id], |row| row.get(0)).unwrap();
+    assert_eq!(remaining, 0);
+}
+
 // [ADR-0005.D1] Existing version-1 databases upgrade without losing session data.
 #[test]
 fn version_one_database_upgrades_to_latest_schema() {

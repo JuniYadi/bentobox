@@ -41,6 +41,7 @@ export interface ChatProps {
   onCreateSession: () => void;
   error: string | null;
   loading: boolean;
+  planLoading?: boolean;
   harnesses?: DetectedHarness[];
   selectedHarness?: string | null;
   onSelectPicker?: (harnessId: string, modelId: ModelTarget, effort: string | null) => void;
@@ -115,7 +116,8 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
     if (!knownTeams.includes(parsed.route.name)) routeWarning = `Unknown team: ${parsed.route.name}`;
   }
   function removeRoute() {
-    if (parsed.route) onPromptChange(parsed.promptText);
+    if (!parsed.route || !routeToken) return;
+    onPromptChange(parsed.promptText);
   }
   return (
     <>
@@ -162,6 +164,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
             {routeToken}
             <button type="button" id="remove-route" aria-label="Remove route" className="text-sm leading-none text-muted-foreground hover:text-foreground" data-feature="CHAT2-5" onClick={removeRoute}>×</button>
           </span>
+          <span className="text-muted-foreground">Overrides the session choice for this message.</span>
           {routeWarning && (
             <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
               <span className="size-2 shrink-0 rounded-full bg-warning" />
@@ -204,6 +207,7 @@ export function Chat({
   onCreateSession,
   error,
   loading,
+  planLoading = false,
   harnesses = [],
   selectedHarness = null,
   modelCatalog,
@@ -355,14 +359,14 @@ export function Chat({
   const currentSendState = showingPlan
     ? { enabled: !!prompt.trim() && !busy && !revisionBusy, reason: null }
     : sendState({ text: prompt, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan });
-  const sendDisabled = busy || !currentSendState.enabled || !session;
-  const planDisabled = busy || !session || !prompt.trim() || !!(plan && ["Plan", "Approve", "Build", "Review"].includes(plan.phase));
+  const sendDisabled = busy || planLoading || !currentSendState.enabled || !session;
+  const planDisabled = busy || planLoading || !session || !prompt.trim() || !!(plan && ["Plan", "Approve", "Build", "Review"].includes(plan.phase));
   const send = showingPlan ? () => void reviseFromComposer() : onSend;
   const tasks = plan?.tasks ?? [];
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
   const chatItems = parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))).sort((a, b) => a.event.id - b.event.id);
   const chatIds = new Set(chatItems.map(({ event }) => event.id));
-  const activityItems = (events ?? []).filter((event) => !chatIds.has(event.id) && (event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought"));
+  const activityItems = (events ?? []).filter((event) => !chatIds.has(event.id) && (event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought" || event.kind === "permission_resolved"));
   const [activityNow, setActivityNow] = useState(Date.now);
   const hasActiveActivity = activityItems.length > 0 && tasks.some((item) => item.status === "running");
   useEffect(() => {
@@ -435,6 +439,7 @@ export function Chat({
         )}
 
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
+          {planLoading && !plan && <div role="status" aria-busy="true" aria-label="Loading plan" className="space-y-3 rounded-lg border border-border p-3"><Skeleton className="h-5 w-1/3" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>}
           {showsPlanCard(plan) && plan && <PlanCard key={plan.session_id} plan={plan} busy={busy || revisionBusy} error={revisionError ?? defaultsError ?? undefined} onApprove={onApprove} onPlanChange={(updated) => { if (activeSessionRef.current === updated.session_id) onPlanChange?.(updated); }} onRevisionBusyChange={setRevisionBusy} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} onProbeCatalog={onProbePicker} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
           {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />)}
           {task && plan?.tasks_started && (
@@ -502,6 +507,10 @@ export function Chat({
                         <ul className="list-disc pt-1.5 pl-5 space-y-1">
                           {turnEvents.map((item) => {
                             const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
+                            if (item.kind === "permission_resolved") {
+                              const decision = data.decision === "allow" ? "allowed" : data.decision === "deny" ? "denied" : data.decision === "allow_always" ? "always allowed" : data.decision === "cancelled" ? "cancelled" : "resolved";
+                              return <li key={item.id}>Permission {decision}{typeof data.request_id === "string" ? ` (request ${data.request_id})` : ""}</li>;
+                            }
                             const desc = typeof data.tool === "string" && typeof data.target === "string" ? `${data.tool} ${data.target}` : [data.tool, data.target, data.text, data.status].find((v) => typeof v === "string");
                             return (
                               <li key={item.id} className="truncate">

@@ -143,6 +143,8 @@ describe("[ADR-0035.D1] Agent progress panel and card identity and plan", () => 
 
     expect(container.textContent).toContain("Implement ACP plan updates");
     expect(container.textContent).toContain("2 of 4");
+    expect(container.querySelector('progress[aria-label="Plan progress"]')?.getAttribute("value")).toBe("2");
+    expect(container.querySelector('progress[aria-label="Plan progress"]')?.getAttribute("max")).toBe("4");
     expect(container.textContent).toContain("Now: Edit src-tauri/src/runner/events.rs");
     expect(container.textContent).not.toContain("task-prog-1");
 
@@ -180,6 +182,7 @@ describe("[ADR-0035.D1] Agent progress panel and card identity and plan", () => 
     expect(container.textContent).not.toContain("Plan progress");
     expect(container.textContent).not.toContain("0 of 0");
     expect(container.textContent).not.toContain("1 of 1");
+    expect(container.querySelector('progress[aria-label="Plan progress"]')).toBeNull();
     await act(async () => { root.unmount(); });
     container.remove();
   });
@@ -705,7 +708,38 @@ describe("[ADR-0035.D4] Stop confirmation and editor actions", () => {
     expect(open!.disabled).toBe(true);
     expect(container.querySelector("#editor-reason")?.textContent).toContain("Set an editor");
     expect(open!.getAttribute("aria-describedby")).toBe("editor-reason");
-    expect(invoke).toHaveBeenCalledWith("worktree_editor_available", { path: "/tmp/test/.bentobox-worktrees/t1" }, undefined);
+    expect(invoke).toHaveBeenCalledWith("worktree_editor_available", { sessionId: sampleSession.id, taskId: sampleTask.id }, undefined);
+    await act(async () => { root.unmount(); });
+    container.remove();
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  });
+
+  test("[ADR-0035.D4] opens the registered worktree without a handoff event", async () => {
+    const invoke = mock(async (cmd: string) => cmd === "worktree_editor_available" ? { available: true, reason: null } : undefined);
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: { invoke } });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={[]} usage={null} />); });
+    const open = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("Open worktree in editor"))!;
+    expect(open.disabled).toBe(false);
+    await act(async () => { open.click(); });
+    expect(invoke).toHaveBeenCalledWith("open_worktree_in_editor", { sessionId: sampleSession.id, taskId: sampleTask.id }, undefined);
+    await act(async () => { root.unmount(); });
+    container.remove();
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  });
+
+  test("[ADR-0035.D4] explains editor unavailability without a handoff event", async () => {
+    const invoke = mock(async (cmd: string) => cmd === "worktree_editor_available" ? { available: false, reason: "invalid_worktree" } : undefined);
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: { invoke } });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(<AgentRightPanel session={sampleSession} plan={samplePlan} task={sampleTask} events={[]} usage={null} />); });
+    const open = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("Open worktree in editor"))!;
+    expect(open.disabled).toBe(true);
+    expect(container.querySelector("#editor-reason")?.textContent).toContain("worktree can no longer be opened");
     await act(async () => { root.unmount(); });
     container.remove();
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");

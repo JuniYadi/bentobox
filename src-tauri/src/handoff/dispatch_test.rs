@@ -24,13 +24,15 @@ impl Fixture {
         store.connection().unwrap().execute("INSERT INTO projects (id, name, root_path) VALUES (1, 'test', ?1)", [repo.to_str().unwrap()]).unwrap();
         let source = store.create_named_session("source", 1, repo.to_str().unwrap(), true).unwrap().id;
         let base = workspace::resolve_commit(&repo, "HEAD").unwrap();
-        let worktree = PathBuf::from(workspace::create_configured(&repo, "source-task", &base, true, None, 10, &[]).unwrap().unwrap().worktree.path);
-        fs::write(worktree.join("changed.txt"), "changed").unwrap();
-        git(&worktree, &["add", "--all"]);
-        git(&worktree, &["commit", "-qm", "change"]);
         let task = PlanTask { id: "source-task".into(), title: "source".into(), team: String::new(), harness: "codex".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
         session::propose(&store, source, vec![task]).unwrap();
         session::approve(&store, source, 1).unwrap();
+        let claim = store.worktree_claim(source, 1, "source-task", true).unwrap().unwrap();
+        let worktree = PathBuf::from(workspace::create_claimed(&repo, "source-task", &base, None, 10, &[], &claim).unwrap().unwrap().worktree.path);
+        store.establish_worktree_claim(source, 1, "source-task", &claim).unwrap();
+        fs::write(worktree.join("changed.txt"), "changed").unwrap();
+        git(&worktree, &["add", "--all"]);
+        git(&worktree, &["commit", "-qm", "change"]);
         Self { root, repo, store, source }
     }
     fn finish(&self) {
@@ -67,6 +69,7 @@ fn handoff_rejects_files_outside_the_source_changes() {
     let fixture = Fixture::new(); fixture.finish();
     let source = resolve_source(&fixture.store, fixture.source, "source-task").unwrap();
     assert_eq!(changed_files(&source, "source-task").unwrap(), ["changed.txt"]);
+    drop(source);
     let mut handoff = input();
     handoff.files.push(super::super::FileReference { path: "unchanged.txt".into(), lines: None });
     let error = render_for(&fixture.store, fixture.source, "source-task", handoff.clone()).err().unwrap();
@@ -146,11 +149,7 @@ fn handoff_accepts_selected_changed_file() {
 #[test]
 fn handoff_refuses_task_without_start_commit() {
     let fixture = Fixture::new();
-    // Recreate the preserved branch without recording a trusted baseline, as after a crash or task ID reuse.
-    let worktree = workspace::task_worktree(&fixture.repo, "source-task").unwrap().unwrap();
-    git(&fixture.repo, &["worktree", "remove", "--", worktree.to_str().unwrap()]);
-    let recreated = workspace::create_configured(&fixture.repo, "source-task", "HEAD", true, None, 10, &[]).unwrap().unwrap();
-    assert!(!recreated.created_branch);
+    // A task with a preserved claimed worktree still requires a trusted baseline.
     let mut plan: Plan = serde_json::from_str(&fixture.store.load_plan(fixture.source).unwrap().unwrap()).unwrap();
     plan.tasks[0].start_commit = None;
     plan.tasks[0].status = "completed".into();
@@ -167,9 +166,8 @@ fn handoff_refuses_task_without_start_commit() {
 fn handoff_reused_branch_keeps_recorded_start_commit() {
     let fixture = Fixture::new();
     fixture.finish();
-    let worktree = workspace::task_worktree(&fixture.repo, "source-task").unwrap().unwrap();
-    git(&fixture.repo, &["worktree", "remove", "--", worktree.to_str().unwrap()]);
-    let recreated = workspace::create_configured(&fixture.repo, "source-task", "HEAD", true, None, 10, &[]).unwrap().unwrap();
+    let claim = fixture.store.worktree_claim(fixture.source, 1, "source-task", false).unwrap().unwrap();
+    let recreated = workspace::create_claimed(&fixture.repo, "source-task", "HEAD", None, 10, &[], &claim).unwrap().unwrap();
     assert!(!recreated.created_branch);
     let (rendered, source) = render_for(&fixture.store, fixture.source, "source-task", input()).unwrap();
     assert_eq!(changed_files(&source, "source-task").unwrap(), ["changed.txt"]);
@@ -258,7 +256,9 @@ fn handoff_chained_task_lists_only_own_changes() {
     let source_tip = workspace::resolve_commit(&fixture.repo, "bentobox/source-task").unwrap();
     assert_eq!(target_task.base_branch.as_deref(), Some(source_tip.as_str()));
 
-    let target_wt = PathBuf::from(workspace::create_configured(&fixture.repo, &dispatched.task_id, target_task.base_branch.as_deref().unwrap(), true, None, 10, &[]).unwrap().unwrap().worktree.path);
+    let claim = fixture.store.worktree_claim(target, plan.revision, &dispatched.task_id, true).unwrap().unwrap();
+    let target_wt = PathBuf::from(workspace::create_claimed(&fixture.repo, &dispatched.task_id, target_task.base_branch.as_deref().unwrap(), None, 10, &[], &claim).unwrap().unwrap().worktree.path);
+    fixture.store.establish_worktree_claim(target, plan.revision, &dispatched.task_id, &claim).unwrap();
     session::record_start_commit(&fixture.store, target, &dispatched.task_id, plan.revision, &source_tip).unwrap();
 
     // Target task makes its own commit

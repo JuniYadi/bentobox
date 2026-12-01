@@ -3,6 +3,8 @@
 // @adr ADR-0030.D3
 // @adr ADR-0038.D3
 // @adr ADR-0030.D4
+// @adr ADR-0027.D2
+// @adr ADR-0028.D4
 use crate::db::Store;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
@@ -21,6 +23,10 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "routing.unavailable_action", value_type: SettingType::String },
     SettingDef { key: "chat.show_activity", value_type: SettingType::Boolean },
     SettingDef { key: "settings.section", value_type: SettingType::String },
+    SettingDef { key: "layout.left_width", value_type: SettingType::String },
+    SettingDef { key: "layout.right_width", value_type: SettingType::String },
+    SettingDef { key: "layout.left_collapsed", value_type: SettingType::Boolean },
+    SettingDef { key: "layout.right_collapsed", value_type: SettingType::Boolean },
     SettingDef { key: "general.theme", value_type: SettingType::String },
     SettingDef { key: "general.editor", value_type: SettingType::String },
     SettingDef { key: "worktrees.default_opt_in", value_type: SettingType::Boolean },

@@ -34,6 +34,10 @@ tauri-plugin-autostart = "2.7.0"
 # Registered only under debug_assertions in lib.rs; pinned with Tauri 2.12.
 tauri-plugin-mcp-bridge = "=0.13.2"
 
+# @adr ADR-0030.D4
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
 

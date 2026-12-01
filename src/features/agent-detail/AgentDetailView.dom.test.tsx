@@ -173,6 +173,18 @@ describe("[ADR-0035.D4] header Stop uses the confirmed single-flight dialog", ()
   });
 });
 
+test("[ADR-0029.D2] an answered permission disappears when its resolution event arrives", async () => {
+  const request: DbEvent = { id: 30, session_id: session.id, task_id: null, kind: "permission_request", payload: { plan_task_id: task.id, request_id: "request-1", operation: "Write" }, created_at: "2026-11-30T10:00:00Z" };
+  const view = await mount("running", [request]);
+  expect(view.container.textContent).toContain("PERMISSION REQUIRED");
+  await act(async () => view.byLabel("Allow").click());
+  expect(calls.find((call) => call.cmd === "runner_respond_permission")?.args).toEqual({ sessionId: session.id, taskId: task.id, requestId: "request-1", decision: "allow" });
+  await view.updateEvents([request, { id: 31, session_id: session.id, task_id: null, kind: "permission_resolved", payload: { plan_task_id: task.id, request_id: "request-1", decision: "allow" }, created_at: "2026-11-30T10:00:01Z" }]);
+  expect(view.container.textContent).not.toContain("PERMISSION REQUIRED");
+  expect(view.container.textContent).not.toContain("PERMISSION RESOLVED");
+  await view.unmount();
+});
+
 test("[ADR-0029.D3] timeline shows live status, missing output, and recorded diff", async () => {
   const event = (id: number, kind: string, payload: DbEvent["payload"]): DbEvent => ({ id, session_id: session.id, task_id: null, kind, payload, created_at: "2026-11-30T10:00:00Z" });
   const view = await mount("running", [

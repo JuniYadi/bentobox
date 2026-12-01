@@ -23,7 +23,7 @@ test("[ADR-0030.D4] default repository persists and shows validation failures", 
     throw new Error(`Unexpected command ${command}`);
   };
   const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
-  await act(async () => { root.render(<Section onRecheck={async () => {}} />); });
+  await act(async () => { root.render(<Section available statusLoading={false} onRecheck={async () => {}} />); });
   const input = node.querySelector<HTMLInputElement>('input[aria-label="Default repository"]')!;
   expect(input.value).toBe("old/repo");
   const change = async (value: string) => {
@@ -34,7 +34,7 @@ test("[ADR-0030.D4] default repository persists and shows validation failures", 
   await change("new/repo"); expect(saved).toBe("new/repo"); expect(node.textContent).not.toContain("Invalid repository");
   await act(async () => root.unmount());
   const restored = createRoot(node);
-  await act(async () => { restored.render(<Section onRecheck={async () => {}} />); });
+  await act(async () => { restored.render(<Section available statusLoading={false} onRecheck={async () => {}} />); });
   expect(node.querySelector<HTMLInputElement>('input[aria-label="Default repository"]')!.value).toBe("new/repo");
   await act(async () => restored.unmount()); node.remove();
 });
@@ -47,7 +47,7 @@ test("[ADR-0030.D4] a failed GitHub settings load cannot overwrite preferences a
     throw new Error(`Unexpected command ${command}`);
   };
   const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
-  await act(async () => { root.render(<Section onRecheck={async () => {}} />); });
+  await act(async () => { root.render(<Section available statusLoading={false} onRecheck={async () => {}} />); });
   const input = node.querySelector<HTMLInputElement>('input[aria-label="Default repository"]')!;
   expect(input.disabled).toBe(true); expect(node.querySelector("select")!.disabled).toBe(true);
   expect(node.textContent).toContain("settings unavailable"); expect(writes).toEqual([]);
@@ -55,5 +55,22 @@ test("[ADR-0030.D4] a failed GitHub settings load cannot overwrite preferences a
   expect(input.disabled).toBe(false); expect(input.value).toBe("owner/repo");
   expect(node.querySelector("select")!.value).toBe("closed"); expect(node.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
   expect(node.textContent).not.toContain("settings unavailable"); expect(writes).toEqual([]);
+  await act(async () => root.unmount()); node.remove();
+});
+
+test("[ADR-0030.D4] GitHub settings loading is distinct from a load failure", async () => {
+  const pending = Promise.withResolvers<unknown>();
+  ipc.handler = async (command) => {
+    if (command === "settings_get_all") return pending.promise;
+    throw new Error(`Unexpected command ${command}`);
+  };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section available statusLoading={false} onRecheck={async () => {}} />); });
+  expect(node.querySelector('[role="status"]')?.textContent).toContain("Loading GitHub settings");
+  expect(node.querySelector<HTMLInputElement>('input[aria-label="Default repository"]')!.disabled).toBe(true);
+  await act(async () => { pending.reject(new Error("load failed")); });
+  expect(node.querySelector('[role="status"]')).toBeNull();
+  expect(node.querySelector('[role="alert"]')?.textContent).toContain("load failed");
+  expect(node.textContent).toContain("Retry loading settings");
   await act(async () => root.unmount()); node.remove();
 });

@@ -500,7 +500,7 @@ pub(crate) fn delete(store: &Store, id: i64) -> Result<(), String> {
     if state.is_none() { return Err("unknown session".into()); }
     let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE session_id = ?1 AND state IN ('running', 'review')) OR EXISTS(SELECT 1 FROM session_plans, json_each(session_plans.plan, '$.tasks') WHERE session_id = ?1 AND json_extract(json_each.value, '$.status') IN ('running', 'review'))", [id], |row| row.get(0)).map_err(|e| e.to_string())?;
     if active { return Err("Cannot delete a session with active tasks".into()); }
-    for table in ["task_dependencies", "events", "tasks", "session_plans", "session_title_state"] {
+    for table in ["task_dependencies", "events", "tasks", "session_plans", "session_title_state", "worktree_claims"] {
         tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id]).map_err(|e| e.to_string())?;
     }
     tx.execute("DELETE FROM sessions WHERE id = ?1", [id]).map_err(|e| e.to_string())?;

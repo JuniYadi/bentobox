@@ -204,6 +204,7 @@ pub struct Runner {
     emit: Emit,
     title_emit: Arc<dyn Fn(i64, &str) + Send + Sync>,
     registry: Arc<Mutex<Registry>>,
+    worktree_gate: Arc<Mutex<()>>,
     app: Option<tauri::AppHandle>,
     harness_slots: Arc<HarnessSlots>,
     launch: Arc<dyn Fn(&str) -> Option<agent::LaunchSpec> + Send + Sync>,
@@ -216,20 +217,40 @@ pub struct Runner {
 struct EventNotice { session_id: i64, event_id: i64 }
 
 impl Runner {
-    fn cleanup_worktree(&self, workspace_path: &str, task: &PlanTask) -> Result<(), String> {
-        if !task.worktree || !crate::project::is_git_repo(std::path::Path::new(workspace_path)) { return Ok(()); }
-        let database: String = {
-            let conn = self.store.connection()?;
-            conn.query_row("PRAGMA database_list", [], |row| row.get(2)).map_err(|e| e.to_string())?
-        };
-        let data_dir = std::path::Path::new(&database).parent().filter(|path| !path.as_os_str().is_empty()).ok_or("Cannot determine app data directory for worktree backup")?;
-        workspace::cleanup(std::path::Path::new(workspace_path), &task.id, data_dir, matches!(task.status.as_str(), "completed" | "review"))
+    fn cleanup_worktree(&self, session_id: i64, workspace_path: &str, task: &PlanTask) -> Result<(), String> {
+        let repo = std::path::Path::new(workspace_path);
+        if !task.worktree || !crate::project::is_git_repo(repo) { return Ok(()); }
+        if matches!(task.status.as_str(), "review" | "cancelled" | "failed") { return Ok(()); }
+        let _lease = workspace::lock_task(repo, &task.id)?;
+        let _repository_lock = workspace::lock_repository(repo)?;
+        self.with_lock_guard_task(repo, &task.id, || {
+            if workspace::task_worktree(repo, &task.id)?.is_none() { return Ok(()); }
+            if workspace::session_worktree(&self.store, session_id, repo, &task.id)?.is_none() { return Ok(()); }
+            let database: String = self.store.connection()?.query_row("PRAGMA database_list", [], |row| row.get(2)).map_err(|e| e.to_string())?;
+            let data_dir = std::path::Path::new(&database).parent().filter(|path| !path.as_os_str().is_empty()).ok_or("Cannot determine app data directory for worktree backup")?;
+            workspace::cleanup(repo, &task.id, data_dir, true)
+        })
     }
-    fn cleanup_inactive_worktrees(&self, session_id: i64, plan: &Plan, running: &[String]) {
+    fn inspect_preserved_worktree(&self, session_id: i64, workspace_path: &str, task: &PlanTask) -> Result<(), String> {
+        let repo = std::path::Path::new(workspace_path);
+        if !task.worktree || task.status == "review" || !crate::project::is_git_repo(repo) { return Ok(()); }
+        let _lease = workspace::lock_task(repo, &task.id)?;
+        let _repository_lock = workspace::lock_repository(repo)?;
+        self.with_lock_guard_task(repo, &task.id, || {
+            if workspace::task_worktree(repo, &task.id)?.is_some() {
+                workspace::session_worktree(&self.store, session_id, repo, &task.id)?;
+            }
+            Ok(())
+        })
+    }
+    fn cleanup_inactive_worktrees(&self, session_id: i64, plan: &Plan, running: &[String], preserve: bool) {
         let workspace_path = self.store.list_sessions().and_then(|sessions| sessions.into_iter().find(|item| item.id == session_id).map(|item| item.workspace_path).ok_or_else(|| "unknown session".into()));
         for task in &plan.tasks {
             if running.contains(&task.id) { continue; }
-            let result = workspace_path.as_ref().map_err(Clone::clone).and_then(|path| self.cleanup_worktree(path, task));
+            let result = workspace_path.as_ref().map_err(Clone::clone).and_then(|path| {
+                if preserve { self.inspect_preserved_worktree(session_id, path, task) }
+                else { self.cleanup_worktree(session_id, path, task) }
+            });
             if let Err(error) = result {
                 let events = EventWriter::new(self.store.clone(), session_id, task.id.clone(), self.emit.clone());
                 if let Err(emit_error) = events.append("agent_log", json!({"level": "error", "text": format!("Worktree cleanup failed: {error}")})) { eprintln!("Worktree cleanup failed: {error}; unable to record error: {emit_error}"); }
@@ -267,6 +288,7 @@ impl Runner {
             title_emit,
             app: None,
             registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), team_status: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), shutting_down: false })),
+            worktree_gate: Arc::new(Mutex::new(())),
             harness_slots: Arc::new(HarnessSlots::default()),
             launch: {
                 let launch_store = store.clone();
@@ -321,28 +343,26 @@ impl Runner {
     fn plan(&self, id: i64) -> Result<Option<Plan>, String> {
         self.store.load_plan(id)?.map(|raw| serde_json::from_str(&raw).map_err(|e| e.to_string())).transpose()
     }
-    fn protected_worktrees(&self, registry: &Registry) -> Result<HashSet<String>, String> {
-        let mut protected: HashSet<String> = registry.running.keys().map(|(_, id)| id.clone()).collect();
+    fn protected_worktrees(&self, mut protected: HashSet<String>) -> Result<HashSet<String>, String> {
         for session in self.store.list_sessions()? {
             if let Some(plan) = self.plan(session.id)? {
-                protected.extend(plan.tasks.into_iter().filter(|task| matches!(task.status.as_str(), "running" | "review")).map(|task| task.id));
+                protected.extend(plan.tasks.into_iter().filter(|task| matches!(task.status.as_str(), "queued" | "running" | "review" | "failed")).map(|task| task.id));
             }
         }
         Ok(protected)
     }
 
     fn prune_candidates(&self, repo_path: &str) -> Result<Vec<workspace::Worktree>, String> {
-        let registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
-        workspace::prune_candidates(std::path::Path::new(repo_path), &self.protected_worktrees(&registry)?)
+        let _repository_lock = workspace::lock_repository(std::path::Path::new(repo_path))?;
+        let running = self.registry.lock().map_err(|_| "runner lock poisoned")?.running.keys().map(|(_, id)| id.clone()).collect();
+        let protected = self.protected_worktrees(running)?;
+        workspace::prune_candidates(std::path::Path::new(repo_path), &protected)
     }
 
-    fn prune_worktrees(&self, repo_path: &str) -> Result<workspace::PruneResult, String> {
-        // Keep the registry locked until removal finishes so scheduling cannot start a task in a pruned worktree.
-        let registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
-        let protected = self.protected_worktrees(&registry)?;
+    fn prune_worktrees(&self, repo_path: &str, confirmed: &[workspace::ConfirmedWorktree]) -> Result<workspace::PruneResult, String> {
         let database: String = self.store.connection()?.query_row("PRAGMA database_list", [], |row| row.get(2)).map_err(|e| e.to_string())?;
         let data_dir = std::path::Path::new(&database).parent().filter(|path| !path.as_os_str().is_empty()).ok_or("Cannot determine app data directory for worktree backup")?;
-        workspace::prune(std::path::Path::new(repo_path), &protected, data_dir)
+        workspace::prune(self, std::path::Path::new(repo_path), confirmed, data_dir)
     }
 
 
@@ -359,6 +379,7 @@ impl Runner {
     }
 
     fn schedule(&self, session_id: i64) -> Result<Vec<String>, String> {
+        let _worktree_gate = self.worktree_gate.lock().map_err(|_| "worktree scheduling lock poisoned")?;
         let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
         if registry.shutting_down || !registry.sessions.contains(&session_id) { return Ok(Vec::new()); }
         let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
@@ -402,6 +423,7 @@ impl Runner {
         Ok(started)
         })();
         drop(registry);
+        drop(_worktree_gate);
         for event_id in registered_notices { (self.emit)(session_id, event_id); }
         result
     }
@@ -409,15 +431,26 @@ impl Runner {
     fn control(&self, session_id: i64, task_id: &str) -> Result<Arc<TaskControl>, String> {
         self.registry.lock().map_err(|_| "runner lock poisoned")?.running.get(&(session_id, task_id.to_owned())).cloned().ok_or_else(|| "task is not running".into())
     }
-    /// Executes an operation under the runner lock, ensuring the task is not active before and during the operation.
+    /// Serializes worktree operations against task scheduling without holding the runner registry during Git work.
     pub fn with_lock_guard_task<F, R>(&self, repo: &std::path::Path, task_id: &str, f: F) -> Result<R, String>
     where
         F: FnOnce() -> Result<R, String>,
     {
-        let registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
+        self.with_lock_guard_task_status(repo, task_id, false, f)
+    }
+
+    pub(crate) fn with_lock_guard_prune<F, R>(&self, repo: &std::path::Path, task_id: &str, f: F) -> Result<R, String>
+    where F: FnOnce() -> Result<R, String> {
+        self.with_lock_guard_task_status(repo, task_id, true, f)
+    }
+
+    fn with_lock_guard_task_status<F, R>(&self, repo: &std::path::Path, task_id: &str, protect_failed: bool, f: F) -> Result<R, String>
+    where F: FnOnce() -> Result<R, String> {
+        let _worktree_gate = self.worktree_gate.lock().map_err(|_| "worktree scheduling lock poisoned")?;
+        let running: Vec<_> = self.registry.lock().map_err(|_| "runner lock poisoned")?.running.keys().cloned().collect();
         let target_root = workspace::managed_root(repo)?;
         let sessions = self.store.list_sessions()?;
-        for ((session_id, running_task), _) in &registry.running {
+        for (session_id, running_task) in &running {
             if running_task != task_id { continue; }
             let session = sessions.iter().find(|session| session.id == *session_id).ok_or("Cannot determine active task repository")?;
             if workspace::managed_root(std::path::Path::new(&session.workspace_path))? == target_root {
@@ -426,6 +459,10 @@ impl Runner {
         }
         for session in sessions {
             if let Some(plan) = self.plan(session.id)? {
+                if protect_failed && plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "queued" | "failed"))
+                    && workspace::managed_root(std::path::Path::new(&session.workspace_path))? == target_root {
+                    return Err(format!("Cannot prune worktree for queued or retryable failed task '{task_id}'"));
+                }
                 if plan.tasks.iter().any(|task| task.id == task_id && matches!(task.status.as_str(), "running" | "review"))
                     && workspace::managed_root(std::path::Path::new(&session.workspace_path))? == target_root {
                     return Err(format!("Cannot modify worktree for active task '{task_id}'"));
@@ -438,7 +475,7 @@ impl Runner {
 
     fn stop(&self, session_id: i64, task_id: &str) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
-        // A task-level Stop never deletes the worktree (ADR-0035.D4); session cancel and accept clear this and clean up.
+        // A task-level Stop preserves the worktree for later inspection (ADR-0035.D4).
         control.preserve_worktree.store(true, Ordering::Relaxed);
         control.keep_worktree.store(true, Ordering::Relaxed);
         Self::stop_control(&control)
@@ -487,14 +524,10 @@ impl Runner {
             registry.running.iter().filter(|((id, _), _)| *id == session_id).map(|((_, task_id), control)| (task_id.clone(), control.clone())).collect::<Vec<_>>()
         };
         let mut failure = None;
-        for (task_id, control) in &running {
+        for (_, control) in &running {
             control.keep_worktree.store(false, Ordering::Relaxed);
-            let should_preserve = plan_before.as_ref().map_or(true, |plan| {
-                !plan.tasks.iter().any(|task| task.id == *task_id && matches!(task.status.as_str(), "running" | "queued"))
-            });
-            if should_preserve {
-                control.preserve_worktree.store(true, Ordering::Relaxed);
-            }
+            // Cancellation, like Stop, must leave the worktree available even if child processes outlive the agent.
+            control.preserve_worktree.store(true, Ordering::Relaxed);
             if let Err(error) = Self::stop_control(control) { if failure.is_none() { failure = Some(error); } }
         }
         for (task_id, control) in &running {
@@ -510,7 +543,7 @@ impl Runner {
         }
         let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
         let cleanup_plan = plan_before.as_ref().unwrap_or(&cancelled);
-        self.cleanup_inactive_worktrees(session_id, cleanup_plan, &running_ids);
+        self.cleanup_inactive_worktrees(session_id, cleanup_plan, &running_ids, true);
         match failure { Some(error) => Err(error), None => Ok(cancelled) }
     }
 
@@ -552,7 +585,7 @@ impl Runner {
         }
         let running_ids: Vec<_> = running.into_iter().map(|(id, _)| id).collect();
         let cleanup_plan = plan_before.as_ref().unwrap_or(&accepted);
-        self.cleanup_inactive_worktrees(session_id, cleanup_plan, &running_ids);
+        self.cleanup_inactive_worktrees(session_id, cleanup_plan, &running_ids, false);
         match failure { Some(error) => Err(error), None => Ok(accepted) }
     }
 
@@ -866,19 +899,6 @@ impl Runner {
         let key = (session_id, task.id.clone());
         if let Ok(mut registry) = self.registry.lock() { registry.team_status.remove(&key); }
         if let Ok(events) = control.events.lock() { let _ = events.append("team_runtime_changed", json!({})); }
-        if *control.stop.borrow() && !control.keep_worktree.load(Ordering::Relaxed) {
-            let runner = self.clone();
-            let mut cleanup_task = task.clone();
-            if control.preserve_worktree.load(Ordering::Relaxed) { cleanup_task.status = "review".into(); }
-            let cleanup_path = workspace_path.clone();
-            let failure = match tauri::async_runtime::spawn_blocking(move || runner.cleanup_worktree(&cleanup_path, &cleanup_task)).await {
-                Ok(result) => result.err(),
-                Err(error) => Some(error.to_string()),
-            };
-            if let Some(error) = failure {
-                if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Worktree cleanup failed: {error}")})); }
-            }
-        }
         let undelivered: Vec<QueuedItem> = control.send_queue.lock().map(|mut queue| {
             queue.closed = true;
             queue.messages.drain(..).collect()
@@ -907,9 +927,22 @@ impl Runner {
             }
         }
         let sessions = if let Ok(mut registry) = self.registry.lock() {
-            registry.running.remove(&(session_id, task.id));
+            registry.running.remove(&(session_id, task.id.clone()));
             registry.sessions.iter().copied().collect::<Vec<_>>()
         } else { Vec::new() };
+        if *control.stop.borrow() && !control.keep_worktree.load(Ordering::Relaxed) {
+            let runner = self.clone();
+            let mut cleanup_task = task.clone();
+            if control.preserve_worktree.load(Ordering::Relaxed) { cleanup_task.status = "review".into(); }
+            let cleanup_path = workspace_path.clone();
+            let failure = match tauri::async_runtime::spawn_blocking(move || runner.cleanup_worktree(session_id, &cleanup_path, &cleanup_task)).await {
+                Ok(result) => result.err(),
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(error) = failure {
+                if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Worktree cleanup failed: {error}")})); }
+            }
+        }
         if let Ok(events) = control.events.lock() { let _ = events.append("team_runtime_changed", json!({})); }
         for id in sessions { let _ = self.schedule(id); }
     }
@@ -1000,10 +1033,24 @@ impl Runner {
         }
         let first_attempt = workspace.is_none();
         let git = crate::project::is_git_repo(&root);
-        let (cwd, branch) = if let Some(existing) = workspace.as_ref() { existing.clone() } else if task.worktree && git {
+        let _task_lease = if task.worktree && git { Some(workspace::lock_task(&root, &task.id)?) } else { None };
+        let (cwd, branch) = if let Some(existing) = workspace.as_ref() {
+            if task.worktree && git {
+                let _repository_lock = workspace::lock_repository(&root)?;
+                let owned = workspace::session_worktree(&self.store, session_id, &root, &task.id)?.ok_or("worktree no longer exists")?;
+                if owned.canonicalize().map_err(|e| e.to_string())? != existing.0 { return Err("worktree changed during retry".into()); }
+            }
+            existing.clone()
+        } else if task.worktree && git {
             let base = workspace::resolve_commit(&root, task.base_branch.as_deref().unwrap_or("HEAD"))?;
             let (base_dir, limit, projects) = self.store.worktree_config()?;
-            let created = workspace::create_configured(&root, &task.id, &base, true, base_dir.as_deref(), limit, &projects)?.ok_or("worktree creation disabled")?;
+            let claim = self.store.worktree_claim(session_id, control.revision, &task.id, true)?.ok_or("worktree claim unavailable")?;
+            let created = workspace::create_claimed(&root, &task.id, &base, base_dir.as_deref(), limit, &projects, &claim)?.ok_or("worktree creation disabled")?;
+            if created.created_branch {
+                self.store.establish_worktree_claim(session_id, control.revision, &task.id, &claim)?;
+            } else if !self.store.worktree_claim_established(session_id, control.revision, &task.id)? {
+                return Err("worktree claim was never established by this task; manage it in Settings > Worktrees".into());
+            }
             if created.created_branch { session::record_start_commit(&self.store, session_id, &task.id, control.revision, &base)?; }
             (PathBuf::from(created.worktree.path).canonicalize().map_err(|e| e.to_string())?, created.worktree.branch)
         } else {
@@ -1696,9 +1743,9 @@ pub fn runner_running_count(runner: State<'_, Runner>) -> Result<usize, String> 
 pub fn runner_running_team_status(runner: State<'_, Runner>) -> Result<TeamRuntimeSnapshot, String> { runner.running_team_status() }
 /// @adr ADR-0026.D1
 #[tauri::command]
-pub async fn workspace_prune_worktrees(runner: State<'_, Runner>, repo_path: String) -> Result<workspace::PruneResult, String> {
+pub async fn workspace_prune_worktrees(runner: State<'_, Runner>, repo_path: String, confirmed: Vec<workspace::ConfirmedWorktree>) -> Result<workspace::PruneResult, String> {
     let runner = runner.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || runner.prune_worktrees(&repo_path)).await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || runner.prune_worktrees(&repo_path, &confirmed)).await.map_err(|error| error.to_string())?
 }
 
 /// @adr ADR-0026.D1

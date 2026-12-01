@@ -7,6 +7,7 @@ import { Switch } from "../../components/ui/switch";
 import type { DetectedHarness, EffortCatalog, ModelCatalog } from "../agent/api";
 import { favoriteAdd, favoriteRemove, favoritesList, type Favorite } from "../favorites/api";
 import { harnessSettingsList, type HarnessSettingsEntry } from "../harness-paths/api";
+import { getHarnessMonogram } from "../harness-paths/monogram";
 import { settingsGetAll } from "../settings/api";
 import { parseModelEfforts, type ModelEffortOverrides } from "../settings/model-efforts";
 import { getModelDisplayName, modelPickerState } from "../session/composer";
@@ -140,7 +141,7 @@ export function ComposerPicker(props: ComposerPickerProps) {
   const status = browsed ? modelPickerState(props.catalogs[browsed.id]) : null;
   const detail = settings.find((item) => item.harnessId === browse);
   return <div className="relative" ref={rootRef} onKeyDown={keyDown}>
-    <Button ref={triggerRef} type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" aria-haspopup="dialog" aria-expanded={open} onClick={() => { setBrowse(props.selectedHarness ?? "favorites"); setOpen(!open); }}>{selectedName && <span aria-hidden="true" className="mr-1 inline-flex size-4 items-center justify-center rounded bg-muted text-[10px]">{selectedName.charAt(0).toUpperCase()}</span>}{label}<ChevronDown className="ml-1 size-3.5" /></Button>
+    <Button ref={triggerRef} type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" aria-haspopup="dialog" aria-expanded={open} onClick={() => { setBrowse(props.selectedHarness ?? "favorites"); setOpen(!open); }}>{selectedName && props.selectedHarness && <span aria-hidden="true" className="mr-1 inline-flex size-4 items-center justify-center rounded bg-muted text-[10px]">{getHarnessMonogram(props.selectedHarness)}</span>}{label}<ChevronDown className="ml-1 size-3.5" /></Button>
     {open && <div ref={popRef} role="dialog" aria-label="Choose harness, model and effort" className="absolute bottom-full left-0 z-40 mb-2 flex h-[360px] w-[580px] flex-col rounded-lg border bg-popover text-popover-foreground shadow-lg">
       <div className="flex min-h-0 flex-1"><nav data-picker-pane aria-label="Harnesses" className="w-[200px] shrink-0 overflow-auto border-r p-2">
         <button data-picker-item data-picker-active={browse === "favorites"} aria-current={browse === "favorites" && !query} type="button" className="w-full rounded p-2 text-left text-xs hover:bg-accent" onClick={() => { setBrowse("favorites"); setQuery(""); setHighlight(null); }}>★ Favorites <span className="float-right">{favorites.length}</span></button>

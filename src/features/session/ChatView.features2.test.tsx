@@ -53,7 +53,46 @@ test("[ADR-0034.D4] route chip displays and can be removed with the × action", 
   const removeBtn = container.querySelector<HTMLButtonElement>("#remove-route");
   expect(removeBtn).toBeTruthy();
   await act(async () => { removeBtn!.click(); });
-  expect(promptText).toBe("please inspect");
+  expect(promptText).toBe(" please inspect");
+});
+
+test("[ADR-0027.D3] inline route explains its per-message override", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<TooltipProvider><Chat session={session} plan={null} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="@codex/gpt-5 inspect" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+  });
+  expect(container.textContent).toContain("Overrides the session choice for this message.");
+});
+
+test("[ADR-0034.D4] route chip removes the active token rather than its fenced example", async () => {
+  let promptText = "```\n@codex/gpt-5:high\n```\n@codex/gpt-5:high please inspect";
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [] };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<TooltipProvider><Chat session={session} plan={plan} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={promptText} onPromptChange={(next) => { promptText = next; }} error={null} loading={false} /></TooltipProvider>);
+  });
+  await act(async () => { container.querySelector<HTMLButtonElement>("#remove-route")!.click(); });
+  expect(promptText).toBe("```\n@codex/gpt-5:high\n```\n please inspect");
+});
+
+test("[ADR-0020.D1] route chip removal preserves paragraph whitespace and indentation", async () => {
+  let promptText = "  First paragraph.\n\n    @codex/gpt-5:high  indented text\n\n  Last paragraph.\n\t";
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [] };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<TooltipProvider><Chat session={session} plan={plan} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={promptText} onPromptChange={(next) => { promptText = next; }} error={null} loading={false} /></TooltipProvider>);
+  });
+  await act(async () => { container.querySelector<HTMLButtonElement>("#remove-route")!.click(); });
+  expect(promptText).toBe("  First paragraph.\n\n      indented text\n\n  Last paragraph.\n\t");
 });
 
 test("[ADR-0034.D1] dismissible error banner and retry action appear on failure", async () => {

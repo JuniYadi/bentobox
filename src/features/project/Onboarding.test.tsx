@@ -14,7 +14,7 @@ test("[ADR-0037.D1] onboarding displays detected harnesses and invokes project a
   let additions = 0;
   let settings = 0;
   const harnesses = [{ capabilities: { harness_id: "claude", display_name: "Claude Code", executable: "claude", transport: "acp" as const, transport_args: [], binary_version: null, models: null, effort_levels: null, features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null }, known_limitations: [] }, executable_path: "/bin/claude", runnable: true, launch_note: null }];
-  await act(async () => root.render(<Onboarding harnesses={harnesses} loading={false} adding={false} error={null} onAddProject={() => additions++} onSettings={() => settings++} />));
+  await act(async () => root.render(<Onboarding harnesses={harnesses} loading={false} harnessesError={null} onRetryHarnesses={() => {}} adding={false} error={null} onAddProject={() => additions++} onSettings={() => settings++} />));
   expect(container.textContent).toContain("✓ Claude Code ready");
   expect(container.textContent).toContain("⚠ Codex unavailable");
   const buttons = [...container.querySelectorAll("button")];

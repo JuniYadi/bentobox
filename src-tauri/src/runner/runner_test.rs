@@ -1243,7 +1243,7 @@ fn stop_still_stops_task_when_plan_cannot_be_read() { // [ADR-0026.D1]
 }
 
 #[test]
-fn cancel_keeps_state_and_cleans_other_tasks_after_backup_error() { // [ADR-0026.D1]
+fn cancel_preserves_ambiguous_worktrees_and_reports_why() { // [ADR-0026.D1]
     let root = std::env::temp_dir().join(format!("bentobox-cleanup-error-{}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::create_dir_all(&root).unwrap();
     let repo = root.join("repo");
@@ -1266,7 +1266,7 @@ fn cancel_keeps_state_and_cleans_other_tasks_after_backup_error() { // [ADR-0026
     session::approve(&store, session_id, 1).unwrap();
     assert_eq!(runner.cancel_session(session_id).unwrap().phase, "Cancelled");
     assert!(PathBuf::from(dirty).exists());
-    assert!(!PathBuf::from(clean).exists());
+    assert!(PathBuf::from(clean).exists());
     let events = store.events(session_id, 0, 100).unwrap();
     assert!(events.iter().any(|event| event.kind == "agent_log" && event.payload["text"].as_str().is_some_and(|text| text.contains("Worktree cleanup failed"))));
     drop(runner); drop(store);
@@ -1314,7 +1314,7 @@ fn harness_override_read_failure_is_logged() { // [ADR-0026.D1]
 }
 
 #[test]
-fn stopping_task_keeps_its_worktree_until_the_session_is_cancelled() { // [ADR-0035.D4]
+fn stopping_and_cancelling_preserve_the_worktree() { // [ADR-0035.D4]
     tauri::async_runtime::block_on(async {
         let root = std::env::temp_dir().join(format!("bentobox-cancel-{}-{:?}", std::process::id(), std::thread::current().id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1341,14 +1341,42 @@ fn stopping_task_keeps_its_worktree_until_the_session_is_cancelled() { // [ADR-0
         // Stop keeps committed and uncommitted work in place so it can still be opened in the editor.
         assert_eq!(std::fs::read_to_string(path.join("work.txt")).unwrap(), "uncommitted agent work");
         assert!(std::process::Command::new("git").args(["show-ref", "--verify", "--quiet", "refs/heads/bentobox/task"]).current_dir(&repo).status().unwrap().success());
-        // Cancelling the session is the fail-closed removal, and it backs the work up first.
+        // A stopped child may have left other processes behind, so cancellation preserves the worktree.
         runner.cancel_session(session_id).unwrap();
-        assert!(!path.exists());
-        let backups: Vec<_> = std::fs::read_dir(root.join("worktree-backups")).unwrap().map(|entry| entry.unwrap().path()).collect();
-        assert!(backups.iter().any(|backup| std::fs::read_to_string(backup).is_ok_and(|text| text.contains("uncommitted agent work"))));
+        assert_eq!(std::fs::read_to_string(path.join("work.txt")).unwrap(), "uncommitted agent work");
+        assert!(std::process::Command::new("git").args(["show-ref", "--verify", "--quiet", "refs/heads/bentobox/task"]).current_dir(&repo).status().unwrap().success());
         drop(runner);
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn cancelling_running_task_preserves_its_worktree() { // [ADR-0035.D4]
+    tauri::async_runtime::block_on(async {
+        let root = std::env::temp_dir().join(format!("bentobox-cancel-live-{}", uuid::Uuid::new_v4()));
+        let repo = root.join("repo"); std::fs::create_dir_all(&repo).unwrap();
+        for args in [vec!["init", "-q"], vec!["config", "user.email", "test@example.invalid"], vec!["config", "user.name", "Test"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+            assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+        }
+        let store = Store::open(root.join("db.sqlite")).unwrap();
+        let session_id = store.create_session("active").unwrap();
+        store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), session_id]).unwrap();
+        let mut runner = Runner::with_emitter(store.clone(), Arc::new(|_, _| {}));
+        runner.launch = Arc::new(|_| Some(launch("stop")));
+        let (_, _, _, _, mut task) = setup(); task.worktree = true;
+        session::propose(&store, session_id, vec![task]).unwrap();
+        session::approve(&store, session_id, 1).unwrap();
+        runner.start(session_id).unwrap();
+        let events = wait_for(&store, session_id, "permission_request", 1).await;
+        let path = PathBuf::from(events.iter().find(|event| event.kind == "handoff").unwrap().payload["handoff"]["worktree_path"].as_str().unwrap());
+        std::fs::write(path.join("work.txt"), "uncommitted agent work").unwrap();
+        let notices = store.events(session_id, 0, 1000).unwrap().iter().filter(|event| event.kind == "team_runtime_changed").count();
+        runner.cancel_session(session_id).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { while runner.running_count().unwrap() != 0 { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+        wait_for(&store, session_id, "team_runtime_changed", notices + 2).await;
+        assert_eq!(std::fs::read_to_string(path.join("work.txt")).unwrap(), "uncommitted agent work");
+        drop(runner); drop(store); std::fs::remove_dir_all(root).unwrap();
     });
 }
 
@@ -1378,7 +1406,7 @@ fn closing_session_stops_review_agent_before_worktree_cleanup() { // [ADR-0026.D
         session::transition(&store, session_id, "task", "completed").unwrap();
         runner.accept_session(session_id).unwrap();
         tokio::time::timeout(Duration::from_secs(5), async { while runner.running_count().unwrap() != 0 { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
-        assert!(!PathBuf::from(path).exists());
+        assert!(PathBuf::from(path).exists());
         drop(runner);
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
@@ -2698,6 +2726,44 @@ fn adr0020_single_task_chat_message_reaches_agent_unchanged() {
 }
 
 #[test]
+fn adr0020_chat_whitespace_survives_initial_and_concise_follow_up() {
+    // [ADR-0020.D1] [ADR-0020.D2] The agent receives the exact user text on both turns.
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, _, _, mut task) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
+        runner.launch = Arc::new(|_| Some(launch("multi_turn_inspect")));
+        let initial = " \n  First @file  \n";
+        task.title = initial.into();
+        session::propose(&runner.store, session_id, vec![task]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        runner.start(session_id).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { loop {
+            if runner.plan(session_id).unwrap().unwrap().tasks[0].status == "review" { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }}).await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let first = events.iter().find(|e| e.kind == "agent_message").unwrap().payload["text"].as_str().unwrap();
+        let first: serde_json::Value = serde_json::from_str(first).unwrap();
+        assert_eq!(first["prompt"], initial);
+
+        runner.store.set_session_concise(session_id, true).unwrap();
+        let follow_up = "\tFollow-up\n  keep indentation  \n";
+        runner.send(session_id, "task", follow_up.into()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { loop {
+            let events = runner.store.events(session_id, 0, 1000).unwrap();
+            if events.iter().filter(|e| e.kind == "agent_message").count() >= 2 { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }}).await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let second = events.iter().filter(|e| e.kind == "agent_message").nth(1).unwrap().payload["text"].as_str().unwrap();
+        let second: serde_json::Value = serde_json::from_str(second).unwrap();
+        assert_eq!(second["prompt"], format!("Keep replies short and direct. Do not describe the repository or your tools unless asked.\n\n{follow_up}"));
+        runner.shutdown();
+    });
+}
+
+#[test]
 fn adr0020_multi_task_and_task_with_files_keep_wrapper() {
     // [ADR-0020.D1] a two-task plan and a task with files keep the Goal/Files/Worktree wrapper
     tauri::async_runtime::block_on(async {
@@ -3492,10 +3558,10 @@ fn guarded_worktree_commands_block_only_matching_repository() { // [ADR-0038.D2]
     std::fs::create_dir_all(&other).unwrap();
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&other).status().unwrap().success());
 
-    assert!(workspace::guarded_remove(&runner, &repo, "task", true, true).unwrap_err().contains("active task"));
+    assert!(workspace::guarded_remove(&runner, &repo, "task", &repo.join("task"), "token", true, true).unwrap_err().contains("active task"));
     assert!(workspace::guarded_discard(&runner, &repo, "task", &temp).unwrap_err().contains("active task"));
     assert!(workspace::guarded_merge(&runner, &repo, "task", "main").unwrap_err().contains("active task"));
-    assert!(!workspace::guarded_remove(&runner, &other, "task", true, true).unwrap_err().contains("active task"));
+    assert!(!workspace::guarded_remove(&runner, &other, "task", &other.join("task"), "token", true, true).unwrap_err().contains("active task"));
     std::fs::remove_dir_all(temp).unwrap();
 }
 
@@ -3527,6 +3593,29 @@ fn guarded_worktree_operation_serializes_runner_start() { // [ADR-0038.D2]
     assert_eq!(started_rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(), vec!["task"]);
     start.join().unwrap();
     runner.shutdown();
+}
+
+#[test]
+fn worktree_guard_does_not_block_registry_reads() { // [ADR-0038.D2]
+    let (runner, _session, _control, _stop, _task) = setup();
+    let repo = std::env::current_dir().unwrap();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let guard_runner = runner.clone();
+    let guard = std::thread::spawn(move || guard_runner.with_lock_guard_task(&repo, "inactive", || {
+        entered_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+        Ok(())
+    }));
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let (read_tx, read_rx) = std::sync::mpsc::channel();
+    let read_runner = runner.clone();
+    let reader = std::thread::spawn(move || read_tx.send(read_runner.running_count()).unwrap());
+    let result = read_rx.recv_timeout(Duration::from_secs(2));
+    release_tx.send(()).unwrap();
+    guard.join().unwrap().unwrap();
+    reader.join().unwrap();
+    assert!(result.unwrap().is_ok());
 }
 
 // [ADR-0027.D3] Retrying a failed follow-up replays that follow-up's text and records a retry marker.
@@ -3735,16 +3824,18 @@ fn handoff_fixture(name: &str) -> (PathBuf, PathBuf, Store, i64, PathBuf) {
     let store = Store::open(":memory:").unwrap();
     let source = store.create_session("active").unwrap();
     store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.to_string_lossy().to_string(), source]).unwrap();
-    let worktree = PathBuf::from(workspace::create_configured(&repo, "src", "HEAD", true, None, 10, &[]).unwrap().unwrap().worktree.path).canonicalize().unwrap();
-    std::fs::write(worktree.join("lib.txt"), "source work\n").unwrap();
-    git(&worktree, &["add", "lib.txt"]);
-    git(&worktree, &["commit", "-qm", "source work"]);
     let (_, _, _, _, mut task) = setup();
     task.id = "src".into();
     task.worktree = true;
     task.status = "queued".into();
     let plan = session::propose(&store, source, vec![task]).unwrap();
     session::approve(&store, source, 1).unwrap();
+    let claim = store.worktree_claim(source, plan.revision, "src", true).unwrap().unwrap();
+    let worktree = PathBuf::from(workspace::create_claimed(&repo, "src", "HEAD", None, 10, &[], &claim).unwrap().unwrap().worktree.path).canonicalize().unwrap();
+    store.establish_worktree_claim(source, plan.revision, "src", &claim).unwrap();
+    std::fs::write(worktree.join("lib.txt"), "source work\n").unwrap();
+    git(&worktree, &["add", "lib.txt"]);
+    git(&worktree, &["commit", "-qm", "source work"]);
     session::transition(&store, source, "src", "running").unwrap();
     let base_commit = workspace::resolve_commit(&repo, "HEAD").unwrap();
     session::record_start_commit(&store, source, "src", plan.revision, &base_commit).unwrap();
@@ -3763,6 +3854,7 @@ fn handoff_source_resolves_to_the_task_worktree() {
     assert_eq!(resolved.dir, worktree);
     let expected_tip = workspace::resolve_commit(&_repo, "bentobox/src").unwrap();
     assert_eq!(resolved.base_branch.as_deref(), Some(expected_tip.as_str()));
+    drop(resolved);
     let (text, _) = crate::handoff::dispatch::render_for(&store, source, "src", handoff_input()).unwrap();
     assert!(text.contains(&format!("Worktree:\n{}", worktree.display())), "{text}");
     assert!(text.contains("- lib.txt"), "changed files come from the source branch: {text}");
