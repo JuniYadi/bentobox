@@ -104,6 +104,7 @@ impl Store {
         self.connection()?.query_row("SELECT established FROM worktree_claims WHERE session_id = ?1 AND incarnation = (SELECT incarnation FROM sessions WHERE id = ?1) AND revision = ?2 AND task_id = ?3", params![session_id, revision, task_id], |row| row.get(0)).optional().map_err(|e| e.to_string()).map(|value| value.unwrap_or(false))
     }
 
+    #[cfg(test)]
     /// Untrusted pre-v15 evidence: the session ID alone does not identify its former owner.
     pub(crate) fn quarantined_worktree_claims(&self, session_id: i64, task_id: &str) -> Result<Vec<(u64, String, bool)>, String> {
         let conn = self.connection()?;
@@ -118,6 +119,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn session_incarnation(&self, session_id: i64) -> Result<String, String> {
         self.connection()?.query_row("SELECT incarnation FROM sessions WHERE id = ?1", [session_id], |row| row.get(0)).optional().map_err(|e| e.to_string())?.ok_or_else(|| "unknown session".to_string())
     }
