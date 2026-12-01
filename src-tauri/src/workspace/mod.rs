@@ -285,7 +285,7 @@ fn existing_adoption_marker(marker: &Path, claim: &str) -> Result<bool, String> 
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
     }
     #[cfg(windows)]
     {
@@ -418,6 +418,7 @@ pub(crate) fn revalidate_prepared_adoption(prepared: &PreparedAdoption<'_>) -> R
     Ok(())
 }
 
+#[cfg(test)]
 /// Holds both guards through verification, marker publication and the database commit.
 pub(crate) fn adopt_worktree_core<'a>(store: &Store, repo: &Path, evidence: &'a AdoptionEvidence<'a>, lease: &TaskLease, lock: &RepoLock) -> Result<(), String> {
     adopt_worktree_core_snapshot(store, repo, evidence, lease, lock, None, None, None, None, None)
