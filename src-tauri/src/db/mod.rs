@@ -4,6 +4,7 @@
 // @adr ADR-0011.D1
 // @adr ADR-0037.D5
 // @adr ADR-0038.D3
+// @adr ADR-0038.D6
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 12;
+const LATEST_SCHEMA_VERSION: i64 = 17;
 
 #[derive(Clone)]
 pub struct Store(std::sync::Arc<Mutex<Connection>>);
@@ -149,6 +150,74 @@ impl Store {
         }
         if version < 12 {
             tx.execute_batch("ALTER TABLE sessions ADD COLUMN harness TEXT; PRAGMA user_version = 12;").map_err(|e| e.to_string())?;
+        }
+        if version < 13 {
+            tx.execute_batch("CREATE TABLE worktree_claims (session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, revision INTEGER NOT NULL, task_id TEXT NOT NULL, claim TEXT NOT NULL, established INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session_id, revision, task_id)); PRAGMA user_version = 13;").map_err(|e| e.to_string())?;
+        }
+        if version < 14 {
+            tx.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN incarnation TEXT NOT NULL DEFAULT '';
+                 UPDATE sessions SET incarnation = lower(hex(randomblob(16)));
+                 CREATE TRIGGER session_incarnation_insert AFTER INSERT ON sessions BEGIN
+                   UPDATE sessions SET incarnation = lower(hex(randomblob(16))) WHERE id = new.id;
+                 END;
+                 CREATE TRIGGER session_incarnation_immutable BEFORE UPDATE OF incarnation ON sessions
+                   WHEN old.incarnation != '' BEGIN SELECT RAISE(ABORT, 'session incarnation is immutable'); END;
+                 PRAGMA user_version = 14;"
+            ).map_err(|e| e.to_string())?;
+        }
+        // Pre-v15 claim rows do not prove which incarnation held a reused session ID.
+        // Keep them as quarantined evidence; a future confirmed adoption must reconcile them.
+        if version < 15 {
+            tx.execute_batch(
+                "CREATE UNIQUE INDEX sessions_incarnation_unique ON sessions(incarnation);
+                 ALTER TABLE worktree_claims RENAME TO worktree_claims_v14;
+                 CREATE TABLE worktree_claims (session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, incarnation TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL, task_id TEXT NOT NULL, claim TEXT NOT NULL, established INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session_id, incarnation, revision, task_id));
+                 CREATE INDEX worktree_claims_claim ON worktree_claims(claim);
+                 CREATE INDEX worktree_claims_task ON worktree_claims(task_id, established);
+                 INSERT INTO worktree_claims (session_id, incarnation, revision, task_id, claim, established) SELECT session_id, 'legacy-v14:' || session_id, revision, task_id, claim, established FROM worktree_claims_v14;
+                 CREATE TRIGGER claim_owner_insert BEFORE INSERT ON worktree_claims BEGIN
+                   SELECT CASE WHEN (SELECT incarnation FROM sessions WHERE id = NEW.session_id) IS NULL OR (NEW.incarnation != '' AND NEW.incarnation != (SELECT incarnation FROM sessions WHERE id = NEW.session_id)) THEN RAISE(ABORT, 'invalid claim incarnation') END;
+                   SELECT CASE WHEN EXISTS(SELECT 1 FROM worktree_claims WHERE claim = NEW.claim AND (session_id != NEW.session_id OR incarnation != (SELECT incarnation FROM sessions WHERE id = NEW.session_id) OR task_id != NEW.task_id)) THEN RAISE(ABORT, 'claim belongs to another owner') END;
+                 END;
+                 CREATE TRIGGER claim_incarnation_insert AFTER INSERT ON worktree_claims WHEN NEW.incarnation = '' BEGIN
+                   UPDATE worktree_claims SET incarnation = (SELECT incarnation FROM sessions WHERE id = NEW.session_id) WHERE session_id = NEW.session_id AND incarnation = '' AND revision = NEW.revision AND task_id = NEW.task_id;
+                 END;
+                 CREATE TRIGGER claim_owner_update BEFORE UPDATE OF claim, session_id, incarnation, task_id ON worktree_claims BEGIN
+                   SELECT CASE WHEN (SELECT incarnation FROM sessions WHERE id = NEW.session_id) IS NULL OR NEW.incarnation != (SELECT incarnation FROM sessions WHERE id = NEW.session_id) THEN RAISE(ABORT, 'invalid claim incarnation') END;
+                   SELECT CASE WHEN EXISTS(SELECT 1 FROM worktree_claims WHERE claim = NEW.claim AND NOT (session_id = OLD.session_id AND incarnation = OLD.incarnation AND revision = OLD.revision AND task_id = OLD.task_id) AND (session_id != NEW.session_id OR incarnation != NEW.incarnation OR task_id != NEW.task_id)) THEN RAISE(ABORT, 'claim belongs to another owner') END;
+                 END;
+                 DROP TABLE worktree_claims_v14;
+                 PRAGMA user_version = 15;"
+            ).map_err(|e| e.to_string())?;
+        }
+        if version < 16 {
+            // A quarantined row is retained unchanged. Only an explicit, validated
+            // reconciliation may associate its exact marker with a new incarnation.
+            tx.execute_batch(
+                "CREATE TABLE worktree_claim_reconciliations (
+                    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    incarnation TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    claim TEXT NOT NULL,
+                    legacy_revision INTEGER NOT NULL,
+                    PRIMARY KEY(session_id, incarnation, task_id, claim, legacy_revision)
+                 );
+                 DROP TRIGGER claim_owner_insert;
+                 CREATE TRIGGER claim_owner_insert BEFORE INSERT ON worktree_claims BEGIN
+                   SELECT CASE WHEN (SELECT incarnation FROM sessions WHERE id = NEW.session_id) IS NULL OR (NEW.incarnation != '' AND NEW.incarnation != (SELECT incarnation FROM sessions WHERE id = NEW.session_id)) THEN RAISE(ABORT, 'invalid claim incarnation') END;
+                   SELECT CASE WHEN EXISTS(SELECT 1 FROM worktree_claims old WHERE old.claim = NEW.claim AND (old.session_id != NEW.session_id OR old.incarnation != (SELECT incarnation FROM sessions WHERE id = NEW.session_id) OR old.task_id != NEW.task_id) AND NOT (old.session_id = NEW.session_id AND old.task_id = NEW.task_id AND old.incarnation = 'legacy-v14:' || old.session_id AND EXISTS (SELECT 1 FROM worktree_claim_reconciliations r WHERE r.session_id = NEW.session_id AND r.incarnation = (SELECT incarnation FROM sessions WHERE id = NEW.session_id) AND r.task_id = NEW.task_id AND r.claim = old.claim AND r.legacy_revision = old.revision))) THEN RAISE(ABORT, 'claim belongs to another owner') END;
+                 END;
+                 PRAGMA user_version = 16;"
+            ).map_err(|e| e.to_string())?;
+        }
+        if version < 17 {
+            tx.execute_batch("CREATE TABLE worktree_baselines (
+                session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                incarnation TEXT NOT NULL, revision INTEGER NOT NULL, task_id TEXT NOT NULL,
+                start_commit TEXT NOT NULL,
+                PRIMARY KEY(session_id, incarnation, revision, task_id)
+            ); PRAGMA user_version = 17;").map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))
@@ -299,7 +368,7 @@ r"(?i)(https?://)[^/@:\s]+:[^/@\s]+@([^/\s?#]+)",
     })
 }
 
-fn redact_value(value: &mut Value) {
+pub(crate) fn redact_value(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (key, value) in fields {

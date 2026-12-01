@@ -45,6 +45,8 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", ctrlKey: true, bubbles: true })));
   expect(container.querySelector('button[aria-label="Collapse sidebar Ctrl+B"]')).not.toBeNull();
   await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", ctrlKey: true, bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Keyboard shortcuts");
+  await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", ctrlKey: true, bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", metaKey: true, ctrlKey: true, bubbles: true })));
   expect(document.body.textContent).toContain("Keyboard shortcuts");

@@ -16,6 +16,24 @@ afterAll(() => GlobalRegistrator.unregister());
 const field = { effective: "/usr/bin/tool", auto: "/usr/bin/tool", override: null };
 const entries: HarnessSettingsEntry[] = ["claude", "codex", "omp", "opencode", "pi"].map((id) => ({ harnessId: id, displayName: id, transport: id === "pi" ? "native_process" : "acp", detected: id !== "opencode", runnable: id !== "opencode" && id !== "pi", version: "1", launchNote: null, executable: field, launcher: id === "claude" || id === "codex" ? field : null }));
 
+test("[ADR-0033.D1] harness card skeletons are shown until inventory loads", async () => {
+  const { promise, resolve } = Promise.withResolvers<HarnessSettingsEntry[]>();
+  ipc.handler = async (command) => {
+    if (command === "harness_settings_list") return promise;
+    if (command === "settings_get_all") return {};
+    throw new Error(`Unexpected command ${command}`);
+  };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  const loading = node.querySelector('[role="status"][aria-label="Loading harnesses"]');
+  expect(loading?.getAttribute("aria-busy")).toBe("true");
+  expect(loading?.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+  await act(async () => { resolve([]); });
+  expect(node.querySelector('[aria-label="Loading harnesses"]')).toBeNull();
+  expect(node.textContent).toContain("No harnesses detected.");
+  await act(async () => root.unmount()); node.remove();
+});
+
 async function mount(onChanged?: () => void) {
   const probes: string[] = [];
   ipc.handler = async (command, args) => {

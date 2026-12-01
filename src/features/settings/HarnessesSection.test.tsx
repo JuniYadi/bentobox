@@ -115,22 +115,12 @@ mock.module("@tauri-apps/plugin-dialog", () => ({
 const {
   HarnessesSection,
   getFooterText,
-  getHarnessMonogram,
   getHarnessStatus,
   getPathTag,
   isResetEnabled,
 } = await import("./HarnessesSection");
 
 describe("[ADR-0025.D1] pure view logic helpers", () => {
-  test("monogram handles known and custom harness ids", () => {
-    expect(getHarnessMonogram("claude")).toBe("Cl");
-    expect(getHarnessMonogram("codex")).toBe("Cx");
-    expect(getHarnessMonogram("omp")).toBe("om");
-    expect(getHarnessMonogram("opencode")).toBe("Op");
-    expect(getHarnessMonogram("pi")).toBe("pi");
-    expect(getHarnessMonogram("custom")).toBe("cu");
-  });
-
   test("status reports Detected, Detected · not runnable, or Not found", () => {
     expect(
       getHarnessStatus({

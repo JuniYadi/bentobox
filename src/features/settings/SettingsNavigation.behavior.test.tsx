@@ -89,4 +89,48 @@ describe("[ADR-0030.D1] settings navigation", () => {
     }
     await act(async () => view.unmount()); element.remove();
   });
+  test("[ADR-0030.D1] GitHub navigation waits for its initial CLI status", async () => {
+    ipc.handler = async (command) => command === "settings_get_all" ? {} : [];
+    window.history.replaceState(null, "", "#teams");
+    const pending = Promise.withResolvers<{ installed: boolean; authenticated: boolean; message: string }>();
+    const checkStatus = () => pending.promise;
+    const element = document.createElement("div"); document.body.appendChild(element);
+    const view = createRoot(element);
+    await act(async () => { view.render(<SettingsView onClose={() => {}} checkStatus={checkStatus} />); });
+    const github = Array.from(element.querySelectorAll<HTMLButtonElement>("nav button")).find((button) => button.textContent === "GitHub")!;
+    expect(github.disabled).toBe(true); expect(github.title).toContain("Checking");
+    await act(async () => { pending.resolve({ installed: false, authenticated: false, message: "not installed" }); });
+    expect(github.disabled).toBe(false);
+    await act(async () => view.unmount()); element.remove();
+  });
+  test("[ADR-0030.D4] GitHub status failure and retry preserve preferences and gate configuration", async () => {
+    const writes: Array<Record<string, unknown> | undefined> = [];
+    ipc.handler = async (command, args) => {
+      if (command === "settings_get_all") return { "github.default_repository": "owner/repo", "github.default_state": "closed", "github.assigned_to_me": true };
+      if (command === "settings_set") { writes.push(args); return null; }
+      return [];
+    };
+    window.history.replaceState(null, "", "#github");
+    let pending = Promise.withResolvers<{ installed: boolean; authenticated: boolean; message: string }>();
+    let calls = 0;
+    const checkStatus = () => ++calls === 1 ? Promise.reject(new Error("probe failed")) : pending.promise;
+    const element = document.createElement("div"); document.body.appendChild(element);
+    const view = createRoot(element);
+    await act(async () => { view.render(<SettingsView onClose={() => {}} checkStatus={checkStatus} />); });
+    const input = element.querySelector<HTMLInputElement>('input[aria-label="Default repository"]')!;
+    expect(input.disabled).toBe(true); expect(input.value).toBe("owner/repo");
+    expect(element.textContent).toContain("GitHub status unavailable: probe failed");
+    await act(async () => { Array.from(element.querySelectorAll("button")).find((button) => button.textContent === "Re-check GitHub CLI")!.click(); });
+    expect(element.textContent).toContain("Checking GitHub CLI"); expect(input.disabled).toBe(true);
+    await act(async () => { pending.resolve({ installed: false, authenticated: false, message: "not installed" }); });
+    expect(element.textContent).toContain("GitHub CLI unavailable"); expect(input.disabled).toBe(true);
+    pending = Promise.withResolvers<{ installed: boolean; authenticated: boolean; message: string }>();
+    await act(async () => { Array.from(element.querySelectorAll("button")).find((button) => button.textContent === "Re-check GitHub CLI")!.click(); });
+    await act(async () => { pending.resolve({ installed: true, authenticated: true, message: "signed in" }); });
+    expect(input.disabled).toBe(false); expect(input.value).toBe("owner/repo");
+    expect(element.querySelector("select")!.value).toBe("closed");
+    expect(element.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
+    expect(writes.filter((args) => typeof args?.key === "string" && args.key.startsWith("github."))).toEqual([]);
+    await act(async () => view.unmount()); element.remove();
+  });
 });

@@ -92,12 +92,12 @@ const sampleHarnesses: DetectedHarness[] = [
 ];
 
 describe("[ADR-0017.D4] buildOneTaskPlan shape", () => {
-  test("creates a one-task plan with a unique id, trimmed title, empty team, chosen harness, and worktree setting", () => {
+  test("[ADR-0020.D1] creates a one-task plan with the unchanged title and chosen settings", () => {
     const tasks = buildOneTaskPlan("  Implement ADR-0017 frontend  ", "omp", true, "abc123");
     expect(tasks).toEqual([
       {
         id: "task-abc123",
-        title: "Implement ADR-0017 frontend",
+        title: "  Implement ADR-0017 frontend  ",
         team: "",
         harness: "omp",
         worktree: true,

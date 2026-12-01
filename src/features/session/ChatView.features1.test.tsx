@@ -153,6 +153,33 @@ test("[ADR-0034.D3] raw event kinds are not exposed in quiet activity", async ()
   }
 });
 
+test("[ADR-0031.D2] resolved permissions appear in quiet turn activity with the recorded outcome", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "completed" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "user_message", payload: { plan_task_id: "t1", text: "Start" }, created_at: "2026-11-28" },
+    { id: 2, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r1", operation: "Write" }, created_at: "2026-11-28" },
+    { id: 3, session_id: 1, task_id: null, kind: "permission_resolved", payload: { plan_task_id: "t1", request_id: "r1", decision: "deny" }, created_at: "2026-11-28" },
+    { id: 4, session_id: 1, task_id: null, kind: "permission_resolved", payload: { plan_task_id: "t1", request_id: "r2", decision: "cancelled" }, created_at: "2026-11-28" },
+    { id: 5, session_id: 1, task_id: null, kind: "permission_resolved", payload: { plan_task_id: "t1", request_id: "r3", decision: "allow_always" }, created_at: "2026-11-28" },
+    { id: 6, session_id: 1, task_id: null, kind: "permission_resolved", payload: { plan_task_id: "t1", request_id: "r4", decision: "allow" }, created_at: "2026-11-28" },
+  ];
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+
+  const activity = container.querySelector<HTMLDetailsElement>('details[data-feature="CHAT2-3"]');
+  expect(activity).not.toBeNull();
+  expect(activity!.open).toBe(false);
+  expect(activity!.textContent).toContain("Permission denied (request r1)");
+  expect(activity!.textContent).toContain("Permission cancelled (request r2)");
+  expect(activity!.textContent).toContain("Permission always allowed (request r3)");
+  expect(activity!.textContent).toContain("Permission allowed (request r4)");
+  expect(container.querySelector('[aria-label="Pending permission"]')).toBeNull();
+  expect(container.textContent).not.toContain("permission_resolved");
+  expect(container.querySelectorAll('details[data-feature="CHAT2-3"]')).toHaveLength(1);
+});
+
 test("[ADR-0034.D5] in-flight permissions disable all decision buttons", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };

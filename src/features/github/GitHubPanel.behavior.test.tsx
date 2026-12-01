@@ -16,7 +16,7 @@ let list: () => Promise<unknown>;
 let detailRequest: () => Promise<unknown>;
 let detailArgs: unknown;
 let opened: string[] = [];
-let worktrees: Array<{ path: string; branch: string }> = [];
+let worktrees: Array<{ path: string; branch: string; instance?: string | null }> = [];
 let removalArgs: unknown;
 let actionRequest: () => Promise<unknown> = async () => undefined;
 let dirty = false;
@@ -268,7 +268,7 @@ describe("GitHub panel behavior", () => {
   test("[ADR-0027.D4] removal confirms and reports dirty worktree without forcing", async () => {
     list = async () => [{ ...issue, title: "Example PR", headRefName: "bentobox/task-1" }];
     detailRequest = async () => ({ ...detail, headRefName: "bentobox/task-1" });
-    worktrees = [{ path: "/repo/.bentobox/task-1", branch: "bentobox/task-1" }];
+    worktrees = [{ path: "/repo/.bentobox/task-1", branch: "bentobox/task-1", instance: "token-1" }];
     const previousConfirm = window.confirm;
     window.confirm = () => false;
     try {
@@ -277,8 +277,31 @@ describe("GitHub panel behavior", () => {
       expect(removalArgs).toBeUndefined();
       window.confirm = () => true;
       await click(button("Remove worktree"));
-      expect(removalArgs).toEqual({ repoPath: "/repo", taskId: "task-1", force: false, enabled: true });
+      expect(removalArgs).toEqual({ repoPath: "/repo", taskId: "task-1", path: "/repo/.bentobox/task-1", instance: "token-1", force: false, enabled: true });
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("uncommitted changes");
+    } finally { window.confirm = previousConfirm; }
+  });
+  test("[ADR-0003.D1] worktrees without instance identity cannot be removed and explain why", async () => {
+    list = async () => [{ ...issue, title: "Example PR", headRefName: "bentobox/task-1" }];
+    detailRequest = async () => ({ ...detail, headRefName: "bentobox/task-1" });
+    worktrees = [{ path: "/repo/.bentobox/task-1", branch: "bentobox/task-1", instance: null }];
+    await render(); await click(button("PRs")); await click(button("Example PR"));
+    expect(button("Remove worktree").disabled).toBe(true);
+    expect(container.textContent).toContain("Cannot remove worktree: instance identity is unavailable.");
+  });
+  test("[ADR-0003.D1] ignored files are reported without suggesting uncommitted changes", async () => {
+    list = async () => [{ ...issue, title: "Example PR", headRefName: "bentobox/task-1" }];
+    detailRequest = async () => ({ ...detail, headRefName: "bentobox/task-1" });
+    worktrees = [{ path: "/repo/.bentobox/task-1", branch: "bentobox/task-1", instance: "token-1" }];
+    const original = handler!;
+    handler = (command, args) => command === "remove_worktree" ? Promise.reject(new Error("worktree has ignored files; preserved")) : original(command, args);
+    const previousConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      await render(); await click(button("PRs")); await click(button("Example PR")); await click(button("Remove worktree"));
+      const alert = container.querySelector('[role="alert"]')?.textContent;
+      expect(alert).toContain("ignored files");
+      expect(alert).not.toContain("uncommitted changes");
     } finally { window.confirm = previousConfirm; }
   });
   test("[ADR-0036.D3] checkout is disabled when the worktree is dirty", async () => {

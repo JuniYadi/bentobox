@@ -31,6 +31,12 @@ decisions:
     paths: ["src-tauri/src/handoff/**", "src/features/handoff/**", "src/features/session/**"]
     protected: false
     use_cases: [WT-11]
+  D6:
+    title: Require explicit user confirmation to adopt legacy or interrupted task worktrees
+    state: accepted
+    paths: ["src-tauri/src/workspace/**", "src-tauri/src/session/**", "src-tauri/src/db/**", "src/features/workspace/**", "src/features/session/**"]
+    protected: false
+    use_cases: [WT-13]
 ---
 
 # ADR-0038: Plan Editing, Worktree Lifecycle, and Prompt Handoff
@@ -64,7 +70,18 @@ Project defaults are stored per repository to initialize new sessions and tasks 
 Before approving an orchestrator plan, users can edit task titles, add tasks, remove tasks, and toggle per-task worktree isolation directly within the plan card (WT-8). Users may submit feedback to request an orchestrator plan revision (WT-9) or click "Approve & build" to lock the plan revision and dispatch sub-agents into assigned worktrees (WT-10).
 
 ### D5: Modal prompt handoff builder packages completed task context with live rendered envelope preview
+
 Completed tasks expose a "Hand off…" action that opens a modal delegation dialog (WT-11). Users select the target session, target harness, included changed files, constraints, and acceptance command. The dialog reactively renders the handoff prompt preview via `render_handoff`, ensuring transparent delegation before dispatch.
+
+### D6: Require explicit user confirmation to adopt legacy or interrupted task worktrees
+
+Legacy worktrees with no BentoBox ownership record, interrupted claims that were never established, and worktrees marked by a prior plan revision may be attached to a task only through an explicit user-confirmed adoption flow (WT-13). Before confirmation, show the exact worktree path and branch, repository/session and task identity, current revision, HEAD and worktree instance, baseline and dirty/ahead state, ownership-evidence category, and any competing sessions/tasks. The user must affirm that the worktree belongs to the named session and task; a matching task ID or filesystem location alone never establishes ownership, and listing a candidate has no ownership effect.
+
+At adoption, acquire the task lease and repository lock, then revalidate the confirmed worktree instance, HEAD, evidence category, plan revision, task eligibility and baseline ancestry, and check current activity and claims. Refuse running or review tasks, a held task lease, stale confirmation, an established conflicting owner, or a marker associated with another claim. Never guess or transfer ownership when evidence conflicts. A changed candidate must be refreshed and confirmed again.
+
+Adoption may update only BentoBox ownership metadata and its audit record: it must not edit, reset, delete, stash, or otherwise alter worktree files, nor create, move, or update Git branches, commits, or refs. Marker creation must be create-only; preserve existing valid markers. Reserve ownership as unestablished before marker creation and establish it only after successful revalidation, so interruption remains visibly recoverable and can be retried without losing data or implying ownership. Do not automatically adopt on discovery, retry, or task-ID match. Conflicts remain refused and are recoverable only through the existing backed-up worktree management/prune flow, not by overwriting evidence.
+
+Tests must prove no automatic attribution, correct recovery of markerless, interrupted, and prior-revision states, refusal of other or established conflicting claims, stale identity/HEAD/revision/baseline and active-task rejection, lease/race safety, idempotent retry after each interruption point, and byte-for-byte preservation of worktree contents and Git refs.
 
 ## Open tasks
 

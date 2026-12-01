@@ -20,7 +20,8 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", {
     invoke: async (command: string) => {
       calls.push(command);
       switch (command) {
-        case "list_worktrees":
+        case "worktree_adoption_candidates": return [];
+        case "list_session_worktrees":
           return [
             {
               path: "/repo/.bentobox-worktrees/repo/task-3",
@@ -88,6 +89,7 @@ test("[ADR-0038.D2] WorktreePopover opens and lists session worktrees with stale
   await act(async () => {
     root!.render(
       <WorktreePopover
+        sessionId={7}
         repoPath="/repo"
         tasks={[
           {

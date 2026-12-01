@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
+import { Skeleton } from "../../components/ui/skeleton";
 import { getAuthStatus, startAuthLogin, type AuthStatus } from "../auth/api";
 import { agentListModels, type ModelCatalog } from "../agent/api";
 import {
@@ -12,29 +13,12 @@ import {
   type HarnessSettingsEntry,
   type PathField,
 } from "../harness-paths/api";
+import { getHarnessMonogram } from "../harness-paths/monogram";
 import { settingsGetAll, settingsSet } from "./api";
 import { parseModelEfforts, type ModelEffortOverrides } from "./model-efforts";
 
 /** @adr ADR-0025.D1 */
 export type HarnessCardStatus = "ok" | "warn" | "bad";
-
-/** @adr ADR-0025.D1 */
-export function getHarnessMonogram(harnessId: string): string {
-  switch (harnessId.toLowerCase()) {
-    case "claude":
-      return "Cl";
-    case "codex":
-      return "Cx";
-    case "omp":
-      return "om";
-    case "opencode":
-      return "Op";
-    case "pi":
-      return "pi";
-    default:
-      return harnessId.slice(0, 2);
-  }
-}
 
 /** @adr ADR-0025.D1 */
 export function getHarnessStatus(entry: HarnessSettingsEntry): {
@@ -480,7 +464,17 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
         <p className="mb-4 text-sm text-muted-foreground">
           Authentication is managed by each agent's own login.
         </p>
-        <p className="text-sm text-muted-foreground">Loading harnesses…</p>
+        <div className="space-y-3" role="status" aria-label="Loading harnesses" aria-busy="true">
+          {Array.from({ length: 5 }, (_, index) => (
+            <Card key={index} className="gap-0 py-0 shadow-none" aria-hidden="true">
+              <CardContent className="space-y-3 p-4">
+                <Skeleton className="h-5 w-48" />
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-4 w-2/3" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
       </section>
     );
   }

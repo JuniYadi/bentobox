@@ -38,7 +38,7 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
   const relevant = taskEvents(allEvents, task);
   const elapsed = progressElapsed(allEvents, task, Date.now());
 
-  let planSummary: string | null = null;
+  let planProgress: { done: number; total: number } | null = null;
   let seenPlan = false;
   let nowWork: string | null = null;
   const seenTools = new Set<string>();
@@ -51,7 +51,7 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
         seenPlan = true;
         const total = p.entries.length;
         const done = p.entries.filter((entry: { status?: string }) => entry.status === "completed").length;
-        if (total > 0) planSummary = `${done} of ${total}`;
+        if (total > 0) planProgress = { done, total };
       }
     }
     if (!nowWork && task.status === "running" && e.kind === "tool_call") {
@@ -95,10 +95,10 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
         </div>
       </div>
 
-      {planSummary && (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1">Plan progress</span>
-          <span>{planSummary}</span>
+      {planProgress && (
+        <div className="space-y-1 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2"><span>Plan progress</span><span>{planProgress.done} of {planProgress.total}</span></div>
+          <progress aria-label="Plan progress" className="h-1.5 w-full accent-primary" value={planProgress.done} max={planProgress.total} />
         </div>
       )}
 

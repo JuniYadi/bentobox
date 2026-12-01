@@ -27,6 +27,63 @@ fn run(cwd: &Path, args: &[&str]) {
 }
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
+#[test]
+fn worktree_disk_usage_counts_regular_files_and_reports_unavailable() { // [ADR-0003.D1] [ADR-0030.D4]
+    let repo = Repo::new();
+    let empty = repo.0.join("empty");
+    fs::create_dir(&empty).unwrap();
+    assert_eq!(directory_usage(&empty).unwrap(), 0);
+    fs::create_dir(empty.join("nested")).unwrap();
+    fs::write(empty.join("one"), b"123").unwrap();
+    fs::write(empty.join("nested/two"), b"12345").unwrap();
+    assert_eq!(directory_usage(&empty).unwrap(), 8);
+    assert!(directory_usage(&empty.join("missing")).is_err());
+    assert!(directory_usage(&empty.join("one")).is_err());
+
+    let worktree = create(&repo.0, "disk-usage", "main", true).unwrap().unwrap().worktree;
+    let path = Path::new(&worktree.path);
+    assert!(managed_worktree_usage(&repo.0, path).unwrap().is_some());
+    assert_eq!(managed_worktree_usage(&repo.0, &empty).unwrap(), None);
+    fs::remove_dir_all(path).unwrap();
+    assert!(managed_worktree_usage(&repo.0, path).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_disk_usage_does_not_follow_symlinks() { // [ADR-0003.D1] [ADR-0030.D4]
+    use std::os::unix::fs::symlink;
+    let repo = Repo::new();
+    let root = repo.0.join("usage");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("file"), b"123").unwrap();
+    symlink(&repo.0, root.join("outside")).unwrap();
+    symlink(&root, root.join("cycle")).unwrap();
+    symlink(root.join("missing"), root.join("broken")).unwrap();
+    assert_eq!(directory_usage(&root).unwrap(), 3);
+    assert!(directory_usage(&root.join("cycle")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_disk_usage_rejects_excessive_directory_depth() { // [ADR-0030.D4]
+    let repo = Repo::new();
+    let root = repo.0.join("deep");
+    fs::create_dir(&root).unwrap();
+    let mut dir = root.clone();
+    for _ in 0..128 {
+        dir.push("d");
+        fs::create_dir(&dir).unwrap();
+    }
+    assert!(directory_usage(&root).is_err());
+}
+
+#[cfg(not(unix))]
+#[test]
+fn worktree_disk_usage_is_unavailable_on_unsupported_platforms() { // [ADR-0030.D4]
+    assert!(directory_usage(Path::new(".")).is_err());
+}
+
 // [ADR-0003.D1] Changed paths retain non-ASCII characters and embedded newlines.
 #[test]
 fn changed_since_preserves_git_paths() {
@@ -106,6 +163,47 @@ fn create_list_remove_worktree() { // [ADR-0003.D1]
 }
 
 #[test]
+fn confirmed_instance_rejects_replacement_and_missing_marker() { // [ADR-0003.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "task", "main", true).unwrap().unwrap().worktree;
+    let path = Path::new(&created.path);
+    let old = created.instance.unwrap();
+    assert_eq!(list(&repo.0, true).unwrap()[0].instance.as_deref(), Some(old.as_str()));
+    let marker = instance_marker(path).unwrap();
+    fs::write(&marker, uuid::Uuid::new_v4().to_string()).unwrap();
+    assert!(verify_instance(&repo.0, "task", path, &old).unwrap_err().contains("replaced"));
+    assert!(marker.exists());
+    fs::remove_file(&marker).unwrap();
+    assert!(verify_instance(&repo.0, "task", path, &old).is_err());
+    assert!(!marker.exists());
+    let legacy = list(&repo.0, true).unwrap()[0].instance.clone().unwrap();
+    assert_ne!(old, legacy);
+    assert_eq!(list(&repo.0, true).unwrap()[0].instance.as_deref(), Some(legacy.as_str()));
+    run(&repo.0, &["worktree", "remove", "--", &created.path]);
+    run(&repo.0, &["branch", "-D", "bentobox/task"]);
+    let replacement = create(&repo.0, "task", "main", true).unwrap().unwrap().worktree;
+    fs::write(path.join("sentinel"), "keep").unwrap();
+    assert!(verify_instance(&repo.0, "task", path, &legacy).unwrap_err().contains("replaced"));
+    assert_eq!(fs::read_to_string(path.join("sentinel")).unwrap(), "keep");
+    assert!(verify_instance(&repo.0, "task", path, replacement.instance.as_deref().unwrap()).is_ok());
+}
+
+#[test]
+fn confirmed_instance_rejects_foreign_repository_at_worktree_path() { // [ADR-0003.D1]
+    let repo = Repo::new();
+    let worktree = create(&repo.0, "task", "main", true).unwrap().unwrap().worktree;
+    let path = Path::new(&worktree.path);
+    let instance = worktree.instance.unwrap();
+    fs::remove_dir_all(path).unwrap();
+    fs::create_dir_all(path).unwrap();
+    run(path, &["init", "-b", "main"]);
+    fs::write(path.join(".git/bentobox-instance"), &instance).unwrap();
+    fs::write(path.join("sentinel"), "foreign data").unwrap();
+    assert!(verify_instance(&repo.0, "task", path, &instance).unwrap_err().contains("replaced"));
+    assert_eq!(fs::read_to_string(path.join("sentinel")).unwrap(), "foreign data");
+}
+
+#[test]
 fn recreate_worktree_preserves_committed_changes() { // [ADR-0003.D1]
     let repo = Repo::new();
     let created = create(&repo.0, "resume", "main", true).unwrap().unwrap();
@@ -114,16 +212,19 @@ fn recreate_worktree_preserves_committed_changes() { // [ADR-0003.D1]
     run(worktree, &["add", "--", "task.txt"]);
     run(worktree, &["commit", "-m", "task work"]);
     remove(&repo.0, "resume", false, true).unwrap();
-    let recreated = create(&repo.0, "resume", "main", true).unwrap().unwrap();
-    assert_eq!(fs::read_to_string(Path::new(&recreated.worktree.path).join("task.txt")).unwrap(), "preserved commit\n");
+    let error = create(&repo.0, "resume", "main", true).unwrap_err();
+    assert!(error.contains("already exists"));
+    let preserved = git(&repo.0, &["show", "bentobox/resume:task.txt"]).unwrap();
+    assert_eq!(preserved, "preserved commit\n");
 }
 
 #[test]
 fn retry_reuses_existing_managed_worktree() { // [ADR-0026.D1]
     let repo = Repo::new();
-    let created = create(&repo.0, "retry", "main", true).unwrap().unwrap();
+    let claim = uuid::Uuid::new_v4().to_string();
+    let created = create_claimed(&repo.0, "retry", "main", None, usize::MAX, &[], &claim).unwrap().unwrap();
     fs::write(Path::new(&created.worktree.path).join("unfinished.txt"), "keep me").unwrap();
-    let retried = create(&repo.0, "retry", "main", true).unwrap().unwrap();
+    let retried = create_claimed(&repo.0, "retry", "main", None, usize::MAX, &[], &claim).unwrap().unwrap();
     assert_eq!(retried.worktree.path, created.worktree.path);
     assert_eq!(fs::read_to_string(Path::new(&retried.worktree.path).join("unfinished.txt")).unwrap(), "keep me");
 }
@@ -158,6 +259,21 @@ fn cleanup_preserves_ignored_data() { // [ADR-0026.D1]
     let err = cleanup(&repo.0, "ignored-data", repo.0.parent().unwrap(), false).unwrap_err();
     assert!(err.contains("worktree has ignored files; preserved at"));
     assert_eq!(fs::read_to_string(path.join("private-data")).unwrap(), "valuable ignored data");
+}
+
+#[test]
+fn cleanup_preserves_untracked_nested_git_repository() { // [ADR-0026.D1]
+    let repo = Repo::new();
+    let created = create(&repo.0, "nested-git-data", "main", true).unwrap().unwrap();
+    let path = Path::new(&created.worktree.path);
+    let sub = path.join("sub-repo");
+    fs::create_dir_all(&sub).unwrap();
+    run(&sub, &["init", "-b", "main"]);
+    fs::write(sub.join("subfile"), "sub-precious").unwrap();
+    let err = cleanup(&repo.0, "nested-git-data", repo.0.parent().unwrap(), false).unwrap_err();
+    assert!(err.contains("untracked nested repository"));
+    assert!(sub.join("subfile").exists());
+    assert_eq!(fs::read_to_string(sub.join("subfile")).unwrap(), "sub-precious");
 }
 
 #[test]
@@ -385,6 +501,462 @@ fn worktree_diff_and_merge_lifecycle() { // [ADR-0038.D2]
 }
 
 #[test]
+fn session_worktree_resolves_via_session_workspace_path_not_arbitrary_client_path() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "client_path_task", "main", true).unwrap().unwrap();
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("session_client_path").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), session_id]).unwrap();
+    let task = crate::session::PlanTask { id: "client_path_task".into(), title: "Task".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
+    let plan = crate::session::propose(&store, session_id, vec![task]).unwrap();
+    crate::session::approve(&store, session_id, plan.revision).unwrap();
+    let claim = store.worktree_claim(session_id, plan.revision, "client_path_task", true).unwrap().unwrap();
+    store.establish_worktree_claim(session_id, plan.revision, "client_path_task", &claim).unwrap();
+    let marker = claim_marker(Path::new(&created.worktree.path)).unwrap();
+    fs::write(marker, &claim).unwrap();
+
+    // Passing another path of another repo fails managed_root check
+    let other_repo = Repo::new();
+    assert!(session_worktree(&store, session_id, &other_repo.0, "client_path_task").is_err());
+
+    // Correct session resolution succeeds
+    let session = store.list_sessions().unwrap().into_iter().find(|s| s.id == session_id).unwrap();
+    let resolved = session_worktree(&store, session_id, Path::new(&session.workspace_path), "client_path_task").unwrap();
+    assert_eq!(resolved.as_deref(), Some(Path::new(&created.worktree.path)));
+}
+
+#[test]
+fn legacy_task_id_alone_never_establishes_ownership() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let created = create(&repo.0, "legacy_task", "main", true).unwrap().unwrap();
+    let path = Path::new(&created.worktree.path);
+    let bytes = [0, 1, 2, 0xff, b'\n'];
+    fs::write(path.join("unsaved.bin"), bytes).unwrap();
+    let refs_before = git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap();
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("legacy").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), session_id]).unwrap();
+    let task = crate::session::PlanTask { id: "legacy_task".into(), title: "Legacy task".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
+    let plan = crate::session::propose(&store, session_id, vec![task]).unwrap();
+
+    assert!(session_worktree(&store, session_id, &repo.0, "legacy_task").unwrap_err().contains("ownership is unknown"));
+    assert!(store.worktree_claim(session_id, plan.revision, "legacy_task", false).unwrap().is_none());
+    assert!(!claim_marker(path).unwrap().exists());
+    assert_eq!(fs::read(path.join("unsaved.bin")).unwrap(), bytes);
+    assert_eq!(git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap(), refs_before);
+}
+
+#[test]
+fn prior_revision_claim_is_not_automatically_transferred() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("revision").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), session_id]).unwrap();
+    let task = crate::session::PlanTask { id: "revision_task".into(), title: "Revision task".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
+    let plan = crate::session::propose(&store, session_id, vec![task]).unwrap();
+    let claim = store.worktree_claim(session_id, plan.revision, "revision_task", true).unwrap().unwrap();
+    let worktree = create_claimed(&repo.0, "revision_task", "main", None, 10, &[], &claim).unwrap().unwrap().worktree;
+    store.establish_worktree_claim(session_id, plan.revision, "revision_task", &claim).unwrap();
+    let marker = claim_marker(Path::new(&worktree.path)).unwrap();
+    let original_marker = fs::read(&marker).unwrap();
+    let refs_before = git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap();
+    store.mutate_plan(session_id, |raw| {
+        let mut plan: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        plan.revision += 1;
+        Ok((serde_json::to_string(&plan).unwrap(), ()))
+    }).unwrap();
+
+    assert!(session_worktree(&store, session_id, &repo.0, "revision_task").unwrap_err().contains("ownership is unknown"));
+    assert!(store.worktree_claim(session_id, plan.revision + 1, "revision_task", false).unwrap().is_none());
+    assert!(store.worktree_claim_established(session_id, plan.revision, "revision_task").unwrap());
+    assert_eq!(fs::read(marker).unwrap(), original_marker);
+    assert_eq!(git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap(), refs_before);
+}
+
+#[test]
+fn interrupted_claim_and_matching_marker_do_not_establish_ownership() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("interrupted").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), session_id]).unwrap();
+    let task = crate::session::PlanTask { id: "interrupted_task".into(), title: "Interrupted task".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
+    let plan = crate::session::propose(&store, session_id, vec![task]).unwrap();
+    let claim = store.worktree_claim(session_id, plan.revision, "interrupted_task", true).unwrap().unwrap();
+    let worktree = create_claimed(&repo.0, "interrupted_task", "main", None, 10, &[], &claim).unwrap().unwrap().worktree;
+    let path = Path::new(&worktree.path);
+    let marker = claim_marker(path).unwrap();
+    let original_marker = fs::read(&marker).unwrap();
+    fs::write(path.join("unsaved"), b"preserve\0bytes").unwrap();
+    let refs_before = git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap();
+
+    assert!(session_worktree(&store, session_id, &repo.0, "interrupted_task").unwrap_err().contains("never established"));
+    assert!(!store.worktree_claim_established(session_id, plan.revision, "interrupted_task").unwrap());
+    assert_eq!(fs::read(marker).unwrap(), original_marker);
+    assert_eq!(fs::read(path.join("unsaved")).unwrap(), b"preserve\0bytes");
+    assert_eq!(git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap(), refs_before);
+}
+
+#[test]
+fn markerless_reserved_claim_is_not_ownership() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let worktree = create(&repo.0, "reserved_task", "main", true).unwrap().unwrap().worktree;
+    let path = Path::new(&worktree.path);
+    fs::write(path.join("unsaved"), b"preserve\0bytes").unwrap();
+    let refs_before = git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap();
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("reserved").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), session_id]).unwrap();
+    let task = crate::session::PlanTask { id: "reserved_task".into(), title: "Reserved task".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
+    let plan = crate::session::propose(&store, session_id, vec![task]).unwrap();
+    let claim = store.worktree_claim(session_id, plan.revision, "reserved_task", true).unwrap().unwrap();
+
+    assert!(session_worktree(&store, session_id, &repo.0, "reserved_task").unwrap_err().contains("never established"));
+    assert_eq!(store.worktree_claim(session_id, plan.revision, "reserved_task", false).unwrap().as_deref(), Some(claim.as_str()));
+    assert!(!store.worktree_claim_established(session_id, plan.revision, "reserved_task").unwrap());
+    assert!(!claim_marker(path).unwrap().exists());
+    assert_eq!(fs::read(path.join("unsaved")).unwrap(), b"preserve\0bytes");
+    assert_eq!(git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap(), refs_before);
+}
+
+#[test]
+fn adoption_task_lease_refuses_a_competing_holder() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let lease = lock_task(&repo.0, "lease_test").unwrap();
+    assert!(lock_task(&repo.0, "lease_test").is_err());
+    drop(lease);
+    assert!(lock_task(&repo.0, "lease_test").is_ok());
+}
+
+#[test]
+fn adoption_audit_redacts_secrets_in_evidence() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let task_id = "sk-abcd1234";
+    let worktree = create(&repo.0, task_id, "main", true).unwrap().unwrap().worktree;
+    let store = Store::open(":memory:").unwrap();
+    let id = store.create_session("adoption").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), id]).unwrap();
+    let task = crate::session::PlanTask { id: task_id.into(), title: "Task".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
+    let plan = crate::session::propose(&store, id, vec![task]).unwrap();
+    let claim = store.worktree_claim(id, plan.revision, task_id, true).unwrap().unwrap();
+    let incarnation = store.session_incarnation(id).unwrap();
+    let path = Path::new(&worktree.path);
+    let head = resolve_commit(path, "HEAD").unwrap();
+    let evidence = AdoptionEvidence { session_id: id, incarnation: &incarnation, revision: plan.revision, task_id, task_status: "queued", path, instance: worktree.instance.as_deref().unwrap(), head: &head, recorded_baseline: None, baseline: &head, claim: &claim };
+    let unrelated = store.create_session("unrelated").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), unrelated]).unwrap();
+    store.connection().unwrap().execute("INSERT INTO session_plans (session_id, plan) VALUES (?1, '{')", [unrelated]).unwrap();
+    let _task = lock_task(&repo.0, task_id).unwrap();
+    let _repository = lock_repository(&repo.0).unwrap();
+    let active = store.create_task(unrelated, "unknown", "running").unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    assert!(!claim_marker(path).unwrap().exists());
+    store.connection().unwrap().execute("DELETE FROM tasks WHERE id = ?1", [active]).unwrap();
+    adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).unwrap();
+    let events = store.events(id, 0, 100).unwrap();
+    let audit = events.iter().find(|event| event.kind == "worktree_adopted").unwrap();
+    assert!(!audit.payload.to_string().contains(task_id));
+}
+
+#[test]
+fn adoption_marker_is_atomic_and_never_replaces_evidence() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let worktree = create(&repo.0, "atomic_marker", "main", true).unwrap().unwrap().worktree;
+    let path = PathBuf::from(&worktree.path);
+    let marker = claim_marker(&path).unwrap();
+    let a = uuid::Uuid::new_v4().to_string();
+    let b = uuid::Uuid::new_v4().to_string();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let handles: Vec<_> = [a.clone(), b.clone()].into_iter().map(|claim| {
+        let path = path.clone();
+        let barrier = barrier.clone();
+        std::thread::spawn(move || { barrier.wait(); (claim.clone(), publish_adoption_marker(&path, &claim)) })
+    }).collect();
+    let results: Vec<_> = handles.into_iter().map(|handle| handle.join().unwrap()).collect();
+    assert_eq!(results.iter().filter(|(_, result)| result.is_ok()).count(), 1);
+    let winner = &results.iter().find(|(_, result)| result.is_ok()).unwrap().0;
+    assert_eq!(fs::read(&marker).unwrap(), winner.as_bytes());
+    publish_adoption_marker(&path, winner).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = marker.parent().unwrap();
+        let original = fs::metadata(directory).unwrap().permissions();
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o555)).unwrap();
+        let retry = publish_adoption_marker(&path, winner);
+        fs::set_permissions(directory, original).unwrap();
+        retry.unwrap();
+    }
+    fs::write(&marker, &winner.as_bytes()[..8]).unwrap();
+    assert!(publish_adoption_marker(&path, winner).is_err());
+    assert_eq!(fs::read(&marker).unwrap(), &winner.as_bytes()[..8]);
+    let oversized = vec![b'x'; 4096];
+    fs::write(&marker, &oversized).unwrap();
+    assert!(publish_adoption_marker(&path, winner).is_err());
+    assert_eq!(fs::read(&marker).unwrap(), oversized);
+    fs::remove_file(&marker).unwrap();
+    fs::create_dir(&marker).unwrap();
+    assert!(publish_adoption_marker(&path, winner).is_err());
+    assert!(marker.is_dir());
+    assert!(!fs::read_dir(marker.parent().unwrap()).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".bentobox-claim-")));
+}
+
+#[test]
+fn adoption_matching_marker_publishers_both_succeed() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let worktree = create(&repo.0, "same_marker", "main", true).unwrap().unwrap().worktree;
+    let path = PathBuf::from(worktree.path);
+    let claim = uuid::Uuid::new_v4().to_string();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let first_barrier = barrier.clone();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| { first_barrier.wait(); publish_adoption_marker(&path, &claim) });
+        let second = scope.spawn(|| { barrier.wait(); publish_adoption_marker(&path, &claim) });
+        first.join().unwrap().unwrap();
+        second.join().unwrap().unwrap();
+    });
+    assert_eq!(fs::read(claim_marker(&path).unwrap()).unwrap(), claim.as_bytes());
+}
+
+#[test]
+fn adoption_interrupted_temporary_marker_is_not_ownership() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let worktree = create(&repo.0, "interrupted_temp", "main", true).unwrap().unwrap().worktree;
+    let path = Path::new(&worktree.path);
+    let marker = claim_marker(path).unwrap();
+    let abandoned = marker.parent().unwrap().join(".bentobox-claim-interrupted");
+    fs::write(&abandoned, b"partial").unwrap();
+    let claim = uuid::Uuid::new_v4().to_string();
+    assert!(require_claim(path, &claim).is_err());
+    publish_adoption_marker(path, &claim).unwrap();
+    assert_eq!(fs::read(&marker).unwrap(), claim.as_bytes());
+    assert_eq!(fs::read(&abandoned).unwrap(), b"partial");
+}
+
+#[cfg(unix)]
+#[test]
+fn adoption_does_not_follow_a_claim_marker_symlink() { // [ADR-0038.D6]
+    use std::os::unix::fs::symlink;
+    let repo = Repo::new();
+    let worktree = create(&repo.0, "symlink_marker", "main", true).unwrap().unwrap().worktree;
+    let path = Path::new(&worktree.path);
+    let marker = claim_marker(path).unwrap();
+    let target = marker.parent().unwrap().join("foreign-evidence");
+    let claim = uuid::Uuid::new_v4().to_string();
+    fs::write(&target, claim.as_bytes()).unwrap();
+    symlink(&target, &marker).unwrap();
+    assert!(publish_adoption_marker(path, &claim).is_err());
+    assert!(require_claim(path, &claim).is_err());
+    assert!(fs::symlink_metadata(&marker).unwrap().file_type().is_symlink());
+    assert_eq!(fs::read(target).unwrap(), claim.as_bytes());
+}
+
+#[test]
+fn adoption_commit_revalidates_and_preserves_data() { // [ADR-0038.D6]
+    let repo = Repo::new();
+    let worktree = create(&repo.0, "adopt_test", "main", true).unwrap().unwrap().worktree;
+    fs::write(repo.0.join("main-only.txt"), b"new main commit").unwrap();
+    run(&repo.0, &["add", "main-only.txt"]);
+    run(&repo.0, &["commit", "-m", "advance main"]);
+    let non_ancestor = resolve_commit(&repo.0, "HEAD").unwrap();
+    let path = Path::new(&worktree.path);
+    fs::write(path.join("unsaved.bin"), b"\0unsaved\xff").unwrap();
+    let gitdir = claim_marker(path).unwrap().parent().unwrap().to_path_buf();
+    let index = fs::read(gitdir.join("index")).unwrap();
+    let tracked = fs::read(path.join("tracked.txt")).unwrap();
+    let ref_path = repo.0.join(".git/refs/heads/bentobox/adopt_test");
+    let ref_bytes = fs::read(&ref_path).unwrap();
+    let head_bytes = fs::read(gitdir.join("HEAD")).unwrap();
+    let refs = git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap();
+    let database = repo.0.parent().unwrap().join("adoption.sqlite");
+    let store = Store::open(&database).unwrap();
+    let id = store.create_session("adoption").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), id]).unwrap();
+    let task = crate::session::PlanTask { id: "adopt_test".into(), title: "Task".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
+    let plan = crate::session::propose(&store, id, vec![task.clone()]).unwrap();
+    let claim = store.worktree_claim(id, plan.revision, "adopt_test", true).unwrap().unwrap();
+    let incarnation = store.session_incarnation(id).unwrap();
+    let head = resolve_commit(path, "HEAD").unwrap();
+    let mut evidence = AdoptionEvidence { session_id: id, incarnation: &incarnation, revision: plan.revision, task_id: "adopt_test", task_status: "queued", path, instance: worktree.instance.as_deref().unwrap(), head: &head, recorded_baseline: None, baseline: &head, claim: &claim };
+    let _task = lock_task(&repo.0, "adopt_test").unwrap();
+    let wrong_task = lock_task(&repo.0, "different_task").unwrap();
+    let _repository = lock_repository(&repo.0).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &wrong_task, &_repository).is_err());
+    let other_repo = Repo::new();
+    let wrong_repository = lock_repository(&other_repo.0).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &wrong_repository).is_err());
+    assert!(!claim_marker(path).unwrap().exists());
+    let active = store.create_task(id, "active", "running").unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    assert!(!claim_marker(path).unwrap().exists());
+    store.connection().unwrap().execute("DELETE FROM tasks WHERE id = ?1", [active]).unwrap();
+    evidence.head = &non_ancestor;
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    assert!(!claim_marker(path).unwrap().exists());
+    evidence.head = &head;
+    evidence.revision += 1;
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.revision -= 1;
+    assert!(!claim_marker(path).unwrap().exists());
+    let rival = store.create_session("rival").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), rival]).unwrap();
+    let rival_plan = crate::session::propose(&store, rival, vec![task.clone()]).unwrap();
+    let rival_claim = store.worktree_claim(rival, rival_plan.revision, "adopt_test", true).unwrap().unwrap();
+    store.establish_worktree_claim(rival, rival_plan.revision, "adopt_test", &rival_claim).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    assert!(!claim_marker(path).unwrap().exists());
+    crate::session::delete(&store, rival).unwrap();
+    publish_adoption_marker(path, &claim).unwrap();
+    let marker = claim_marker(path).unwrap();
+    let foreign_marker = uuid::Uuid::new_v4().to_string();
+    fs::write(&marker, &foreign_marker).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    assert_eq!(fs::read(&marker).unwrap(), foreign_marker.as_bytes());
+    assert!(!store.worktree_claim_established(id, plan.revision, "adopt_test").unwrap());
+    fs::write(&marker, &claim).unwrap();
+    assert!(store.connection().unwrap().execute("INSERT INTO worktree_claims (session_id, revision, task_id, claim) VALUES (?1, ?2, 'different_task', ?3)", rusqlite::params![id, plan.revision, claim]).is_err());
+    store.connection().unwrap().execute("UPDATE worktree_claims SET claim = 'partial' WHERE session_id = ?1 AND revision = ?2 AND task_id = 'adopt_test'", rusqlite::params![id, plan.revision]).unwrap();
+    fs::write(&marker, b"partial").unwrap();
+    evidence.claim = "partial";
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    store.connection().unwrap().execute("UPDATE worktree_claims SET claim = ?3 WHERE session_id = ?1 AND revision = ?2 AND task_id = 'adopt_test'", rusqlite::params![id, plan.revision, claim]).unwrap();
+    fs::write(&marker, &claim).unwrap();
+    evidence.claim = &claim;
+    let instance_marker = instance_marker(path).unwrap();
+    fs::write(&instance_marker, b"partial").unwrap();
+    evidence.instance = "partial";
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    fs::write(&instance_marker, worktree.instance.as_deref().unwrap()).unwrap();
+    evidence.instance = worktree.instance.as_deref().unwrap();
+    evidence.incarnation = "stale";
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.incarnation = &incarnation;
+    evidence.revision += 1;
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.revision -= 1;
+    evidence.instance = "stale";
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.instance = worktree.instance.as_deref().unwrap();
+    evidence.path = &repo.0;
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.path = path;
+    evidence.head = &non_ancestor;
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.head = "stale";
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.head = &head;
+    evidence.baseline = "stale";
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.baseline = &non_ancestor;
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.baseline = &head;
+    evidence.recorded_baseline = Some(&head);
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.recorded_baseline = None;
+    store.mutate_plan(id, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.tasks[0].start_commit = Some(head.clone());
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).unwrap_err().contains("Baseline changed"));
+    store.mutate_plan(id, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.tasks[0].start_commit = None;
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    evidence.claim = "different-token";
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    evidence.claim = &claim;
+    store.mutate_plan(id, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.tasks[0].status = "running".into();
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    store.mutate_plan(id, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.tasks[0].status = "review".into();
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    store.mutate_plan(id, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.tasks[0].status = "completed".into();
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).unwrap_err().contains("status changed"));
+    store.mutate_plan(id, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.tasks[0].status = "queued".into();
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    let other = store.create_session("other").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), other]).unwrap();
+    let other_plan = crate::session::propose(&store, other, vec![task]).unwrap();
+    let other_claim = store.worktree_claim(other, other_plan.revision, "adopt_test", true).unwrap().unwrap();
+    store.establish_worktree_claim(other, other_plan.revision, "adopt_test", &other_claim).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    store.mutate_plan(other, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.revision += 1;
+        current.tasks.clear();
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    store.mutate_plan(other, |_| Ok((serde_json::to_string(&other_plan).unwrap(), ()))).unwrap();
+    store.connection().unwrap().execute("DELETE FROM worktree_claims WHERE session_id = ?1", [other]).unwrap();
+    assert!(store.connection().unwrap().execute("INSERT INTO worktree_claims (session_id, revision, task_id, claim) VALUES (?1, ?2, 'adopt_test', ?3)", rusqlite::params![other, other_plan.revision, claim]).is_err());
+    store.mutate_plan(other, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.tasks[0].status = "running".into();
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    store.mutate_plan(other, |raw| {
+        let mut current: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        current.tasks[0].status = "queued".into();
+        Ok((serde_json::to_string(&current).unwrap(), ()))
+    }).unwrap();
+    store.connection().unwrap().execute_batch("CREATE TRIGGER reject_adoption_event BEFORE INSERT ON events WHEN new.kind = 'worktree_adopted' BEGIN SELECT RAISE(ABORT, 'test interruption'); END;").unwrap();
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).is_err());
+    assert!(!store.worktree_claim_established(id, plan.revision, "adopt_test").unwrap());
+    let current: crate::session::Plan = serde_json::from_str(&store.load_plan(id).unwrap().unwrap()).unwrap();
+    assert_eq!(current.tasks[0].start_commit, None);
+    store.connection().unwrap().execute_batch("DROP TRIGGER reject_adoption_event;").unwrap();
+    let second = Store::open(&database).unwrap();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository));
+        let second = scope.spawn(|| adopt_worktree_core(&second, &repo.0, &evidence, &_task, &_repository));
+        first.join().unwrap().unwrap();
+        second.join().unwrap().unwrap();
+    });
+    assert!(store.worktree_claim_established(id, plan.revision, "adopt_test").unwrap());
+    let events = store.events(id, 0, 100).unwrap();
+    let audit: Vec<_> = events.iter().filter(|event| event.kind == "worktree_adopted").collect();
+    assert_eq!(audit.len(), 1);
+    let payload = audit[0].payload.to_string();
+    assert!(!payload.contains(&claim) && !payload.contains(&incarnation) && !payload.contains(evidence.instance));
+    assert_eq!(fs::read(path.join("unsaved.bin")).unwrap(), b"\0unsaved\xff");
+    assert_eq!(fs::read(gitdir.join("index")).unwrap(), index);
+    assert_eq!(fs::read(path.join("tracked.txt")).unwrap(), tracked);
+    assert_eq!(fs::read(&ref_path).unwrap(), ref_bytes);
+    assert_eq!(fs::read(gitdir.join("HEAD")).unwrap(), head_bytes);
+    assert_eq!(git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap(), refs);
+    {
+        let conn = store.connection().unwrap();
+        conn.execute("DELETE FROM events WHERE session_id = ?1", [id]).unwrap();
+        conn.execute("DELETE FROM worktree_claims WHERE session_id = ?1", [id]).unwrap();
+        conn.execute("DELETE FROM session_plans WHERE session_id = ?1", [id]).unwrap();
+        conn.execute("DELETE FROM sessions WHERE id = ?1", [id]).unwrap();
+        conn.execute("INSERT INTO sessions (id, state, workspace_path) VALUES (?1, 'new', ?2)", rusqlite::params![id, repo.0.to_str().unwrap()]).unwrap();
+    }
+    let replacement = crate::session::propose(&store, id, vec![plan.tasks[0].clone()]).unwrap();
+    store.connection().unwrap().execute("INSERT INTO worktree_claims (session_id, revision, task_id, claim) VALUES (?1, ?2, 'adopt_test', ?3)", rusqlite::params![id, replacement.revision, claim]).unwrap();
+    assert_ne!(store.session_incarnation(id).unwrap(), incarnation);
+    assert!(adopt_worktree_core(&store, &repo.0, &evidence, &_task, &_repository).unwrap_err().contains("Session changed"));
+    assert!(!store.worktree_claim_established(id, replacement.revision, "adopt_test").unwrap());
+}
+
+#[test]
 fn merge_worktree_conflict_rejected() { // [ADR-0038.D2]
     let repo = Repo::new();
     let created = create(&repo.0, "conflict_task", "main", true).unwrap().unwrap();
@@ -400,6 +972,32 @@ fn merge_worktree_conflict_rejected() { // [ADR-0038.D2]
 
     let merge_res = merge_worktree(&repo.0, "conflict_task", "main").unwrap();
     assert!(!merge_res.success, "merge with conflict must fail preflight");
+    assert!(merge_res.message.contains("conflict"));
+}
+
+#[test]
+fn merge_worktree_nonexistent_base_fails_with_clear_error() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let _created = create(&repo.0, "nonexistent_base_task", "main", true).unwrap().unwrap();
+    let merge_err = merge_worktree(&repo.0, "nonexistent_base_task", "definitely-nonexistent-base").unwrap_err();
+    assert!(merge_err.contains("Merge precheck failed") || merge_err.contains("not exist") || merge_err.contains("Git command failed"), "{merge_err}");
+}
+
+#[test]
+fn merge_worktree_detects_conflict_with_exit_status_or_markers() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "conflict_detect_task", "main", true).unwrap().unwrap();
+    let wt_path = Path::new(&created.worktree.path);
+    fs::write(wt_path.join("tracked.txt"), "divergent a\n").unwrap();
+    run(wt_path, &["add", "tracked.txt"]);
+    run(wt_path, &["commit", "-m", "task commit"]);
+
+    fs::write(repo.0.join("tracked.txt"), "divergent b\n").unwrap();
+    run(&repo.0, &["add", "tracked.txt"]);
+    run(&repo.0, &["commit", "-m", "main commit"]);
+
+    let merge_res = merge_worktree(&repo.0, "conflict_detect_task", "main").unwrap();
+    assert!(!merge_res.success);
     assert!(merge_res.message.contains("conflict"));
 }
 
@@ -432,4 +1030,194 @@ fn detached_repository_branch_is_not_fabricated() { // [ADR-0038.D2]
     run(&repo.0, &["checkout", "--detach"]);
     let result = tauri::async_runtime::block_on(get_repo_branch(repo.0.to_str().unwrap().to_owned()));
     assert!(result.unwrap_err().contains("detached HEAD"));
+}
+
+fn adoption_fixture(id: &str) -> (Repo, Store, i64, Worktree) {
+    let repo = Repo::new();
+    let worktree = create(&repo.0, id, "main", true).unwrap().unwrap().worktree;
+    let store = Store::open(":memory:").unwrap();
+    let session = store.create_session("adoption").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1, title = 'Owner' WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), session]).unwrap();
+    let task = crate::session::PlanTask { id: id.into(), title: "Task title".into(), team: String::new(), harness: "omp".into(), model: None, effort: None, worktree: true, files: vec![], dependencies: vec![], estimated_tokens: None, pinned: false, prompt: None, base_branch: None, start_commit: None, status: "queued".into() };
+    crate::session::propose(&store, session, vec![task]).unwrap();
+    (repo, store, session, worktree)
+}
+
+#[test]
+fn adoption_discovery_requires_confirmation_and_preserves_bytes() { // [ADR-0038.D6]
+    let (repo, store, session, worktree) = adoption_fixture("candidate");
+    let path = Path::new(&worktree.path);
+    fs::write(path.join("unsaved"), b"\0private\xff").unwrap();
+    let gitdir = claim_marker(path).unwrap().parent().unwrap().to_path_buf();
+    let index = fs::read(gitdir.join("index")).unwrap();
+    let refs = git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap();
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert_eq!(candidate.evidence_kind, "markerless");
+    assert!(candidate.dirty);
+    assert!(adoption::submit(&store, &candidate, false).is_err());
+    assert!(!claim_marker(path).unwrap().exists());
+    assert!(session_worktree(&store, session, &repo.0, "candidate").is_err());
+    adoption::submit(&store, &candidate, true).unwrap();
+    assert_eq!(session_worktree(&store, session, &repo.0, "candidate").unwrap().as_deref(), Some(path));
+    assert!(adoption::discover(&store, session, "main").unwrap().is_empty());
+    assert_eq!(fs::read(path.join("unsaved")).unwrap(), b"\0private\xff");
+    assert_eq!(fs::read(gitdir.join("index")).unwrap(), index);
+    assert_eq!(git(&repo.0, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap(), refs);
+}
+
+#[test]
+fn adoption_refuses_stale_confirmation_and_live_leases() { // [ADR-0038.D6]
+    let (repo, store, session, worktree) = adoption_fixture("stale_candidate");
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    let lease = lock_task(&repo.0, "stale_candidate").unwrap();
+    assert!(adoption::submit(&store, &candidate, true).is_err());
+    drop(lease);
+    fs::write(Path::new(&worktree.path).join("new-file"), b"changed").unwrap();
+    assert!(adoption::submit(&store, &candidate, true).is_err());
+    assert!(!claim_marker(Path::new(&worktree.path)).unwrap().exists());
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    store.mutate_plan(session, |raw| { let mut plan: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap(); plan.revision += 1; Ok((serde_json::to_string(&plan).unwrap(), ())) }).unwrap();
+    assert!(adoption::submit(&store, &candidate, true).is_err());
+}
+
+#[test]
+fn adoption_recovers_prior_revision_without_replacing_marker() { // [ADR-0038.D6]
+    let (repo, store, session, worktree) = adoption_fixture("prior_candidate");
+    let raw = store.load_plan(session).unwrap().unwrap();
+    let plan: crate::session::Plan = serde_json::from_str(&raw).unwrap();
+    let baseline = resolve_commit(&repo.0, "HEAD").unwrap();
+    crate::session::record_start_commit(&store, session, "prior_candidate", plan.revision, &baseline).unwrap();
+    fs::write(Path::new(&worktree.path).join("task-change"), b"work").unwrap();
+    run(Path::new(&worktree.path), &["add", "task-change"]);
+    run(Path::new(&worktree.path), &["commit", "-m", "task work"]);
+    run(&repo.0, &["merge", "--ff-only", "bentobox/prior_candidate"]);
+    let claim = store.worktree_claim(session, plan.revision, "prior_candidate", true).unwrap().unwrap();
+    publish_adoption_marker(Path::new(&worktree.path), &claim).unwrap();
+    store.establish_worktree_claim(session, plan.revision, "prior_candidate", &claim).unwrap();
+    store.mutate_plan(session, |raw| { let mut plan: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap(); plan.revision += 1; plan.tasks[0].start_commit = None; Ok((serde_json::to_string(&plan).unwrap(), ())) }).unwrap();
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert_eq!(candidate.evidence_kind, "priorRevision");
+    assert_eq!(candidate.baseline_source, "historical");
+    assert_eq!(candidate.baseline, baseline);
+    assert_eq!(candidate.ahead, 1);
+    assert!(candidate.blocked.is_none());
+    adoption::submit(&store, &candidate, true).unwrap();
+    assert_eq!(fs::read(claim_marker(Path::new(&worktree.path)).unwrap()).unwrap(), claim.as_bytes());
+    assert!(session_worktree(&store, session, &repo.0, "prior_candidate").unwrap().is_some());
+}
+
+#[test]
+fn adoption_interrupted_reservation_is_recoverable() { // [ADR-0038.D6]
+    let (_repo, store, session, worktree) = adoption_fixture("retry_candidate");
+    let raw = store.load_plan(session).unwrap().unwrap();
+    let plan: crate::session::Plan = serde_json::from_str(&raw).unwrap();
+    let claim = store.worktree_claim(session, plan.revision, "retry_candidate", true).unwrap().unwrap();
+    let before_marker = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert_eq!(before_marker.evidence_kind, "interrupted");
+    publish_adoption_marker(Path::new(&worktree.path), &claim).unwrap();
+    assert!(adoption::submit(&store, &before_marker, true).is_err());
+    let after_marker = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert_eq!(after_marker.evidence_kind, "interrupted");
+    adoption::submit(&store, &after_marker, true).unwrap();
+    assert!(store.worktree_claim_established(session, plan.revision, "retry_candidate").unwrap());
+}
+
+#[test]
+fn adoption_reports_and_refuses_active_or_established_contenders() { // [ADR-0038.D6]
+    let (repo, store, session, worktree) = adoption_fixture("contended_candidate");
+    let other = store.create_session("other").unwrap();
+    store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1, title = 'Other' WHERE id = ?2", rusqlite::params![repo.0.to_str().unwrap(), other]).unwrap();
+    let plan: crate::session::Plan = serde_json::from_str(&store.load_plan(session).unwrap().unwrap()).unwrap();
+    let mut task = plan.tasks[0].clone();
+    task.title = "Competing task".into();
+    let other_plan = crate::session::propose(&store, other, vec![task]).unwrap();
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert_eq!(candidate.contenders.len(), 1);
+    assert_eq!(candidate.contenders[0].session_title, "Other");
+    let active = store.create_task(other, "active", "running").unwrap();
+    assert!(adoption::submit(&store, &candidate, true).is_err());
+    let blocked = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert!(blocked.blocked.is_some());
+    store.connection().unwrap().execute("DELETE FROM tasks WHERE id = ?1", [active]).unwrap();
+    let rival = store.worktree_claim(other, other_plan.revision, "contended_candidate", true).unwrap().unwrap();
+    store.establish_worktree_claim(other, other_plan.revision, "contended_candidate", &rival).unwrap();
+    let blocked = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert!(blocked.blocked.is_some());
+    assert!(adoption::submit(&store, &blocked, true).is_err());
+    assert!(!claim_marker(Path::new(&worktree.path)).unwrap().exists());
+}
+
+#[test]
+fn adoption_refuses_head_and_baseline_changes() { // [ADR-0038.D6]
+    let (_repo, store, session, worktree) = adoption_fixture("head_candidate");
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    let path = Path::new(&worktree.path);
+    fs::write(path.join("new-commit"), b"new").unwrap();
+    run(path, &["add", "new-commit"]);
+    run(path, &["commit", "-m", "change head"]);
+    assert!(adoption::submit(&store, &candidate, true).is_err());
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    store.mutate_plan(session, |raw| { let mut plan: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap(); plan.tasks[0].start_commit = Some(candidate.head.clone()); Ok((serde_json::to_string(&plan).unwrap(), ())) }).unwrap();
+    assert!(adoption::submit(&store, &candidate, true).is_err());
+    assert!(!claim_marker(path).unwrap().exists());
+}
+
+#[test]
+fn adoption_reconciles_exact_quarantined_marker_without_losing_evidence() { // [ADR-0038.D6]
+    let (repo, store, session, worktree) = adoption_fixture("legacy_candidate");
+    let claim = uuid::Uuid::new_v4().to_string();
+    {
+        let conn = store.connection().unwrap();
+        // Seed the exact row a v15 migration quarantines, then restore its guard.
+        let trigger: String = conn.query_row("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'claim_owner_insert'", [], |row| row.get(0)).unwrap();
+        conn.execute_batch("DROP TRIGGER claim_owner_insert").unwrap();
+        conn.execute("INSERT INTO worktree_claims (session_id, incarnation, revision, task_id, claim, established) VALUES (?1, 'legacy-v14:' || ?1, 1, 'legacy_candidate', ?2, 1)", rusqlite::params![session, claim]).unwrap();
+        conn.execute_batch(&trigger).unwrap();
+    }
+    let blocked = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert!(blocked.blocked.is_some());
+    publish_adoption_marker(Path::new(&worktree.path), &claim).unwrap();
+    let unavailable = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert_eq!(unavailable.baseline_source, "unavailable");
+    assert!(unavailable.blocked.is_some());
+    let plan: crate::session::Plan = serde_json::from_str(&store.load_plan(session).unwrap().unwrap()).unwrap();
+    let baseline = resolve_commit(&repo.0, "HEAD").unwrap();
+    crate::session::record_start_commit(&store, session, "legacy_candidate", plan.revision, &baseline).unwrap();
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert_eq!(candidate.evidence_kind, "legacyIncarnationUnknown");
+    assert!(candidate.blocked.is_none());
+    adoption::submit(&store, &candidate, true).unwrap();
+    assert_eq!(store.quarantined_worktree_claims(session, "legacy_candidate").unwrap(), vec![(1, claim.clone(), true)]);
+    assert_eq!(fs::read(claim_marker(Path::new(&worktree.path)).unwrap()).unwrap(), claim.as_bytes());
+    assert!(session_worktree(&store, session, &repo.0, "legacy_candidate").unwrap().is_some());
+}
+
+#[test]
+fn adoption_blocks_prior_revision_without_baseline_history() { // [ADR-0038.D6]
+    let (_repo, store, session, worktree) = adoption_fixture("missing_history");
+    let plan: crate::session::Plan = serde_json::from_str(&store.load_plan(session).unwrap().unwrap()).unwrap();
+    let claim = store.worktree_claim(session, plan.revision, "missing_history", true).unwrap().unwrap();
+    publish_adoption_marker(Path::new(&worktree.path), &claim).unwrap();
+    store.establish_worktree_claim(session, plan.revision, "missing_history", &claim).unwrap();
+    store.mutate_plan(session, |raw| { let mut plan: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap(); plan.revision += 1; Ok((serde_json::to_string(&plan).unwrap(), ())) }).unwrap();
+    let candidate = adoption::discover(&store, session, "main").unwrap().remove(0);
+    assert_eq!(candidate.baseline_source, "unavailable");
+    assert!(candidate.blocked.as_deref().unwrap().contains("baseline"));
+    assert!(adoption::submit(&store, &candidate, true).is_err());
+}
+
+#[test]
+fn adoption_refuses_redirected_gitdir_without_hiding_other_candidates() { // [ADR-0038.D6]
+    let (repo, store, session, first) = adoption_fixture("redirected_candidate");
+    let second = create(&repo.0, "healthy_candidate", "main", true).unwrap().unwrap().worktree;
+    store.mutate_plan(session, |raw| { let mut plan: crate::session::Plan = serde_json::from_str(&raw.unwrap()).unwrap(); let mut task = plan.tasks[0].clone(); task.id = "healthy_candidate".into(); plan.tasks.push(task); Ok((serde_json::to_string(&plan).unwrap(), ())) }).unwrap();
+    let other_git = linked_worktree_git_dir(Path::new(&second.path)).unwrap();
+    let first_git = Path::new(&first.path).join(".git");
+    let saved = fs::read(&first_git).unwrap();
+    fs::write(&first_git, format!("gitdir: {}\n", other_git.display())).unwrap();
+    assert!(claim_marker(Path::new(&first.path)).is_err());
+    let candidates = adoption::discover(&store, session, "main").unwrap();
+    assert!(candidates.iter().any(|candidate| candidate.task_id == "redirected_candidate" && candidate.blocked.is_some()));
+    assert!(candidates.iter().any(|candidate| candidate.task_id == "healthy_candidate" && candidate.blocked.is_none()));
+    fs::write(first_git, saved).unwrap();
 }

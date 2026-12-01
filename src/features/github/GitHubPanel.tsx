@@ -347,15 +347,15 @@ export function GitHubPanel({
 
   const matchingWorktree = tab === "pr" ? worktrees.find((entry) => entry.branch && entry.branch === (detail?.headRefName ?? (selectedItem as GhPullRequest | null)?.headRefName)) : undefined;
   const handleRemoveWorktree = async () => {
-    if (!projectPath || !matchingWorktree || !window.confirm(`Remove the managed worktree ${matchingWorktree.path}?`)) return;
+    if (!projectPath || !matchingWorktree?.instance || !window.confirm(`Remove the managed worktree ${matchingWorktree.path}? Make sure no other process is using it.`)) return;
     const taskId = matchingWorktree.path.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
     if (!taskId) return;
     setActionLoading("remove");
     setError(null);
     try {
-      await removeWorktree(projectPath, taskId, false, true);
+      await removeWorktree(projectPath, taskId, matchingWorktree.path, matchingWorktree.instance, false, true);
       setWorktrees((entries) => entries.filter((entry) => entry.path !== matchingWorktree.path));
-    } catch (err) { setError(`Could not remove worktree: ${String(err)}. If it has uncommitted changes, open the worktree before removing it.`); }
+    } catch (err) { const message = String(err); setError(`Could not remove worktree: ${message}${message.includes("ignored files") ? "" : ". If it has uncommitted changes, open the worktree before removing it."}`); }
     finally { setActionLoading(null); }
   };
 
@@ -729,7 +729,7 @@ export function GitHubPanel({
                 )}
                 {tab === "pr" && <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("review")}>Review with agent</Button>}
                 <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("resolve")}>Resolve with agent</Button>
-                {matchingWorktree && <Button size="sm" variant="outline" disabled={!!actionLoading} onClick={() => void handleRemoveWorktree()}>Remove worktree</Button>}
+                {matchingWorktree && <><Button size="sm" variant="outline" disabled={!!actionLoading || !matchingWorktree.instance} onClick={() => void handleRemoveWorktree()}>Remove worktree</Button>{!matchingWorktree.instance && <span className="text-xs text-muted-foreground" role="status">Cannot remove worktree: instance identity is unavailable.</span>}</>}
                 <Button
                   size="sm"
                   variant="outline"

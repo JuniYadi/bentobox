@@ -88,7 +88,7 @@ export function AgentRightPanel({
   const [stopOpen, setStopOpen] = useState<object | null>(null);
   const [stopPending, setStopPending] = useState<object | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
-  const [editorStatus, setEditorStatus] = useState<EditorStatus | null>(null);
+  const [editorStatus, setEditorStatus] = useState<{ sessionId: number; taskId: string; status: EditorStatus } | null>(null);
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
   const [openFiles, setOpenFiles] = useState<Record<string, boolean>>({});
   const [, setTick] = useState(0);
@@ -249,42 +249,26 @@ export function AgentRightPanel({
     usageData?.tasks_by_plan_id?.[task.id] ??
     null;
 
-  let worktreePath: string | null = null;
-  for (const e of relevantEvents) {
-    if (e.kind === "handoff") {
-      const p = (e.payload || {}) as Record<string, unknown>;
-      const handoffData = (p.handoff && typeof p.handoff === "object" ? p.handoff : p) as Record<string, unknown>;
-      if (typeof handoffData.worktree_path === "string") {
-        worktreePath = handoffData.worktree_path;
-        break;
-      }
-      if (typeof handoffData.worktreePath === "string") {
-        worktreePath = handoffData.worktreePath;
-        break;
-      }
-    }
-  }
+  const hasHandoff = relevantEvents.some((event) => event.kind === "handoff");
 
   useEffect(() => {
     let active = true;
     setEditorStatus(null);
-    if (task.worktree && worktreePath && worktreePath !== session.workspacePath) {
-      worktreeEditorAvailable(worktreePath).then((status) => { if (active) setEditorStatus(status); })
+    setEditorError(null);
+    if (task.worktree) {
+      worktreeEditorAvailable(session.id, task.id).then((status) => { if (active) setEditorStatus({ sessionId: session.id, taskId: task.id, status }); })
         .catch((error: unknown) => { if (active) setEditorError(error instanceof Error ? error.message : String(error)); });
     }
     return () => { active = false; };
-  }, [task.worktree, worktreePath, session.workspacePath]);
+  }, [task.worktree, task.id, session.id, hasHandoff]);
 
-  const editorReason = editorStatus && !editorStatus.available ? EDITOR_REASONS[editorStatus.reason ?? "invalid_worktree"] : null;
+  const currentEditorStatus = editorStatus?.sessionId === session.id && editorStatus.taskId === task.id ? editorStatus.status : null;
+  const editorReason = !task.worktree ? "This task does not have a worktree" : currentEditorStatus && !currentEditorStatus.available ? EDITOR_REASONS[currentEditorStatus.reason ?? "invalid_worktree"] : null;
 
   const handleOpenEditor = async () => {
     setEditorError(null);
-    if (!worktreePath) {
-      setEditorError("No worktree path available");
-      return;
-    }
     try {
-      await openWorktreeInEditor(worktreePath);
+      await openWorktreeInEditor(session.id, task.id);
     } catch (err: unknown) {
       setEditorError(err instanceof Error ? err.message : String(err));
     }
@@ -576,7 +560,7 @@ export function AgentRightPanel({
               type="button"
               variant="outline"
               size="sm"
-              disabled={!task.worktree || !worktreePath || worktreePath === session.workspacePath || !editorStatus?.available}
+              disabled={!task.worktree || !currentEditorStatus?.available}
               aria-describedby={editorReason ? "editor-reason" : undefined}
               onClick={() => void handleOpenEditor()}
               className="h-7 px-3 text-xs"
@@ -585,7 +569,7 @@ export function AgentRightPanel({
             </Button>
           </div>
           {editorReason && <div id="editor-reason" className="mt-2 text-muted-foreground text-meta">{editorReason}</div>}
-          {editorError && <div className="mt-2 text-muted-foreground text-meta">{editorError}</div>}
+          {editorError && <div role="alert" className="mt-2 text-muted-foreground text-meta">{editorError}</div>}
         </section>
       </div>
 

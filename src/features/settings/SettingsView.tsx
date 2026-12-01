@@ -93,6 +93,8 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
 
   useEffect(() => {
     let active = true;
+    setGithub(null);
+    setGithubError(null);
     checkStatus().then((status) => {
       if (active) setGithub(status);
     }).catch((cause) => {
@@ -113,7 +115,7 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
         <nav aria-label="Settings sections" className="w-[clamp(10rem,calc(200*var(--fw)),15rem)] shrink-0 border-r p-4">
           <h2 className="mb-2 text-sm text-muted-foreground">Settings</h2>
           {settingsSections.map((name) => (
-            <Button key={name} variant={section === name ? "secondary" : "ghost"} className="w-full justify-start" aria-current={section === name ? "page" : undefined} onClick={() => selectSection(name)}>{name}</Button>
+            <Button key={name} variant={section === name ? "secondary" : "ghost"} className="w-full justify-start" aria-current={section === name ? "page" : undefined} disabled={name === "GitHub" && github === null && !githubError} title={name === "GitHub" && github === null && !githubError ? "Checking GitHub CLI" : undefined} onClick={() => selectSection(name)}>{name}</Button>
           ))}
         </nav>
         <main ref={contentRef} className="min-w-0 flex-1 overflow-auto p-6">
@@ -132,7 +134,7 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
             {section === "Routing" && <RoutingSection />}
             {section === "Updates" && <UpdatesSection />}
             {section === "GitHub" && <section><h2 className="mb-2 font-medium">Connection</h2><p className="mb-4 text-sm text-muted-foreground">BentoBox uses your existing GitHub CLI authentication.</p><Card className="shadow-none"><CardContent>{githubError ? <p role="alert">GitHub status unavailable: {githubError}</p> : github === null ? "Checking GitHub CLI…" : <><p>{github.installed ? "GitHub CLI detected" : "GitHub CLI unavailable"}</p><p className="text-sm text-muted-foreground">{github.message}</p>{!github.installed && <p className="text-sm text-muted-foreground">Install the GitHub CLI to use GitHub features.</p>}{github.installed && !github.authenticated && <p className="text-sm text-muted-foreground">Run <code>gh auth login</code> to sign in.</p>}{github.authenticated && github.username && <p className="text-sm text-muted-foreground">Signed in as {github.username}</p>}</>}</CardContent></Card></section>}
-            {section === "GitHub" && <GitHubPreferences onRecheck={async () => { setGithub(null); setGithubError(null); try { setGithub(await checkStatus()); } catch (cause) { setGithubError(String(cause)); } }} />}
+            {section === "GitHub" && <GitHubPreferences available={github?.installed === true && !githubError} statusLoading={github === null && !githubError} onRecheck={async () => { setGithub(null); setGithubError(null); try { setGithub(await checkStatus()); } catch (cause) { setGithubError(cause instanceof Error ? cause.message : String(cause)); } }} />}
           </div>
         </main>
       </div>

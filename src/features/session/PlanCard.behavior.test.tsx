@@ -84,6 +84,21 @@ const samplePlan: Plan = {
   ],
 };
 
+test("[ADR-0028.D1] plan shows orchestrator identity and estimates for the edited task graph", async () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<PlanCard plan={samplePlan} onApprove={() => {}} />); });
+  expect(container.textContent).toContain("Orchestrator · read-only");
+  expect(container.textContent).toContain("2,500");
+  await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Remove task"]')!.click(); });
+  expect(container.textContent).toContain("1,300");
+  expect(container.textContent).not.toContain("2,500");
+  await act(async () => { container.querySelector<HTMLButtonElement>("#add-task")!.click(); });
+  expect(container.textContent).toContain("est. unknown tokens");
+});
+
+
 test("[ADR-0028.D2] task catalogs load for assigned and newly selected harnesses without changing other assignments", async () => {
   container = document.createElement("div");
   document.body.append(container);

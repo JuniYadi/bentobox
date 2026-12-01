@@ -31,7 +31,7 @@ export function buildOneTaskPlan(text: string, harnessId: string, worktree: bool
   return [
     {
       id: `task-${uniqueSuffix}`,
-      title: text.trim(),
+      title: text,
       team: options?.team ?? "",
       ...(options?.pinned ? { pinned: true } : {}),
       harness: harnessId,

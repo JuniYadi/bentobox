@@ -4,7 +4,7 @@ import { Input } from "../../components/ui/input";
 import { settingsGetAll, settingsSet } from "./api";
 
 /** @adr ADR-0030.D4 */
-export function GitHubPreferences({ onRecheck }: { onRecheck: () => Promise<void> }) {
+export function GitHubPreferences({ onRecheck, available, statusLoading }: { onRecheck: () => Promise<void>; available: boolean; statusLoading: boolean }) {
   const [state, setState] = useState("open");
   const [assigned, setAssigned] = useState(false);
   const [repository, setRepository] = useState("");
@@ -35,6 +35,7 @@ export function GitHubPreferences({ onRecheck }: { onRecheck: () => Promise<void
     finally { setBusy(false); }
   }
   async function saveRepository() {
+    if (!available || busy || !loaded) return;
     const value = repository.trim();
     if (value === savedRepository) { setRepository(value); return; }
     setBusy(true);
@@ -44,10 +45,11 @@ export function GitHubPreferences({ onRecheck }: { onRecheck: () => Promise<void
   }
   return <div className="mt-4 space-y-4">
     {error && <p role="alert">{error}</p>}
+    {!loaded && busy && <p role="status">Loading GitHub settings…</p>}
     {!loaded && !busy && <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry loading settings</Button>}
-    <Button variant="outline" disabled={busy} onClick={() => { setBusy(true); void onRecheck().finally(() => setBusy(false)); }}>Re-check GitHub CLI</Button>
-    <label className="block">Default repository <Input aria-label="Default repository" value={repository} disabled={busy || !loaded} placeholder="owner/repository (current repository if empty)" onChange={(event) => setRepository(event.target.value)} onBlur={() => void saveRepository()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
-    <label className="block">Default state <select disabled={busy || !loaded} value={state} onChange={(event) => void save("github.default_state", event.target.value)} className="rounded border bg-background px-2 py-1"><option value="open">Open</option><option value="closed">Closed</option><option value="all">All</option></select></label>
-    <label className="block"><input type="checkbox" disabled={busy || !loaded} checked={assigned} onChange={(event) => void save("github.assigned_to_me", event.target.checked)} /> Assigned to me by default</label>
+    <Button variant="outline" disabled={busy || statusLoading} onClick={() => { setBusy(true); void onRecheck().finally(() => setBusy(false)); }}>Re-check GitHub CLI</Button>
+    <label className="block">Default repository <Input aria-label="Default repository" value={repository} disabled={busy || !loaded || !available} placeholder="owner/repository (current repository if empty)" onChange={(event) => setRepository(event.target.value)} onBlur={() => void saveRepository()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
+    <label className="block">Default state <select disabled={busy || !loaded || !available} value={state} onChange={(event) => void save("github.default_state", event.target.value)} className="rounded border bg-background px-2 py-1"><option value="open">Open</option><option value="closed">Closed</option><option value="all">All</option></select></label>
+    <label className="block"><input type="checkbox" disabled={busy || !loaded || !available} checked={assigned} onChange={(event) => void save("github.assigned_to_me", event.target.checked)} /> Assigned to me by default</label>
   </div>;
 }

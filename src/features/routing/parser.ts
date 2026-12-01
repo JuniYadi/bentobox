@@ -35,10 +35,5 @@ export function parseInlineRoute(text: string, knownHarnesses: string[], knownTe
     found = { route, start, end: start + token.length };
   }
   if (!found) return { route: null, promptText: text };
-  let before = text.slice(0, found.start);
-  let after = text.slice(found.end);
-  const preceding = /\s+$/.exec(before);
-  if (preceding) before = before.slice(0, -preceding[0].length);
-  else if (!before) after = after.replace(/^\s+/, "");
-  return { route: found.route, promptText: (before + after).trim() };
+  return { route: found.route, promptText: text.slice(0, found.start) + text.slice(found.end) };
 }

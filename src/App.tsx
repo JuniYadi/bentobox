@@ -27,10 +27,11 @@ import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./featur
 import { agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
 import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
 import type { DbEvent } from "../src-tauri/src/db/api";
+import { dbEvents } from "../src-tauri/src/db/api";
 import { SettingsView } from "./features/settings/SettingsView";
 import type { Plan, Session } from "./features/session/types";
 import { teamsList, type Team } from "./features/teams/api";
-import { settingsGet } from "./features/settings/api";
+import { settingsGet, settingsSet } from "./features/settings/api";
 import { parseInlineRoute } from "./features/routing/parser";
 import { applyPickerSelection, type ModelTarget } from "./features/picker/selection";
 import { getGitHubWorkspaceStatus } from "./features/github/api";
@@ -44,6 +45,7 @@ import type { HandoffSelection } from "./features/handoff/HandoffModal";
 
 const version = packageJson.version;
 const storage = { left: "bentobox.leftWidth", right: "bentobox.rightWidth", leftCollapsed: "bentobox.leftCollapsed", rightCollapsed: "bentobox.rightCollapsed" };
+const treeStatusKinds: Record<string, true> = { task_state: true, permission_request: true, permission_resolved: true, plan_update: true };
 
 function readFraction(key: string) {
   try { return storedFraction(localStorage.getItem(key)); } catch { return null; }
@@ -55,6 +57,50 @@ function storedBool(key: string, fallback: boolean) {
   catch { return fallback; }
 }
 const widthChanged = new Event("bentobox-width");
+
+function useLayoutPreference<T extends boolean | number | null>(key: string, localKey: string, kind: "boolean" | "fraction", value: T, setValue: React.Dispatch<React.SetStateAction<T>>) {
+  const current = useRef(value);
+  current.current = value;
+  const revision = useRef(0);
+  const previous = useRef(value);
+  const pending = useRef<boolean | string | undefined>(undefined);
+  const writing = useRef(false);
+  const save = (next: T) => {
+    pending.current = kind === "boolean" ? next as boolean : next === null ? "" : String(next);
+    if (writing.current) return;
+    writing.current = true;
+    void (async () => {
+      while (pending.current !== undefined) {
+        const latest = pending.current;
+        pending.current = undefined;
+        try { await settingsSet(key, latest); } catch (error) { console.error(`Could not save ${key}`, error); }
+      }
+      writing.current = false;
+    })();
+  };
+  useEffect(() => {
+    let active = true;
+    const initialRevision = revision.current;
+    void settingsGet(key).then((saved) => {
+      if (!active || revision.current !== initialRevision) return;
+      if (saved === null) {
+        try { if (localStorage.getItem(localKey) !== null) save(current.current); } catch { /* The settings store remains available without local storage. */ }
+        return;
+      }
+      const parsed = kind === "boolean" ? typeof saved === "boolean" ? saved : undefined : typeof saved === "string" && (saved === "" || storedFraction(saved) !== null) ? storedFraction(saved) : undefined;
+      if (parsed === undefined) return;
+      try { if (parsed === null) localStorage.removeItem(localKey); else localStorage.setItem(localKey, String(parsed)); } catch { /* Local storage is only an immediate cache. */ }
+      setValue(parsed as T);
+    }).catch((error) => console.error(`Could not load ${key}`, error));
+    return () => { active = false; };
+  }, [key, localKey, kind, setValue]);
+  useEffect(() => {
+    if (Object.is(previous.current, value)) return;
+    previous.current = value;
+    revision.current++;
+    save(value);
+  }, [value]);
+}
 
 
 /** @adr ADR-0016.D2 */
@@ -89,6 +135,7 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
+  const requestTreeRefresh = useRef<() => void>(() => {});
   const [view, setView] = useState<{ kind: "main" } | { kind: "settings" } | { kind: "agent"; taskId: string }>({ kind: "main" });
   const [reopenPickerOnReturn, setReopenPickerOnReturn] = useState(false);
   const focusComposerOnReturn = useRef(false);
@@ -116,6 +163,7 @@ export default function App() {
   }
   const [openPickerSignal, setOpenPickerSignal] = useState(0);
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [planLoadingSessionId, setPlanLoadingSessionId] = useState<number | null>(null);
   const [events, setEvents] = useState<DbEvent[] | null>(null);
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [eventsTruncated, setEventsTruncated] = useState(false);
@@ -132,6 +180,8 @@ export default function App() {
   const [permissionsInFlight, setPermissionsInFlight] = useState<Set<string>>(() => new Set());
   const [detectedHarnesses, setDetectedHarnesses] = useState<DetectedHarness[]>([]);
   const [harnessesLoading, setHarnessesLoading] = useState(true);
+  const [harnessesError, setHarnessesError] = useState<string | null>(null);
+  const [harnessesAttempt, setHarnessesAttempt] = useState(0);
   const [addingProject, setAddingProject] = useState(false);
   const addingProjectRef = useRef(false);
   const [selectedHarness, setSelectedHarness] = useState<string | null>(null);
@@ -143,6 +193,7 @@ export default function App() {
   const [routeError, setRouteError] = useState<string | null>(null);
   const planGeneration = useRef(0);
   const titleUpdates = useRef<{ sequence: number; titles: Map<number, { sequence: number; title: string }> }>({ sequence: 0, titles: new Map() });
+  const projectLoadGeneration = useRef(0);
   const eventsRef = useRef(events);
   eventsRef.current = events;
   const eventsGeneration = useRef(0);
@@ -186,6 +237,10 @@ export default function App() {
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   const [leftFraction, setLeftFraction] = useState(() => readFraction(storage.left));
   const [rightFraction, setRightFraction] = useState(() => readFraction(storage.right));
+  useLayoutPreference("layout.left_width", storage.left, "fraction", leftFraction, setLeftFraction);
+  useLayoutPreference("layout.right_width", storage.right, "fraction", rightFraction, setRightFraction);
+  useLayoutPreference("layout.left_collapsed", storage.leftCollapsed, "boolean", leftCollapsed, setLeftCollapsed);
+  useLayoutPreference("layout.right_collapsed", storage.rightCollapsed, "boolean", rightCollapsed, setRightCollapsed);
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -218,9 +273,11 @@ export default function App() {
   const refreshWidths = () => { setLeftFraction(readFraction(storage.left)); setRightFraction(readFraction(storage.right)); };
 
 
-  const reloadProjects = useCallback(async () => {
+  const reloadProjects = useCallback(async (isCurrent: () => boolean = () => true) => {
+    const generation = ++projectLoadGeneration.current;
     const titleSequence = titleUpdates.current.sequence;
     const [entries, orphaned] = await Promise.all([projectTree(), projectUnassignedSessions()]);
+    if (!isCurrent() || generation !== projectLoadGeneration.current) return;
     setProjects(entries.map((entry) => entry.project));
     setTree(Object.fromEntries(entries.map((entry) => [entry.project.id, applyRecentTitles(entry.sessions, titleUpdates.current.titles, titleSequence)])));
     setUnassigned(applyRecentTitles(orphaned, titleUpdates.current.titles, titleSequence));
@@ -230,12 +287,15 @@ export default function App() {
     let cancelled = false;
     setLoading(true);
     setInitialLoadError(null);
+    const generation = ++projectLoadGeneration.current;
     const titleSequence = titleUpdates.current.sequence;
     Promise.all([projectTree(), projectUnassignedSessions(), listSessions()]).then(([entries, orphaned, allSessions]) => {
       if (cancelled) return;
-      setProjects(entries.map((entry) => entry.project));
-      setTree(Object.fromEntries(entries.map((entry) => [entry.project.id, applyRecentTitles(entry.sessions, titleUpdates.current.titles, titleSequence)])));
-      setUnassigned(applyRecentTitles(orphaned, titleUpdates.current.titles, titleSequence));
+      if (generation === projectLoadGeneration.current) {
+        setProjects(entries.map((entry) => entry.project));
+        setTree(Object.fromEntries(entries.map((entry) => [entry.project.id, applyRecentTitles(entry.sessions, titleUpdates.current.titles, titleSequence)])));
+        setUnassigned(applyRecentTitles(orphaned, titleUpdates.current.titles, titleSequence));
+      }
       setConversation((current) => ({ ...current, sessions: applyRecentTitles(allSessions, titleUpdates.current.titles, titleSequence).map((item) => ({ ...item, subAgents: [] })) }));
       const assigned = new Set(entries.flatMap((entry) => entry.sessions.filter((session) => !session.archived).map((session) => session.id)));
       setActiveSessionId(allSessions.find((session) => assigned.has(session.id))?.id ?? null);
@@ -251,6 +311,8 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    setHarnessesLoading(true);
+    setHarnessesError(null);
     listDetectedHarnesses().then((harnesses) => {
       if (cancelled) return;
       setDetectedHarnesses(harnesses);
@@ -259,9 +321,9 @@ export default function App() {
         const runnableAcp = harnesses.find((h) => h.capabilities.transport.toLowerCase() === "acp" && h.runnable);
         return runnableAcp?.capabilities.harness_id ?? null;
       });
-    }).catch(() => {}).finally(() => { if (!cancelled) setHarnessesLoading(false); });
+    }).catch((reason) => { if (!cancelled) setHarnessesError(`Could not check harnesses: ${String(reason)}`); }).finally(() => { if (!cancelled) setHarnessesLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [harnessesAttempt]);
   useEffect(() => { window.dispatchEvent(new Event("bentobox-harnesses-changed")); }, [detectedHarnesses]);
   useEffect(() => {
     if (activeSessionId === null) { setSelectedHarness(null); return; }
@@ -302,11 +364,14 @@ export default function App() {
   useEffect(() => {
     const generation = ++planGeneration.current;
     setPlan(null);
+    setPlanLoadingSessionId(activeSessionId);
     if (activeSessionId !== null) {
       void getPlan(activeSessionId).then((value) => {
         if (planGeneration.current === generation) setPlan(value);
       }).catch((reason) => {
         if (planGeneration.current === generation) setError(`Could not load plan: ${String(reason)}`);
+      }).finally(() => {
+        if (planGeneration.current === generation) setPlanLoadingSessionId(null);
       });
     }
     return () => { planGeneration.current++; };
@@ -374,6 +439,7 @@ export default function App() {
                 if (updated && isSubscribed && eventsGeneration.current === generation) setConversation((state) => ({ ...state, sessions: state.sessions.map((item) => item.id === sessionId ? { ...item, effort: updated.effort } : item) }));
               }).catch(() => {});
             }
+            if (result.events.some((event) => treeStatusKinds[event.kind] && !current.some((existing) => existing.id === event.id))) requestTreeRefresh.current();
             if (result.events.some((event) => event.kind === "user_message" && !current.some((existing) => existing.id === event.id))) void reloadProjects().catch(() => {});
             setEvents((latest) => mergeEvents(latest ?? [], result.events).events);
             setEventsTruncated(result.truncated);
@@ -414,6 +480,71 @@ export default function App() {
   }, [activeSessionId, reloadProjects]);
 
   useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    let timer: number | undefined;
+    let fetching = false;
+    let refreshPending = false;
+    let failures = 0;
+    const pending = new Map<number, { from: number; to: number }>();
+    const enqueue = (sessionId: number, from: number, to: number) => {
+      const range = pending.get(sessionId);
+      pending.set(sessionId, range ? { from: Math.min(range.from, from), to: Math.max(range.to, to) } : { from, to });
+    };
+    const schedule = (delay = 250) => {
+      if (active && !fetching && timer === undefined) timer = window.setTimeout(() => void flush(), delay);
+    };
+    const flush = async () => {
+      timer = undefined;
+      if (fetching || !active || (!pending.size && !refreshPending)) return;
+      fetching = true;
+      const batch = [...pending];
+      pending.clear();
+      let refresh = refreshPending;
+      refreshPending = false;
+      let failed = false;
+      try {
+        await Promise.all(batch.map(async ([sessionId, range]) => {
+          let after = range.from - 1;
+          while (after < range.to) {
+            const events = await dbEvents(sessionId, after, 500);
+            if (!events.length) break;
+            if (events.some((event) => treeStatusKinds[event.kind])) refresh = true;
+            const next = events[events.length - 1].id;
+            if (next <= after) break;
+            after = next;
+          }
+        }));
+        if (active && refresh) await reloadProjects(() => active);
+        failures = 0;
+      } catch (reason) {
+        failed = true;
+        if (active) {
+          for (const [sessionId, range] of batch) enqueue(sessionId, range.from, range.to);
+          refreshPending ||= refresh;
+          failures++;
+          console.error("Could not refresh project session status", reason);
+        }
+      } finally {
+        fetching = false;
+        if (active && (pending.size || refreshPending) && (!failed || failures <= 2)) schedule(failed ? 250 * 2 ** failures : 250);
+      }
+    };
+    requestTreeRefresh.current = () => {
+      refreshPending = true;
+      if (!fetching && timer === undefined) failures = 0;
+      schedule();
+    };
+    void onRunnerEvent(({ sessionId, eventId }) => {
+      if (sessionId === activeSessionIdRef.current) return;
+      enqueue(sessionId, eventId, eventId);
+      if (!fetching && timer === undefined) failures = 0;
+      schedule();
+    }).then((cleanup) => { if (active) unlisten = cleanup; else cleanup(); }).catch((reason) => console.error("Could not listen for session status updates", reason));
+    return () => { active = false; requestTreeRefresh.current = () => {}; clearTimeout(timer); unlisten?.(); };
+  }, [reloadProjects]);
+
+  useEffect(() => {
     let subscribed = true;
     let unlisten: (() => void) | undefined;
     void onSessionTitle(({ sessionId, title }) => {
@@ -440,7 +571,6 @@ export default function App() {
       const mac = isMacPlatform();
       const action = shortcut(event, mac, { ...defaultShortcuts(mac), ...shortcuts });
       if (!action) return;
-      if (action === "shortcuts" && event.target instanceof HTMLElement && (event.target.isContentEditable || !!event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"))) return;
       const modalOpen = document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
       if (modalOpen && !(shortcutsOpen && action === "shortcuts")) return;
       event.preventDefault();
@@ -776,7 +906,7 @@ export default function App() {
       const state = sendState({ text: parsed.promptText, harness: decision.harness, plan: activePlan });
       if (!state.enabled) { setRouteError(state.reason); return; }
       if (task && (task.status === "running" || task.status === "review")) {
-        await runnerSend(activeSession.id, task.id, parsed.promptText.trim());
+        await runnerSend(activeSession.id, task.id, parsed.promptText);
       } else {
         const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
         const tasks = buildOneTaskPlan(parsed.promptText, decision.harness, activeProject?.isGit !== false && activeSession.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(parsed.route?.kind === "harness" && decision.pinned ? { effort: parsed.route.effort } : {}) });
@@ -810,6 +940,7 @@ export default function App() {
       const created = await planGoal(sessionId, parsed.promptText.trim());
       if (activeSessionIdRef.current === sessionId) {
         planGeneration.current++;
+        setPlanLoadingSessionId(null);
         setPlan(created);
         setConversation((current) => ({ ...current, prompt: current.prompt === sentPrompt ? "" : current.prompt }));
         setError(null);
@@ -841,19 +972,20 @@ export default function App() {
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, ensureCatalog: (id) => { void fetchCatalog(id); }, onSelectTeam: (id) => void handleSelectTeam(id) }}>
           <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-            {view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; void listDetectedHarnesses().then(setDetectedHarnesses).catch(() => {}); setModelCatalogs({}); }} />
+            {view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; setHarnessesAttempt((attempt) => attempt + 1); setModelCatalogs({}); }} />
               : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div>
-              : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} />
-              : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} />
+              : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} harnessesError={harnessesError} onRetryHarnesses={() => setHarnessesAttempt((attempt) => attempt + 1)} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} />
+              : view.kind === "agent" && activeSession && activePlan && activeTask ? <div className="relative flex min-h-0 flex-1"><AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /><Button type="button" variant="ghost" size="icon" className="absolute right-4 top-2 size-7" aria-label={agentRightCollapsed ? "Show agent inspector" : "Hide agent inspector"} aria-expanded={!agentRightCollapsed} onClick={() => setAgentRightCollapsed((collapsed) => !collapsed)}><PanelRight className="size-4" /></Button></div>
               : <>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPlanGoal={() => void handlePlanGoal()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
+                <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPlanGoal={() => void handlePlanGoal()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>
           {view.kind !== "settings" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
-          <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || view.kind === "agent" && events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : view.kind === "agent" && activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : <RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} />}</div></>}
+          {view.kind === "agent" && <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : null}</div>}</>}
+          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
         </SidebarProvider>
         <StatusBar selectedSessionId={activeSessionId} />
         <AlertDialog open={stopCandidate !== null} onOpenChange={(open) => { if (!open && !stoppingRef.current) setStopCandidate(null); }}>
@@ -941,6 +1073,7 @@ export function TopBar({
       <div className="ml-auto flex items-center gap-2">
         {/* Top-bar worktree popover (WT-2) */}
         <WorktreePopover
+          sessionId={session?.id}
           repoPath={project?.rootPath ?? session?.workspacePath}
           worktreeEnabled={session?.optInWorktree}
           tasks={plan?.tasks}

@@ -22,7 +22,7 @@ decisions:
   D4:
     title: Preserve the surrounding session shell and its accessible controls
     state: accepted
-    paths: ["src/components/layout/**", "src/features/session/**", "src/features/picker/**", "src/features/github/**"]
+    paths: ["src/components/layout/**", "src/features/session/**", "src/features/picker/**", "src/features/github/**", "src-tauri/src/settings/**"]
     protected: false
     use_cases: [PLAN-5, PLAN-6, PLAN-7, PLAN-8, PLAN-9]
 ---

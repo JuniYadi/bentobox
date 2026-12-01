@@ -17,7 +17,6 @@ import {
   deriveDiffStats,
   deriveTimer,
   disabledAgentControls,
-  getPermissionResolution,
   isPermissionPending,
   taskEvents,
 } from "./timeline";
@@ -417,8 +416,14 @@ export function AgentDetailView({
                 ? payload.file
                 : "";
 
-              const resolution = getPermissionResolution(allEvents, requestId);
-              const pending = isPermissionPending(allEvents, requestId, task.status);
+              const resolved = taskEvents(allEvents, task).some((event) => event.kind === "permission_resolved" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && String(event.payload.request_id) === requestId);
+              if (resolved) return null;
+              const diffs = Array.isArray(payload.proposed_diffs) ? payload.proposed_diffs.flatMap((item) =>
+                item && typeof item === "object" && !Array.isArray(item) && typeof item.path === "string" && typeof item.diff === "string"
+                  ? [{ path: item.path, diff: item.diff, pathEscaped: item.path_escaped === true, lineEndingsIncomplete: item.line_endings_incomplete === true }] : []) : [];
+              const escapeDiffControls = (text: string) => text.replace(/[\\\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+              const escapePathControls = (text: string) => text.replace(/[\\\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+              const pending = isPermissionPending(taskEvents(allEvents, task), requestId, task.status);
               const canAllow = payload.can_allow !== false;
               const canDeny = payload.can_deny !== false;
               const permissionBusy = permissionsInFlight.has(requestId);
@@ -428,19 +433,14 @@ export function AgentDetailView({
                   <div className="flex items-center justify-between gap-1.5 font-medium text-foreground">
                     <div className="flex items-center gap-1.5">
                       <span className="size-2 rounded-full bg-warning" />
-                      <span>{resolution ? "PERMISSION RESOLVED" : "PERMISSION REQUIRED"}</span>
+                      <span>PERMISSION REQUIRED</span>
                     </div>
-                    {resolution && (
-                      <Badge variant="outline" className="text-xs capitalize">
-                        {resolution}
-                      </Badge>
-                    )}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <span className="size-2 rounded-full bg-warning" />
-                      <span>{operation}</span>
-                      {target && <span className="font-mono text-muted-foreground">{target}</span>}
+                      <span>{escapePathControls(operation)}</span>
+                      {target && <span className="font-mono text-muted-foreground">{escapePathControls(target)}</span>}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Button
@@ -468,6 +468,16 @@ export function AgentDetailView({
                       {pending && payload.allow_always === true && <Button type="button" size="sm" disabled={permissionBusy} onClick={() => void handleRespondPermission(requestId, "allow_always")}>Always allow</Button>}
                     </div>
                   </div>
+                  {payload.proposed_diffs_truncated === true && <p className="text-warning">Preview incomplete: some proposed changes were omitted due to size limits.</p>}
+                  {diffs.some((diff) => diff.lineEndingsIncomplete) && <p className="text-warning">Preview incomplete: line endings or the final newline are not represented exactly.</p>}
+                  {diffs.some((diff) => diff.pathEscaped || escapePathControls(diff.path) !== diff.path || escapeDiffControls(diff.diff) !== diff.diff) && <p className="text-warning">Special characters in the preview are shown using escapes.</p>}
+                  {diffs.length > 0 && <p className="text-warning">{diffs.some((diff) => diff.path.includes("[REDACTED]") || diff.diff.includes("[REDACTED]")) ? "Preview contains redacted content and cannot be fully reviewed here." : "Preview content may be redacted and cannot necessarily be fully reviewed here."} Inspect the original proposed changes before allowing.</p>}
+                  {diffs.some((diff) => diff.diff !== "Diff unavailable: size limit exceeded") ? (
+                    <details>
+                      <summary className="cursor-pointer">View diff</summary>
+                      {diffs.map((diff, index) => <div key={index} className="mt-2"><strong>{diff.pathEscaped ? diff.path : escapePathControls(diff.path)}</strong><pre className="max-h-64 overflow-auto whitespace-pre font-mono">{escapeDiffControls(diff.diff)}</pre></div>)}
+                    </details>
+                  ) : <p className="text-muted-foreground">{diffs.length ? "Proposed diff unavailable: size limit exceeded." : payload.proposed_diffs_truncated === true ? "No proposed diff could be displayed." : payload.proposed_diffs_unavailable === true ? "Proposed diff unavailable: the permission request did not include content." : "No proposed diff provided by the agent."}</p>}
                   <div className="flex flex-col gap-1 text-xs text-muted-foreground">
                     {!pending && (
                       <>

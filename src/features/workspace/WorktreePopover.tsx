@@ -12,7 +12,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-  listWorktrees,
+  listSessionWorktrees,
   getWorktreeDiff,
   mergeWorktree,
   openWorktreeInEditor,
@@ -21,6 +21,9 @@ import {
   type EditorStatus,
   discardWorktreeWithBackup,
   getRepoBranch,
+  worktreeAdoptionCandidates,
+  adoptWorktree,
+  type AdoptionCandidate,
   type Worktree,
   type WorktreeDiffSummary,
 } from "@/features/workspace/api";
@@ -29,6 +32,7 @@ import type { PlanTask } from "@/features/session/types";
 /** @adr ADR-0038.D2 */
 export interface WorktreePopoverProps {
   repoPath?: string;
+  sessionId?: number;
   baseBranch?: string;
   tasks?: PlanTask[];
   activeBranch?: string | null;
@@ -56,9 +60,49 @@ const EDITOR_REASONS: Record<EditorBlock, string> = {
   invalid_worktree: "This worktree can no longer be opened",
 };
 
+const EVIDENCE_LABELS: Record<AdoptionCandidate["evidenceKind"], string> = {
+  markerless: "No ownership marker found",
+  interrupted: "Previous adoption was interrupted",
+  priorRevision: "Marker belongs to a prior plan revision",
+  legacyIncarnationUnknown: "Legacy marker with unknown session incarnation",
+  unknown: "Unknown (inspection failed)",
+};
+
+function AdoptionEvidence({ candidate }: { candidate: AdoptionCandidate }) {
+  return (
+    <dl className="grid gap-1 break-all text-xs">
+      <div><dt className="inline font-medium">Repository: </dt><dd className="inline">{candidate.repository || "Unavailable"}</dd></div>
+      <div><dt className="inline font-medium">Session: </dt><dd className="inline">{candidate.sessionTitle} (ID: {candidate.sessionId})</dd></div>
+      <div><dt className="inline font-medium">Task: </dt><dd className="inline">{candidate.taskTitle} (ID: {candidate.taskId}; status: {candidate.taskStatus})</dd></div>
+      <div><dt className="inline font-medium">Current plan revision: </dt><dd className="inline">{candidate.revision}</dd></div>
+      <div><dt className="inline font-medium">Path: </dt><dd className="inline">{candidate.path || "Unavailable"}</dd></div>
+      <div><dt className="inline font-medium">Branch: </dt><dd className="inline">{candidate.branch || "Unavailable"}</dd></div>
+      <div><dt className="inline font-medium">Instance: </dt><dd className="inline">{candidate.instance || "Unavailable"}</dd></div>
+      <div><dt className="inline font-medium">HEAD: </dt><dd className="inline">{candidate.head || "Unavailable"}</dd></div>
+      <div><dt className="inline font-medium">Baseline: </dt><dd className="inline">{candidate.baseline || "Unavailable"} (source: {candidate.baselineSource})</dd></div>
+      <div><dt className="inline font-medium">Dirty: </dt><dd className="inline">{candidate.evidenceKind === "unknown" ? "Unavailable" : candidate.dirty ? "Yes" : "No"}</dd></div>
+      <div><dt className="inline font-medium">Commits ahead: </dt><dd className="inline">{candidate.evidenceKind === "unknown" ? "Unavailable" : candidate.ahead}</dd></div>
+      <div><dt className="inline font-medium">Ownership evidence: </dt><dd className="inline">{EVIDENCE_LABELS[candidate.evidenceKind]}</dd></div>
+      <div><dt className="inline font-medium">Evidence revision: </dt><dd className="inline">{candidate.evidenceRevision ?? (candidate.evidenceKind === "unknown" ? "Unavailable" : "None")}</dd></div>
+      <div><dt>Competing sessions and tasks:</dt><dd>
+        {candidate.contenders.length === 0 ? "None" : (
+          <ul className="list-inside list-disc">
+            {candidate.contenders.map((contender, index) => (
+              <li key={`${contender.sessionId}-${contender.taskId}-${index}`}>
+                {contender.sessionTitle} (session ID: {contender.sessionId}) — {contender.taskTitle} (task ID: {contender.taskId}; status: {contender.taskStatus})
+              </li>
+            ))}
+          </ul>
+        )}
+      </dd></div>
+    </dl>
+  );
+}
+
 /** @adr ADR-0038.D2 */
 export function WorktreePopover({
   repoPath,
+  sessionId,
   baseBranch,
   tasks = [],
   activeBranch,
@@ -78,64 +122,105 @@ export function WorktreePopover({
   const [actionError, setActionError] = useState<string | null>(null);
   const [resolvedBaseBranch, setResolvedBaseBranch] = useState(baseBranch ?? "");
   const [expandedDiffTaskId, setExpandedDiffTaskId] = useState<string | null>(null);
+  const [candidates, setCandidates] = useState<AdoptionCandidate[]>([]);
+  const [adoptionCandidate, setAdoptionCandidate] = useState<AdoptionCandidate | null>(null);
+  const [affirmed, setAffirmed] = useState(false);
+  const [adopting, setAdopting] = useState(false);
+  const candidateRequest = useRef(0);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const worktreeRequest = useRef(0);
 
   useEffect(() => {
     if (baseBranch) { setResolvedBaseBranch(baseBranch); return; }
+    let active = true;
     setResolvedBaseBranch("");
     if (repoPath) {
       void getRepoBranch(repoPath)
-        .then(setResolvedBaseBranch)
-        .catch((error) => setActionError(`Could not determine repository branch: ${String(error)}`));
+        .then((branch) => { if (active) setResolvedBaseBranch(branch); })
+        .catch((error) => { if (active) setActionError(`Could not determine repository branch: ${String(error)}`); });
     }
+    return () => { active = false; };
   }, [repoPath, baseBranch]);
   const reloadWorktrees = () => {
-    if (!repoPath || !resolvedBaseBranch) return;
+    const request = ++worktreeRequest.current;
+    setActionError((current) => current?.startsWith("Could not load worktrees:") || current?.startsWith("Could not load diff for ") ? null : current);
+    if (!repoPath || sessionId == null || !resolvedBaseBranch) { setWorktrees([]); setLoading(false); return; }
     setLoading(true);
-    listWorktrees(repoPath, true)
+    listSessionWorktrees(repoPath, sessionId)
       .then(async (wts) => {
+        if (request !== worktreeRequest.current) return;
         setWorktrees(wts);
         const summaries: Record<string, WorktreeDiffSummary> = {};
         for (const wt of wts) {
           const tId = wt.taskId || (wt.branch ? wt.branch.replace("bentobox/", "") : null);
           if (tId) {
             try {
-              const diff = await getWorktreeDiff(repoPath, tId, resolvedBaseBranch);
+              const diff = await getWorktreeDiff(repoPath, sessionId, tId, resolvedBaseBranch);
               summaries[tId] = diff;
             } catch (error) {
-              setActionError(`Could not load diff for ${tId}: ${String(error)}`);
+              if (request === worktreeRequest.current) setActionError(`Could not load diff for ${tId}: ${String(error)}`);
             }
           }
         }
+        if (request !== worktreeRequest.current) return;
         setRowSummaries(summaries);
         setLoading(false);
       })
-      .catch((error) => { setActionError(`Could not load worktrees: ${String(error)}`); setLoading(false); });
+      .catch((error) => { if (request === worktreeRequest.current) { setActionError(`Could not load worktrees: ${String(error)}`); setLoading(false); } });
+  };
+
+  const reloadCandidates = () => {
+    const request = ++candidateRequest.current;
+    if (sessionId == null || !resolvedBaseBranch) { setCandidates([]); return; }
+    void worktreeAdoptionCandidates(sessionId, resolvedBaseBranch)
+      .then((result) => { if (request === candidateRequest.current) { setCandidates(result); setActionError((current) => current?.startsWith("Could not load adoption candidates:") ? null : current); } })
+      .catch((error) => {
+        if (request === candidateRequest.current) {
+          setCandidates([]);
+          setActionError(`Could not load adoption candidates: ${String(error)}`);
+        }
+      });
   };
 
   useEffect(() => {
-    if (!isOpen || !repoPath) return;
-    reloadWorktrees();
-  }, [isOpen, repoPath, resolvedBaseBranch]);
+    setActionError(null);
+    setRowSummaries({});
+    setExpandedDiffTaskId(null);
+    setEditorStatuses({});
+    setCandidates([]);
+    setAdoptionCandidate(null);
+    setAffirmed(false);
+    if (isOpen && repoPath) reloadCandidates();
+    return () => { candidateRequest.current++; };
+  }, [isOpen, repoPath, sessionId, resolvedBaseBranch]);
+
+  useEffect(() => {
+    setWorktrees([]);
+    setLoading(false);
+    if (isOpen && repoPath) reloadWorktrees();
+    return () => { worktreeRequest.current++; };
+  }, [isOpen, repoPath, sessionId, resolvedBaseBranch]);
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
     setEditorStatuses({});
     for (const worktree of worktrees) {
-      void worktreeEditorAvailable(worktree.path).then((status) => {
+      const taskId = worktree.taskId ?? worktree.branch?.replace(/^bentobox\//, "");
+      if (sessionId == null || !taskId) continue;
+      void worktreeEditorAvailable(sessionId, taskId).then((status) => {
         if (active) setEditorStatuses((current) => ({ ...current, [worktree.path]: status }));
       }).catch((error: unknown) => {
         if (active) setActionError(`Could not check editor availability: ${String(error)}`);
       });
     }
     return () => { active = false; };
-  }, [isOpen, worktrees]);
+  }, [isOpen, worktrees, sessionId]);
   // Handle escape and outside-click
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't close popover on Escape if confirmation dialog is open
-      if (e.key === "Escape" && mergeConfirmTaskId === null && discardConfirmTaskId === null) {
+      if (e.key === "Escape" && mergeConfirmTaskId === null && discardConfirmTaskId === null && adoptionCandidate === null) {
         onClose();
       }
     };
@@ -144,7 +229,8 @@ export function WorktreePopover({
         popoverRef.current &&
         !popoverRef.current.contains(e.target as Node) &&
         mergeConfirmTaskId === null &&
-        discardConfirmTaskId === null
+        discardConfirmTaskId === null &&
+        adoptionCandidate === null
       ) {
         onClose();
       }
@@ -155,7 +241,7 @@ export function WorktreePopover({
       window.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [isOpen, onClose, mergeConfirmTaskId, discardConfirmTaskId]);
+  }, [isOpen, onClose, mergeConfirmTaskId, discardConfirmTaskId, adoptionCandidate]);
 
   const rows: WorktreeRowData[] = worktrees.map((wt) => {
     const taskId = wt.taskId || (wt.branch ? wt.branch.replace("bentobox/", "") : "unknown");
@@ -177,10 +263,10 @@ export function WorktreePopover({
   });
 
   const handleMerge = async (taskId: string) => {
-    if (!repoPath || !resolvedBaseBranch) return;
+    if (!repoPath || sessionId == null || !resolvedBaseBranch) return;
     try {
       setActionError(null);
-      const res = await mergeWorktree(repoPath, taskId, resolvedBaseBranch);
+      const res = await mergeWorktree(repoPath, sessionId, taskId, resolvedBaseBranch);
       if (!res.success) {
         setActionError(`Merge conflict/error: ${res.message}`);
       } else {
@@ -194,10 +280,10 @@ export function WorktreePopover({
   };
 
   const handleDiscard = async (taskId: string) => {
-    if (!repoPath) return;
+    if (!repoPath || sessionId == null) return;
     try {
       setActionError(null);
-      await discardWorktreeWithBackup(repoPath, taskId);
+      await discardWorktreeWithBackup(repoPath, sessionId, taskId);
       setDiscardConfirmTaskId(null);
       onNotice?.(`Discarded worktree for ${taskId} (backup saved)`);
       reloadWorktrees();
@@ -206,13 +292,37 @@ export function WorktreePopover({
     }
   };
 
-  const handleOpenEditor = async (path: string, branchName: string) => {
+  const handleOpenEditor = async (taskId: string, branchName: string) => {
     try {
       setActionError(null);
-      await openWorktreeInEditor(path);
+      if (sessionId == null) throw new Error("No session selected");
+      await openWorktreeInEditor(sessionId, taskId);
       onNotice?.(`Open in editor requested for ${branchName}.`);
     } catch (e) {
       setActionError(`Could not open in editor: ${String(e)}`);
+    }
+  };
+
+  const handleAdopt = async () => {
+    if (!adoptionCandidate || !affirmed || adopting) return;
+    const request = candidateRequest.current;
+    setAdopting(true);
+    setActionError(null);
+    try {
+      await adoptWorktree(adoptionCandidate);
+    } catch (error) {
+      if (request === candidateRequest.current) {
+        setActionError(`Adoption failed: ${String(error)}. Review the refreshed evidence before trying again.`);
+      }
+    } finally {
+      setAdopting(false);
+      if (request === candidateRequest.current) {
+        setAdoptionCandidate(null);
+        setAffirmed(false);
+        setCandidates([]);
+        reloadCandidates();
+        reloadWorktrees();
+      }
     }
   };
 
@@ -333,7 +443,7 @@ export function WorktreePopover({
                         data-feature="WT-5"
                         disabled={!editorStatus?.available}
                         aria-describedby={editorReason ? `editor-reason-${row.taskId}` : undefined}
-                        onClick={() => handleOpenEditor(row.worktree.path, branchName)}
+                        onClick={() => handleOpenEditor(row.taskId, branchName)}
                       >
                         Open in editor
                       </Button>
@@ -372,8 +482,48 @@ export function WorktreePopover({
               })
             )}
           </div>
+          {candidates.length > 0 && (
+            <section aria-label="Unassigned worktrees" className="mt-3 max-h-80 overflow-y-auto border-t border-border pt-2" data-feature="WT-13">
+              <h3 className="text-sm font-semibold">Unassigned worktrees</h3>
+              <p className="text-xs text-muted-foreground">These worktrees are not assigned. Review the evidence before choosing whether to adopt one.</p>
+              {candidates.map((candidate) => (
+                <div key={`${candidate.path}-${candidate.taskId}`} className="grid gap-2 border-t border-border py-2">
+                  <AdoptionEvidence candidate={candidate} />
+                  {candidate.blocked !== null ? (
+                    <p className="text-xs text-destructive">Cannot adopt: {candidate.blocked}</p>
+                  ) : (
+                    <Button variant="outline" size="xs" aria-label={`Adopt ${candidate.taskTitle} (task ${candidate.taskId}, ${candidate.path})`} onClick={() => { setAffirmed(false); setAdoptionCandidate(candidate); }}>
+                      Adopt {candidate.taskTitle}
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
         </section>
       )}
+
+      <AlertDialog open={adoptionCandidate !== null} onOpenChange={(open) => { if (!open && !adopting) { setAdoptionCandidate(null); setAffirmed(false); } }}>
+        <AlertDialogContent className="max-h-[90vh] overflow-y-auto">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Adopt this worktree?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Adoption changes only BentoBox ownership metadata and its audit record. It does not change worktree files, branches, commits, or refs.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {adoptionCandidate && <AdoptionEvidence candidate={adoptionCandidate} />}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={affirmed} onChange={(event) => setAffirmed(event.target.checked)} disabled={adopting} />
+            <span>I affirm this worktree belongs to the displayed session and task, including over any competing claims.</span>
+          </label>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={adopting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={!affirmed || adopting} onClick={(event) => { event.preventDefault(); void handleAdopt(); }}>
+              Confirm adoption
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Confirmation for Merge */}
       <AlertDialog open={mergeConfirmTaskId !== null} onOpenChange={(open) => !open && setMergeConfirmTaskId(null)}>
@@ -403,7 +553,7 @@ export function WorktreePopover({
           <AlertDialogHeader>
             <AlertDialogTitle>Discard worktree?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to discard bentobox/{discardConfirmTaskId}? A backup patch/bundle will be saved to your app data directory before removal.
+              Are you sure you want to discard bentobox/{discardConfirmTaskId}? Make sure no other process is using it. A backup patch/bundle will be saved to your app data directory before removal.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
