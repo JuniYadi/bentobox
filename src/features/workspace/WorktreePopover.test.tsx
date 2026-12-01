@@ -44,6 +44,7 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", {
             additions: 128,
             deletions: 24,
             diff: "mock diff",
+            incomplete: false,
           };
         default:
           return null;

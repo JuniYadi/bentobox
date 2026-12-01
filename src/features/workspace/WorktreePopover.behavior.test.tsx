@@ -15,6 +15,7 @@ let candidates: AdoptionCandidate[] = [];
 let adoptionError: string | null = null;
 let candidateLoadError: string | null = null;
 let holdWorktrees = false;
+let pendingWorktrees: Array<(value: Array<{ path: string; branch: string; taskId: string }>) => void> = [];
 
 mock.module("@tauri-apps/api/core", () => ({
   invoke: (command: string, args: unknown) => {
@@ -22,7 +23,11 @@ mock.module("@tauri-apps/api/core", () => ({
     if (command === "worktree_adoption_candidates") return candidateLoadError ? Promise.reject(candidateLoadError) : Promise.resolve(candidates);
     if (command === "adopt_worktree") return adoptionError ? Promise.reject(adoptionError) : Promise.resolve();
     if (command === "list_session_worktrees") {
-      if (holdWorktrees) return new Promise(() => {});
+      if (holdWorktrees) {
+        const { promise, resolve } = Promise.withResolvers<Array<{ path: string; branch: string; taskId: string }>>();
+        pendingWorktrees.push(resolve);
+        return promise;
+      }
       return Promise.resolve([
         {
           path: "/path/to/.bentobox-worktrees/repo/task-1",
@@ -44,6 +49,7 @@ mock.module("@tauri-apps/api/core", () => ({
         additions: 5,
         deletions: 2,
         diff: "diff --git a/file.ts b/file.ts\n+added line\n-removed line",
+        incomplete: false,
       });
     }
     if (command === "get_repo_branch") {
@@ -85,6 +91,7 @@ afterEach(async () => {
   adoptionError = null;
   candidateLoadError = null;
   holdWorktrees = false;
+  pendingWorktrees = [];
 });
 
 afterAll(async () => {
@@ -129,8 +136,26 @@ test("[ADR-0038.D2] review tasks cannot merge or discard and the trigger reflect
   expect(container.querySelector("#worktree-button")?.textContent).toContain("Worktrees off");
   expect(container.querySelector<HTMLButtonElement>('button[data-feature="WT-4"]')?.disabled).toBe(true);
   expect(container.querySelector<HTMLButtonElement>('button[data-feature="WT-6"]')?.disabled).toBe(true);
-  await act(async () => root!.render(<WorktreePopover sessionId={7} repoPath="/path/to/repo" isOpen onClose={() => {}} onToggle={() => {}} tasks={tasks} worktreeEnabled activeBranch="feature/test" />));
-  expect(container.querySelector("#worktree-button")?.textContent).toContain("Worktree · feature/test");
+  await act(async () => root!.render(<WorktreePopover sessionId={7} repoPath="/path/to/repo" isOpen onClose={() => {}} onToggle={() => {}} tasks={tasks} worktreeEnabled />));
+  expect(container.querySelector("#worktree-button")?.textContent).toContain("Worktree · bentobox/task-1");
+});
+
+test("[ADR-0038.D2] refresh keeps same-session rows and badge without leaking them across sessions", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const render = (sessionId: number, refreshToken: number) => <WorktreePopover sessionId={sessionId} repoPath="/repo" baseBranch="main" isOpen onClose={() => {}} onToggle={() => {}} tasks={sampleTasks} refreshToken={refreshToken} />;
+  await act(async () => root!.render(render(7, 1)));
+  expect(container.querySelector("#worktree-button")?.textContent).toContain("bentobox/task-1");
+  expect(container.querySelector("#worktree-popover")?.textContent).toContain("Implement feature");
+  holdWorktrees = true;
+  await act(async () => root!.render(render(7, 2)));
+  expect(container.querySelector("#worktree-button")?.textContent).toContain("bentobox/task-1");
+  expect(container.querySelector("#worktree-popover")?.textContent).toContain("Implement feature");
+  const stale = [...pendingWorktrees];
+  await act(async () => root!.render(render(8, 2)));
+  expect(container.textContent).not.toContain("bentobox/task-1");
+  expect(container.textContent).not.toContain("Implement feature");
+  await act(async () => { for (const resolve of stale) resolve([{ path: "/old", branch: "bentobox/task-1", taskId: "task-1" }]); });
+  expect(container.textContent).not.toContain("bentobox/task-1");
 });
 
 test("[ADR-0038.D2] WorktreePopover renders rows, disables discard on running tasks, and expands inline diff", async () => {
@@ -195,6 +220,7 @@ test("[ADR-0038.D2] WorktreePopover renders rows, disables discard on running ta
     (b) => b.textContent?.includes("Confirm discard")
   );
   expect(confirmDiscardBtn).toBeDefined();
+  const listCallsBeforeDiscard = invokedCommands.filter((c) => c.command === "list_session_worktrees").length;
 
   await act(async () => {
     confirmDiscardBtn!.click();
@@ -203,6 +229,7 @@ test("[ADR-0038.D2] WorktreePopover renders rows, disables discard on running ta
   const discardCalls = invokedCommands.filter((c) => c.command === "discard_worktree_with_backup");
   expect(discardCalls.length).toBe(1);
   expect(discardCalls[0].args).toEqual({ repoPath: "/path/to/repo", sessionId: 7, taskId: "task-2" });
+  expect(invokedCommands.filter((c) => c.command === "list_session_worktrees").length).toBeGreaterThan(listCallsBeforeDiscard);
   expect(notice.message).toContain("Discarded worktree for task-2");
 });
 

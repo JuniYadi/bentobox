@@ -37,6 +37,7 @@ import { applyPickerSelection, type ModelTarget } from "./features/picker/select
 import { getGitHubWorkspaceStatus } from "./features/github/api";
 import packageJson from "../package.json";
 import { WorktreePopover } from "./features/workspace/WorktreePopover";
+import { WorktreeDiffView } from "./features/workspace/WorktreeDiffView";
 import { ProjectSettingsPopover } from "./features/settings/ProjectSettingsPopover";
 import { projectSettingsGet } from "./features/settings/api";
 import { handoffDispatch } from "./features/session/api";
@@ -136,13 +137,17 @@ export default function App() {
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
   const requestTreeRefresh = useRef<() => void>(() => {});
-  const [view, setView] = useState<{ kind: "main" } | { kind: "settings" } | { kind: "agent"; taskId: string }>({ kind: "main" });
+  const [view, setView] = useState<{ kind: "main" } | { kind: "settings" } | { kind: "agent"; taskId: string } | { kind: "worktree-diff"; sessionId: number; repoPath: string; taskId: string; baseBranch: string }>({ kind: "main" });
   const [reopenPickerOnReturn, setReopenPickerOnReturn] = useState(false);
   const focusComposerOnReturn = useRef(false);
+  const focusWorktreeOnReturn = useRef(false);
   useLayoutEffect(() => {
     if (view.kind === "main" && focusComposerOnReturn.current) {
       focusComposerOnReturn.current = false;
       document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus();
+    } else if (view.kind === "main" && focusWorktreeOnReturn.current) {
+      focusWorktreeOnReturn.current = false;
+      (document.querySelector<HTMLButtonElement>("#worktree-button") ?? document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]'))?.focus();
     }
   }, [view.kind]);
   function openPickerSettings() {
@@ -957,6 +962,15 @@ export default function App() {
   const effectiveShortcuts = { ...defaultShortcuts(macShortcuts), ...shortcuts };
   const hint = (action: keyof ShortcutBindings) => formatShortcut(effectiveShortcuts[action], macShortcuts);
   const shortcutRows = [["Search", hint("search")], ["New session", hint("new-session")], ["Toggle sidebar", hint("left")], ["Toggle agent panel", hint("right")], ["Settings", hint("settings")], ["Keyboard shortcuts", hint("shortcuts")]];
+  let worktreeRefreshToken: number | undefined;
+  if (events) {
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (events[i].session_id === activeSessionId && events[i].kind === "task_state") {
+        worktreeRefreshToken = events[i].id;
+        break;
+      }
+    }
+  }
 
 
   return (
@@ -975,15 +989,16 @@ export default function App() {
             {view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; setHarnessesAttempt((attempt) => attempt + 1); setModelCatalogs({}); }} />
               : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div>
               : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} harnessesError={harnessesError} onRetryHarnesses={() => setHarnessesAttempt((attempt) => attempt + 1)} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} />
+              : view.kind === "worktree-diff" && activeSessionId === view.sessionId ? <WorktreeDiffView repoPath={view.repoPath} sessionId={view.sessionId} taskId={view.taskId} baseBranch={view.baseBranch} onBack={() => { focusWorktreeOnReturn.current = true; setView({ kind: "main" }); }} />
               : view.kind === "agent" && activeSession && activePlan && activeTask ? <div className="relative flex min-h-0 flex-1"><AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /><Button type="button" variant="ghost" size="icon" className="absolute right-4 top-2 size-7" aria-label={agentRightCollapsed ? "Show agent inspector" : "Hide agent inspector"} aria-expanded={!agentRightCollapsed} onClick={() => setAgentRightCollapsed((collapsed) => !collapsed)}><PanelRight className="size-4" /></Button></div>
               : <>
-                <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} />
+                <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
                 <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPlanGoal={() => void handlePlanGoal()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>
-          {view.kind !== "settings" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
+          {view.kind !== "settings" && view.kind !== "worktree-diff" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           {view.kind === "agent" && <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : null}</div>}</>}
           <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
         </SidebarProvider>
@@ -1034,8 +1049,10 @@ export function TopBar({
   harnesses,
   shortcutHint = formatShortcut(defaultShortcuts(isMacPlatform()).right, isMacPlatform()),
   teams,
+  refreshToken,
+  onViewDiff,
 }: {
-  session: (Session & { worktreeBranch?: string | null }) | null;
+  session: Session | null;
   plan: Plan | null;
   project?: Project;
   collapsed: boolean;
@@ -1044,6 +1061,8 @@ export function TopBar({
   harnesses?: DetectedHarness[];
   shortcutHint?: string;
   teams?: Team[];
+  refreshToken?: number;
+  onViewDiff?: (taskId: string, baseBranch: string) => void;
 }) {
   const phase = plan && plan.session_id === session?.id ? plan.phase : null;
   const [worktreeOpen, setWorktreeOpen] = useState(false);
@@ -1077,7 +1096,8 @@ export function TopBar({
           repoPath={project?.rootPath ?? session?.workspacePath}
           worktreeEnabled={session?.optInWorktree}
           tasks={plan?.tasks}
-          activeBranch={session?.worktreeBranch}
+          refreshToken={refreshToken}
+          onViewDiff={onViewDiff}
           isOpen={worktreeOpen}
           onToggle={() => {
             const next = !worktreeOpen;

@@ -7,6 +7,7 @@ use tauri::State;
 // @adr ADR-0038.D2
 // @adr ADR-0038.D6
 pub(crate) mod adoption;
+mod diff;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Worktree {
     pub path: String,
     pub branch: Option<String>,
@@ -24,11 +26,13 @@ pub struct Worktree {
 
 /// @adr ADR-0038.D2
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorktreeDiffSummary {
     pub files_changed: usize,
     pub additions: usize,
     pub deletions: usize,
     pub diff: String,
+    pub incomplete: bool,
 }
 
 /// @adr ADR-0038.D2
@@ -628,40 +632,10 @@ fn remove(repo: &Path, task_id: &str, force: bool, enabled: bool) -> Result<(), 
 }
 /// @adr ADR-0038.D2
 pub fn worktree_diff(repo: &Path, task_id: &str, base_branch: &str) -> Result<WorktreeDiffSummary, String> {
-    validate_task_id(task_id)?;
-    validate_branch(base_branch)?;
-    let branch = format!("bentobox/{task_id}");
-    let branch_ref = format!("refs/heads/{branch}");
-    let branch_exists = git_output(repo, &["show-ref", "--verify", "--quiet", &branch_ref], true)?.is_some();
-    if !branch_exists {
-        return Ok(WorktreeDiffSummary {
-            files_changed: 0,
-            additions: 0,
-            deletions: 0,
-            diff: String::new(),
-        });
-    }
-    let range = format!("{base_branch}...{branch}");
-    let numstat_raw = git(repo, &["diff", "--numstat", &range])?;
-    let mut files_changed = 0;
-    let mut additions = 0;
-    let mut deletions = 0;
-    for line in numstat_raw.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 3 {
-            files_changed += 1;
-            if let Ok(a) = parts[0].parse::<usize>() { additions += a; }
-            if let Ok(d) = parts[1].parse::<usize>() { deletions += d; }
-        }
-    }
-    let diff_text = git(repo, &["diff", &range])?;
-    Ok(WorktreeDiffSummary {
-        files_changed,
-        additions,
-        deletions,
-        diff: diff_text,
-    })
+    let worktree = task_worktree(repo, task_id)?.ok_or("worktree not found")?;
+    diff::worktree_diff_at(&worktree, base_branch)
 }
+
 
 /// @adr ADR-0038.D2
 pub fn merge_worktree(repo: &Path, task_id: &str, base_branch: &str) -> Result<MergeWorktreeResult, String> {
@@ -1097,8 +1071,8 @@ pub async fn worktree_diff_command(store: State<'_, Store>, session_id: i64, _re
         let session = store.list_sessions()?.into_iter().find(|s| s.id == session_id).ok_or("unknown session")?;
         let repo = Path::new(&session.workspace_path);
         let _repository_lock = lock_repository(repo)?;
-        session_worktree(&store, session_id, repo, &task_id)?.ok_or("worktree not found")?;
-        worktree_diff(repo, &task_id, &base_branch)
+        let worktree = session_worktree(&store, session_id, repo, &task_id)?.ok_or("worktree not found")?;
+        diff::worktree_diff_at(&worktree, &base_branch)
     }).await.map_err(|e| e.to_string())?
 }
 

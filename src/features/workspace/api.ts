@@ -15,6 +15,7 @@ export interface WorktreeDiffSummary {
   additions: number;
   deletions: number;
   diff: string;
+  incomplete: boolean;
 }
 
 /** @adr ADR-0038.D2 */
