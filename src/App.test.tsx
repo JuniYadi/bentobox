@@ -50,7 +50,7 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
     calls.push(command); requests.push({ command, args });
     switch (command) {
       case "project_tree": return [{ project, sessions: createdSession ? [...summaries, { id: 3, title: "New session", phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }] : summaries }];
-      case "project_unassigned_sessions": case "db_events": case "favorites_list": case "harness_settings_list": return [];
+      case "project_unassigned_sessions": case "db_events": case "favorites_list": case "harness_settings_list": case "list_session_worktrees": return [];
       case "teams_list": return configuredTeams.length ? configuredTeams : failTeam ? [{ id: "t1", name: "Default", role: "orchestrator", isDefault: true, steps: [] }] : [];
       case "session_set_effort": if (failEffort) throw new Error("effort unsupported"); return null;
       case "session_set_team": if (failSessionSetTeam) throw new Error("team unavailable"); return null;

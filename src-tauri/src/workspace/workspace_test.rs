@@ -501,6 +501,182 @@ fn worktree_diff_and_merge_lifecycle() { // [ADR-0038.D2]
 }
 
 #[test]
+fn worktree_diff_includes_final_changes_without_mutating_files_or_index() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    fs::write(repo.0.join(".gitignore"), "ignored.txt\n").unwrap();
+    run(&repo.0, &["add", ".gitignore"]);
+    run(&repo.0, &["commit", "-m", "ignore fixture"]);
+    let created = create(&repo.0, "all-layers", "main", true).unwrap().unwrap();
+    let wt = Path::new(&created.worktree.path);
+    assert!(worktree_diff(&repo.0, "all-layers", "main").unwrap().diff.is_empty());
+
+    fs::write(wt.join("committed.txt"), "committed content\n").unwrap();
+    run(wt, &["add", "committed.txt"]);
+    run(wt, &["commit", "-m", "task commit"]);
+    fs::write(wt.join("tracked.txt"), "staged content\n").unwrap();
+    run(wt, &["add", "tracked.txt"]);
+    fs::write(wt.join("tracked.txt"), "unstaged content\n").unwrap();
+    fs::write(wt.join("new\nfile.txt"), "untracked content\n").unwrap();
+    fs::write(wt.join("binary.dat"), [0, 1, 2, 255]).unwrap();
+    fs::write(wt.join("empty.txt"), "").unwrap();
+    fs::write(wt.join("ignored.txt"), "ignored content\n").unwrap();
+    let index_path = git(wt, &["rev-parse", "--git-path", "index"]).unwrap();
+    let index = wt.join(index_path.trim());
+    let before_index = fs::read(&index).unwrap();
+    let before_status = git(wt, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]).unwrap();
+    let before_file = fs::read(wt.join("tracked.txt")).unwrap();
+
+    let result = worktree_diff(&repo.0, "all-layers", "main").unwrap();
+    assert_eq!(result.files_changed, 5);
+    assert_eq!((result.additions, result.deletions), (3, 1));
+    for text in ["committed content", "unstaged content", "Untracked file:", "untracked content", "binary.dat", "Binary file", "empty.txt"] {
+        assert!(result.diff.contains(text), "missing {text:?} in {}", result.diff);
+    }
+    assert!(!result.diff.contains("+staged content"));
+    assert!(result.incomplete);
+    assert!(!result.diff.contains("ignored content"));
+    assert_eq!(fs::read(&index).unwrap(), before_index);
+    assert_eq!(fs::read(wt.join("tracked.txt")).unwrap(), before_file);
+    assert_eq!(git(wt, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]).unwrap(), before_status);
+    assert!(worktree_diff(&repo.0, "all-layers", "missing-branch").is_err());
+    assert!(worktree_diff(&repo.0, "missing-task", "main").is_err());
+}
+
+#[test]
+fn worktree_diff_reports_each_uncommitted_layer_by_itself() { // [ADR-0038.D2]
+    for layer in ["staged", "unstaged", "untracked"] {
+        let repo = Repo::new();
+        let created = create(&repo.0, layer, "main", true).unwrap().unwrap();
+        let wt = Path::new(&created.worktree.path);
+        let file = if layer == "untracked" { "-new file.txt" } else { "tracked.txt" };
+        fs::write(wt.join(file), format!("{layer} content\n")).unwrap();
+        if layer == "staged" { run(wt, &["add", "--", file]); }
+        let result = worktree_diff(&repo.0, layer, "main").unwrap();
+        assert_eq!(result.files_changed, 1, "{layer}");
+        assert!(result.diff.contains(&format!("{layer} content")), "{layer}: {}", result.diff);
+    }
+}
+
+#[test]
+fn worktree_diff_and_inventory_use_frontend_wire_names() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let worktree = create(&repo.0, "wire", "main", true).unwrap().unwrap().worktree;
+    let inventory = serde_json::to_value(&worktree).unwrap();
+    assert_eq!(inventory["taskId"], "wire");
+    assert!(inventory.get("updatedAtSecs").is_some());
+    assert!(inventory.get("task_id").is_none());
+    let summary = worktree_diff(&repo.0, "wire", "main").unwrap();
+    let json = serde_json::to_value(summary).unwrap();
+    assert_eq!(json["filesChanged"], 0);
+    assert!(json.get("files_changed").is_none());
+}
+
+#[test]
+fn worktree_diff_counts_only_the_final_tracked_state() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "net-counts", "main", true).unwrap().unwrap();
+    let wt = Path::new(&created.worktree.path);
+    fs::write(wt.join("tracked.txt"), "committed\n").unwrap();
+    run(wt, &["add", "tracked.txt"]);
+    run(wt, &["commit", "-m", "task change"]);
+    fs::write(wt.join("tracked.txt"), "staged\n").unwrap();
+    run(wt, &["add", "tracked.txt"]);
+    fs::write(wt.join("tracked.txt"), "final\n").unwrap();
+    let result = worktree_diff(&repo.0, "net-counts", "main").unwrap();
+    assert_eq!((result.files_changed, result.additions, result.deletions), (1, 1, 1));
+    assert!(result.diff.contains("+final"));
+    assert!(!result.diff.contains("+committed"));
+    assert!(!result.diff.contains("+staged"));
+}
+
+#[test]
+fn worktree_diff_ignores_forced_git_color() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    run(&repo.0, &["config", "color.ui", "always"]);
+    let created = create(&repo.0, "no-color", "main", true).unwrap().unwrap();
+    let wt = Path::new(&created.worktree.path);
+    fs::write(wt.join("tracked.txt"), "changed\n").unwrap();
+    let result = worktree_diff(&repo.0, "no-color", "main").unwrap();
+    assert!(result.diff.contains("+changed"));
+    assert!(!result.diff.contains('\u{1b}'));
+    assert_eq!((result.files_changed, result.additions, result.deletions), (1, 1, 1));
+}
+
+#[test]
+fn worktree_diff_reports_cancelled_index_changes() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "cancelled", "main", true).unwrap().unwrap();
+    let wt = Path::new(&created.worktree.path);
+    fs::write(wt.join("tracked.txt"), "staged\n").unwrap();
+    run(wt, &["add", "tracked.txt"]);
+    fs::write(wt.join("tracked.txt"), "clean\n").unwrap();
+    let result = worktree_diff(&repo.0, "cancelled", "main").unwrap();
+    assert!(result.diff.contains("no net difference"));
+    assert_eq!((result.additions, result.deletions), (0, 0));
+}
+
+#[test]
+fn worktree_diff_handles_non_utf8_content_and_unicode_paths() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "nonutf8", "main", true).unwrap().unwrap();
+    let wt = Path::new(&created.worktree.path);
+    fs::write(wt.join("tracked.txt"), b"tracked \xff\n").unwrap();
+    fs::write(wt.join("café.txt"), "unicode content\n").unwrap();
+    let result = worktree_diff(&repo.0, "nonutf8", "main").unwrap();
+    assert_eq!(result.files_changed, 2);
+    assert!(result.diff.contains("non-UTF-8"));
+    assert!(result.diff.contains("unicode content"));
+    assert!(result.diff.contains("café.txt"));
+    assert!(result.incomplete);
+}
+
+// macOS filesystems reject non-UTF-8 path components at creation time.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn worktree_diff_handles_non_utf8_paths() { // [ADR-0038.D2]
+    use std::os::unix::ffi::OsStringExt;
+    let repo = Repo::new();
+    let created = create(&repo.0, "nonutf8-path", "main", true).unwrap().unwrap();
+    let wt = Path::new(&created.worktree.path);
+    fs::write(wt.join(std::ffi::OsString::from_vec(b"odd-\xff.txt".to_vec())), b"untracked \xfe\n").unwrap();
+    let result = worktree_diff(&repo.0, "nonutf8-path", "main").unwrap();
+    assert_eq!(result.files_changed, 1);
+    assert!(result.diff.contains("Filename contains non-UTF-8"));
+    assert!(result.diff.contains("Content contains non-UTF-8"));
+    assert!(result.incomplete);
+}
+
+#[test]
+fn worktree_diff_bounds_large_and_many_untracked_files() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "bounded", "main", true).unwrap().unwrap();
+    let wt = Path::new(&created.worktree.path);
+    fs::write(wt.join("000-large.bin"), vec![0; 128 * 1024]).unwrap();
+    for i in 0..270 { fs::write(wt.join(format!("file-{i:03}.txt")), "content\n").unwrap(); }
+    let result = worktree_diff(&repo.0, "bounded", "main").unwrap();
+    assert!(result.incomplete);
+    assert!(result.diff.contains("content omitted (32 KiB limit)"));
+    assert!(result.diff.contains("Additional untracked files omitted"));
+    assert_eq!(result.files_changed, 256);
+    assert!(result.diff.len() < 1024 * 1024);
+}
+
+#[test]
+fn worktree_diff_reports_unreadable_entries_without_losing_other_files() { // [ADR-0038.D2]
+    let repo = Repo::new();
+    let created = create(&repo.0, "partial", "main", true).unwrap().unwrap();
+    let wt = Path::new(&created.worktree.path);
+    let nested = wt.join("nested");
+    fs::create_dir(&nested).unwrap();
+    run(&nested, &["init"]);
+    fs::write(wt.join("visible.txt"), "visible content\n").unwrap();
+    let result = worktree_diff(&repo.0, "partial", "main").unwrap();
+    assert!(result.incomplete);
+    assert!(result.diff.contains("Could not read untracked file"));
+    assert!(result.diff.contains("visible content"));
+}
+
+#[test]
 fn session_worktree_resolves_via_session_workspace_path_not_arbitrary_client_path() { // [ADR-0038.D2]
     let repo = Repo::new();
     let created = create(&repo.0, "client_path_task", "main", true).unwrap().unwrap();

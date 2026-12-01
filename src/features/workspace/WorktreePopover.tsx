@@ -35,9 +35,9 @@ export interface WorktreePopoverProps {
   sessionId?: number;
   baseBranch?: string;
   tasks?: PlanTask[];
-  activeBranch?: string | null;
   worktreeEnabled?: boolean;
-  onViewDiff?: (taskId: string) => void;
+  onViewDiff?: (taskId: string, baseBranch: string) => void;
+  refreshToken?: number;
   onNotice?: (message: string) => void;
   isOpen: boolean;
   onClose: () => void;
@@ -53,6 +53,8 @@ interface WorktreeRowData {
   isStale: boolean;
   isRunning: boolean;
 }
+const EMPTY_WORKTREES: Worktree[] = [];
+
 
 const EDITOR_REASONS: Record<EditorBlock, string> = {
   no_editor: "Set an editor in Settings, General",
@@ -105,17 +107,17 @@ export function WorktreePopover({
   sessionId,
   baseBranch,
   tasks = [],
-  activeBranch,
   worktreeEnabled,
   onViewDiff,
+  refreshToken,
   onNotice,
   isOpen,
   onClose,
   onToggle,
 }: WorktreePopoverProps) {
-  const [worktrees, setWorktrees] = useState<Worktree[]>([]);
+  const [worktreeList, setWorktreeList] = useState<{ key: string; worktrees: Worktree[] } | null>(null);
   const [editorStatuses, setEditorStatuses] = useState<Record<string, EditorStatus>>({});
-  const [rowSummaries, setRowSummaries] = useState<Record<string, WorktreeDiffSummary>>({});
+  const [summaryList, setSummaryList] = useState<{ key: string; summaries: Record<string, WorktreeDiffSummary> } | null>(null);
   const [loading, setLoading] = useState(false);
   const [mergeConfirmTaskId, setMergeConfirmTaskId] = useState<string | null>(null);
   const [discardConfirmTaskId, setDiscardConfirmTaskId] = useState<string | null>(null);
@@ -129,6 +131,38 @@ export function WorktreePopover({
   const candidateRequest = useRef(0);
   const popoverRef = useRef<HTMLDivElement>(null);
   const worktreeRequest = useRef(0);
+  const [badgeWorktrees, setBadgeWorktrees] = useState<{ key: string; worktrees: Worktree[] } | null>(null);
+  const badgeRequest = useRef(0);
+  const taskStates = tasks.map((task) => `${task.id}:${task.status}`).join("|");
+  const badgeKey = JSON.stringify([repoPath, sessionId, worktreeEnabled]);
+  const identity = JSON.stringify([repoPath, sessionId]);
+  const currentIdentity = useRef(identity);
+  currentIdentity.current = identity;
+  const worktrees = worktreeList?.key === identity ? worktreeList.worktrees : EMPTY_WORKTREES;
+  const rowSummaries = summaryList?.key === identity ? summaryList.summaries : {};
+
+  useEffect(() => {
+    setMergeConfirmTaskId(null);
+    setDiscardConfirmTaskId(null);
+  }, [identity]);
+
+  useEffect(() => {
+    let current = true;
+    const request = ++badgeRequest.current;
+    if (!repoPath || sessionId == null || worktreeEnabled === false) setBadgeWorktrees(null);
+    if (repoPath && sessionId != null && worktreeEnabled !== false) {
+      void listSessionWorktrees(repoPath, sessionId).then((worktrees) => {
+        if (current && request === badgeRequest.current) setBadgeWorktrees({ key: badgeKey, worktrees });
+      }).catch(() => { /* Keep the last successful result for this session. */ });
+    }
+    return () => { current = false; };
+  }, [repoPath, sessionId, worktreeEnabled, refreshToken, taskStates, badgeKey]);
+
+  const sessionWorktrees = badgeWorktrees?.key === badgeKey ? badgeWorktrees.worktrees : [];
+  const runningTasks = tasks.filter((task) => task.status === "running");
+  const primaryTask = (runningTasks.length ? runningTasks : tasks)
+    .find((task) => sessionWorktrees.some((worktree) => worktree.taskId === task.id && worktree.branch));
+  const actualBranch = sessionWorktrees.find((worktree) => worktree.taskId === primaryTask?.id)?.branch;
 
   useEffect(() => {
     if (baseBranch) { setResolvedBaseBranch(baseBranch); return; }
@@ -144,12 +178,14 @@ export function WorktreePopover({
   const reloadWorktrees = () => {
     const request = ++worktreeRequest.current;
     setActionError((current) => current?.startsWith("Could not load worktrees:") || current?.startsWith("Could not load diff for ") ? null : current);
-    if (!repoPath || sessionId == null || !resolvedBaseBranch) { setWorktrees([]); setLoading(false); return; }
+    if (!repoPath || sessionId == null || !resolvedBaseBranch) { setLoading(false); return; }
+    const badgeGeneration = ++badgeRequest.current;
     setLoading(true);
     listSessionWorktrees(repoPath, sessionId)
       .then(async (wts) => {
         if (request !== worktreeRequest.current) return;
-        setWorktrees(wts);
+        setWorktreeList({ key: identity, worktrees: wts });
+        if (badgeGeneration === badgeRequest.current && worktreeEnabled !== false) setBadgeWorktrees({ key: badgeKey, worktrees: wts });
         const summaries: Record<string, WorktreeDiffSummary> = {};
         for (const wt of wts) {
           const tId = wt.taskId || (wt.branch ? wt.branch.replace("bentobox/", "") : null);
@@ -163,7 +199,7 @@ export function WorktreePopover({
           }
         }
         if (request !== worktreeRequest.current) return;
-        setRowSummaries(summaries);
+        setSummaryList({ key: identity, summaries });
         setLoading(false);
       })
       .catch((error) => { if (request === worktreeRequest.current) { setActionError(`Could not load worktrees: ${String(error)}`); setLoading(false); } });
@@ -184,7 +220,6 @@ export function WorktreePopover({
 
   useEffect(() => {
     setActionError(null);
-    setRowSummaries({});
     setExpandedDiffTaskId(null);
     setEditorStatuses({});
     setCandidates([]);
@@ -195,11 +230,10 @@ export function WorktreePopover({
   }, [isOpen, repoPath, sessionId, resolvedBaseBranch]);
 
   useEffect(() => {
-    setWorktrees([]);
     setLoading(false);
     if (isOpen && repoPath) reloadWorktrees();
     return () => { worktreeRequest.current++; };
-  }, [isOpen, repoPath, sessionId, resolvedBaseBranch]);
+  }, [isOpen, repoPath, sessionId, resolvedBaseBranch, refreshToken]);
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
@@ -264,9 +298,11 @@ export function WorktreePopover({
 
   const handleMerge = async (taskId: string) => {
     if (!repoPath || sessionId == null || !resolvedBaseBranch) return;
+    const actionIdentity = identity;
     try {
       setActionError(null);
       const res = await mergeWorktree(repoPath, sessionId, taskId, resolvedBaseBranch);
+      if (currentIdentity.current !== actionIdentity) return;
       if (!res.success) {
         setActionError(`Merge conflict/error: ${res.message}`);
       } else {
@@ -275,20 +311,22 @@ export function WorktreePopover({
         reloadWorktrees();
       }
     } catch (e) {
-      setActionError(`Merge failed: ${String(e)}`);
+      if (currentIdentity.current === actionIdentity) setActionError(`Merge failed: ${String(e)}`);
     }
   };
 
   const handleDiscard = async (taskId: string) => {
     if (!repoPath || sessionId == null) return;
+    const actionIdentity = identity;
     try {
       setActionError(null);
       await discardWorktreeWithBackup(repoPath, sessionId, taskId);
+      if (currentIdentity.current !== actionIdentity) return;
       setDiscardConfirmTaskId(null);
       onNotice?.(`Discarded worktree for ${taskId} (backup saved)`);
       reloadWorktrees();
     } catch (e) {
-      setActionError(`Discard failed: ${String(e)}`);
+      if (currentIdentity.current === actionIdentity) setActionError(`Discard failed: ${String(e)}`);
     }
   };
 
@@ -340,7 +378,7 @@ export function WorktreePopover({
         className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium"
       >
         <GitBranch className="size-3.5" />
-        <span>{worktreeEnabled === false ? "Worktrees off" : activeBranch ? <>Worktree · <span className="font-mono">{activeBranch}</span></> : "Worktree"} ⌄</span>
+        <span>{worktreeEnabled === false ? "Worktrees off" : actualBranch ? <>Worktree · <span className="font-mono">{actualBranch}</span></> : "Worktree"} ⌄</span>
       </Button>
 
       {isOpen && (
@@ -411,7 +449,7 @@ export function WorktreePopover({
 
                     {row.diffSummary ? (
                       <div className="font-mono text-xs text-muted-foreground">
-                        +{row.diffSummary.additions} −{row.diffSummary.deletions} · {row.diffSummary.filesChanged} files
+                        +{row.diffSummary.additions} −{row.diffSummary.deletions} · {row.diffSummary.filesChanged} files{row.diffSummary.incomplete ? " (partial)" : ""}
                       </div>
                     ) : null}
 
@@ -420,10 +458,11 @@ export function WorktreePopover({
                         variant="outline"
                         size="xs"
                         data-feature="WT-3"
-                        data-goto="agent-progress"
+                        data-goto="worktree-diff"
+                        disabled={!resolvedBaseBranch && !tasks.find((task) => task.id === row.taskId)?.base_branch}
                         onClick={() => {
-                          setExpandedDiffTaskId((curr) => (curr === row.taskId ? null : row.taskId));
-                          onViewDiff?.(row.taskId);
+                          if (onViewDiff) onViewDiff(row.taskId, tasks.find((task) => task.id === row.taskId)?.base_branch || resolvedBaseBranch);
+                          else setExpandedDiffTaskId((curr) => (curr === row.taskId ? null : row.taskId));
                         }}
                       >
                         View diff
@@ -473,7 +512,7 @@ export function WorktreePopover({
                           </Button>
                         </div>
                         <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
-                          {row.diffSummary?.diff?.trim() ? row.diffSummary.diff : "(No changes)"}
+                          {row.diffSummary?.diff?.trim() ? row.diffSummary.diff : row.diffSummary?.incomplete ? "(Diff incomplete)" : "(No changes)"}
                         </pre>
                       </div>
                     )}

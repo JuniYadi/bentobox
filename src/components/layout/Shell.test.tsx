@@ -49,12 +49,12 @@ describe("[ADR-0016.D2] session composer", () => {
     expect(html).not.toContain('aria-current="step"');
   });
 
-  test("shows the actual worktree branch or a non-monospace fallback", () => {
+  test("does not present an unverified session branch as a worktree", () => {
     const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: true, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const render = (worktreeBranch?: string) => renderToStaticMarkup(<TooltipProvider><TopBar session={{ ...session, worktreeBranch }} plan={null} collapsed={false} onToggle={() => {}} /></TooltipProvider>);
     expect(render()).toContain("Worktree ⌄");
     expect(render()).not.toContain('class="font-mono">Worktree');
-    expect(render("feature/test")).toContain('class="font-mono">feature/test');
+    expect(render("feature/test")).not.toContain('class="font-mono">feature/test');
   });
 
   test("creating a session retains the current composer draft", () => {
