@@ -1,10 +1,10 @@
 {
   "project": "BentoBox",
-  "entry": "project-tree-shadcn",
+  "entry": "chat-new",
   "frames": [
     {
       "id": "project-tree-shadcn",
-      "title": "Project Tree (shadcn)",
+      "title": "TREE-01 · Project Tree (shadcn)",
       "file": "frames/project-tree-shadcn.html",
       "group": "layout-v5",
       "viewport": {
@@ -15,7 +15,7 @@
         "x": 60,
         "y": 80
       },
-      "status": "approved",
+      "status": "review",
       "notes": "Tailwind + shadcn zinc. Sidebar: logo and search on top, Projects group with nested sessions covering needs-approval, running, plan, ready-to-merge, failed, idle and new; collapsed projects keep a summary. Footer: Settings and Collapse sidebar (Cmd+B toggles icon mode). Mode tabs removed; composer has harness/model picker (session override of default). Right panel tabs use GitHub state colors: open green, draft gray, merged purple, closed red, conflict amber.",
       "links": [
         {
@@ -104,7 +104,7 @@
           "behavior": "Toggle the sidebar and inspector independently and resize their widths within their limits.",
           "rules": [
             "Command/Control-B toggles the sidebar; Option/Alt-Command/Control-B toggles the inspector",
-            "Sidebar is clamped to 200\u2013420px and collapses to a 52px rail; inspector is clamped to 280\u2013640px",
+            "Sidebar is clamped to 200–420px and collapses to a 52px rail; inspector is clamped to 280–640px",
             "Double-click restores the respective default width"
           ],
           "data": "src/components/layout/geometry.ts and src/components/layout/keyboard.ts",
@@ -256,11 +256,12 @@
           "global": true,
           "adr": "ADR-0027.D5"
         }
-      ]
+      ],
+      "tag": "TREE-01"
     },
     {
       "id": "project-tree-plan-approve",
-      "title": "Plan & Approve (variant)",
+      "title": "PLAN-01 · Plan & Approve (variant)",
       "file": "frames/project-tree-plan-approve.html",
       "group": "layout-v5",
       "viewport": {
@@ -271,20 +272,20 @@
         "x": 1600,
         "y": 80
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "project-tree-shadcn",
           "label": "Approve & build"
         }
       ],
-      "notes": "Variant on approved base. Orchestrator only proposes; plan card lists tasks with per-task harness picker, token estimate, Approve & build. Header shows Plan \u2192 Approve \u2192 Build \u2192 Review phase stepper instead of mode tabs.",
+      "notes": "Now the inline plan card (proposed, running).",
       "features": [
         {
           "id": "PLAN-1",
           "title": "Render plan card and phase",
           "trigger": "An orchestrated multi-task plan enters Plan or Approve",
-          "behavior": "Show the read-only orchestrator badge, numbered tasks, each task's harness or team, worktree, files and dependencies, and the worktree count and token estimate. Bind the Plan \u2192 Approve \u2192 Build \u2192 Review stepper to the actual phase.",
+          "behavior": "Show the read-only orchestrator badge, numbered tasks, each task's harness or team, worktree, files and dependencies, and the worktree count and token estimate. Bind the Plan → Approve → Build → Review stepper to the actual phase.",
           "states": [
             "loading: show a loading state while fetching the plan",
             "empty: no plan card when no multi-task plan exists; show an empty task state when applicable",
@@ -391,7 +392,7 @@
         {
           "id": "PLAN-7",
           "title": "Collapse the sidebar",
-          "trigger": "Select Collapse sidebar or press \u2318B / Ctrl+B",
+          "trigger": "Select Collapse sidebar or press ⌘B / Ctrl+B",
           "behavior": "Toggle the sidebar between the full project tree and icon rail without losing the current session.",
           "states": [
             "collapsed: show the icon rail",
@@ -438,11 +439,12 @@
           "adr": "ADR-0028.D4",
           "global": true
         }
-      ]
+      ],
+      "tag": "PLAN-01"
     },
     {
       "id": "agent-detail",
-      "title": "Agent Detail",
+      "title": "AGENT-01 · Agent Detail",
       "file": "frames/agent-detail.html",
       "group": "layout-v5",
       "viewport": {
@@ -453,7 +455,7 @@
         "x": 60,
         "y": 1100
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "project-tree-shadcn",
@@ -477,7 +479,7 @@
             "error: preserves shell state if route transition fails"
           ],
           "rules": [
-            "\u2318B toggles sidebar collapse",
+            "⌘B toggles sidebar collapse",
             "Collapsed sidebar hides labels and reveals status pings on project icons"
           ],
           "data": "session_list (src/features/session/api.ts)",
@@ -597,11 +599,12 @@
           "data": "onRunnerEvent (src/features/runner/api.ts)",
           "adr": "ADR-0029.D3"
         }
-      ]
+      ],
+      "tag": "AGENT-01"
     },
     {
       "id": "settings-teams",
-      "title": "Settings",
+      "title": "SET-01 · Settings",
       "file": "frames/settings-teams.html",
       "group": "layout-v5",
       "viewport": {
@@ -612,7 +615,7 @@
         "x": 1600,
         "y": 1100
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "project-tree-shadcn",
@@ -804,11 +807,12 @@
           "data": "none yet: keybinding registry, conflict validation and persistence",
           "adr": "ADR-0030.D4"
         }
-      ]
+      ],
+      "tag": "SET-01"
     },
     {
       "id": "chat",
-      "title": "Chat",
+      "title": "CHAT-01 · Chat",
       "file": "frames/chat.html",
       "group": "layout-v5",
       "viewport": {
@@ -819,14 +823,14 @@
         "x": 1600,
         "y": 2120
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "project-tree-shadcn",
           "label": "Back"
         }
       ],
-      "notes": "Chat view for ADR-0018.D4, added at the user's approval. Clean elevated user bubble, borderless assistant message, collapsed Activity details, pending permission card, and composer with concise toggle.",
+      "notes": "Simplified composer; superseded by chat-v2.",
       "features": [
         {
           "id": "CHAT-1",
@@ -991,11 +995,12 @@
           "adr": "ADR-0031.D1",
           "global": true
         }
-      ]
+      ],
+      "tag": "CHAT-01"
     },
     {
       "id": "composer-picker",
-      "title": "Composer picker (harness \u00b7 model \u00b7 effort)",
+      "title": "PICK-01 · Composer picker (harness · model · effort)",
       "file": "frames/composer-picker.html",
       "group": "picker-v1",
       "viewport": {
@@ -1006,11 +1011,11 @@
         "x": 60,
         "y": 2120
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "settings-harnesses",
-          "label": "Harness settings\u2026"
+          "label": "Harness settings…"
         }
       ],
       "notes": "Two-pane popover: harnesses on the left (Favorites first, status dot, model count), models on the right with global search. Star favorites a model + effort combo. Hovering or keyboard-highlighting a model row opens an off-canvas effort flyout, portaled outside the popover and anchored to that row's position; it re-anchors on list scroll and flips left near the window edge. Effort values and descriptions come from the agent (thought_level option); 'Default' means null. Honest states: auth_required, missing, offline, stale favorite. Example data only. Needs ADR-0022.D1 accepted plus a picker/favorites ADR.",
@@ -1127,7 +1132,7 @@
         {
           "id": "PICK-7",
           "title": "Harness settings navigation shortcut",
-          "trigger": "Click 'Harness settings\u2026' in popover footer or 'Set executable path' in missing state",
+          "trigger": "Click 'Harness settings…' in popover footer or 'Set executable path' in missing state",
           "behavior": "Navigates to the harness settings frame (settings-harnesses) to inspect detection paths, custom executable overrides, and launcher configurations.",
           "states": [
             "default: text link button with hover state in popover footer and missing state banner",
@@ -1159,7 +1164,7 @@
         {
           "id": "PICK-9",
           "title": "Composer session mode selector",
-          "trigger": "Click 'Mode: Auto \u2304' button in composer toolbar",
+          "trigger": "Click 'Mode: Auto ⌄' button in composer toolbar",
           "behavior": "Opens mode menu to switch between Auto, Architect, Code, and Ask modes, or agent-advertised session mode options.",
           "states": [
             "default: displays current active mode label with dropdown chevron",
@@ -1204,11 +1209,12 @@
           "data": "setSessionWorktree (src/features/session/api.ts)",
           "adr": "ADR-0032.D4"
         }
-      ]
+      ],
+      "tag": "PICK-01"
     },
     {
       "id": "settings-harnesses",
-      "title": "Settings \u00b7 Harnesses (executable path)",
+      "title": "SET-02 · Settings · Harnesses (executable path)",
       "file": "frames/settings-harnesses.html",
       "group": "picker-v1",
       "viewport": {
@@ -1219,7 +1225,7 @@
         "x": 1600,
         "y": 3140
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "composer-picker",
@@ -1231,8 +1237,8 @@
         {
           "id": "HARN-1",
           "title": "Harness card and detection status display",
-          "trigger": "Navigate to Settings \u2192 Harnesses",
-          "behavior": "Renders an inventory card for each supported harness (Claude Code, OpenAI Codex, Oh My Pi, OpenCode, pi) displaying monogram, display name, transport badge (ACP or Native process), detection indicator (Detected / Detected \u00b7 not runnable / Not found), and footer provenance text.",
+          "trigger": "Navigate to Settings → Harnesses",
+          "behavior": "Renders an inventory card for each supported harness (Claude Code, OpenAI Codex, Oh My Pi, OpenCode, pi) displaying monogram, display name, transport badge (ACP or Native process), detection indicator (Detected / Detected · not runnable / Not found), and footer provenance text.",
           "states": [
             "loading: card skeleton while fetching settings list",
             "empty: not possible (supported harnesses list is static in backend)",
@@ -1252,9 +1258,9 @@
           "trigger": "Edit path in Executable input and blur or press Enter",
           "behavior": "Triggers backend executable path verification via `<path> --version`. While validating, displays busy feedback. On success, persists override to SQLite harness_paths table, updates tag to Custom, and refreshes detection status. On failure, keeps previous effective path, displays inline error message, and highlights input border.",
           "states": [
-            "loading: busy state with 'Checking <path> --version \u2026' message and disabled inputs",
+            "loading: busy state with 'Checking <path> --version …' message and disabled inputs",
             "empty: shows placeholder '/path/to/<harnessId>' and None tag if no binary exists",
-            "error: displays error message '\u2715 Not an executable file, or --version failed. Nothing was saved.'",
+            "error: displays error message '✕ Not an executable file, or --version failed. Nothing was saved.'",
             "disabled: disabled during in-flight validation"
           ],
           "rules": [
@@ -1268,7 +1274,7 @@
         {
           "id": "HARN-3",
           "title": "Browse executable via file picker",
-          "trigger": "Click 'Browse\u2026' button next to Executable path",
+          "trigger": "Click 'Browse…' button next to Executable path",
           "behavior": "Opens native file dialog for executable selection. If a valid file is chosen, sets path input and immediately invokes validation and save.",
           "states": [
             "loading: button disabled during validation probe",
@@ -1302,7 +1308,7 @@
         {
           "id": "HARN-5",
           "title": "Advanced adapter launcher path configuration",
-          "trigger": "Expand 'Advanced \u00b7 adapter launcher' disclosure and edit, browse, or reset launcher path",
+          "trigger": "Expand 'Advanced · adapter launcher' disclosure and edit, browse, or reset launcher path",
           "behavior": "Configures runner adapter launcher (e.g. npx) for ACP agents that execute via wrapper scripts. Validates via `<path> --version` before saving override and provides launcher hint copy.",
           "states": [
             "loading: busy state with spinner/text during --version verification",
@@ -1373,11 +1379,12 @@
           "adr": "ADR-0033.D2",
           "global": true
         }
-      ]
+      ],
+      "tag": "SET-02"
     },
     {
       "id": "chat-v2",
-      "title": "Chat v2 \u00b7 Markdown, hidden activity, pinned permission",
+      "title": "CHAT-02 · Chat v2 · Markdown, hidden activity, pinned permission",
       "file": "frames/chat-v2.html",
       "group": "precheck-v1",
       "viewport": {
@@ -1388,7 +1395,7 @@
         "x": 60,
         "y": 4160
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "agent-progress",
@@ -1459,7 +1466,7 @@
           ],
           "rules": [
             "Clears input and error on successful dispatch",
-            "Keyboard shortcut \u2318/ displays shortcut reference sheet"
+            "Keyboard shortcut ⌘/ displays shortcut reference sheet"
           ],
           "data": "runnerSend (src/features/runner/api.ts)",
           "adr": "ADR-0034.D1"
@@ -1467,8 +1474,8 @@
         {
           "id": "CHAT2-5",
           "title": "Inline route chip removal and unknown model warning",
-          "trigger": "Click '\u00d7' on route chip or type inline @harness/model prefix",
-          "behavior": "Shows live inline route badge while typing and allows removing with \u00d7 button; displays warning dot and message for unknown model variants.",
+          "trigger": "Click '×' on route chip or type inline @harness/model prefix",
+          "behavior": "Shows live inline route badge while typing and allows removing with × button; displays warning dot and message for unknown model variants.",
           "states": [
             "loading: model validation loads catalog in background",
             "error: amber warning indicator when model is not recognized in harness catalog"
@@ -1486,7 +1493,7 @@
           "trigger": "Click Allow, Deny, Always allow, or Open agent",
           "behavior": "Keeps pending permission request pinned above composer; disables all decision buttons immediately upon click to prevent conflicting or double submissions.",
           "states": [
-            "loading: state text shows 'Answering\u2026' with buttons disabled",
+            "loading: state text shows 'Answering…' with buttons disabled",
             "disabled: buttons disabled while decision request is in flight",
             "error: shows error banner if runner_respond_permission rejects"
           ],
@@ -1519,7 +1526,7 @@
           "trigger": "Click Retry or Dismiss button on error banner",
           "behavior": "Displays recoverable response errors at top of chat; Retry resends last failed turn and disables button; Dismiss removes the banner.",
           "states": [
-            "loading: Retry button disabled with 'Retrying the last response\u2026'",
+            "loading: Retry button disabled with 'Retrying the last response…'",
             "error: visible alert styling with danger dot indicator"
           ],
           "rules": [
@@ -1577,11 +1584,12 @@
           "data": "getSessionUsage (src/features/usage/api.ts)",
           "adr": "ADR-0034.D6"
         }
-      ]
+      ],
+      "tag": "CHAT-02"
     },
     {
       "id": "agent-progress",
-      "title": "Agent progress panel",
+      "title": "PROG-01 · Agent progress panel",
       "file": "frames/agent-progress.html",
       "group": "precheck-v1",
       "viewport": {
@@ -1592,7 +1600,7 @@
         "x": 1600,
         "y": 4160
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "chat-v2",
@@ -1750,11 +1758,12 @@
           "adr": "ADR-0035.D1",
           "global": true
         }
-      ]
+      ],
+      "tag": "PROG-01"
     },
     {
       "id": "github-detail",
-      "title": "GitHub issue & PR detail",
+      "title": "GH-01 · GitHub issue & PR detail",
       "file": "frames/github-detail.html",
       "group": "precheck-v1",
       "viewport": {
@@ -1765,7 +1774,7 @@
         "x": 60,
         "y": 5180
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "chat-v2",
@@ -1828,7 +1837,7 @@
         {
           "id": "GH-4",
           "title": "Select item and view detail navigation",
-          "trigger": "Click an issue or PR row in the list, or select '\u2039 GitHub' in panel header",
+          "trigger": "Click an issue or PR row in the list, or select '‹ GitHub' in panel header",
           "behavior": "Open the selected issue or pull request in the right detail panel, or return to list view on narrow viewports.",
           "states": [
             "loading: display detail loading skeleton while fetching full issue/PR payload",
@@ -1877,7 +1886,7 @@
         {
           "id": "GH-7",
           "title": "Generated prompt preview",
-          "trigger": "Click 'Preview prompt' button or prompt card close ('\u00d7') button, or press Escape",
+          "trigger": "Click 'Preview prompt' button or prompt card close ('×') button, or press Escape",
           "behavior": "Display or dismiss an overlay card containing the full agent prompt generated from issue/PR title, body, labels, and file list.",
           "states": [
             "loading: disable preview button until issue/PR details finish loading",
@@ -1929,7 +1938,7 @@
           "trigger": "Select 'Check out branch' button",
           "behavior": "Check out the pull request's headRefName branch into the current project repository worktree.",
           "states": [
-            "loading: display 'Checking out\u2026' on button and disable action while command runs",
+            "loading: display 'Checking out…' on button and disable action while command runs",
             "disabled: disabled for issues (PRs only) or when dirty uncommitted local changes exist",
             "error: display inline toast or banner if checkout fails or conflict occurs"
           ],
@@ -1943,7 +1952,7 @@
         {
           "id": "GH-11",
           "title": "Open issue or pull request in external browser",
-          "trigger": "Select 'Open in browser \u2197' button",
+          "trigger": "Select 'Open in browser ↗' button",
           "behavior": "Open the web URL of the selected issue or pull request in the user's default system browser.",
           "states": [
             "disabled: disabled when item has no valid URL",
@@ -1989,11 +1998,12 @@
           "adr": "ADR-0036.D4",
           "global": true
         }
-      ]
+      ],
+      "tag": "GH-01"
     },
     {
       "id": "onboarding-and-dialogs",
-      "title": "Onboarding, dialogs & states",
+      "title": "ONB-01 · Onboarding, dialogs & states",
       "file": "frames/onboarding-and-dialogs.html",
       "group": "precheck-v1",
       "viewport": {
@@ -2004,7 +2014,7 @@
         "x": 1600,
         "y": 5180
       },
-      "status": "approved",
+      "status": "review",
       "links": [],
       "notes": "U1, U2, U3, U8, U10, E2, E6, E7 (ADR-0026). First-run, confirm dialogs, skeletons, shortcuts sheet, a11y notes, command palette, notification, context menus.",
       "features": [
@@ -2103,14 +2113,14 @@
           "id": "ONB-6",
           "title": "Accessible sidebar toggle control with tooltip",
           "trigger": "Click 'Collapse sidebar' in footer or expand icon button in collapsed rail",
-          "behavior": "Toggles sidebar between expanded (256px) and collapsed icon rail; provides explicit aria-label ('Expand sidebar \u2318B') and popover tooltip for screen readers and pointer hover.",
+          "behavior": "Toggles sidebar between expanded (256px) and collapsed icon rail; provides explicit aria-label ('Expand sidebar ⌘B') and popover tooltip for screen readers and pointer hover.",
           "states": [
             "expanded: sidebar width 256px with full labels and collapse footer item",
             "collapsed: sidebar width 48px with icon-only buttons and hover tooltips",
             "disabled: disabled during critical full-screen modal overlays"
           ],
           "rules": [
-            "Keyboard shortcut \u2318B toggles sidebar expanded/collapsed state globally",
+            "Keyboard shortcut ⌘B toggles sidebar expanded/collapsed state globally",
             "Icon button includes accessible name in aria-label matching tooltip text",
             "Sidebar state persists in application settings across restarts"
           ],
@@ -2120,16 +2130,16 @@
         {
           "id": "ONB-7",
           "title": "Keyboard shortcuts cheat sheet modal dialog",
-          "trigger": "Press \u2318/ shortcut or click Help \u2192 Keyboard shortcuts",
-          "behavior": "Opens modal dialog listing all primary BentoBox key bindings (\u2318K, \u2318N, \u2318B, \u2325\u2318B, \u2318,, Enter, Shift+Enter, \u2318/); pressing Escape or clicking '\u00d7' dismisses the dialog.",
+          "trigger": "Press ⌘/ shortcut or click Help → Keyboard shortcuts",
+          "behavior": "Opens modal dialog listing all primary BentoBox key bindings (⌘K, ⌘N, ⌘B, ⌥⌘B, ⌘,, Enter, Shift+Enter, ⌘/); pressing Escape or clicking '×' dismisses the dialog.",
           "states": [
             "open: modal dialog rendered with key combo badges and focus trapped",
             "closed: dialog unmounted from DOM or hidden"
           ],
           "rules": [
             "Escape key or clicking close button dismisses dialog immediately",
-            "Displays platform-specific modifier glyphs (\u2318 on macOS, Ctrl on Windows/Linux)",
-            "Keyboard shortcut \u2318/ acts as toggle: opens when closed, closes when open"
+            "Displays platform-specific modifier glyphs (⌘ on macOS, Ctrl on Windows/Linux)",
+            "Keyboard shortcut ⌘/ acts as toggle: opens when closed, closes when open"
           ],
           "data": "none (static shortcuts manifest)",
           "adr": "ADR-0037.D4"
@@ -2155,8 +2165,8 @@
         },
         {
           "id": "ONB-9",
-          "title": "Universal \u2318K command palette and full-text search",
-          "trigger": "Press \u2318K or click 'Search sessions' in sidebar header",
+          "title": "Universal ⌘K command palette and full-text search",
+          "trigger": "Press ⌘K or click 'Search sessions' in sidebar header",
           "behavior": "Opens modal search palette with instant filtering over sessions, recent messages, projects, and actions; Arrow keys navigate results; Enter opens match; Esc closes palette.",
           "states": [
             "empty: shows recent sessions and suggestions when search input is empty",
@@ -2232,7 +2242,7 @@
           "id": "ONB-13",
           "title": "Global keyboard shortcuts registration and dispatch",
           "trigger": "User presses key combination anywhere within application window",
-          "behavior": "Listens for global keyboard events and routes them to appropriate handlers (\u2318K \u2192 palette, \u2318N \u2192 new session, \u2318B \u2192 sidebar toggle, \u2325\u2318B \u2192 agent panel toggle, \u2318, \u2192 settings, \u2318/ \u2192 shortcuts sheet) while ignoring collisions inside text inputs.",
+          "behavior": "Listens for global keyboard events and routes them to appropriate handlers (⌘K → palette, ⌘N → new session, ⌘B → sidebar toggle, ⌥⌘B → agent panel toggle, ⌘, → settings, ⌘/ → shortcuts sheet) while ignoring collisions inside text inputs.",
           "states": [
             "active: global window keydown listener registered",
             "suppressed: shortcuts bypassed when focused in input, textarea, or contentEditable"
@@ -2246,11 +2256,12 @@
           "adr": "ADR-0037.D4",
           "global": true
         }
-      ]
+      ],
+      "tag": "ONB-01"
     },
     {
       "id": "plan-and-worktree",
-      "title": "Plan editing, worktrees & handoff",
+      "title": "WT-01 · Plan editing, worktrees & handoff",
       "file": "frames/plan-and-worktree.html",
       "group": "precheck-v1",
       "viewport": {
@@ -2261,7 +2272,7 @@
         "x": 60,
         "y": 6200
       },
-      "status": "approved",
+      "status": "review",
       "links": [
         {
           "to": "agent-progress",
@@ -2435,7 +2446,7 @@
         {
           "id": "WT-11",
           "title": "Task handoff dialog and prompt renderer",
-          "trigger": "Click Hand off\u2026 on completed task card, customize fields, and click Create handoff",
+          "trigger": "Click Hand off… on completed task card, customize fields, and click Create handoff",
           "behavior": "Opens dialog to configure delegation envelope (target session, target harness, included changed files, constraints, acceptance command) with live rendered prompt preview.",
           "states": [
             "closed: dialog closed and modal hidden",
@@ -2463,6 +2474,706 @@
           ],
           "data": "runner_get_events (src/features/runner/api.ts)",
           "adr": "ADR-0038.D1"
+        }
+      ],
+      "tag": "WT-01"
+    },
+    {
+      "id": "onboarding-new",
+      "tag": "ONB-01-NEW",
+      "title": "ONB-01-NEW · First run",
+      "file": "frames/onboarding-new.html",
+      "group": "simple-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 3140,
+        "y": 80
+      },
+      "status": "draft",
+      "notes": "Only the welcome card until the first project exists. Shows which agents are ready so hand-off is possible from day one.",
+      "links": [
+        {
+          "to": "chat-new",
+          "label": "Add project"
+        },
+        {
+          "to": "settings-new",
+          "label": "Settings"
+        }
+      ],
+      "features": [
+        {
+          "id": "ONBN-1",
+          "title": "Add project",
+          "trigger": "Click Add project",
+          "behavior": "Opens the folder picker; on success shows the shell with the new project and one empty session.",
+          "states": [
+            "loading: button disabled while the folder is read",
+            "error: inline message under the button"
+          ]
+        },
+        {
+          "id": "ONBN-2",
+          "title": "Agents found",
+          "trigger": "Shown on load",
+          "behavior": "Lists every agent with Ready, Sign in or Not installed, read from detection.",
+          "data": "agent detection (existing harness status)"
+        },
+        {
+          "id": "ONBN-3",
+          "title": "Sign in",
+          "trigger": "Click Sign in",
+          "behavior": "Starts that agent's own login flow."
+        },
+        {
+          "id": "ONBN-4",
+          "title": "Settings link",
+          "trigger": "Click Settings",
+          "behavior": "Opens Settings → Agents."
+        }
+      ]
+    },
+    {
+      "id": "chat-new",
+      "tag": "CHAT-01-NEW",
+      "title": "CHAT-01-NEW · Chat",
+      "file": "frames/chat-new.html",
+      "group": "simple-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 3140,
+        "y": 1100
+      },
+      "status": "draft",
+      "notes": "Chat with no modes. Header shows the agent working now and a Hand off button; composer is agent picker, ⋯ and Send.",
+      "links": [
+        {
+          "to": "handoff-new",
+          "label": "Hand off"
+        },
+        {
+          "to": "agent-new",
+          "label": "Agents panel"
+        },
+        {
+          "to": "github-detail",
+          "label": "View diff"
+        },
+        {
+          "to": "composer-picker",
+          "label": "Agent picker"
+        }
+      ],
+      "features": [
+        {
+          "id": "CHATN-1",
+          "title": "Tool activity",
+          "trigger": "Click \"Used N tools\"",
+          "behavior": "Expands readable steps for that turn; collapsed by default."
+        },
+        {
+          "id": "CHATN-2",
+          "title": "Hand off",
+          "trigger": "Click Hand off in the top bar",
+          "behavior": "Opens the hand-off dialog for this session. Hidden while no agent has run.",
+          "rules": [
+            "Disabled while a permission request is unanswered"
+          ]
+        },
+        {
+          "id": "CHATN-3",
+          "title": "Changed files card",
+          "trigger": "Appears after an agent edits files",
+          "behavior": "Shows the file, +/− counts and a View diff action that opens the diff."
+        },
+        {
+          "id": "CHATN-4",
+          "title": "Message box",
+          "trigger": "Type and press Enter",
+          "behavior": "Sends to the current agent. Shift+Enter inserts a newline. @agent or @team routes this message elsewhere."
+        },
+        {
+          "id": "CHATN-5",
+          "title": "Agent picker",
+          "trigger": "Click the agent chip",
+          "behavior": "Opens the picker to change agent, model and effort for the next message."
+        },
+        {
+          "id": "CHATN-6",
+          "title": "More options",
+          "trigger": "Click ⋯",
+          "behavior": "Menu: Run in worktree, Concise replies, Show tool activity, Team (only if teams exist)."
+        },
+        {
+          "id": "CHATN-7",
+          "title": "Send / Stop",
+          "trigger": "Click Send, or Stop while running",
+          "behavior": "One submit path. Becomes Stop while an agent is running."
+        },
+        {
+          "id": "CHATN-8",
+          "title": "Permission request",
+          "trigger": "Appears when an agent asks",
+          "behavior": "Pinned above the box. Allow and Deny disable while the answer is sent."
+        },
+        {
+          "id": "CHATN-101",
+          "title": "Search sessions",
+          "trigger": "Click or press ⌘K",
+          "behavior": "Opens the search palette over all projects and sessions."
+        },
+        {
+          "id": "CHATN-102",
+          "title": "Add project",
+          "trigger": "Click +",
+          "behavior": "Opens the folder picker and adds the project to the list."
+        },
+        {
+          "id": "CHATN-103",
+          "title": "Session list",
+          "trigger": "Click a session",
+          "behavior": "Opens that session. Dot shows state; the letters show the agent working on it."
+        },
+        {
+          "id": "CHATN-104",
+          "title": "New session",
+          "trigger": "Click New session",
+          "behavior": "Creates an empty session in the project."
+        },
+        {
+          "id": "CHATN-105",
+          "title": "Settings",
+          "trigger": "Click Settings",
+          "behavior": "Opens Settings."
+        },
+        {
+          "id": "CHATN-106",
+          "title": "Toggle right panel",
+          "trigger": "Click the panel icon or press ⌥⌘B",
+          "behavior": "Opens or closes the Agents panel; the choice persists."
+        },
+        {
+          "id": "CHATN-107",
+          "title": "Hand-off marker",
+          "trigger": "After hand off",
+          "behavior": "A divider in the conversation records who handed to whom and what was carried."
+        },
+        {
+          "id": "CHATN-108",
+          "title": "Agent status",
+          "trigger": "Click the status dot",
+          "behavior": "Popover lists each agent's readiness, quota and gh status."
+        }
+      ]
+    },
+    {
+      "id": "handoff-new",
+      "tag": "HAND-01-NEW",
+      "title": "HAND-01-NEW · Hand off to another agent",
+      "file": "frames/handoff-new.html",
+      "group": "simple-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 3140,
+        "y": 2120
+      },
+      "status": "draft",
+      "notes": "One dialog to move a session to another agent: pick agent, say what to bring, optional note.",
+      "links": [
+        {
+          "to": "chat-new",
+          "label": "Hand off"
+        }
+      ],
+      "features": [
+        {
+          "id": "HANDN-1",
+          "title": "Choose agent",
+          "trigger": "Open the dialog",
+          "behavior": "Lists agents other than the current one. Not-ready agents are shown but cannot be selected, with the reason.",
+          "data": "agent detection"
+        },
+        {
+          "id": "HANDN-2",
+          "title": "Model and effort",
+          "trigger": "Change the selects",
+          "behavior": "Defaults to the agent's default model and effort from Settings."
+        },
+        {
+          "id": "HANDN-3",
+          "title": "Bring along",
+          "trigger": "Toggle options and edit the note",
+          "behavior": "Summary and changed files are on by default; full transcript is off. The note is added to the first message the new agent receives."
+        },
+        {
+          "id": "HANDN-4",
+          "title": "Hand-off marker",
+          "trigger": "After hand off",
+          "behavior": "A divider in the conversation records who handed to whom and what was carried."
+        },
+        {
+          "id": "HANDN-5",
+          "title": "Hand off",
+          "trigger": "Click Hand off to <agent>",
+          "behavior": "Stops the current agent, creates the next turn for the chosen agent in the same branch or worktree, and shows the marker.",
+          "states": [
+            "loading: button disabled while the first agent stops",
+            "error: dialog stays open with the reason"
+          ]
+        },
+        {
+          "id": "HANDN-6",
+          "title": "Cancel / close",
+          "trigger": "Click Cancel or Escape",
+          "behavior": "Closes the dialog with no change."
+        },
+        {
+          "id": "HANDN-101",
+          "title": "Search sessions",
+          "trigger": "Click or press ⌘K",
+          "behavior": "Opens the search palette over all projects and sessions."
+        },
+        {
+          "id": "HANDN-102",
+          "title": "Add project",
+          "trigger": "Click +",
+          "behavior": "Opens the folder picker and adds the project to the list."
+        },
+        {
+          "id": "HANDN-103",
+          "title": "Session list",
+          "trigger": "Click a session",
+          "behavior": "Opens that session. Dot shows state; the letters show the agent working on it."
+        },
+        {
+          "id": "HANDN-104",
+          "title": "New session",
+          "trigger": "Click New session",
+          "behavior": "Creates an empty session in the project."
+        },
+        {
+          "id": "HANDN-105",
+          "title": "Settings",
+          "trigger": "Click Settings",
+          "behavior": "Opens Settings."
+        },
+        {
+          "id": "HANDN-106",
+          "title": "Hand off",
+          "trigger": "Click Hand off in the top bar",
+          "behavior": "Opens the hand-off dialog for this session. Hidden while no agent has run.",
+          "rules": [
+            "Disabled while a permission request is unanswered"
+          ]
+        },
+        {
+          "id": "HANDN-107",
+          "title": "Toggle right panel",
+          "trigger": "Click the panel icon or press ⌥⌘B",
+          "behavior": "Opens or closes the Agents panel; the choice persists."
+        },
+        {
+          "id": "HANDN-108",
+          "title": "Changed files card",
+          "trigger": "Appears after an agent edits files",
+          "behavior": "Shows the file, +/− counts and a View diff action that opens the diff."
+        },
+        {
+          "id": "HANDN-109",
+          "title": "Message box",
+          "trigger": "Type and press Enter",
+          "behavior": "Sends to the current agent. Shift+Enter inserts a newline. @agent or @team routes this message elsewhere."
+        },
+        {
+          "id": "HANDN-110",
+          "title": "Agent picker",
+          "trigger": "Click the agent chip",
+          "behavior": "Opens the picker to change agent, model and effort for the next message."
+        },
+        {
+          "id": "HANDN-111",
+          "title": "More options",
+          "trigger": "Click ⋯",
+          "behavior": "Menu: Run in worktree, Concise replies, Show tool activity, Team (only if teams exist)."
+        },
+        {
+          "id": "HANDN-112",
+          "title": "Send / Stop",
+          "trigger": "Click Send, or Stop while running",
+          "behavior": "One submit path. Becomes Stop while an agent is running."
+        },
+        {
+          "id": "HANDN-113",
+          "title": "Agent status",
+          "trigger": "Click the status dot",
+          "behavior": "Popover lists each agent's readiness, quota and gh status."
+        }
+      ]
+    },
+    {
+      "id": "plan-new",
+      "tag": "PLAN-01-NEW",
+      "title": "PLAN-01-NEW · Plan across agents",
+      "file": "frames/plan-new.html",
+      "group": "simple-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 3140,
+        "y": 3140
+      },
+      "status": "draft",
+      "notes": "Inline plan card. Each step shows which agent runs it and can be changed before it starts.",
+      "links": [
+        {
+          "to": "handoff-new",
+          "label": "Hand off"
+        }
+      ],
+      "features": [
+        {
+          "id": "PLANN-1",
+          "title": "Plan card",
+          "trigger": "Appears when the agent proposes multi-step work",
+          "behavior": "Shows numbered steps with state: done, running, waiting."
+        },
+        {
+          "id": "PLANN-2",
+          "title": "Step agent",
+          "trigger": "Click the agent chip on a waiting step",
+          "behavior": "Changes the agent for that step. Disabled once the step has started; use Hand off instead."
+        },
+        {
+          "id": "PLANN-3",
+          "title": "Edit",
+          "trigger": "Click Edit",
+          "behavior": "Step titles, agents and order become inputs inside the card."
+        },
+        {
+          "id": "PLANN-4",
+          "title": "Stop",
+          "trigger": "Click Stop",
+          "behavior": "Stops the running step and keeps the rest waiting."
+        },
+        {
+          "id": "PLANN-101",
+          "title": "Search sessions",
+          "trigger": "Click or press ⌘K",
+          "behavior": "Opens the search palette over all projects and sessions."
+        },
+        {
+          "id": "PLANN-102",
+          "title": "Add project",
+          "trigger": "Click +",
+          "behavior": "Opens the folder picker and adds the project to the list."
+        },
+        {
+          "id": "PLANN-103",
+          "title": "Session list",
+          "trigger": "Click a session",
+          "behavior": "Opens that session. Dot shows state; the letters show the agent working on it."
+        },
+        {
+          "id": "PLANN-104",
+          "title": "New session",
+          "trigger": "Click New session",
+          "behavior": "Creates an empty session in the project."
+        },
+        {
+          "id": "PLANN-105",
+          "title": "Settings",
+          "trigger": "Click Settings",
+          "behavior": "Opens Settings."
+        },
+        {
+          "id": "PLANN-106",
+          "title": "Hand off",
+          "trigger": "Click Hand off in the top bar",
+          "behavior": "Opens the hand-off dialog for this session. Hidden while no agent has run.",
+          "rules": [
+            "Disabled while a permission request is unanswered"
+          ]
+        },
+        {
+          "id": "PLANN-107",
+          "title": "Toggle right panel",
+          "trigger": "Click the panel icon or press ⌥⌘B",
+          "behavior": "Opens or closes the Agents panel; the choice persists."
+        },
+        {
+          "id": "PLANN-108",
+          "title": "Message box",
+          "trigger": "Type and press Enter",
+          "behavior": "Sends to the current agent. Shift+Enter inserts a newline. @agent or @team routes this message elsewhere."
+        },
+        {
+          "id": "PLANN-109",
+          "title": "Agent picker",
+          "trigger": "Click the agent chip",
+          "behavior": "Opens the picker to change agent, model and effort for the next message."
+        },
+        {
+          "id": "PLANN-110",
+          "title": "More options",
+          "trigger": "Click ⋯",
+          "behavior": "Menu: Run in worktree, Concise replies, Show tool activity, Team (only if teams exist)."
+        },
+        {
+          "id": "PLANN-111",
+          "title": "Send / Stop",
+          "trigger": "Click Send, or Stop while running",
+          "behavior": "One submit path. Becomes Stop while an agent is running."
+        },
+        {
+          "id": "PLANN-112",
+          "title": "Agent status",
+          "trigger": "Click the status dot",
+          "behavior": "Popover lists each agent's readiness, quota and gh status."
+        }
+      ]
+    },
+    {
+      "id": "agent-new",
+      "tag": "AGENT-01-NEW",
+      "title": "AGENT-01-NEW · Agents in this session",
+      "file": "frames/agent-new.html",
+      "group": "simple-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 3140,
+        "y": 4160
+      },
+      "status": "draft",
+      "notes": "Right panel (closed by default). Shows the agent working now, earlier agents and changed files.",
+      "links": [
+        {
+          "to": "handoff-new",
+          "label": "Hand off"
+        }
+      ],
+      "features": [
+        {
+          "id": "AGENTN-1",
+          "title": "Current agent",
+          "trigger": "Panel open",
+          "behavior": "Shows agent, model, effort, what it is doing and elapsed time."
+        },
+        {
+          "id": "AGENTN-2",
+          "title": "Hand off",
+          "trigger": "Click Hand off",
+          "behavior": "Opens the hand-off dialog."
+        },
+        {
+          "id": "AGENTN-3",
+          "title": "Stop",
+          "trigger": "Click Stop",
+          "behavior": "Asks for confirmation, then stops the agent."
+        },
+        {
+          "id": "AGENTN-4",
+          "title": "Earlier agents",
+          "trigger": "After a hand off",
+          "behavior": "Lists agents that ran before in this session and when they were handed off."
+        },
+        {
+          "id": "AGENTN-5",
+          "title": "Close panel",
+          "trigger": "Click ×",
+          "behavior": "Closes the panel; the choice persists."
+        },
+        {
+          "id": "AGENTN-6",
+          "title": "Changed files",
+          "trigger": "Click a file",
+          "behavior": "Opens its diff."
+        },
+        {
+          "id": "AGENTN-101",
+          "title": "Search sessions",
+          "trigger": "Click or press ⌘K",
+          "behavior": "Opens the search palette over all projects and sessions."
+        },
+        {
+          "id": "AGENTN-102",
+          "title": "Add project",
+          "trigger": "Click +",
+          "behavior": "Opens the folder picker and adds the project to the list."
+        },
+        {
+          "id": "AGENTN-103",
+          "title": "Session list",
+          "trigger": "Click a session",
+          "behavior": "Opens that session. Dot shows state; the letters show the agent working on it."
+        },
+        {
+          "id": "AGENTN-104",
+          "title": "New session",
+          "trigger": "Click New session",
+          "behavior": "Creates an empty session in the project."
+        },
+        {
+          "id": "AGENTN-105",
+          "title": "Settings",
+          "trigger": "Click Settings",
+          "behavior": "Opens Settings."
+        },
+        {
+          "id": "AGENTN-106",
+          "title": "Hand off",
+          "trigger": "Click Hand off in the top bar",
+          "behavior": "Opens the hand-off dialog for this session. Hidden while no agent has run.",
+          "rules": [
+            "Disabled while a permission request is unanswered"
+          ]
+        },
+        {
+          "id": "AGENTN-107",
+          "title": "Toggle right panel",
+          "trigger": "Click the panel icon or press ⌥⌘B",
+          "behavior": "Opens or closes the Agents panel; the choice persists."
+        },
+        {
+          "id": "AGENTN-108",
+          "title": "Hand-off marker",
+          "trigger": "After hand off",
+          "behavior": "A divider in the conversation records who handed to whom and what was carried."
+        },
+        {
+          "id": "AGENTN-109",
+          "title": "Message box",
+          "trigger": "Type and press Enter",
+          "behavior": "Sends to the current agent. Shift+Enter inserts a newline. @agent or @team routes this message elsewhere."
+        },
+        {
+          "id": "AGENTN-110",
+          "title": "Agent picker",
+          "trigger": "Click the agent chip",
+          "behavior": "Opens the picker to change agent, model and effort for the next message."
+        },
+        {
+          "id": "AGENTN-111",
+          "title": "More options",
+          "trigger": "Click ⋯",
+          "behavior": "Menu: Run in worktree, Concise replies, Show tool activity, Team (only if teams exist)."
+        },
+        {
+          "id": "AGENTN-112",
+          "title": "Send / Stop",
+          "trigger": "Click Send, or Stop while running",
+          "behavior": "One submit path. Becomes Stop while an agent is running."
+        },
+        {
+          "id": "AGENTN-113",
+          "title": "Agent status",
+          "trigger": "Click the status dot",
+          "behavior": "Popover lists each agent's readiness, quota and gh status."
+        }
+      ]
+    },
+    {
+      "id": "settings-new",
+      "tag": "SET-01-NEW",
+      "title": "SET-01-NEW · Settings · Agents",
+      "file": "frames/settings-new.html",
+      "group": "simple-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 3140,
+        "y": 5180
+      },
+      "status": "draft",
+      "notes": "Five-section Settings. Agents page: one card per agent plus hand-off defaults.",
+      "links": [
+        {
+          "to": "chat-new",
+          "label": "Done"
+        }
+      ],
+      "features": [
+        {
+          "id": "SETN-1",
+          "title": "Done",
+          "trigger": "Click Done",
+          "behavior": "Returns to the previous session."
+        },
+        {
+          "id": "SETN-2",
+          "title": "Agent card",
+          "trigger": "Per detected agent",
+          "behavior": "Enable switch, default model and effort, status. Changes save immediately."
+        },
+        {
+          "id": "SETN-3",
+          "title": "Sign in",
+          "trigger": "Click Sign in on a card",
+          "behavior": "Starts that agent's own login flow."
+        },
+        {
+          "id": "SETN-4",
+          "title": "Advanced",
+          "trigger": "Click Advanced",
+          "behavior": "Reveals executable path, concurrency, per-model effort and adapter launcher for that agent."
+        },
+        {
+          "id": "SETN-5",
+          "title": "Hand-off defaults",
+          "trigger": "Change the choice",
+          "behavior": "Sets whether a failed or out-of-quota agent asks you or hands off automatically, and what is brought along.",
+          "open": "Should automatic hand-off be allowed at all in v1, or ask-only?"
+        },
+        {
+          "id": "SETN-101",
+          "title": "Search sessions",
+          "trigger": "Click or press ⌘K",
+          "behavior": "Opens the search palette over all projects and sessions."
+        },
+        {
+          "id": "SETN-102",
+          "title": "Add project",
+          "trigger": "Click +",
+          "behavior": "Opens the folder picker and adds the project to the list."
+        },
+        {
+          "id": "SETN-103",
+          "title": "Session list",
+          "trigger": "Click a session",
+          "behavior": "Opens that session. Dot shows state; the letters show the agent working on it."
+        },
+        {
+          "id": "SETN-104",
+          "title": "New session",
+          "trigger": "Click New session",
+          "behavior": "Creates an empty session in the project."
+        },
+        {
+          "id": "SETN-105",
+          "title": "Settings",
+          "trigger": "Click Settings",
+          "behavior": "Opens Settings."
+        },
+        {
+          "id": "SETN-106",
+          "title": "Agent status",
+          "trigger": "Click the status dot",
+          "behavior": "Popover lists each agent's readiness, quota and gh status."
         }
       ]
     }

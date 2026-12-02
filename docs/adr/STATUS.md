@@ -113,3 +113,9 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0038.D6 | Require explicit user confirmation to adopt legacy or interrupted task worktrees | accepted, code and test present | WT-13 | `src-tauri/src/db/mod.rs`<br>`src-tauri/src/session/store.rs`<br>`src-tauri/src/workspace/adoption.rs`<br>`src-tauri/src/workspace/mod.rs`<br>`src/features/workspace/api.ts` | `src-tauri/src/db/db_test.rs`<br>`src-tauri/src/workspace/workspace_test.rs`<br>`src/features/workspace/WorktreePopover.behavior.test.tsx` |
 | ADR-0039.D1 | AI agents inspect the running app through the Tauri MCP bridge plugin, registered in debug builds only and bound to 127.0.0.1 | accepted, code present, no test | - | `src-tauri/Cargo.toml` | - |
 | ADR-0039.D2 | AI agents render approved design frames through Playwright MCP on WebKit as the visual reference | accepted, no code yet | - | - | - |
+| ADR-0040.D1 | Show a shell control only when it can act; GitHub panel closed by default, contextual worktree chip, quiet sidebar and status bar | proposed | SIMP-1, SIMP-3, SIMP-6 | - | - |
+| ADR-0040.D2 | Chat has no plan modes; the composer is picker, overflow menu and Send, and multi-step work appears as an inline plan card | proposed | SIMP-4, SIMP-9 | - | - |
+| ADR-0040.D3 | First run shows only the welcome card until the first project is added | proposed | SIMP-2 | - | - |
+| ADR-0040.D4 | Each setting has one home, and Settings has five sections | proposed | SIMP-5, SIMP-7 | - | - |
+| ADR-0040.D5 | Agent detail shows only controls that work | proposed | SIMP-8 | - | - |
+| ADR-0040.D6 | UI type sizes come from DESIGN.md tokens, and the updated frames are the visual reference | proposed | SIMP-10 | - | - |

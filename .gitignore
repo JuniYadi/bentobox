@@ -53,3 +53,12 @@ dist-ssr
 !.design/frames/plan-and-worktree.html
 screenshoots/
 .worktrees/
+!.design/frames/onboarding-new.html
+!.design/frames/chat-new.html
+!.design/frames/handoff-new.html
+!.design/frames/plan-new.html
+!.design/frames/agent-new.html
+!.design/frames/settings-new.html
+!.design/gen-new.mjs
+!.design/register.mjs
+!.design/new-frames.map.json

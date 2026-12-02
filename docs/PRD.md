@@ -371,3 +371,20 @@ Spec: [`docs/design/plan-and-worktree.md`](design/plan-and-worktree.md)
 | WT-11 | Task handoff dialog and prompt renderer | ADR-0038.D5 | render_handoff (src/features/handoff/api.ts) |
 | WT-12 | Completed task agent drill-down | ADR-0038.D1 | runner_get_events (src/features/runner/api.ts) |
 | WT-13 | Explicitly confirm adoption of a legacy or interrupted task worktree after ownership, identity, revision, and activity checks | ADR-0038.D6 | see [WT-13 behavior](design/plan-and-worktree.md#wt-13-explicit-worktree-adoption) |
+
+### Simplified UI (all frames)
+
+Decision record: [ADR-0040](adr/0040-simplified-ui.md). Visual reference: the 12 updated frames in `.design/frames/`. Owner decision: no Ask, Plan, Build or Review modes in chat.
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| SIMP-1 | Open the GitHub panel only on demand; it starts collapsed at every width | ADR-0040.D1 | layout.right_collapsed setting (src/features/settings/api.ts) |
+| SIMP-2 | First run shows only the welcome card until a project is added | ADR-0040.D3 | project_tree (src/features/project/api.ts) |
+| SIMP-3 | Top bar shows breadcrumb and branch; the worktree chip appears only when the session uses a worktree | ADR-0040.D1 | list_worktrees (src/features/workspace/api.ts) |
+| SIMP-4 | Compose with model picker, overflow menu and Send; no plan modes or mode dropdown | ADR-0040.D2 | session_set_model, setSessionWorktree, toggleSessionConcise (src/features/session/api.ts) |
+| SIMP-5 | Each setting has one home (worktree, project defaults, team) | ADR-0040.D4 | settings_get/settings_set (src/features/settings/api.ts); none yet: needs a Project settings dialog from the project context menu |
+| SIMP-6 | Status bar shows one readiness indicator, and usage only during a session | ADR-0040.D1 | src/components/layout/StatusBar.tsx data sources |
+| SIMP-7 | Settings has five sections: General, Agents, Teams & routing, GitHub, Advanced | ADR-0040.D4 | src/features/settings/SettingsView.tsx |
+| SIMP-8 | Agent detail shows only working controls | ADR-0040.D5 | runner stop (src/features/runner/api.ts) |
+| SIMP-9 | Multi-step work appears as an inline plan card with Run plan, Edit and Dismiss, then per-step progress and Stop | ADR-0040.D2 | session_get_plan, session_revise_plan, session_approve_plan (src/features/session/api.ts) |
+| SIMP-10 | Type sizes come from DESIGN.md tokens (`text-meta`, `text-label`) | ADR-0040.D6 | scripts/design-tokens.ts |

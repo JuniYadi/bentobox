@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="../tokens.css">
 <script src="../tailwind.js"></script>
 </head>
-<body class="h-screen overflow-hidden bg-background font-sans text-sm text-foreground antialiased tabular-nums flex flex-col">
+<body data-frame-id="project-tree-shadcn" data-frame-tag="TREE-01" class="h-screen overflow-hidden bg-background font-sans text-sm text-foreground antialiased tabular-nums flex flex-col">
 <div class="flex min-h-0 flex-1">
 
   <!-- ================= Sidebar ================= -->
@@ -42,17 +42,17 @@
           <button type="button" data-item class="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-label text-accent-foreground bg-accent" data-feature="TREE-1" title="omp is asking to write src-tauri/src/github/mod.rs">
             <span class="grid size-3.5 shrink-0 place-items-center"><i class="size-2 rounded-full bg-warning"></i></span>
             <span class="min-w-0 flex-1 truncate font-medium">ACP multi-harness sync</span>
-            <span class="text-meta text-warning font-sans">Approve</span>
+            <span class="text-meta text-warning font-sans">Plan ready</span>
           </button>
           <button type="button" data-item class="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-label text-muted-foreground hover:bg-accent hover:text-accent-foreground" data-feature="TREE-1" title="codex running in task/wt-gc">
             <span class="grid size-3.5 shrink-0 place-items-center"><svg class="size-3.5 animate-spin text-muted-foreground" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg></span>
             <span class="min-w-0 flex-1 truncate">Worktree cleanup rules</span>
             <span class="font-mono text-meta text-muted-foreground">1:12</span>
           </button>
-          <button type="button" data-item class="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-label text-muted-foreground hover:bg-accent hover:text-accent-foreground" data-feature="TREE-1" title="Plan mode, read-only">
-            <span class="grid size-3.5 shrink-0 place-items-center"><svg class="size-3.5 animate-spin text-muted-foreground" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg></span>
+          <button type="button" data-item class="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-label text-muted-foreground hover:bg-accent" data-feature="TREE-1" title="Agent working">
+            <span class="size-2 rounded-full bg-warning"></span>
             <span class="min-w-0 flex-1 truncate">SQLite event store</span>
-            <span class="font-mono text-meta text-muted-foreground">plan</span>
+            <span class="font-mono text-meta">4m</span>
           </button>
           <button type="button" data-item class="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-label text-muted-foreground hover:bg-accent hover:text-accent-foreground" data-feature="TREE-1" title="task/gh-labels ready to merge">
             <span class="grid size-3.5 shrink-0 place-items-center"><svg class="size-3.5 text-success" stroke="currentColor" fill="none" stroke-width="2" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
@@ -125,24 +125,6 @@
     </div>
 
     <div data-footer class="border-t border-border p-2 flex flex-col gap-0.5" data-feature="TREE-5">
-      <div data-teams class="mb-1 border-b border-border pb-1.5">
-        <div data-group-label class="flex h-7 items-center px-2 text-xs font-medium text-muted-foreground">
-          <span>Teams</span>
-          <button type="button" class="ml-auto inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" data-goto="settings-teams" data-feature="TREE-5" title="Manage teams"><svg class="size-4" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
-        </div>
-        <button type="button" data-team class="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground" data-goto="settings-teams" data-feature="TREE-5" title="Planning + review. Claude opus → Codex gpt-6.1">
-          <span class="font-medium text-foreground">frontier</span><span class="text-meta text-muted-foreground">orchestrator</span>
-          <span class="ml-auto inline-flex items-center gap-0.5"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold ring-1 ring-success">Cl</span><span class="text-muted-foreground">›</span><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">Cx</span></span>
-        </button>
-        <button type="button" data-team class="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground" data-goto="settings-teams" data-feature="TREE-5" title="Sub-agents. omp haiku skipped (rate limited), Codex mini live, pi offline">
-          <span class="font-medium text-foreground">cheaper</span><span class="text-meta text-muted-foreground">sub-agents</span>
-          <span class="ml-auto inline-flex items-center gap-0.5"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold opacity-40 line-through">om</span><span class="text-muted-foreground">›</span><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold ring-1 ring-success">Cx</span><span class="text-muted-foreground">›</span><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">pi</span></span>
-        </button>
-        <button type="button" data-team class="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground" data-goto="settings-teams" data-feature="TREE-5" title="Diff review. Claude sonnet → omp">
-          <span class="font-medium text-foreground">review</span><span class="text-meta text-muted-foreground">review</span>
-          <span class="ml-auto inline-flex items-center gap-0.5"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold ring-1 ring-success">Cl</span><span class="text-muted-foreground">›</span><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">om</span></span>
-        </button>
-      </div>
       <button type="button" data-foot-item class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-label text-muted-foreground hover:bg-accent hover:text-accent-foreground" data-goto="settings-teams" data-feature="TREE-5">
         <svg class="size-4" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
         <span data-foot-label>Settings</span>
@@ -167,9 +149,8 @@
         <span>ACP multi-harness sync</span>
       </div>
       <div class="ml-auto flex items-center gap-2">
-        <span class="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 font-mono text-meta font-medium"><svg class="size-3" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8a4 4 0 0 0 4 4h6"/></svg>task/gh-bridge</span>
-        <span class="font-mono text-xs"><span class="text-success">+88</span> <span class="text-danger">−1</span></span>
-        <button type="button" id="toggle-panel" class="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground" data-feature="TREE-6" title="Toggle right panel (⌥⌘B)" aria-pressed="true"><svg class="size-4" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></button>
+        <span class="font-mono text-meta text-muted-foreground">main</span>
+        <button type="button" id="toggle-panel" class="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent" data-feature="TREE-6" title="Toggle GitHub panel (⌥⌘B)" aria-pressed="false"><svg class="size-4" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></button>
       </div>
     </header>
 
@@ -177,6 +158,7 @@
       <div class="mx-auto flex max-w-180 flex-col gap-5 px-6 py-8">
         <div class="self-end max-w-4/5 rounded-lg bg-surface-elevated px-3 py-2 text-sm">Add a GitHub CLI bridge. Hand it off to a cheaper agent in its own worktree.</div>
         <div class="text-sm">One task. Handing it to <strong class="font-medium">omp</strong> in <span class="font-mono">task/gh-bridge</span>.</div>
+        <div class="rounded-md border border-dashed border-border px-2 py-1 text-meta text-muted-foreground">SIMP-1 · GitHub panel starts closed; open it from the top bar.</div>
 
         <div class="rounded-lg border border-border bg-card">
           <div class="flex items-center gap-2 border-b border-border px-3 py-2.5 text-label">
@@ -203,40 +185,33 @@
     <div class="mx-auto w-full max-w-180 px-6 pb-5">
       <div class="relative rounded-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring">
         <div id="mention" class="absolute bottom-full left-2 z-10 mb-1.5 hidden w-90 rounded-lg border border-border bg-popover p-1 shadow-lg" role="listbox" aria-label="Route to harness" data-feature="TREE-12"></div>
-        <textarea id="prompt" placeholder="Describe the goal… type @ to route to a harness" class="block min-h-16 w-full resize-none bg-transparent p-3 text-sm outline-none placeholder:text-muted-foreground" data-feature="TREE-10">Add PR status tabs to the inspector. @codex/gpt-6.1:high</textarea>
+        <textarea id="prompt" placeholder="Describe what you want…" class="block min-h-16 w-full resize-none bg-transparent p-3 text-sm outline-none placeholder:text-muted-foreground" data-feature="TREE-10">Add PR status tabs to the inspector. @codex/gpt-6.1:high</textarea>
         <div class="px-3 pb-0.5 text-meta text-muted-foreground">Route a task: <span class="font-mono text-foreground">@harness/model:effort</span> or <span class="font-mono text-foreground">@team:name</span></div>
         <div class="flex items-center gap-3 p-2">
           <span id="route" class="hidden items-center gap-1.5 h-7 px-2 rounded-md text-xs bg-success/15 border border-success/40" data-feature="TREE-12" title="Inline route overrides the session team for this message"><span id="route-hx" class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">Cx</span><span id="route-text" class="font-mono"></span></span>
           <div id="picker" class="relative" data-feature="TREE-11">
-            <button type="button" id="picker-btn" class="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs hover:bg-accent hover:text-accent-foreground" data-picker title="Harness and model for this session (default from Settings)">
-              <span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">Cl</span><span>frontier</span><span class="font-mono text-muted-foreground">opus-5.5</span>
+            <button type="button" id="picker-btn" class="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs hover:bg-accent" data-picker>
+              <span>Claude Code · Sonnet 4.5 · high</span>
               <svg class="size-3 text-muted-foreground" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <div id="picker-menu" class="absolute bottom-full left-0 z-10 mb-1 hidden w-70 rounded-lg border border-border bg-popover p-1 shadow-lg">
-              <div class="px-2 py-1 text-meta text-muted-foreground">Team · this session</div>
-              <button type="button" class="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs hover:bg-accent"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">Cl</span><span>frontier</span><span class="rounded-sm border border-border px-1 text-meta text-muted-foreground">default</span><span class="ml-auto font-mono text-meta text-muted-foreground">opus → gpt-6.1</span></button>
-              <button type="button" class="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs hover:bg-accent"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">Cx</span><span>cheaper</span><span class="ml-auto font-mono text-meta text-muted-foreground">mini → pi</span></button>
-              <div class="my-1 h-px bg-border"></div>
               <div class="px-2 py-1 text-meta text-muted-foreground">Single harness</div>
               <button type="button" class="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs hover:bg-accent"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">om</span><span>omp</span><span class="ml-auto font-mono text-meta text-muted-foreground">sonnet-5.5</span></button>
               <button type="button" class="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs hover:bg-accent"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">Cl</span><span>Claude Code</span><span class="ml-auto font-mono text-meta text-muted-foreground">opus-5.5</span></button>
               <button type="button" class="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs hover:bg-accent"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">Cx</span><span>Codex</span><span class="ml-auto font-mono text-meta text-muted-foreground">gpt-6.1</span></button>
               <button type="button" class="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs text-muted-foreground hover:bg-accent"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">pi</span><span>pi (CLI)</span><span class="ml-auto font-mono text-meta text-muted-foreground">offline</span></button>
-              <div class="my-1 h-px bg-border"></div>
-              <button type="button" class="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs hover:bg-accent"><svg class="size-3.5" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg>Set as project default</button>
-              <button type="button" class="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs hover:bg-accent" data-goto="settings-teams"><svg class="size-3.5" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Manage teams…</button>
             </div>
           </div>
-          <button type="button" role="switch" aria-checked="true" data-feature="TREE-13" class="inline-flex items-center gap-2 text-xs text-muted-foreground"><span data-track class="inline-flex h-4.5 w-8 shrink-0 items-center rounded-full bg-primary p-0.5 transition-colors"><span class="size-3.5 rounded-full bg-primary-foreground translate-x-3.5 transition-transform"></span></span><span>Worktree</span></button>
-          <button type="button" class="ml-auto inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90" title="Send" data-feature="TREE-10"><svg class="size-4" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          <details class="relative"><summary class="cursor-pointer rounded-md px-2 hover:bg-accent" aria-label="Composer options">⋯</summary><div class="absolute bottom-full left-0 z-10 mb-2 w-56 rounded-lg border border-border bg-popover p-2 text-xs shadow-lg"><label class="flex items-center gap-2 p-2"><input type="checkbox"> Run in worktree</label><label class="flex items-center gap-2 p-2"><input type="checkbox"> Concise replies</label><label class="flex items-center gap-2 p-2"><input type="checkbox"> Show tool activity</label><button class="w-full p-2 text-left" data-goto="settings-teams">Team ›</button></div></details>
+          <button type="button" class="ml-auto inline-flex h-8 items-center rounded-md bg-primary px-3 text-primary-foreground" title="Send" data-feature="TREE-10">Send</button>
         </div>
       </div>
     </div>
   </main>
 
   <!-- ================= Right panel ================= -->
-  <div class="shrink-0 w-1.5 cursor-col-resize hover:bg-ring transition-colors" data-rz="panel" data-feature="TREE-6" title="Drag to resize · double-click to reset"></div>
-  <aside id="panel" class="flex w-90 shrink-0 flex-col border-l border-border">
+  <div class="hidden shrink-0 w-1.5 cursor-col-resize hover:bg-ring transition-colors" data-rz="panel" data-feature="TREE-6" title="Drag to resize · double-click to reset"></div>
+  <aside id="panel" class="hidden flex w-90 shrink-0 flex-col border-l border-border">
     <div class="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 overflow-x-auto" role="tablist" data-feature="TREE-14">
       <button type="button" role="tab" data-gh="i1234" class="shrink-0 inline-flex items-center gap-1 h-6 px-1.5 rounded-md font-mono text-meta tabular-nums border text-foreground bg-success/25 border-success/60"><svg class="size-3 text-success" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>#1234 <svg data-close-tab class="size-3 opacity-50 hover:opacity-100" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       <button type="button" role="tab" data-gh="p1240" class="shrink-0 inline-flex items-center gap-1 h-6 px-1.5 rounded-md font-mono text-meta tabular-nums border text-muted-foreground bg-muted hover:bg-muted/80 border-transparent"><svg class="size-3 text-muted-foreground" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8M18 8v1M18 12v1M18 15v1"/></svg>#1240 <svg data-close-tab class="hidden size-3 opacity-50 hover:opacity-100" stroke="currentColor" fill="none" stroke-width="1.5" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
@@ -254,14 +229,8 @@
 </div>
 
 <footer class="flex h-7 shrink-0 items-center gap-4 border-t border-border px-3 text-meta text-muted-foreground" data-feature="TREE-17">
-  <span class="inline-flex items-center gap-1.5"><span class="size-2 shrink-0 rounded-full bg-success"></span>Claude</span>
-  <span class="inline-flex items-center gap-1.5"><span class="size-2 shrink-0 rounded-full bg-success"></span>Codex</span>
-  <span class="inline-flex items-center gap-1.5"><span class="size-2 shrink-0 rounded-full bg-success"></span>omp</span>
-  <span class="inline-flex items-center gap-1.5"><span class="size-2 shrink-0 rounded-full bg-warning"></span>pi (CLI)</span>
-  <span class="flex-1"></span>
-  <span class="font-mono">1,840 / 200k ctx</span>
-  <span>quota Unavailable</span>
-  <span>gh @JuniYadi</span>
+  <details class="relative"><summary class="flex cursor-pointer items-center gap-1.5"><span class="size-1.5 rounded-full bg-success"></span>3 agents ready</summary><div class="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-lg border border-border bg-popover p-3 text-label shadow-lg">Claude Code · Ready<br>OpenAI Codex · Ready<br>omp · Ready<br><br>Quota · Available<br>gh · Authenticated</div></details>
+  <span class="ml-auto">12.4k tokens · $0.08</span>
 </footer>
 
 <script>
@@ -368,21 +337,6 @@
     if (!(e.metaKey || e.ctrlKey)) return;
     if (e.altKey && e.code === 'KeyB') { e.preventDefault(); togglePanel(); }
     else if (e.key === 'b') { e.preventDefault(); toggle(); }
-  });
-
-  document.querySelectorAll('[role="switch"]').forEach(control => {
-    control.addEventListener('click', () => {
-      const on = control.getAttribute('aria-checked') !== 'true';
-      control.setAttribute('aria-checked', String(on));
-      const track = control.querySelector('[data-track]');
-      const thumb = track.firstElementChild;
-      track.classList.toggle('bg-input', !on);
-      track.classList.toggle('bg-primary', on);
-      thumb.classList.toggle('translate-x-0.5', !on);
-      thumb.classList.toggle('bg-foreground', !on);
-      thumb.classList.toggle('translate-x-3.5', on);
-      thumb.classList.toggle('bg-primary-foreground', on);
-    });
   });
 
   // @harness/model:effort routing

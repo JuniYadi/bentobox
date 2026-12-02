@@ -42,3 +42,5 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0036](./0036-github-issue-pr-detail.md) | GitHub Issue and Pull Request Detail, Rich Metadata, and Agent Prompt Actions | Accepted |
 | [0037](./0037-onboarding-and-dialogs.md) | Onboarding and Dialogs Specification | Accepted |
 | [0038](./0038-plan-editing-and-worktrees.md) | Plan Editing, Worktree Lifecycle, and Prompt Handoff | Accepted |
+| [0039](./0039-mcp-ui-inspection.md) | UI Inspection with Two MCP Servers | Accepted |
+| [0040](./0040-simplified-ui.md) | Simplified UI | Proposed |

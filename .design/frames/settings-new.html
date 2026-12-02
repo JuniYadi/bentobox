@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SET-01-NEW · Settings · Agents</title>
+<link rel="stylesheet" href="../tokens.css">
+<script src="../tailwind.js"></script>
+</head>
+<body data-frame-id="settings-new" data-frame-tag="SET-01-NEW" class="h-screen overflow-hidden bg-background font-sans text-sm text-foreground antialiased tabular-nums">
+<div class="flex h-full flex-col">
+
+<div class="relative flex min-h-0 flex-1">
+
+  <aside class="flex w-64 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground" aria-label="Projects and sessions">
+    <div class="flex flex-col gap-2.5 px-3 pt-3 pb-2">
+      <div class="flex h-8 items-center gap-2 px-1 font-semibold"><span class="grid size-6 place-items-center rounded-md bg-primary text-primary-foreground"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span>bentobox</div>
+      <button type="button" data-feature="SETN-101" class="flex h-8 items-center gap-2 rounded-md border border-border bg-background px-2 text-label text-muted-foreground"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span class="flex-1 text-left">Search sessions</span><span class="font-mono text-meta">⌘K</span></button>
+    </div>
+    <div class="min-h-0 flex-1 overflow-y-auto px-2 pt-1">
+      <div class="flex h-8 items-center justify-between px-2 text-label text-muted-foreground">Projects <button type="button" aria-label="Add project" data-feature="SETN-102" class="inline-grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="flex h-8 items-center gap-2 px-2 text-label font-medium"><span class="text-muted-foreground"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><path d="m6 9 6 6 6-6"/></svg></span><span class="flex-1">bentobox</span><span class="font-mono text-meta text-muted-foreground">main</span></div>
+      <div class="ml-4 flex flex-col gap-0.5 border-l border-border pl-2" data-feature="SETN-103">
+        <button type="button"  class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-label hover:bg-accent"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-success"></span><span class="flex-1 truncate text-left">Fix worktree guard</span><span class="font-mono text-meta text-muted-foreground">Cx</span><span class="text-meta text-muted-foreground">2m</span></button><button type="button"  class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-label hover:bg-accent"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-warning"></span><span class="flex-1 truncate text-left">Settings cleanup plan</span><span class="font-mono text-meta text-muted-foreground">Cl</span><span class="text-meta text-muted-foreground">14m</span></button><button type="button"  class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-label hover:bg-accent"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-muted-foreground"></span><span class="flex-1 truncate text-left">Handoff dialog</span><span class="font-mono text-meta text-muted-foreground">Cl</span><span class="text-meta text-muted-foreground">1h</span></button>
+        <button type="button" data-feature="SETN-104" class="flex h-8 items-center gap-2 px-2 text-label text-muted-foreground hover:text-foreground"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><path d="M12 5v14M5 12h14"/></svg> New session</button>
+      </div>
+    </div>
+    <div class="border-t border-border p-2">
+      <button type="button" data-goto="settings-new" data-feature="SETN-105" aria-current="page" class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-label bg-surface-elevated"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg> Settings</button>
+    </div>
+  </aside>
+  <main class="flex min-w-0 flex-1 flex-col">
+
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+      <span class="text-muted-foreground">bentobox</span><span class="text-muted-foreground"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><path d="m9 18 6-6-6-6"/></svg></span><span class="font-medium">Settings</span>
+      
+      <div class="ml-auto flex items-center gap-2"><button type="button" data-goto="chat-new" data-feature="SETN-1" class="inline-flex h-8 items-center justify-center gap-2 rounded-md px-3 text-label font-medium whitespace-nowrap border border-input bg-background hover:bg-accent">Done</button></div>
+    </header>
+
+    <div class="flex min-h-0 flex-1">
+      <nav aria-label="Settings sections" class="flex w-48 shrink-0 flex-col gap-0.5 border-r border-border p-3"><button type="button"  class="h-8 rounded-md px-3 text-left text-label text-muted-foreground hover:bg-accent">General</button><button type="button" aria-current="page" class="h-8 rounded-md px-3 text-left text-label bg-surface-elevated font-medium">Agents</button><button type="button"  class="h-8 rounded-md px-3 text-left text-label text-muted-foreground hover:bg-accent">Teams &amp; routing</button><button type="button"  class="h-8 rounded-md px-3 text-left text-label text-muted-foreground hover:bg-accent">GitHub</button><button type="button"  class="h-8 rounded-md px-3 text-left text-label text-muted-foreground hover:bg-accent">Advanced</button></nav>
+      <div class="min-h-0 flex-1 overflow-y-auto"><div class="mx-auto flex max-w-180 flex-col gap-4 px-8 py-6">
+        <div><h1 class="text-xl font-semibold">Agents</h1><p class="mt-1 text-label text-muted-foreground">The agents BentoBox can run. Each signs in with its own login.</p></div>
+        
+      <section class="rounded-lg border border-border bg-card p-4" aria-label="Claude Code" data-feature="SETN-2">
+        <div class="flex items-center gap-3"><span aria-hidden="true" class="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-elevated font-mono text-meta text-foreground">Cl</span><span class="font-medium">Claude Code</span><span class="text-meta text-muted-foreground">2.1.4</span>
+          <span class="inline-flex items-center gap-1.5 text-label"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-success"></span>Ready</span><span class="flex-1"></span>
+          <label class="inline-flex items-center gap-2 text-label">Enabled<input type="checkbox" role="switch" checked class="size-4"></label></div>
+        <div class="mt-3 flex items-center gap-2"><label class="text-meta text-muted-foreground" for="m-claude">Default model</label><select id="m-claude" class="h-8 rounded-md border border-input bg-background px-2 text-label text-foreground"><option>Sonnet 5.5</option></select><label class="text-meta text-muted-foreground ml-2" for="e-claude">Effort</label><select id="e-claude" class="h-8 rounded-md border border-input bg-background px-2 text-label text-foreground"><option>Medium</option></select><span class="flex-1"></span><button type="button" data-feature="SETN-4" class="inline-flex h-8 items-center justify-center gap-2 rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground">Advanced <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><path d="m9 18 6-6-6-6"/></svg></button></div>
+      </section>
+      <section class="rounded-lg border border-border bg-card p-4" aria-label="OpenAI Codex" data-feature="SETN-2">
+        <div class="flex items-center gap-3"><span aria-hidden="true" class="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-elevated font-mono text-meta text-foreground">Cx</span><span class="font-medium">OpenAI Codex</span><span class="text-meta text-muted-foreground">0.9.2</span>
+          <span class="inline-flex items-center gap-1.5 text-label"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-success"></span>Ready</span><span class="flex-1"></span>
+          <label class="inline-flex items-center gap-2 text-label">Enabled<input type="checkbox" role="switch" checked class="size-4"></label></div>
+        <div class="mt-3 flex items-center gap-2"><label class="text-meta text-muted-foreground" for="m-codex">Default model</label><select id="m-codex" class="h-8 rounded-md border border-input bg-background px-2 text-label text-foreground"><option>gpt-6.1</option></select><label class="text-meta text-muted-foreground ml-2" for="e-codex">Effort</label><select id="e-codex" class="h-8 rounded-md border border-input bg-background px-2 text-label text-foreground"><option>Medium</option></select><span class="flex-1"></span><button type="button" data-feature="SETN-4" class="inline-flex h-8 items-center justify-center gap-2 rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground">Advanced <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><path d="m9 18 6-6-6-6"/></svg></button></div>
+      </section>
+      <section class="rounded-lg border border-border bg-card p-4" aria-label="Oh My Pi" data-feature="SETN-2">
+        <div class="flex items-center gap-3"><span aria-hidden="true" class="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-elevated font-mono text-meta text-foreground">om</span><span class="font-medium">Oh My Pi</span><span class="text-meta text-muted-foreground">14.2.0</span>
+          <span class="inline-flex items-center gap-1.5 text-label"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-warning"></span>Sign in needed</span><span class="flex-1"></span>
+          <button type="button" data-feature="SETN-3" class="inline-flex h-8 items-center justify-center gap-2 rounded-md px-3 text-label font-medium whitespace-nowrap border border-input bg-background hover:bg-accent">Sign in</button></div>
+        
+      </section>
+        <section class="rounded-lg border border-border bg-card p-4" aria-label="Hand-off defaults" data-feature="SETN-5"><h2 class="font-medium">Hand-off</h2>
+          <p class="mt-1 text-label text-muted-foreground">What happens when an agent fails or runs out of quota.</p>
+          <div class="mt-3 flex flex-col gap-2"><label class="flex items-center gap-2 text-label"><input type="radio" name="fb" checked class="size-4">Ask me which agent to continue with</label><label class="flex items-center gap-2 text-label"><input type="radio" name="fb" class="size-4">Hand off automatically to the next ready agent</label></div>
+          <div class="mt-3 flex items-center gap-2"><label class="text-meta text-muted-foreground" for="carry">Bring along by default</label><select id="carry" class="h-8 rounded-md border border-input bg-background px-2 text-label text-foreground"><option>Summary and changed files</option><option>Summary only</option><option>Full transcript</option></select></div>
+        </section>
+      </div></div>
+    </div>
+  </main>
+
+
+</div>
+
+  <footer class="flex h-7 shrink-0 items-center gap-2 border-t border-border px-3 text-meta text-muted-foreground">
+    <button type="button" data-feature="SETN-106" class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-success"></span>3 agents ready</button>
+    <span class="ml-auto font-mono">12.4k tokens this session</span>
+  </footer>
+</div>
+</body>
+</html>

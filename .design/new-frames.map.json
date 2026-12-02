@@ -1,0 +1,65 @@
+{
+ "chat-new": {
+  "CHATN-101": "SHELL-1",
+  "CHATN-102": "SHELL-2",
+  "CHATN-103": "SHELL-3",
+  "CHATN-104": "SHELL-4",
+  "CHATN-105": "SHELL-5",
+  "CHATN-106": "SHELL-7",
+  "CHATN-107": "HANDN-4",
+  "CHATN-108": "SHELL-6"
+ },
+ "handoff-new": {
+  "HANDN-101": "SHELL-1",
+  "HANDN-102": "SHELL-2",
+  "HANDN-103": "SHELL-3",
+  "HANDN-104": "SHELL-4",
+  "HANDN-105": "SHELL-5",
+  "HANDN-106": "CHATN-2",
+  "HANDN-107": "SHELL-7",
+  "HANDN-108": "CHATN-3",
+  "HANDN-109": "CHATN-4",
+  "HANDN-110": "CHATN-5",
+  "HANDN-111": "CHATN-6",
+  "HANDN-112": "CHATN-7",
+  "HANDN-113": "SHELL-6"
+ },
+ "plan-new": {
+  "PLANN-101": "SHELL-1",
+  "PLANN-102": "SHELL-2",
+  "PLANN-103": "SHELL-3",
+  "PLANN-104": "SHELL-4",
+  "PLANN-105": "SHELL-5",
+  "PLANN-106": "CHATN-2",
+  "PLANN-107": "SHELL-7",
+  "PLANN-108": "CHATN-4",
+  "PLANN-109": "CHATN-5",
+  "PLANN-110": "CHATN-6",
+  "PLANN-111": "CHATN-7",
+  "PLANN-112": "SHELL-6"
+ },
+ "agent-new": {
+  "AGENTN-101": "SHELL-1",
+  "AGENTN-102": "SHELL-2",
+  "AGENTN-103": "SHELL-3",
+  "AGENTN-104": "SHELL-4",
+  "AGENTN-105": "SHELL-5",
+  "AGENTN-106": "CHATN-2",
+  "AGENTN-107": "SHELL-7",
+  "AGENTN-108": "HANDN-4",
+  "AGENTN-109": "CHATN-4",
+  "AGENTN-110": "CHATN-5",
+  "AGENTN-111": "CHATN-6",
+  "AGENTN-112": "CHATN-7",
+  "AGENTN-113": "SHELL-6"
+ },
+ "settings-new": {
+  "SETN-101": "SHELL-1",
+  "SETN-102": "SHELL-2",
+  "SETN-103": "SHELL-3",
+  "SETN-104": "SHELL-4",
+  "SETN-105": "SHELL-5",
+  "SETN-106": "SHELL-6"
+ },
+ "onboarding-new": {}
+}

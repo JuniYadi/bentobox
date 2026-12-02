@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ONB-01-NEW · First run</title>
+<link rel="stylesheet" href="../tokens.css">
+<script src="../tailwind.js"></script>
+</head>
+<body data-frame-id="onboarding-new" data-frame-tag="ONB-01-NEW" class="h-screen overflow-hidden bg-background font-sans text-sm text-foreground antialiased tabular-nums">
+<div class="flex h-full flex-col">
+
+<main class="grid min-h-0 flex-1 place-items-center px-6">
+  <section class="rounded-lg border border-border bg-card w-140 p-8" aria-label="Welcome">
+    <div class="flex items-center gap-2 font-semibold"><span class="grid size-6 place-items-center rounded-md bg-primary text-primary-foreground"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span>bentobox</div>
+    <h1 class="mt-5 text-xl font-semibold">Run coding agents side by side</h1>
+    <p class="mt-1 text-label text-muted-foreground">Add a project folder, type what you want, and hand the work between agents when you need to.</p>
+    <button type="button" data-goto="chat-new" data-feature="ONBN-1" class="mt-5 inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-label font-medium whitespace-nowrap bg-primary text-primary-foreground hover:bg-primary/90"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0"><path d="M12 5v14M5 12h14"/></svg> Add project</button>
+    <h2 class="text-meta text-muted-foreground mt-7 pb-2">Agents found on this computer</h2>
+    <ul class="divide-y divide-border rounded-md border border-border text-label" data-feature="ONBN-2">
+      <li class="flex items-center gap-3 px-3 py-2"><span aria-hidden="true" class="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-elevated font-mono text-meta text-foreground">Cl</span><span class="flex-1">Claude Code</span><span class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-success"></span>Ready</span></li>
+      <li class="flex items-center gap-3 px-3 py-2"><span aria-hidden="true" class="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-elevated font-mono text-meta text-foreground">Cx</span><span class="flex-1">OpenAI Codex</span><span class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-success"></span>Ready</span></li>
+      <li class="flex items-center gap-3 px-3 py-2"><span aria-hidden="true" class="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-elevated font-mono text-meta text-foreground">om</span><span class="flex-1">Oh My Pi</span><button type="button" data-feature="ONBN-3" class="text-label underline underline-offset-3">Sign in</button></li>
+      <li class="flex items-center gap-3 px-3 py-2"><span aria-hidden="true" class="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-elevated font-mono text-meta text-foreground">Op</span><span class="flex-1 text-muted-foreground">OpenCode</span><span class="text-muted-foreground">Not installed</span></li>
+    </ul>
+    <p class="mt-4 text-meta text-muted-foreground">You can change this later in <button type="button" data-goto="settings-new" data-feature="ONBN-4" class="underline underline-offset-3">Settings</button>.</p>
+  </section>
+</main>
+</div>
+</body>
+</html>
