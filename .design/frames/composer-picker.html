@@ -6,18 +6,18 @@
 <link rel="stylesheet" href="../tokens.css">
 <script src="../tailwind.js"></script>
 </head>
-<body class="h-screen overflow-hidden bg-background font-sans text-sm text-foreground antialiased tabular-nums">
-<div class="flex h-screen flex-col">
-  <div class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4"><span class="text-muted-foreground">bentobox</span><span class="text-muted-foreground">›</span><span>Inspector PR tabs</span><span class="ml-auto inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium">Example data: names and values come from the agent at runtime</span></div>
-  <div class="flex-1 overflow-hidden px-4 py-6"><div class="mx-auto grid max-w-180 gap-4">
+<body data-frame-id="composer-picker" data-frame-tag="PICK-01" class="h-screen overflow-hidden bg-background font-sans text-sm text-foreground antialiased tabular-nums">
+<div class="flex h-screen flex-col"><div class="flex min-h-0 flex-1">
+  <aside class="flex w-64 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground"><div class="flex flex-col gap-2 px-3 pt-3 pb-2"><div class="flex h-8 items-center gap-2 px-1 font-semibold"><span class="grid size-6 place-items-center rounded-md bg-primary text-primary-foreground">▦</span>bentobox</div><button type="button" class="flex h-8 items-center rounded-md border border-border bg-background px-2 text-label text-muted-foreground">Search sessions <span class="ml-auto">⌘K</span></button></div><div class="min-h-0 flex-1 overflow-y-auto px-2 pt-1"><div class="flex h-8 items-center justify-between px-2 text-label text-muted-foreground">Projects <button type="button" aria-label="Add project">+</button></div><div class="flex h-8 items-center gap-2 px-2 text-label font-medium">⌄ <span class="flex-1">bentobox</span><span class="font-mono text-meta text-muted-foreground">main</span></div><div class="ml-4 border-l border-border pl-2"><button type="button" aria-current="page" class="flex h-8 w-full items-center gap-2 rounded-md bg-surface-elevated px-2 text-label"><span class="size-1.5 rounded-full bg-success"></span><span class="flex-1 text-left">Inspector PR tabs</span><span class="text-meta text-muted-foreground">1h</span></button><button type="button" class="h-8 px-2 text-label text-muted-foreground">+ New session</button></div></div><div class="border-t border-border p-2"><button type="button" data-goto="settings-teams" class="flex h-8 w-full items-center px-2 text-label text-muted-foreground">Settings</button><button type="button" class="flex h-8 w-full items-center px-2 text-label text-muted-foreground">Collapse</button></div></aside>
+  <main class="flex min-w-0 flex-1 flex-col"><header class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4"><span class="text-muted-foreground">bentobox</span><span>›</span><span>Inspector PR tabs</span><span class="ml-2 font-mono text-meta text-muted-foreground">main</span><button type="button" data-goto="github-detail" aria-label="Toggle GitHub panel" class="ml-auto grid size-8 place-items-center rounded-md hover:bg-accent">◧</button></header>
+  <div class="flex-1 overflow-hidden px-4 py-6"><div class="mx-auto grid max-w-180 gap-4"><div class="rounded-md border border-dashed border-border px-2 py-1 text-meta text-muted-foreground"><strong class="font-medium text-foreground">SIMP-4</strong> · Harness, model and effort remain together in the simplified composer. Values come from the agent at runtime.</div>
     <div class="rounded-lg border border-border bg-surface px-3 py-2.5 text-label"><div class="mb-0.5 text-meta text-muted-foreground">You</div>Add PR status tabs to the inspector.</div>
     <div class="text-label"><div class="mb-0.5 text-meta text-muted-foreground">Claude Code</div>Reading <span class="font-mono">src/features/inspector</span> to find where the tab list is built.</div>
   </div></div>
   <div class="mx-auto w-full max-w-192 shrink-0 px-6 pb-5">
     <form class="rounded-lg border border-input bg-background" onsubmit="return false" data-feature="PICK-8">
-      <textarea aria-label="Prompt" placeholder="Describe the goal…" class="block h-16 w-full resize-none border-0 bg-transparent p-3 text-label outline-none"></textarea>
+      <textarea aria-label="Prompt" placeholder="Describe what you want…" class="block h-16 w-full resize-none border-0 bg-transparent p-3 text-label outline-none"></textarea>
       <div class="flex items-center gap-3 p-2">
-        <button type="button" data-feature="PICK-9" class="inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-accent hover:text-accent-foreground h-7 gap-1.5 px-3">Mode: Auto ⌄</button>
         <div class="relative">
           <button type="button" id="trig" data-feature="PICK-1" class="inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-accent hover:text-accent-foreground h-7 gap-1.5 px-3" aria-haspopup="dialog" aria-expanded="false"><span class="grid size-4 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold" id="tmono"></span><span id="tlabel"></span><svg class="size-4" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.5"><path d="m6 9 6 6 6-6"/></svg></button>
           <div id="pop" role="dialog" aria-label="Choose harness, model and effort" class="absolute bottom-full left-0 z-30 mb-2 hidden h-90 w-145 flex-col rounded-lg border border-border bg-popover p-1 shadow-lg" data-feature="PICK-1">
@@ -32,13 +32,12 @@
             <div class="flex h-10 shrink-0 items-center justify-between border-t border-border px-4 text-meta text-muted-foreground"><button type="button" data-feature="PICK-7" data-goto="settings-harnesses" class="hover:text-foreground">Harness settings…</button><span>↑↓ move · → effort · ← back · ↵ select · esc close</span></div>
           </div>
         </div>
-        <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground" data-feature="PICK-10"><input type="checkbox" class="peer sr-only"><span class="inline-flex h-4.5 w-8 shrink-0 items-center rounded-full bg-input peer-checked:bg-primary"><span class="size-3.5 translate-x-0.5 rounded-full bg-foreground peer-checked:translate-x-4"></span></span>Concise</label>
-        <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground" data-feature="PICK-11"><input type="checkbox" checked class="peer sr-only"><span class="inline-flex h-4.5 w-8 shrink-0 items-center rounded-full bg-primary"><span class="size-3.5 translate-x-4 rounded-full bg-primary-foreground"></span></span>Worktree</label>
-        <button type="submit" class="ml-auto grid size-7 place-items-center rounded-md bg-primary text-primary-foreground" aria-label="Send"><svg class="size-4" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.5"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+        <details class="relative"><summary aria-label="Composer options" class="grid size-8 cursor-pointer place-items-center rounded-md border border-border text-lg">⋯</summary><div class="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-lg border border-border bg-surface p-1 text-label shadow-lg"><label class="flex h-8 items-center justify-between px-2" data-feature="PICK-11">Run in worktree <input type="checkbox"></label><label class="flex h-8 items-center justify-between px-2" data-feature="PICK-10">Concise replies <input type="checkbox"></label><label class="flex h-8 items-center justify-between px-2">Show tool activity <input type="checkbox"></label></div></details>
+        <button type="submit" class="ml-auto h-8 rounded-md bg-primary px-3 text-label text-primary-foreground">Send ↑</button>
       </div>
     </form>
   </div>
-</div>
+  </main></div><footer class="flex h-7 shrink-0 items-center border-t border-border px-3 text-meta text-muted-foreground"><details class="relative"><summary class="cursor-pointer">● 3 agents ready</summary><div class="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-lg border border-border bg-surface p-3 text-label text-foreground shadow-lg">Claude Code · Ready<br>OpenAI Codex · Ready<br>omp · Ready<br>Quota · Available<br>gh · Authenticated</div></details><span class="ml-auto">12.4k tokens · $0.08</span></footer></div>
 <div id="fly" role="listbox" aria-label="Effort" data-feature="PICK-5" class="fixed z-60 hidden w-54 rounded-lg border border-border bg-popover p-1 shadow-lg"></div>
 
 <script>
@@ -122,7 +121,7 @@ function renderTrigger() {
   $('#tlabel').textContent = `${h.name} · ${m ? m.name : sel.m}${sel.e ? ' · ' + sel.e : ''}`;
 }
 function renderAll() { renderLeft(); renderRight(); renderTrigger(); }
-const findRow = (h, m, f = '1') => $(`#list .row[data-fly="${f}"][data-h="${h}"][data-m="${m}"]`);
+const findRow = (h, m, f = '1') => $(`#list [role="option"][data-fly="${f}"][data-h="${h}"][data-m="${m}"]`);
 
 /* ---- flyout: follows the highlighted row, re-anchored on scroll and resize ---- */
 function openFly(r) {
@@ -141,13 +140,13 @@ function position() {
   const r = fly.row.getBoundingClientRect(), L = $('#list').getBoundingClientRect();
   if (r.bottom <= L.top + 2 || r.top >= L.bottom - 2) { closeFly(); return; }
   const P = $('#pop').getBoundingClientRect(), f = $('#fly');
-  const flip = P.right + 224 > innerWidth - 8;
-  f.classList.toggle('right-4', flip); f.classList.toggle('left-4', !flip);
-  f.classList.toggle('top-1/2', r.top < innerHeight / 2); f.classList.toggle('bottom-12', r.top >= innerHeight / 2);
+  const width = f.offsetWidth, height = f.offsetHeight;
+  f.style.left = `${P.right + width + 8 <= innerWidth - 8 ? P.right + 4 : P.left - width - 4}px`;
+  f.style.top = `${Math.max(8, Math.min(r.top, innerHeight - height - 8))}px`;
 }
 function setActive(r, o = {}) {
   if (!r) return;
-  $('#list').querySelectorAll('.row').forEach(x => { x.classList.remove('bg-accent'); });
+  $('#list').querySelectorAll('[role="option"]').forEach(x => { x.classList.remove('bg-accent'); });
   r.classList.add('bg-accent'); active = r;
   if (o.focus !== false) r.focus({ preventScroll: true });
   if (o.scroll) r.scrollIntoView({ block: 'nearest' });
@@ -221,7 +220,6 @@ document.addEventListener('keydown', e => {
 });
 
 renderTrigger(); openPop();
-requestAnimationFrame(() => setActive(findRow('claude', 'sonnet-5.5'), { focus: false }));
 </script>
 </body>
 </html>

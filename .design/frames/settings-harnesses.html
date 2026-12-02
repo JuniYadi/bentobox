@@ -2,23 +2,29 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>BentoBox — Settings · Harnesses (executable path)</title>
+<title>BentoBox — Settings · Agents</title>
 <link rel="stylesheet" href="../tokens.css">
 <script src="../tailwind.js"></script>
+<style>select, input { color: var(--color-fg); background-color: var(--color-bg); }</style>
 </head>
-<body class="h-screen overflow-hidden bg-background font-sans text-sm text-foreground antialiased tabular-nums">
+<body data-frame-id="settings-harnesses" data-frame-tag="SET-02" class="h-screen overflow-hidden bg-background font-sans text-sm text-foreground antialiased tabular-nums">
 <div class="flex h-full flex-col">
-<header class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4"><div><span class="text-muted-foreground">Settings</span> › Harnesses</div><button class="ml-auto inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-border bg-background hover:bg-accent hover:text-accent-foreground h-7 gap-1.5 px-3" data-goto="composer-picker" data-feature="HARN-6">Back to session</button></header>
 <div class="flex min-h-0 flex-1">
-  <nav aria-label="Settings sections" class="flex w-50 shrink-0 flex-col gap-0.5 border-r border-border p-4"><h2 class="mb-2 text-label text-muted-foreground">Settings</h2>
-    <button class="h-8 rounded-md bg-surface-elevated px-3 text-left text-label font-medium" aria-current="page" data-feature="HARN-6">Harnesses</button><button class="h-8 rounded-md px-3 text-left text-label text-muted-foreground hover:bg-accent" data-feature="HARN-6">Teams</button><button class="h-8 rounded-md px-3 text-left text-label text-muted-foreground hover:bg-accent" data-feature="HARN-6">Updates</button><button class="h-8 rounded-md px-3 text-left text-label text-muted-foreground hover:bg-accent" data-feature="HARN-6">GitHub</button>
-  </nav>
-  <main class="min-w-0 flex-1 overflow-y-auto px-9 pt-7 pb-12"><div class="mx-auto max-w-220">
-    <div class="mb-5 flex items-start gap-4"><div><h1 class="text-xl font-semibold tracking-tight">Harnesses</h1><p class="mt-1 text-xs text-muted-foreground">Agent CLIs BentoBox can start. Detection runs on the login-shell PATH; set a path when a binary lives elsewhere.</p></div></div>
-    <p class="mb-4 text-xs text-muted-foreground">Authentication is managed by each agent's own login. A custom path is saved only after <span class="font-mono">&lt;path&gt; --version</span> succeeds. Example data.</p>
+  <aside class="w-52 shrink-0 border-r border-border bg-sidebar" aria-label="Settings navigation">
+    <div class="flex h-12 items-center gap-2 border-b border-border px-4 font-semibold"><span class="grid size-6 place-items-center rounded-md bg-primary text-primary-foreground">▦</span>bentobox</div>
+    <nav aria-label="Settings sections" class="flex flex-col gap-1 px-3 pt-5"><h2 class="px-3 pb-2 text-meta text-muted-foreground">SETTINGS</h2>
+      <button class="h-8 rounded-md px-3 text-left text-label text-muted-foreground">General</button><button class="h-8 rounded-md bg-surface-elevated px-3 text-left text-label font-medium" aria-current="page" data-goto="settings-harnesses" data-feature="HARN-6">Agents</button><button class="h-8 rounded-md px-3 text-left text-label text-muted-foreground hover:bg-accent" data-goto="settings-teams">Teams &amp; routing</button><button class="h-8 rounded-md px-3 text-left text-label text-muted-foreground">GitHub</button><button class="h-8 rounded-md px-3 text-left text-label text-muted-foreground">Advanced</button>
+    </nav>
+  </aside>
+  <main class="flex min-w-0 flex-1 flex-col"><header class="flex h-12 shrink-0 items-center justify-between border-b border-border px-6"><h1 class="font-medium">Settings</h1><button class="rounded-md border border-border px-3 py-1 text-label text-muted-foreground" data-goto="composer-picker" data-feature="HARN-6">← Back to session</button></header>
+  <div class="min-h-0 flex-1 overflow-y-auto px-9 pt-7 pb-12"><div class="mx-auto max-w-220">
+    <div class="mb-5"><h2 class="text-xl font-semibold">Agents</h2><p class="mt-1 text-xs text-muted-foreground">Manage the agents BentoBox can start and their defaults.</p></div>
+    <h3 class="font-medium">Installed agents</h3><p class="mt-1 mb-3 text-xs text-muted-foreground">Authentication is managed by each agent's own login. Detection uses the login-shell PATH; custom paths are saved after <span class="font-mono">&lt;path&gt; --version</span> succeeds.</p>
+    <div class="mb-3 rounded-md border border-dashed border-border px-2 py-1 text-meta text-muted-foreground"><strong>SIMP-7</strong> · Executable paths and other advanced settings are available on each agent.</div>
     <div id="cards" data-feature="HARN-1 HARN-2 HARN-3 HARN-4 HARN-5"></div>
-    <p class="mt-5 text-xs text-muted-foreground">Models and effort levels come from each harness once it is detected. Pick them in the <button class="text-foreground underline underline-offset-2" data-goto="composer-picker" data-feature="HARN-6">composer picker</button>.</p>
-  </div></main>
+    <section class="mt-5 border-t border-border pt-4"><h3 class="font-medium">Custom ACP agent</h3><p class="mt-1 text-xs text-muted-foreground">Connect an agent that supports the Agent Client Protocol.</p><details class="mt-3"><summary class="cursor-pointer text-label">+ Add custom agent</summary><form class="mt-3 flex flex-col gap-3 rounded-md border border-border bg-surface p-3" onsubmit="event.preventDefault()"><label class="text-xs">Name <input required class="ml-2 rounded-md border border-input bg-background px-2 py-1" placeholder="Agent name"></label><label class="text-xs">Executable path <input required class="ml-2 rounded-md border border-input bg-background px-2 py-1" placeholder="/path/to/agent"></label><label class="text-xs">Arguments <input class="ml-2 rounded-md border border-input bg-background px-2 py-1" placeholder="--stdio"></label><button class="self-start rounded-md border border-border px-3 py-1" type="submit">Add agent</button></form></details></section>
+    <p class="mt-5 text-xs text-muted-foreground">Models come from each agent once detected. Pick them in the <button class="text-foreground underline underline-offset-2" data-goto="composer-picker" data-feature="HARN-6">composer picker</button>.</p>
+  </div></div></main>
 </div>
 </div>
 
@@ -48,10 +54,11 @@ function render() {
   $('#cards').innerHTML = H.map(h => {
     const verLine = h.ver ? `v${h.ver} · ${h.via}` : 'Nothing named “' + h.id + '” on the login-shell PATH';
     const dot = h.state === 'ok' ? 'bg-success' : h.state === 'warn' ? 'bg-warning' : 'bg-danger';
-    return `<section class="mb-3 rounded-lg border border-border bg-card" aria-label="${h.name}" data-feature="HARN-1"><div class="flex items-center gap-2 px-4 pt-3.5 pb-1.5"><span class="grid size-5 shrink-0 place-items-center rounded-sm bg-surface-elevated text-meta font-bold">${h.mono}</span><strong class="font-medium">${h.name}</strong><span class="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium">${h.transport}</span><span class="ml-auto inline-flex items-center gap-1.5 text-xs text-muted-foreground"><i class="size-2 shrink-0 rounded-full ${dot}"></i>${stText[h.state]}</span></div>`
-      + `<div class="grid gap-3 px-4 pt-1.5 pb-3.5">${pathField(h, h.id + '-exe', 'Executable', h, '/path/to/' + h.id)}`
-      + (h.launcher ? `<details class="border-t border-border pt-2.5"><summary class="cursor-pointer text-xs text-muted-foreground" data-feature="HARN-5">Advanced · adapter launcher</summary><div class="mt-2.5">${pathField(h, h.id + '-npx', 'Launcher', h.launcher, '/path/to/npx')}</div><p class="mt-1 ml-27 text-meta text-muted-foreground">${h.launcher.hint} The ${h.name} binary above is only used for detection and version; the launcher is what starts the agent.</p></details>` : '')
-      + `</div><div class="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">${verLine}${h.offline ? ' · pi uses a native process transport, which BentoBox cannot run yet' : ''}</div></section>`;
+    return `<section class="mb-2 rounded-lg border border-border bg-card" aria-label="${h.name}" data-feature="HARN-1"><div class="flex flex-wrap items-center gap-3 px-4 py-3"><input type="checkbox" checked aria-label="Enable ${h.name}"><strong class="min-w-32 font-medium">${h.name}</strong><span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><i class="size-2 rounded-full ${dot}"></i>${stText[h.state]}</span><label class="ml-auto text-xs text-muted-foreground">Effort <select class="rounded-md border border-input bg-background px-2 py-1" aria-label="${h.name} default effort"><option>Agent default</option><option>Low</option><option>Medium</option><option>High</option></select></label></div>`
+      + `<details class="border-t border-border px-4 py-2"><summary class="cursor-pointer text-xs text-muted-foreground">Advanced ›</summary><div class="grid gap-3 pt-3">${pathField(h, h.id + '-exe', 'Executable path', h, '/path/to/' + h.id)}`
+      + `<div class="flex flex-wrap gap-4 text-xs"><label>Concurrency <input type="number" min="1" value="3" class="w-14 rounded-md border border-input bg-background px-2 py-1" aria-label="${h.name} concurrency"></label><label>Per-model effort <select class="rounded-md border border-input bg-background px-2 py-1" aria-label="${h.name} per-model effort"><option>Use default effort</option><option>Low</option><option>Medium</option><option>High</option></select></label></div>`
+      + (h.launcher ? `${pathField(h, h.id + '-npx', 'Adapter launcher', h.launcher, '/path/to/npx')}<p class="text-meta text-muted-foreground">${h.launcher.hint}</p>` : `<p class="text-meta text-muted-foreground">Adapter launcher: ${h.transport === 'ACP' ? 'Managed by agent' : 'Native process'}</p>`)
+      + `<p class="text-meta text-muted-foreground">${verLine}${h.offline ? ' · pi uses a native process transport, which BentoBox cannot run yet' : ''}</p></div></details></section>`;
   }).join('');
   H.forEach(h => { setMsg(h.id + '-exe', h.ver ? (h.custom ? 'ok' : '') : 'err', h.ver ? (h.custom ? `✓ ${h.id} ${h.ver} · path verified` : '') : 'Not found. Enter the path to the executable.'); });
 }
@@ -71,7 +78,7 @@ function verify(h, f, id, p) {
     const det = document.getElementById(id)?.closest('details'); if (det) det.open = true;
   }, 450);
 }
-$('#cards').addEventListener('change', e => { if (e.target.matches('input')) { const t = target(e.target); verify(t.h, t.f, t.id, e.target.value.trim()); } });
+$('#cards').addEventListener('change', e => { if (e.target.matches('input[data-f]')) { const t = target(e.target); verify(t.h, t.f, t.id, e.target.value.trim()); } });
 $('#cards').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const h = H.find(x => b.closest('section').getAttribute('aria-label') === x.name), id = b.dataset.f, isNpx = id.endsWith('-npx'), f = isNpx ? h.launcher : h;
