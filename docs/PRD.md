@@ -338,6 +338,7 @@ Spec: [`docs/design/github-detail.md`](design/github-detail.md)
 | GH-18 | Merge an open pull request from its tab with merge, squash or rebase after confirming | ADR-0043.D1 | mergeGitHubPullRequest (src/features/github/api.ts); gh_merge_pr (src-tauri/src/github/mod.rs) |
 | GH-19 | A failed merge shows the GitHub error and keeps the method panel open | ADR-0043.D1 | gh_merge_pr (src-tauri/src/github/mod.rs) |
 | GH-20 | Disallowed merge methods are disabled, and conflicts block the merge | ADR-0043.D2 | getGitHubMergeMethods (src/features/github/api.ts); gh_repo_merge_methods (src-tauri/src/github/mod.rs) |
+| GH-21 | Merge status (checks, review, conflicts) and the merge action stay visible below the scrolling pull request body | ADR-0043.D3 | statusCheckRollup, reviewDecision, mergeable (src/features/github/api.ts) |
 
 ### Onboarding, dialogs & states (`onboarding-and-dialogs`)
 

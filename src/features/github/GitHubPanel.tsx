@@ -520,6 +520,7 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
   const [dirty, setDirty] = useState<boolean | null>(null);
   const [worktrees, setWorktrees] = useState<Worktree[]>([]);
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [checksOpen, setChecksOpen] = useState(false);
   const [mergeMethods, setMergeMethods] = useState<GhMergeMethods | null>(null);
   const [mergeMethod, setMergeMethod] = useState<GhMergeMethod>("merge");
 
@@ -680,17 +681,21 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
   };
 
   const mergeBlocked = tab === "pr" && detail?.mergeable === "CONFLICTING";
-  const mergeWarnings = tab !== "pr" || !detail ? [] : [
-    getCiRollupStatus(detail.statusCheckRollup) === "failing" ? "Some checks are failing." : null,
-    getCiRollupStatus(detail.statusCheckRollup) === "pending" ? "Some checks are still running." : null,
-    detail.reviewDecision === "CHANGES_REQUESTED" ? "Changes were requested." : null,
-    detail.reviewDecision === "REVIEW_REQUIRED" ? "A review is required." : null,
-  ].filter((warning): warning is string => warning !== null);
+  const checks = tab === "pr" ? detail?.statusCheckRollup ?? [] : [];
+  const checkSummary = (() => {
+    const states = checks.map(classifyGhCheck);
+    const failing = states.filter((state) => state === "failing").length;
+    const pending = states.filter((state) => state === "pending").length;
+    if (checks.length === 0) return { tone: "bg-muted-foreground", text: "No checks reported" };
+    if (failing > 0) return { tone: "bg-danger", text: `${failing} of ${checks.length} checks failing` };
+    if (pending > 0) return { tone: "bg-warning", text: `${pending} of ${checks.length} checks running` };
+    return { tone: "bg-success", text: `All ${checks.length} checks passed` };
+  })();
 
   return (
     <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      {error && <div role="alert" className="mx-4 mt-3 shrink-0 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive">{error}</div>}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 text-xs">
-          {error && <div role="alert" className="mb-2 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-destructive">{error}</div>}
           {detailLoading ? (
             <div className="space-y-3">
               <div className="h-4 w-3/4 animate-pulse rounded bg-muted" />
@@ -706,7 +711,7 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
               </Button>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3">
               <section>
                 <div className="flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground">
                   <span
@@ -735,7 +740,7 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
                 </div>
               </section>
 
-              <section className="border-t pt-2.5">
+              <section className="rounded-md border p-3">
                 <dl className="grid grid-cols-4 gap-x-2 gap-y-1.5 text-meta">
                   {detail?.labels && detail.labels.length > 0 && (
                     <>
@@ -814,8 +819,8 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
                 </dl>
               </section>
 
-              <section className="border-t pt-2.5">
-                <h3 className="mb-1 text-xs font-semibold">Summary</h3>
+              <section className="rounded-md border p-3">
+                <h3 className="mb-1.5 text-xs font-semibold">Description</h3>
                 {detail?.body ? (
                   <Markdown source={detail.body} />
                 ) : (
@@ -824,12 +829,10 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
               </section>
 
               {detail?.comments && detail.comments.length > 0 && (
-                <section className="border-t pt-2.5">
-                  <div className="mb-1.5 text-meta text-muted-foreground">
-                    Comments · {detail.comments.length}
-                  </div>
+                <section className="rounded-md border p-3">
+                  <h3 className="mb-1.5 text-xs font-semibold">Comments · {detail.comments.length}</h3>
                   {detail.comments.length > 1 ? (
-                    <details data-feature="GH-6" className="group">
+                    <details open data-feature="GH-6" className="group">
                       <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
                         {detail.comments.length - 1} older comment{detail.comments.length > 2 ? "s" : ""}
                       </summary>
@@ -861,10 +864,8 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
               )}
 
               {tab === "pr" && detail?.statusCheckRollup && detail.statusCheckRollup.length > 0 && (
-                <section className="border-t pt-2.5">
-                  <div className="mb-1.5 text-meta text-muted-foreground">
-                    Checks · {detail.statusCheckRollup.length} total
-                  </div>
+                <section className="rounded-md border p-3">
+                  <h3 className="mb-1.5 text-xs font-semibold">Checks · {detail.statusCheckRollup.length} total</h3>
                   <div className="space-y-1">
                     {detail.statusCheckRollup.map((check, idx) => {
                       const state = (check.conclusion || check.state || check.status || "").toLowerCase();
@@ -886,15 +887,15 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
               )}
 
               {tab === "pr" && detail?.files && detail.files.length > 0 && (
-                <section className="border-t pt-2.5">
-                  <div className="mb-1.5 flex items-center justify-between text-meta text-muted-foreground">
+                <section className="rounded-md border p-3">
+                  <h3 className="mb-1.5 flex items-center justify-between text-xs font-semibold">
                     <span>Changed files · {detail.files.length}</span>
                     {(detail.additions !== undefined || detail.deletions !== undefined) && (
                       <span className="font-mono">
                         +{detail.additions ?? 0} −{detail.deletions ?? 0}
                       </span>
                     )}
-                  </div>
+                  </h3>
                   <div className="space-y-1">
                     {detail.files.map((file, idx) => (
                       <div key={idx} className="flex items-center gap-1.5 text-meta">
@@ -910,7 +911,7 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
                 </section>
               )}
 
-              <section className="flex flex-wrap gap-1.5 border-t pt-3">
+              <section className="rounded-md border p-3" aria-label="Actions"><h3 className="mb-1.5 text-xs font-semibold">Actions</h3><div className="flex flex-wrap gap-1.5">
                 <Button
                   size="sm"
                   className="h-7 text-xs"
@@ -973,17 +974,6 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
                     {actionLoading === "reopen" ? "Reopening…" : "Reopen"}
                   </Button>
                 )}
-                {tab === "pr" && (detail?.state ?? "").toUpperCase() === "OPEN" && !detail?.isDraft && (
-                  <Button
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={openMergePanel}
-                    disabled={!projectPath || !!actionLoading || mergeOpen}
-                    data-feature="GH-18"
-                  >
-                    Merge
-                  </Button>
-                )}
                 {tab === "pr" && <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("review")}>Review with agent</Button>}
                 <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("resolve")}>Resolve with agent</Button>
                 {matchingWorktree && <><Button size="sm" variant="outline" disabled={!!actionLoading || !matchingWorktree.instance} onClick={() => void handleRemoveWorktree()}>Remove worktree</Button>{!matchingWorktree.instance && <span className="text-xs text-muted-foreground" role="status">Cannot remove worktree: instance identity is unavailable.</span>}</>}
@@ -997,35 +987,81 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
                 >
                   Open in browser ↗
                 </Button>
+                </div>
               </section>
-              {mergeOpen && (
-                <section role="group" aria-label="Merge pull request" className="space-y-2 rounded-md border p-3" data-feature="GH-18">
-                  <fieldset className="space-y-1" disabled={actionLoading === "merge"}>
-                    <legend className="mb-1 font-semibold">Merge method</legend>
-                    {(["merge", "squash", "rebase"] as const).map((method) => {
-                      const allowed = mergeMethods ? mergeMethods[MERGE_METHODS[method].allowed] : true;
-                      return (
-                        <label key={method} className={`flex items-center gap-2 ${allowed ? "" : "text-muted-foreground"}`}>
-                          <input type="radio" name="merge-method" value={method} checked={mergeMethod === method} disabled={!allowed} onChange={() => setMergeMethod(method)} />
-                          {MERGE_METHODS[method].label}
-                          {!allowed && <span className="text-meta" data-feature="GH-20">Disabled by the repository settings</span>}
-                        </label>
-                      );
-                    })}
-                  </fieldset>
-                  {mergeBlocked && <p role="status" className="text-destructive" data-feature="GH-20">This pull request has conflicts. Resolve them before merging.</p>}
-                  {mergeWarnings.map((warning) => <p key={warning} role="status" className="text-meta text-muted-foreground" data-feature="GH-20">{warning} GitHub decides whether the merge is allowed.</p>)}
-                  <div className="flex gap-1.5">
-                    <Button size="sm" className="h-7 text-xs" onClick={() => void handleMerge()} disabled={mergeBlocked || actionLoading === "merge" || (mergeMethods !== null && !mergeMethods[MERGE_METHODS[mergeMethod].allowed])}>
-                      {actionLoading === "merge" ? "Merging…" : "Confirm merge"}
-                    </Button>
-                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setMergeOpen(false)} disabled={actionLoading === "merge"}>Cancel</Button>
-                  </div>
-                </section>
-              )}
             </div>
           )}
       </div>
+      {/* @adr ADR-0043.D3 */}
+      {tab === "pr" && detail && !detailLoading && !detailError && detail.state.toUpperCase() === "OPEN" && (
+        <section aria-label="Merge status" className="max-h-[50%] shrink-0 space-y-2 overflow-y-auto border-t bg-background p-3 text-xs" data-feature="GH-21">
+          <ul className="space-y-1">
+            <li className="flex items-center gap-1.5" data-feature="GH-21">
+              <span className={`size-2 shrink-0 rounded-full ${checkSummary.tone}`} />
+              <span>{checkSummary.text}</span>
+              {checks.length > 0 && (
+                <button type="button" className="ml-auto text-meta text-muted-foreground hover:text-foreground" aria-expanded={checksOpen} onClick={() => setChecksOpen((open) => !open)}>
+                  {checksOpen ? "Hide checks" : "Show checks"}
+                </button>
+              )}
+            </li>
+            {checksOpen && (
+              <li>
+                <ul className="max-h-20 space-y-0.5 overflow-y-auto rounded-md border p-2">
+                  {checks.map((check, idx) => {
+                    const ci = classifyGhCheck(check);
+                    return (
+                      <li key={idx} className="flex items-center gap-1.5 text-meta">
+                        <span className={`size-1.5 shrink-0 rounded-full ${ci === "passing" ? "bg-success" : ci === "failing" ? "bg-danger" : "bg-warning"}`} />
+                        <span className="truncate">{check.name || check.context || "Check"}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+            )}
+            {detail.reviewDecision && (
+              <li className="flex items-center gap-1.5" data-feature="GH-21">
+                <span className={`size-2 shrink-0 rounded-full ${detail.reviewDecision === "APPROVED" ? "bg-success" : detail.reviewDecision === "CHANGES_REQUESTED" ? "bg-danger" : "bg-warning"}`} />
+                <span>{detail.reviewDecision === "APPROVED" ? "Approved" : detail.reviewDecision === "CHANGES_REQUESTED" ? "Changes requested" : "Review required"}</span>
+              </li>
+            )}
+            <li className="flex items-center gap-1.5" data-feature="GH-21">
+              <span className={`size-2 shrink-0 rounded-full ${mergeBlocked ? "bg-danger" : detail.mergeable === "MERGEABLE" ? "bg-success" : "bg-warning"}`} />
+              <span role={mergeBlocked ? "status" : undefined} data-feature="GH-20">
+                {mergeBlocked ? "This branch has conflicts that must be resolved before merging." : detail.mergeable === "MERGEABLE" ? "No conflicts with the base branch." : "Checking for conflicts…"}
+              </span>
+            </li>
+          </ul>
+          {detail.isDraft ? (
+            <p className="text-muted-foreground">This is a draft. Mark it ready for review to merge.</p>
+          ) : mergeOpen ? (
+            <div role="group" aria-label="Merge pull request" className="space-y-2" data-feature="GH-18">
+              <fieldset className="space-y-1" disabled={actionLoading === "merge"}>
+                <legend className="mb-1 font-semibold">Merge method</legend>
+                {(["merge", "squash", "rebase"] as const).map((method) => {
+                  const allowed = mergeMethods ? mergeMethods[MERGE_METHODS[method].allowed] : true;
+                  return (
+                    <label key={method} className={`flex items-center gap-2 ${allowed ? "" : "text-muted-foreground"}`}>
+                      <input type="radio" name="merge-method" value={method} checked={mergeMethod === method} disabled={!allowed} onChange={() => setMergeMethod(method)} />
+                      {MERGE_METHODS[method].label}
+                      {!allowed && <span className="text-meta" data-feature="GH-20">Disabled by the repository settings</span>}
+                    </label>
+                  );
+                })}
+              </fieldset>
+              <div className="flex gap-1.5">
+                <Button size="sm" className="h-7 text-xs" onClick={() => void handleMerge()} disabled={mergeBlocked || actionLoading === "merge" || (mergeMethods !== null && !mergeMethods[MERGE_METHODS[mergeMethod].allowed])}>
+                  {actionLoading === "merge" ? "Merging…" : "Confirm merge"}
+                </Button>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setMergeOpen(false)} disabled={actionLoading === "merge"}>Cancel</Button>
+              </div>
+            </div>
+          ) : (
+            <Button size="sm" className="h-7 text-xs" onClick={openMergePanel} disabled={!projectPath || !!actionLoading} data-feature="GH-18">Merge</Button>
+          )}
+        </section>
+      )}
       {previewOpen && selectedItem && (
         <div
           id="prompt-preview"
