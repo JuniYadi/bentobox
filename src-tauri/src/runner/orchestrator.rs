@@ -386,7 +386,7 @@ impl Runner {
     pub(crate) async fn plan_goal(&self, session_id: i64, goal: String) -> Result<Plan, String> {
         let goal = goal.trim().to_owned();
         if goal.is_empty() { return Err("Describe a goal for the orchestrator.".into()); }
-        if self.plan(session_id)?.is_some_and(|plan| !matches!(plan.phase.as_str(), "Rejected" | "Cancelled" | "Closed")) {
+        if self.plan(session_id)?.is_some_and(|plan| !matches!(plan.phase.as_str(), "Rejected" | "Cancelled" | "Closed") && !session::settled_direct_run(&plan)) {
             return Err("session already has a plan in progress".into());
         }
         let harnesses = self.runnable_harnesses()?;

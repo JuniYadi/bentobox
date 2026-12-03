@@ -43,7 +43,7 @@ function makePlan(overrides: Partial<Plan> = {}): Plan {
 
 
 describe("[ADR-0016.D3] plan approval card", () => {
-  test("Approve handler is bound to the displayed revision", async () => {
+  test("[ADR-0040.D2] Run plan is bound to the displayed revision", async () => {
     const plan = makePlan({ revision: 9 });
     const captured: { revision: number | null } = { revision: null };
     GlobalRegistrator.register({ url: "http://localhost/" });
@@ -55,6 +55,7 @@ describe("[ADR-0016.D3] plan approval card", () => {
       await act(async () => { root.render(<PlanCard plan={plan} onApprove={(rev) => { captured.revision = rev; }} />); });
       const button = container.querySelector<HTMLButtonElement>("#approve");
       expect(button).not.toBeNull();
+      expect(button!.textContent).toBe("Run plan");
       await act(async () => { button!.click(); });
       expect(captured.revision).toBe(9);
     } finally {
@@ -127,35 +128,35 @@ describe("[ADR-0016.D3] plan approval card", () => {
     expect(html).not.toContain("after #build-api");
   });
 
-  test("[ADR-0038.D4] Revise button and feedback are available", () => {
+  test("[ADR-0040.D2] Edit button and feedback are available", () => {
     const html = renderToStaticMarkup(<PlanCard plan={makePlan()} onApprove={() => {}} />);
-    expect(html).toContain("Revise");
-    expect(html).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Revise<\/button>/);
+    expect(html).toContain("Edit");
+    expect(html).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Edit<\/button>/);
     expect(html).not.toMatch(/<textarea[^>]*\sdisabled(?:=""|>|\s)/);
   });
 
-  test("Approve & build is enabled only when plan.phase is Plan and not approved", () => {
+  test("[ADR-0040.D2] Run plan is enabled only when a proposed plan can be approved", () => {
     const enabledPlan = makePlan({ phase: "Plan", approved: false });
     const enabledHtml = renderToStaticMarkup(<PlanCard plan={enabledPlan} onApprove={() => {}} />);
-    expect(enabledHtml).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
+    expect(enabledHtml).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Run plan<\/button>/);
 
     const approvedPlan = makePlan({ phase: "Plan", approved: true });
     const approvedHtml = renderToStaticMarkup(<PlanCard plan={approvedPlan} onApprove={() => {}} />);
-    expect(approvedHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
+    expect(approvedHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Run plan<\/button>/);
 
     const approvePhasePlan = makePlan({ phase: "Approve", approved: false });
     const approvePhaseHtml = renderToStaticMarkup(<PlanCard plan={approvePhasePlan} onApprove={() => {}} />);
-    expect(approvePhaseHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
+    expect(approvePhaseHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Run plan<\/button>/);
 
     const busyPlan = makePlan({ phase: "Plan", approved: false });
     const busyHtml = renderToStaticMarkup(<PlanCard plan={busyPlan} busy onApprove={() => {}} />);
-    expect(busyHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Approve &amp; build<\/button>/);
+    expect(busyHtml).toMatch(/<button[^>]*\bdisabled=""[^>]*>Run plan<\/button>/);
   });
 
   test("[ADR-0028.D3] approved plan with unstarted tasks allows retry start without reapproving", async () => {
     const approvedUnstartedPlan = makePlan({ phase: "Approve", approved: true, tasks_started: false, revision: 4 });
     const html = renderToStaticMarkup(<PlanCard plan={approvedUnstartedPlan} onApprove={() => {}} />);
-    expect(html).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>(?:Start build|Approve &amp; build)<\/button>/);
+    expect(html).not.toMatch(/<button[^>]*\bdisabled=""[^>]*>Run plan<\/button>/);
 
     const captured: { revision: number | null } = { revision: null };
     GlobalRegistrator.register({ url: "http://localhost/" });

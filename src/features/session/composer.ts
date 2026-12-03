@@ -96,11 +96,25 @@ export function resolveSendRoute(input: { route: InlineRoute | null; taskStatus?
   return { error: null, harness: input.selectedHarness, model: input.sessionModel, team: "", pinned: false };
 }
 
+/** Returns the goal of a `/plan <goal>` prompt (empty when no goal follows), or null for any other prompt.
+ * @adr ADR-0040.D2 */
+export function parsePlanCommand(text: string): string | null {
+  const trimmed = text.trim();
+  return /^\/plan(?:\s|$)/.test(trimmed) ? trimmed.slice(5).trim() : null;
+}
+
+/** A direct one-task run whose task ended leaves its plan in Review; the next message or `/plan` replaces it.
+ * @adr ADR-0040.D2 */
+export function settledDirectRun(plan: Plan | null | undefined): boolean {
+  const task = plan?.tasks.length === 1 ? plan.tasks[0] : null;
+  return plan?.phase === "Review" && task !== null && (task.status === "completed" || task.status === "failed" || task.status === "cancelled");
+}
+
 /** @adr ADR-0018.D1 */
 export function sendState({ text, harness, plan }: SendStateInput): SendStateResult {
   const inProgressPhases: Plan["phase"][] = ["Plan", "Approve", "Build", "Review"];
   const task = plan?.tasks.length === 1 ? plan.tasks[0] : null;
-  if (plan && inProgressPhases.includes(plan.phase) && !(task && (task.status === "running" || task.status === "review"))) {
+  if (plan && inProgressPhases.includes(plan.phase) && !settledDirectRun(plan) && !(task && (task.status === "running" || task.status === "review"))) {
     return { enabled: false, reason: `Plan in progress (${plan.phase}). Complete or cancel it before starting a new goal.` };
   }
   if (!harness) {
@@ -178,26 +192,6 @@ export function getModelDisplayName(modelId: string | null | undefined, models: 
   return found ? found.name : modelId;
 }
 
-/** @adr ADR-0018.D1 */
-export function phaseStepState(
-  phase: Plan["phase"] | null | undefined,
-  step: "Plan" | "Approve" | "Build" | "Review"
-): "done" | "current" | "upcoming" {
-  const steps = ["Plan", "Approve", "Build", "Review"] as const;
-  const stepIndex = steps.indexOf(step);
-  const phaseIndex = phase ? steps.indexOf(phase as (typeof steps)[number]) : -1;
-
-  if (phaseIndex === -1) {
-    return "upcoming";
-  }
-  if (stepIndex < phaseIndex) {
-    return "done";
-  }
-  if (stepIndex === phaseIndex) {
-    return "current";
-  }
-  return "upcoming";
-}
 
 /** @adr ADR-0020.D2 */
 export interface ToggleSessionConciseState<S extends { id: number; conciseReplies: boolean } = { id: number; conciseReplies: boolean }> {

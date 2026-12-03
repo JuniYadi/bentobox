@@ -7,7 +7,7 @@ import {
   getComposerHarnessOptions,
   getModelDisplayName,
   modelPickerState,
-  phaseStepState,
+  parsePlanCommand,
   resolveSendRoute,
   sendState,
   toggleSessionConcise,
@@ -278,18 +278,6 @@ test("[ADR-0018.D1] a multi-task plan awaiting approval blocks direct send", () 
   expect(state.reason).toContain("Plan in progress");
 });
 
-describe("[ADR-0018.D1] phaseStepState", () => {
-  test("classifies steps into done, current, or upcoming", () => {
-    expect(phaseStepState("Plan", "Plan")).toBe("current");
-    expect(phaseStepState("Plan", "Approve")).toBe("upcoming");
-    expect(phaseStepState("Build", "Plan")).toBe("done");
-    expect(phaseStepState("Build", "Approve")).toBe("done");
-    expect(phaseStepState("Build", "Build")).toBe("current");
-    expect(phaseStepState("Build", "Review")).toBe("upcoming");
-    expect(phaseStepState(null, "Plan")).toBe("upcoming");
-    expect(phaseStepState("Rejected", "Plan")).toBe("upcoming");
-  });
-});
 
 describe("[ADR-0020.D2] toggleSessionConcise", () => {
   test("toggles concise setting optimistically and invokes API once", async () => {
@@ -446,4 +434,22 @@ test("[ADR-0022.D2] validates routed model and effort and includes effort on the
   expect(validateHarnessRoute({ ...route, effort: "unknown" }, catalog)).toContain("not advertised");
   expect(validateHarnessRoute({ ...route, model: "unknown" }, catalog)).toContain("not advertised");
   expect(buildOneTaskPlan("work", route.harness, false, "1", route.model, { pinned: true, effort: route.effort })[0].effort).toBe("xhigh");
+});
+
+test("[ADR-0018.D1] a settled one-task Review plan does not block the next message", () => {
+  const task = buildOneTaskPlan("First", "omp", false, "one")[0];
+  for (const status of ["failed", "cancelled", "completed"] as const) {
+    const plan: Plan = { session_id: 1, revision: 1, phase: "Review", approved: true, estimated_tokens: null, tasks_started: true, tasks: [{ ...task, status }] };
+    expect(sendState({ text: "Try again", harness: "omp", plan }).enabled).toBe(true);
+  }
+});
+
+test("[ADR-0040.D2] parsePlanCommand recognizes only the /plan command", () => {
+  expect(parsePlanCommand("/plan Ship it")).toBe("Ship it");
+  expect(parsePlanCommand("  /plan   Ship it  ")).toBe("Ship it");
+  expect(parsePlanCommand("/plan\nShip it")).toBe("Ship it");
+  expect(parsePlanCommand("/plan")).toBe("");
+  expect(parsePlanCommand("/plan   ")).toBe("");
+  expect(parsePlanCommand("/planx foo")).toBeNull();
+  expect(parsePlanCommand("please /plan this")).toBeNull();
 });

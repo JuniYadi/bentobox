@@ -29,6 +29,7 @@ let projectDefaults: { harness: string | null; model: string | null; effort: str
 let createdSession = false;
 let handoffPlan = false;
 let revisionPlan = false;
+let rejectStaleApproval = false;
 let failHandoffRefresh = false;
 let planGate: PromiseResolvers<Plan> | null = null;
 let savedPlan: Plan | null = null;
@@ -63,6 +64,8 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "session_get_plan": { const sid = args?.sessionId as number; const gate = planFetchGates.get(sid); if (gate) return gate.promise; return savedPlans.get(sid) ?? (sid === 1 && savedPlan ? savedPlan : (handoffPlan || revisionPlan) && sid === 1 ? { session_id: 1, revision: 7, phase: revisionPlan ? "Plan" : "Review", approved: !revisionPlan, estimated_tokens: null, tasks_started: !revisionPlan, tasks: [{ id: "t1", title: "Completed work", team: "", harness: "omp", worktree: true, files: ["src/a.ts"], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }, { id: "t2", title: "Other work", team: "", harness: "omp", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: revisionPlan ? "queued" : "completed" }] } : null); }
       case "session_plan_goal": { const gate = planGates.get(args?.sessionId as number) ?? planGate; const result = gate ? await gate.promise : { session_id: args?.sessionId as number, goal: args?.goal as string, revision: 1, phase: "Plan" as const, approved: false, estimated_tokens: null, tasks_started: false, tasks: [] }; savedPlan = result; savedPlans.set(args?.sessionId as number, result); return result; }
       case "session_revise_plan": return { session_id: 1, revision: 8, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: args?.tasks };
+      case "session_reject_plan": return { ...(savedPlan ?? plannedTasks(2)), phase: "Rejected" };
+      case "session_cancel_plan": return { ...(savedPlan ?? plannedTasks(2)), phase: "Cancelled", approved: false };
       case "handoff_preview": return "Rendered handoff";
       case "handoff_changed_files": return ["src/changed.ts"];
       case "handoff_dispatch": return { session_id: 2, task_id: "new-task" };
@@ -70,7 +73,7 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "agent_list_models": return catalogGate ? catalogGate.promise : { models: [{ id: "model-a", name: "Model A" }], currentModel: null, effort: null, status: "ready", note: null };
       case "session_set_model": return modelGate ? modelGate.promise : null;
       case "session_propose_plan": { const gate = sendGates.get(args?.sessionId as number); if (gate) return gate.promise; if (sendGate) return sendGate.promise; return { session_id: (args?.sessionId as number) ?? 1, revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: (args?.tasks as Plan["tasks"]) ?? [] }; }
-      case "session_approve_plan": return { session_id: (args?.sessionId as number) ?? 1, revision: (args?.expectedRevision as number) ?? 1, phase: "Approve", approved: true, estimated_tokens: null, tasks_started: false, tasks: [] };
+      case "session_approve_plan": if (rejectStaleApproval) throw new Error("stale plan revision"); return { session_id: (args?.sessionId as number) ?? 1, revision: (args?.expectedRevision as number) ?? 1, phase: "Approve", approved: true, estimated_tokens: null, tasks_started: false, tasks: [] };
       case "runner_start": return null;
       case "gh_check_status": return ghStatus;
       case "gh_list_issues": case "gh_list_prs": return ghIssues;
@@ -104,7 +107,7 @@ async function enterPrompt(value: string) {
   const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
 }
-function createPlanButton() { return [...container.querySelectorAll("button")].find((button) => button.textContent === "Create plan")!; }
+function sendButton() { return container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!; }
 function taskTitles(): string[] { return [...container.querySelectorAll<HTMLInputElement>('input[aria-label="Task title"]')].map((input) => input.value); }
 function plannedTasks(count: number): Plan {
   return { session_id: 1, goal: "Build a feature", revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: Array.from({ length: count }, (_, index) => ({ id: `planned-${index}`, title: `Planned task ${index + 1}`, team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const })) };
@@ -402,12 +405,12 @@ test("[ADR-0027.D2] hiding agent progress leaves an expanded session panel expan
   }
 });
 
-test("[ADR-0028.D1] composer creates and reloads an orchestrated plan without direct send", async () => {
+test("[ADR-0040.D2] /plan creates and reloads an orchestrated plan without direct send", async () => {
   planGate = Promise.withResolvers<Plan>();
   await mount();
-  await enterPrompt("Build a feature");
-  await click(createPlanButton());
-  expect(requests.find(({ command }) => command === "session_plan_goal")?.args).toEqual({ sessionId: 1, goal: "Build a feature" });
+  await enterPrompt("/plan Ship it");
+  await click(sendButton());
+  expect(requests.find(({ command }) => command === "session_plan_goal")?.args).toEqual({ sessionId: 1, goal: "Ship it" });
   expect(calls).not.toContain("session_propose_plan");
   await act(async () => { planGate!.resolve(plannedTasks(2)); await planGate!.promise; });
   expect(taskTitles()).toContain("Planned task 1");
@@ -418,11 +421,93 @@ test("[ADR-0028.D1] composer creates and reloads an orchestrated plan without di
   expect(taskTitles()).toContain("Planned task 2");
 });
 
+test("[ADR-0040.D2] plan entry rejects inline routing and empty goals", async () => {
+  configuredTeams = [{ id: "t1", name: "core", role: "sub_agents", isDefault: false, steps: [{ harness: "omp", model: "model-a" }] }];
+  await mount();
+  expect(container.querySelector('[aria-label="Plan phases"]')).toBeNull();
+  await enterPrompt("/plan @omp/x hi");
+  await click(sendButton());
+  expect(container.textContent).toContain("Inline routing is not supported when creating a plan.");
+  expect(calls).not.toContain("session_plan_goal");
+  await enterPrompt("/plan");
+  await click(sendButton());
+  expect(container.textContent).toContain("Describe a goal for the agent.");
+  expect(calls).not.toContain("session_plan_goal");
+  await enterPrompt("/plan   ");
+  await click(sendButton());
+  expect(calls).not.toContain("session_plan_goal");
+  await enterPrompt("/plan @team:core goal");
+  await click(sendButton());
+  expect(calls).not.toContain("session_plan_goal");
+});
+
+test("[ADR-0040.D2] a prompt that only starts with /plan is a direct run", async () => {
+  await mount();
+  await enterPrompt("/planx foo");
+  await click(sendButton());
+  expect(calls).not.toContain("session_plan_goal");
+  expect(requests.find(({ command }) => command === "session_propose_plan")?.args).toMatchObject({ sessionId: 1 });
+});
+
+test("[ADR-0040.D2] Dismiss rejects the proposed plan", async () => {
+  savedPlan = plannedTasks(2);
+  await mount();
+  expect(taskTitles()).toContain("Planned task 1");
+  await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Dismiss"));
+  expect(requests.find(({ command }) => command === "session_reject_plan")?.args).toEqual({ sessionId: 1 });
+  expect(taskTitles()).not.toContain("Planned task 1");
+});
+
+test("[ADR-0040.D2] Dismiss cancels an approved plan that has not started", async () => {
+  savedPlan = { ...plannedTasks(2), phase: "Approve", approved: true };
+  await mount();
+  expect(taskTitles()).toContain("Planned task 1");
+  await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Dismiss"));
+  expect(requests.find(({ command }) => command === "session_cancel_plan")?.args).toEqual({ sessionId: 1 });
+  expect(calls).not.toContain("session_reject_plan");
+  expect(taskTitles()).not.toContain("Planned task 1");
+});
+
+test("[ADR-0040.D2] a plan command cannot revise or replace an active plan", async () => {
+  savedPlan = plannedTasks(2);
+  await mount();
+  await enterPrompt("/plan Another goal");
+  await click(sendButton());
+  expect(calls).not.toContain("session_plan_goal");
+  expect(calls).not.toContain("session_revise_plan");
+  expect(taskTitles()).toContain("Planned task 1");
+  expect(container.textContent).toContain("Plan in progress (Plan)");
+});
+
+test("[ADR-0040.D2] /plan starts a plan after a direct run whose only task failed", async () => {
+  const failed = plannedTasks(1);
+  savedPlan = { ...failed, goal: null, phase: "Review", approved: true, tasks_started: true, tasks: [{ ...failed.tasks[0], status: "failed" }] };
+  planGate = Promise.withResolvers<Plan>();
+  await mount();
+  await enterPrompt("/plan Ship it");
+  await click(sendButton());
+  expect(requests.find(({ command }) => command === "session_plan_goal")?.args).toEqual({ sessionId: 1, goal: "Ship it" });
+  await act(async () => { planGate!.resolve({ ...plannedTasks(2), revision: 2 }); await planGate!.promise; });
+  expect(taskTitles()).toContain("Planned task 2");
+});
+
+test("[ADR-0040.D2] a stale displayed revision is refused without starting the plan", async () => {
+  savedPlan = plannedTasks(2);
+  rejectStaleApproval = true;
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Run plan"));
+    expect(requests.find(({ command }) => command === "session_approve_plan")?.args).toEqual({ sessionId: 1, expectedRevision: 1 });
+    expect(calls).not.toContain("runner_start");
+    expect(container.textContent).toContain("stale plan revision");
+  } finally { rejectStaleApproval = false; }
+});
+
 test("[ADR-0028.D1] successful planning preserves edits made while the request is pending", async () => {
   planGate = Promise.withResolvers<Plan>();
   await mount();
-  await enterPrompt("Build a feature");
-  await click(createPlanButton());
+  await enterPrompt("/plan Build a feature");
+  await click(sendButton());
   await enterPrompt("Next idea");
   await act(async () => { planGate!.resolve(plannedTasks(2)); await planGate!.promise; });
   expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("Next idea");
@@ -432,22 +517,22 @@ test("[ADR-0028.D1] successful planning preserves edits made while the request i
 test("[ADR-0028.D1] planning failure retains the draft and permits retry", async () => {
   planGate = Promise.withResolvers<Plan>();
   await mount();
-  await enterPrompt("Build a feature");
-  await click(createPlanButton());
+  await enterPrompt("/plan Build a feature");
+  await click(sendButton());
   await act(async () => { planGate!.reject(new Error("planning failed")); await planGate!.promise.catch(() => {}); });
   expect(container.textContent).toContain("Could not create plan: Error: planning failed");
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("Build a feature");
-  expect(createPlanButton().disabled).toBe(false);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("/plan Build a feature");
+  expect(sendButton().disabled).toBe(false);
 });
 
 test("[ADR-0028.D1] planning is single-flight and does not overwrite a new draft or another session", async () => {
   planGate = Promise.withResolvers<Plan>();
   await mount();
-  await enterPrompt("Build a feature");
-  await click(createPlanButton());
-  expect(createPlanButton().disabled).toBe(true);
+  await enterPrompt("/plan Build a feature");
+  await click(sendButton());
+  expect(sendButton().disabled).toBe(true);
   expect(container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.disabled).toBe(true);
-  await click(createPlanButton());
+  await click(sendButton());
   expect(calls.filter((command) => command === "session_plan_goal")).toHaveLength(1);
   await click(container.querySelector('button[title="Session 2"]'));
   await enterPrompt("Another session draft");
@@ -461,11 +546,11 @@ test("[ADR-0028.D1] planning is single-flight and does not overwrite a new draft
 test("[ADR-0028.D1] an orchestrated one-task response remains visible and actionable after reload", async () => {
   planGate = Promise.withResolvers<Plan>();
   await mount();
-  await enterPrompt("Build a feature");
-  await click(createPlanButton());
+  await enterPrompt("/plan Build a feature");
+  await click(sendButton());
   await act(async () => { planGate!.resolve(plannedTasks(1)); await planGate!.promise; });
   expect(taskTitles()).toContain("Planned task 1");
-  expect([...container.querySelectorAll("button")].some((button) => button.textContent?.includes("Approve"))).toBe(true);
+  expect([...container.querySelectorAll("button")].some((button) => button.textContent === "Run plan")).toBe(true);
   await click(container.querySelector('button[title="Session 2"]'));
   await click(container.querySelector('button[title="Session 1"]'));
   expect(taskTitles()).toContain("Planned task 1");
@@ -646,25 +731,24 @@ test("[ADR-0028.D1] concurrent actions across sessions preserve per-session sing
   planGates.set(1, gate1);
   planGates.set(2, gate2);
   await mount();
-  await enterPrompt("Session 1 plan");
-  await click(createPlanButton());
-  expect(createPlanButton().disabled).toBe(true);
+  await enterPrompt("/plan Session 1 plan");
+  await click(sendButton());
+  expect(sendButton().disabled).toBe(true);
   expect(container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.disabled).toBe(true);
   await click(container.querySelector('button[title="Session 2"]'));
-  expect(createPlanButton().disabled).toBe(false);
-  await enterPrompt("Session 2 plan");
-  await click(createPlanButton());
-  expect(createPlanButton().disabled).toBe(true);
+  await enterPrompt("/plan Session 2 plan");
+  await click(sendButton());
+  expect(sendButton().disabled).toBe(true);
   expect(requests.filter(({ command }) => command === "session_plan_goal")).toHaveLength(2);
   await act(async () => { gate1.resolve(plannedTasks(2)); await gate1.promise; });
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("Session 2 plan");
-  expect(createPlanButton().disabled).toBe(true);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("/plan Session 2 plan");
+  expect(sendButton().disabled).toBe(true);
   await act(async () => { gate2.resolve({ ...plannedTasks(3), session_id: 2 }); await gate2.promise; });
-  expect([...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Approve & build"))?.disabled).toBe(false);
+  expect([...container.querySelectorAll("button")].find((b) => b.textContent === "Run plan")?.disabled).toBe(false);
   expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("");
   expect(taskTitles()).toContain("Planned task 3");
   await click(container.querySelector('button[title="Session 1"]'));
-  expect([...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Approve & build"))?.disabled).toBe(false);
+  expect([...container.querySelectorAll("button")].find((b) => b.textContent === "Run plan")?.disabled).toBe(false);
   expect(taskTitles()).toContain("Planned task 1");
 });
 
@@ -903,26 +987,26 @@ test("[ADR-0038.D3] GitHub session creation retains selected runnable harness wh
   }
 });
 
-test("[ADR-0028.D1] planning goal rejects route-only prompt without calling planGoal", async () => {
+test("[ADR-0040.D2] planning rejects a route-only goal without calling planGoal", async () => {
   await mount();
-  await enterPrompt("@omp/model-a");
-  await click(createPlanButton());
+  await enterPrompt("/plan @omp/model-a");
+  await click(sendButton());
   expect(calls).not.toContain("session_plan_goal");
-  expect(container.textContent).toContain("Describe a goal for the agent.");
+  expect(container.textContent).toContain("Inline routing is not supported when creating a plan.");
 });
 
 test("[ADR-0028.D1] planning goal rejects prompt with inline route to prevent false promise of task routing", async () => {
   await mount();
-  await enterPrompt("@omp/model-a:high Create a landing page");
-  await click(createPlanButton());
+  await enterPrompt("/plan @omp/model-a:high Create a landing page");
+  await click(sendButton());
   expect(calls).not.toContain("session_plan_goal");
   expect(container.textContent).toContain("Inline routing is not supported when creating a plan.");
 });
 
 test("[ADR-0028.D1] planning goal rejects multiple inline routes with route error", async () => {
   await mount();
-  await enterPrompt("@omp/model-a @omp/model-b Plan something");
-  await click(createPlanButton());
+  await enterPrompt("/plan @omp/model-a @omp/model-b Plan something");
+  await click(sendButton());
   expect(calls).not.toContain("session_plan_goal");
   expect(container.textContent).toContain("Only one inline route is allowed per message.");
 });
@@ -941,7 +1025,7 @@ test("[ADR-0028.D3] retrying start after approve succeeds but runner_start faile
   await mount();
   await act(async () => { await flush(); });
   const startBtn = container.querySelector<HTMLButtonElement>("#approve");
-  expect(startBtn?.textContent).toContain("Start build");
+  expect(startBtn?.textContent).toContain("Run plan");
   await click(startBtn);
   expect(calls).toContain("runner_start");
   expect(calls).not.toContain("session_approve_plan");

@@ -696,3 +696,18 @@ fn start_commit_survives_reopening_store() {
     drop(reopened);
     cleanup(&root);
 }
+
+// [ADR-0018.D1] A direct run whose only task failed leaves the plan in Review; the next message starts a new run.
+#[test]
+fn settled_one_task_review_plan_is_replaced_by_next_direct_run() {
+    let (store, root) = store();
+    let session = store.create_session("chat").unwrap();
+    propose(&store, session, vec![task("a", &[])]).unwrap();
+    let plan = approve(&store, session, 1).unwrap();
+    transition(&store, session, "a", "running").unwrap();
+    let failed = transition(&store, session, "a", "failed").unwrap();
+    assert_eq!((failed.phase.as_str(), plan.revision), ("Review", 1));
+    let next = propose(&store, session, vec![task("b", &[])]).unwrap();
+    assert_eq!(next.phase, "Plan");
+    cleanup(&root);
+}

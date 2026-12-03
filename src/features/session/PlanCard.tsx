@@ -19,11 +19,13 @@ export const PLAN_COMPOSER_PLACEHOLDER = "Reply to revise the plan, or approve a
 
 /** @adr ADR-0016.D3 */
 /** @adr ADR-0038.D4 */
+/** @adr ADR-0040.D2 */
 export interface PlanCardProps {
   plan: Plan;
   busy?: boolean;
   error?: string;
   onApprove: (revision: number) => void;
+  onDismiss?: () => void;
   onPlanChange?: (updatedPlan: Plan) => void;
   harnesses?: DetectedHarness[];
   availableTeams?: Team[];
@@ -49,11 +51,13 @@ export function showsPlanCard(plan: Plan | null | undefined): boolean {
 /** @adr ADR-0038.D4 */
 /** @adr ADR-0028.D2 */
 /** @adr ADR-0028.D3 */
+/** @adr ADR-0040.D2 */
 export function PlanCard({
   plan,
   busy = false,
   error,
   onApprove,
+  onDismiss,
   onPlanChange,
   harnesses = [],
   availableTeams = [],
@@ -432,6 +436,7 @@ export function PlanCard({
           </div>
 
           <div className="flex items-center gap-2">
+            {((!plan.approved && plan.phase === "Plan") || canStartApproved) && onDismiss && <Button type="button" variant="outline" size="sm" disabled={busy || reviseLoading} onClick={onDismiss}>Dismiss</Button>}
             <Button
               type="button"
               id="revise"
@@ -441,7 +446,7 @@ export function PlanCard({
               disabled={isReviseDisabled || reviseLoading}
               onClick={handleRevise}
             >
-              {reviseLoading ? "Revising…" : "Revise"}
+              {reviseLoading ? "Revising…" : "Edit"}
             </Button>
             <Button
               type="button"
@@ -453,7 +458,7 @@ export function PlanCard({
               onClick={handleApprove}
               data-revision={plan.revision}
             >
-              {canStartApproved ? "Start build" : "Approve & build"}
+              Run plan
             </Button>
           </div>
         </div>
