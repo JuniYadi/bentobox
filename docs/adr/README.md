@@ -44,6 +44,6 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0038](./0038-plan-editing-and-worktrees.md) | Plan Editing, Worktree Lifecycle, and Prompt Handoff | Accepted |
 | [0039](./0039-mcp-ui-inspection.md) | UI Inspection with Two MCP Servers | Accepted |
 | [0040](./0040-simplified-ui.md) | Simplified UI | Proposed |
-| [0041](./0041-github-dynamic-tabs.md) | GitHub dynamic tabs | Proposed |
-| [0042](./0042-settled-run-with-idle-subagent.md) | Settled run with an idle sub-agent | Proposed |
+| [0041](./0041-github-dynamic-tabs.md) | GitHub dynamic tabs | Accepted |
+| [0042](./0042-settled-run-with-idle-subagent.md) | Settled run with an idle sub-agent | Accepted |
 | [0043](./0043-github-pr-merge.md) | Merge a pull request from its GitHub tab | Proposed |

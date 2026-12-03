@@ -3,25 +3,25 @@ adr: ADR-0041
 decisions:
   D1:
     title: Browse and inspect GitHub issues and pull requests in a dynamic tab strip, one tab per item plus an on-demand list tab
-    state: proposed
+    state: accepted
     paths: ["src/features/github/**", "src/components/layout/RightPanel.tsx"]
     protected: false
     use_cases: ["GH-14", "GH-15"]
   D2:
     title: Open same-repository issue and pull request links from chat and sub-agent messages in a GitHub tab instead of the system browser
-    state: proposed
+    state: accepted
     paths: ["src/features/github/**", "src/components/markdown/**", "src-tauri/src/github/**"]
     protected: false
     use_cases: ["GH-16"]
   D3:
     title: Restore the open GitHub tabs of each session
-    state: proposed
+    state: accepted
     paths: ["src/features/github/**"]
     protected: false
     use_cases: ["GH-17"]
   D4:
     title: Give GitHub list and detail reads a 20 second deadline, keeping 5 seconds for status and git probes
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/github/**"]
     protected: false
     use_cases: ["GH-12"]

@@ -3,7 +3,7 @@ adr: ADR-0042
 decisions:
   D1:
     title: A direct run is settled once its primary task ended and no sub-agent is working; sub-agents idle in review do not lock the composer
-    state: proposed
+    state: accepted
     paths: ["src/features/session/composer.ts", "src-tauri/src/session/**", "src-tauri/src/runner/**"]
     protected: false
     use_cases: []
