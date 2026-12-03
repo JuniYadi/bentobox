@@ -92,3 +92,21 @@ fn project_lists_do_not_override_the_project_repository() {
         assert!(list_args(&defaults, kind, false, None, None, None).windows(2).any(|pair| pair == ["--repo", "owner/default"]));
     }
 }
+
+// [ADR-0043.D1] Each merge method maps to exactly one flag; anything else is rejected before gh runs.
+#[test]
+fn merge_args_map_each_method_to_one_flag() {
+    for (method, flag) in [("merge", "--merge"), ("squash", "--squash"), ("rebase", "--rebase")] {
+        assert_eq!(merge_args(7, method).unwrap(), ["pr", "merge", "7", flag]);
+    }
+    for bad in ["", "Squash", "squash --admin", "--delete-branch"] {
+        assert_eq!(merge_args(7, bad).unwrap_err(), "Unsupported merge method");
+    }
+}
+
+#[test]
+fn gh_merge_pr_rejects_unknown_method() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let res = rt.block_on(gh_merge_pr("/tmp".into(), 1, "fast-forward".into()));
+    assert_eq!(res.unwrap_err(), "Unsupported merge method");
+}

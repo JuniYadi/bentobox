@@ -3,13 +3,13 @@ adr: ADR-0043
 decisions:
   D1:
     title: Merge an open pull request from its tab with the merge, squash or rebase method, after an explicit confirmation
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/github/**", "src/features/github/**"]
     protected: false
     use_cases: ["GH-18", "GH-19"]
   D2:
     title: Offer only the merge methods the repository allows, and show what blocks a merge before the user confirms
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/github/**", "src/features/github/**"]
     protected: false
     use_cases: ["GH-20"]
