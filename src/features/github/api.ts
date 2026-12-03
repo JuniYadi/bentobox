@@ -183,3 +183,16 @@ export async function openGitHubUrl(url: string): Promise<void> {
     window.open(url, "_blank", "noopener,noreferrer");
   }
 }
+
+const repoNames = new Map<string, Promise<string>>();
+
+/** @adr ADR-0041.D2 */
+export function getGitHubRepoName(projectPath: string): Promise<string> {
+  let cached = repoNames.get(projectPath);
+  if (!cached) {
+    cached = invoke<string>("gh_repo_name", { projectPath });
+    repoNames.set(projectPath, cached);
+    cached.catch(() => { if (repoNames.get(projectPath) === cached) repoNames.delete(projectPath); });
+  }
+  return cached;
+}

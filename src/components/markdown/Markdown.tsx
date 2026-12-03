@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import hljs from "highlight.js";
+import { routeGitHubLink } from "../../features/github/links";
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const [copyError, setCopyError] = useState(false);
@@ -20,10 +21,15 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   </div>;
 }
 
+function openLink(href?: string) {
+  if (!href || !(href.startsWith("http://") || href.startsWith("https://") || href.startsWith("mailto:"))) return;
+  void routeGitHubLink(href).then((handled) => (handled ? undefined : openUrl(href))).catch(() => {});
+}
+
 /** @adr ADR-0034.D2 */
 export function Markdown({ source }: { source: string }) {
   return <article className="markdown break-words"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]} components={{
-    a: ({ href, children }) => <a href={href} onClick={(event) => { event.preventDefault(); if (href && (href.startsWith("http://") || href.startsWith("https://") || href.startsWith("mailto:"))) void openUrl(href).catch(() => {}); }} onAuxClick={(event) => { event.preventDefault(); if (href && (href.startsWith("http://") || href.startsWith("https://") || href.startsWith("mailto:"))) void openUrl(href).catch(() => {}); }} className="text-primary underline">{children}</a>,
+    a: ({ href, children }) => <a href={href} onClick={(event) => { event.preventDefault(); openLink(href); }} onAuxClick={(event) => { event.preventDefault(); openLink(href); }} className="text-primary underline">{children}</a>,
     pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
     img: () => null,
   }}>{source}</ReactMarkdown></article>;

@@ -487,6 +487,12 @@ impl Runner {
         Self::stop_control(&control)
     }
 
+    /// Stops sub-agents left idle in review by a plan that a new run just replaced.
+    /// @adr ADR-0010.D1
+    pub(crate) fn stop_idle(&self, session_id: i64, task_ids: &[String]) {
+        for task_id in task_ids { let _ = self.stop(session_id, task_id); }
+    }
+
     fn stop_control(control: &TaskControl) -> Result<(), String> {
         {
             let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;

@@ -478,3 +478,17 @@ test("[ADR-0040.D2] parsePlanCommand recognizes only the /plan command", () => {
   expect(parsePlanCommand("/planx foo")).toBeNull();
   expect(parsePlanCommand("please /plan this")).toBeNull();
 });
+
+test("[ADR-0040.D2] a failed main task with an idle sub-agent leaves the composer usable", () => {
+  const primary = buildOneTaskPlan("Main", "omp", false, "main")[0];
+  const sub = buildSubAgentTask("Question", "claude", false, "sub");
+  const stuck: Plan = { session_id: 1, revision: 1, phase: "Build", approved: true, estimated_tokens: null, tasks_started: true, tasks: [{ ...primary, status: "failed" }, { ...sub, status: "review" }] };
+  expect(settledDirectRun(stuck)).toBe(true);
+  expect(sendState({ text: "found the issue", harness: "omp", plan: stuck }).enabled).toBe(true);
+  const working: Plan = { ...stuck, tasks: [{ ...primary, status: "failed" }, { ...sub, status: "running" }] };
+  expect(settledDirectRun(working)).toBe(false);
+  expect(sendState({ text: "found the issue", harness: "omp", plan: working }).enabled).toBe(false);
+  const liveMain: Plan = { ...stuck, tasks: [{ ...primary, status: "review" }, { ...sub, status: "review" }] };
+  expect(settledDirectRun(liveMain)).toBe(false);
+  expect(settledDirectRun({ ...stuck, tasks: [{ ...primary, status: "queued" }, { ...sub, status: "review" }] })).toBe(false);
+});

@@ -1781,7 +1781,7 @@
           "label": "Start session"
         }
       ],
-      "notes": "U-M4, E5 (ADR-0026). Searchable/filterable list, issue and PR detail with body, labels, comments, checks, files; Start session from this.",
+      "notes": "U-M4, E5 (ADR-0026). Dynamic GitHub tabs with an on-demand list tab and item details; chat links activate matching items; tabs restore per session.",
       "features": [
         {
           "id": "GH-1",
@@ -1837,8 +1837,8 @@
         {
           "id": "GH-4",
           "title": "Select item and view detail navigation",
-          "trigger": "Click an issue or PR row in the list, or select '‹ GitHub' in panel header",
-          "behavior": "Open the selected issue or pull request in the right detail panel, or return to list view on narrow viewports.",
+          "trigger": "Click an issue or PR row in the list",
+          "behavior": "Open the selected issue or pull request in its own tab.",
           "states": [
             "loading: display detail loading skeleton while fetching full issue/PR payload",
             "empty: show placeholder 'Select an issue or pull request to inspect details'",
@@ -1846,8 +1846,8 @@
           ],
           "rules": [
             "Selected row maintains active highlight in the list",
-            "On viewports below 1024px, viewing detail replaces list panel; on wide viewports, both remain visible",
-            "Escape key returns focus from detail to active list row"
+            "superseded in navigation by ADR-0041.D1",
+            "Escape closes the prompt preview only"
           ],
           "data": "none yet: needs gh_get_issue_detail and gh_get_pr_detail in src-tauri/src/github/mod.rs; currently only number, title, state, url returned by listGitHubIssues / listGitHubPullRequests (src/features/github/api.ts)",
           "adr": "ADR-0036.D2"
@@ -1991,12 +1991,63 @@
             "loading: restore persisted filter preferences on mount"
           ],
           "rules": [
-            "Arrow up/down moves focus across list rows; Enter opens detail; Escape closes prompt preview or navigates back to list",
+            "Enter on a focused row opens its tab; arrow keys move row focus; Escape closes the prompt preview",
             "Persists last selected segment (Issues vs PRs) and state filter per project across app sessions"
           ],
           "data": "src/features/github/GitHubPanel.tsx",
           "adr": "ADR-0036.D4",
           "global": true
+        },
+        {
+          "id": "GH-14",
+          "title": "Open an issue or pull request in its own tab",
+          "trigger": "Click an issue or pull request row in the list",
+          "behavior": "Open the item in a new active tab; activate an existing item tab rather than duplicate it. Middle-click or ⌘/Ctrl-click opens it in the background.",
+          "states": [],
+          "rules": [
+            "Each issue or pull request has at most one tab",
+            "Item details load lazily on first activation and remain mounted thereafter"
+          ],
+          "data": "getGitHubDetail (src/features/github/api.ts)",
+          "adr": "ADR-0041.D1"
+        },
+        {
+          "id": "GH-15",
+          "title": "Browse the list from a `+` tab, and close, switch and reorder tabs with mouse and keyboard",
+          "trigger": "Select the `+` button or interact with a tab",
+          "behavior": "Open or focus the single list tab; close tabs, switch tabs, and reorder them using mouse or keyboard.",
+          "states": [],
+          "rules": [
+            "Closing the active tab activates its right neighbour, else its left one",
+            "With no tabs, show a Browse issues and pull requests action; Left/Right/Home/End move between tabs"
+          ],
+          "data": "listGitHubIssues, listGitHubPullRequests (src/features/github/api.ts)",
+          "adr": "ADR-0041.D1"
+        },
+        {
+          "id": "GH-16",
+          "title": "Open same-repository issue and pull request links from chat and sub-agent messages in a tab",
+          "trigger": "Select a same-repository GitHub issue or pull request link in a chat or sub-agent message",
+          "behavior": "Open or focus the item's tab, expand the panel, and leave the chat view; other links open in the system browser.",
+          "states": [],
+          "rules": [
+            "Only links to issues or pull requests in the active project's repository open in-app"
+          ],
+          "data": "getGitHubRepoName (src/features/github/api.ts); gh_repo_name (src-tauri/src/github/mod.rs)",
+          "adr": "ADR-0041.D2"
+        },
+        {
+          "id": "GH-17",
+          "title": "Restore the open GitHub tabs of a session",
+          "trigger": "Show a session or restart the app",
+          "behavior": "Restore the open tabs and active tab for that session.",
+          "states": [],
+          "rules": [
+            "Save tabs per session in localStorage under bentobox:github:tabs:<sessionId>",
+            "Closed tabs are not remembered; missing or corrupt storage yields no tabs"
+          ],
+          "data": "localStorage bentobox:github:tabs:<sessionId> (src/features/github/tabs.ts)",
+          "adr": "ADR-0041.D3"
         }
       ],
       "tag": "GH-01"

@@ -15,6 +15,7 @@ colors:
   success: "#22c55e"
   warning: "#f59e0b"
   danger: "#ef4444"
+  merged: "#a855f7"
 typography:
   font-sans: "'Geist', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif"
   font-mono: "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace"

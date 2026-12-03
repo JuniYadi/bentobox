@@ -392,7 +392,10 @@ impl Runner {
         let harnesses = self.runnable_harnesses()?;
         let reply = self.orchestrate(session_id, plan_prompt(&goal, &[], None, &harnesses)).await?;
         let tasks = parse_plan_reply(&reply, &[], &harnesses, self.default_worktree(session_id)?)?;
+        let idle = self.plan(session_id)?.filter(session::settled_direct_run).map(|plan| session::idle_subagents(&plan)).unwrap_or_default();
         let store = self.store.clone();
-        tauri::async_runtime::spawn_blocking(move || session::propose_with(&store, session_id, tasks, ProposeGuard::Fresh, Some(goal))).await.map_err(|error| error.to_string())?
+        let plan = tauri::async_runtime::spawn_blocking(move || session::propose_with(&store, session_id, tasks, ProposeGuard::Fresh, Some(goal))).await.map_err(|error| error.to_string())??;
+        self.stop_idle(session_id, &idle);
+        Ok(plan)
     }
 }

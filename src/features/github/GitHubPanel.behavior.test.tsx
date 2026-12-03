@@ -8,6 +8,7 @@ GlobalRegistrator.register();
 // React DOM detects browser event support at module initialization, so initialize it after the test DOM.
 const { createRoot } = await import("react-dom/client");
 const { GitHubPanel } = await import("./GitHubPanel");
+const { routeGitHubLink } = await import("./links");
 const { RightPanel } = await import("../../components/layout/RightPanel");
 
 const issue = { number: 42, title: "Example issue", state: "OPEN", url: "https://github.com/a/b/issues/42" };
@@ -37,6 +38,7 @@ function installIpc() {
     if (command === "settings_get_all") return settingsRequest();
     if (command === "gh_list_issues" || command === "gh_list_prs") { listCalls.push(args); return list(); }
     if (command === "gh_get_detail") { detailArgs = args; return detailRequest(); }
+    if (command === "gh_repo_name") return "a/b";
     if (command === "gh_workspace_status") return ["main", dirty];
     if (command === "list_worktrees") return worktrees;
     if (command === "remove_worktree") { removalArgs = args; throw new Error("worktree contains modified files"); }
@@ -48,7 +50,10 @@ function installIpc() {
 let container: HTMLDivElement;
 let root: Root;
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-async function render() { await act(async () => { root.render(<GitHubPanel projectPath="/repo" />); await flush(); }); }
+async function renderWith(element: React.ReactElement) { await act(async () => { root.render(element); await flush(); }); await click(container.querySelector('button[aria-label="New GitHub tab"]')!); }
+function tab(label: string) { const result = Array.from(container.querySelectorAll('[role="tab"]')).find((entry) => entry.textContent?.includes(label)); if (!result) throw new Error(`Tab not found: ${label}`); return result as HTMLElement; }
+const backToList = () => click(tab("GitHub"));
+async function render(open = true) { await act(async () => { root.render(<GitHubPanel projectPath="/repo" sessionId={1} />); await flush(); }); if (open) await click(container.querySelector('button[aria-label="New GitHub tab"]')!); }
 async function click(element: Element) { await act(async () => { (element as HTMLElement).click(); await flush(); }); }
 function button(text: string) { const result = Array.from(container.querySelectorAll("button")).find((entry) => entry.textContent?.includes(text)); if (!result) throw new Error(`Button not found: ${text}`); return result; }
 beforeEach(() => { localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; listCalls = []; settingsRequest = async () => ({}); actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
@@ -76,7 +81,7 @@ describe("GitHub panel behavior", () => {
     expect(listCalls[0]).toMatchObject({ state: "closed", assigned: true });
     await click(button("All"));
     await click(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
-    await act(async () => { root.unmount(); root = createRoot(container); root.render(<GitHubPanel projectPath="/repo" />); await flush(); });
+    await act(async () => { root.unmount(); root = createRoot(container); root.render(<GitHubPanel projectPath="/repo" sessionId={1} />); await flush(); });
     expect(listCalls[listCalls.length - 1]).toMatchObject({ state: "all", assigned: false });
   });
   test("[ADR-0030.D4] failed settings loading is visible and retry reloads before querying", async () => {
@@ -226,17 +231,25 @@ describe("GitHub panel behavior", () => {
     ]) {
       mergeable = value;
       await click(button(title));
-      const term = Array.from(container.querySelectorAll("dt")).find((element) => element.textContent === "Mergeable")!;
+      const term = Array.from(container.querySelectorAll('[role="tabpanel"]:not([hidden]) dt')).find((element) => element.textContent === "Mergeable")!;
       expect(term.nextElementSibling?.textContent).toBe(label);
       expect(term.nextElementSibling?.querySelector(`.${color}`)).not.toBeNull();
-      await click(container.querySelector('[aria-label="Back to GitHub list"]')!);
+      await backToList();
     }
+  });
+  test("[ADR-0036.D2] merged and closed pull requests do not show a mergeability row", async () => {
+    list = async () => [{ ...issue, number: 5, title: "Merged PR", state: "MERGED" }];
+    detailRequest = async () => ({ ...detail, number: 5, state: "MERGED", mergeable: "UNKNOWN", baseRefName: "main", headRefName: "fix/x" });
+    await render(); await click(button("PRs")); await click(button("Merged PR"));
+    const terms = Array.from(container.querySelectorAll('[role="tabpanel"]:not([hidden]) dt')).map((element) => element.textContent);
+    expect(terms).toContain("Branches");
+    expect(terms).not.toContain("Mergeable");
   });
   test("[ADR-0027.D4] review and resolve actions start sessions with actionable PR context", async () => {
     list = async () => [{ ...issue, title: "Example PR" }];
     detailRequest = async () => ({ ...detail, files: [{ path: "src/change.ts" }] });
     const prompts: string[] = [];
-    await act(async () => { root.render(<GitHubPanel projectPath="/repo" onStartSession={async (_title, prompt) => { prompts.push(prompt); }} />); await flush(); });
+    await renderWith(<GitHubPanel sessionId={1} projectPath="/repo" onStartSession={async (_title, prompt) => { prompts.push(prompt); }} />);
     await click(button("PRs")); await click(button("Example PR"));
     await click(button("Review with agent"));
     await click(button("Resolve with agent"));
@@ -245,13 +258,13 @@ describe("GitHub panel behavior", () => {
     expect(prompts[1]).toContain("review comments and failing checks");
   });
   test("[ADR-0036.D3] session failures appear in the detail banner", async () => {
-    await act(async () => { root.render(<GitHubPanel projectPath="/repo" onStartSession={async () => { throw new Error("session failed"); }} />); await flush(); });
+    await renderWith(<GitHubPanel sessionId={1} projectPath="/repo" onStartSession={async () => { throw new Error("session failed"); }} />);
     await click(button("Example issue")); await click(button("Start session from this"));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("session failed");
   });
   test("[ADR-0036.D3] starting an agent session is disabled without a project", async () => {
     let started = false;
-    await act(async () => { root.render(<GitHubPanel onStartSession={async () => { started = true; }} />); await flush(); });
+    await renderWith(<GitHubPanel sessionId={1} onStartSession={async () => { started = true; }} />);
     await click(button("Example issue"));
     expect(button("Start session from this").disabled).toBe(true);
     await click(button("Start session from this"));
@@ -259,7 +272,7 @@ describe("GitHub panel behavior", () => {
   });
   test("[ADR-0036.D3] use as prompt is disabled when the composer is unavailable", async () => {
     let used = false;
-    await act(async () => { root.render(<GitHubPanel projectPath="/repo" promptDisabled onUseAsPrompt={() => { used = true; }} />); await flush(); });
+    await renderWith(<GitHubPanel sessionId={1} projectPath="/repo" promptDisabled onUseAsPrompt={() => { used = true; }} />);
     await click(button("Example issue"));
     expect(button("Use as prompt").disabled).toBe(true);
     await click(button("Use as prompt"));
@@ -324,7 +337,7 @@ describe("GitHub panel behavior", () => {
     detailRequest = async () => ({ ...detail, isDraft: true });
     await render(); await click(button("PRs")); await click(button("Example PR"));
     await click(button("Ready for review"));
-    await click(container.querySelector('[aria-label="Back to GitHub list"]')!);
+    await backToList();
     list = async () => [{ ...issue, title: "Issue result" }];
     await click(button("Issues"));
     await act(async () => { finish(undefined); await flush(); });
@@ -344,12 +357,13 @@ describe("GitHub panel behavior", () => {
     let resolveOld!: (value: unknown) => void;
     detailRequest = () => new Promise((resolve) => { resolveOld = resolve; });
     await render(); await click(button("Example issue"));
-    await click(container.querySelector('[aria-label="Back to GitHub list"]')!);
+    await backToList();
     detailRequest = async () => ({ ...detail, number: 43, body: "New detail" });
     await click(button("Second issue"));
     await act(async () => { resolveOld(detail); await flush(); });
-    expect(container.textContent).toContain("New detail");
-    expect(container.textContent).not.toContain("description");
+    const active = container.querySelector('[role="tabpanel"]:not([hidden])')!;
+    expect(active.textContent).toContain("New detail");
+    expect(active.textContent).not.toContain("description");
   });
   test("[ADR-0036.D3] preview closes by button and Escape and links use opener", async () => {
     await render(); await click(button("Example issue")); await click(button("Preview prompt"));
@@ -365,7 +379,6 @@ describe("GitHub panel behavior", () => {
     expect(event.defaultPrevented).toBe(true); expect(opened).toEqual(["https://example.com"]);
     await click(button("Open in browser"));
     expect(opened).toEqual(["https://example.com", issue.url]);
-    expect(container.querySelector('[aria-label="Back to GitHub list"]')).toBeTruthy();
   });
   test("[ADR-0036.D4] arrows move row focus without opening detail or hijacking outside keys", async () => {
     list = async () => [issue, { ...issue, number: 43, title: "Second issue" }];
@@ -377,29 +390,79 @@ describe("GitHub panel behavior", () => {
     await act(async () => { first.dispatchEvent(down); });
     expect(down.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(second);
-    expect(container.querySelector('[aria-label="Back to GitHub list"]')).toBeNull();
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("GitHub");
     const outside = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
     document.body.dispatchEvent(outside);
     expect(outside.defaultPrevented).toBe(false);
   });
-  test("[ADR-0036.D4] Escape returns focus from detail to the selected row", async () => {
-    await render(); await click(button("Example issue"));
-    const back = container.querySelector<HTMLButtonElement>('[aria-label="Back to GitHub list"]')!;
-    back.focus();
-    await act(async () => { back.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await flush(); });
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(document.activeElement).toBe(button("Example issue"));
-  });
-  test("[ADR-0036.D4] project switches restore their own preferences and clear selection", async () => {
+  test("[ADR-0036.D4] project switches restore their own list preferences", async () => {
     localStorage.setItem("bentobox:github:/other:tab", "pr");
     localStorage.setItem("bentobox:github:/other:state", "closed");
-    await act(async () => { root.render(<RightPanel projectPath="/repo" />); await flush(); });
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]')!);
     await click(button("Example issue"));
-    await act(async () => { root.render(<RightPanel projectPath="/other" />); await flush(); });
-    expect(container.querySelector('[aria-label="Back to GitHub list"]')).toBeNull();
+    await act(async () => { root.render(<RightPanel projectPath="/other" sessionId={1} />); await flush(); });
+    await backToList();
     expect(button("PRs").getAttribute("aria-selected")).toBe("true");
     expect(localStorage.getItem("bentobox:github:/other:state")).toBe("closed");
     expect(localStorage.getItem("bentobox:github:/repo:tab")).toBe("issue");
+  });
+  test("[ADR-0041.D1] a row opens one tab; reopening focuses it and middle-click opens in the background", async () => {
+    list = async () => [issue, { ...issue, number: 43, title: "Second issue" }];
+    await render();
+    await click(button("Example issue"));
+    expect(container.querySelectorAll('[role="tab"]').length).toBe(2);
+    expect(tab("#42").getAttribute("aria-selected")).toBe("true");
+    await backToList();
+    await act(async () => { button("Second issue").dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true })); await flush(); });
+    expect(container.querySelectorAll('[role="tab"]').length).toBe(3);
+    expect(tab("GitHub").getAttribute("aria-selected")).toBe("true");
+    await click(button("Example issue"));
+    expect(container.querySelectorAll('[role="tab"]').length).toBe(3);
+    expect(tab("#42").getAttribute("aria-selected")).toBe("true");
+  });
+  test("[ADR-0027.D4] tab tint follows GitHub state: open, draft, merged, closed, conflict", async () => {
+    list = async () => [
+      { ...issue, number: 1, title: "Open PR" },
+      { ...issue, number: 2, title: "Draft PR", isDraft: true },
+      { ...issue, number: 3, title: "Merged PR", state: "MERGED" },
+      { ...issue, number: 4, title: "Closed PR", state: "CLOSED" },
+    ];
+    detailRequest = async () => { const n = (detailArgs as { number: number }).number; return { ...detail, number: n, state: ({ 3: "MERGED", 4: "CLOSED" } as Record<number, string>)[n] ?? "OPEN", isDraft: n === 2 }; };
+    await render(); await click(button("PRs"));
+    for (const title of ["Open PR", "Draft PR", "Merged PR", "Closed PR"]) await click(button(title));
+    const tone = (n: number) => tab(`PR #${n}`).parentElement?.getAttribute("data-tone");
+    expect([1, 2, 3, 4].map(tone)).toEqual(["success", "muted", "merged", "danger"]);
+    expect(tab("PR #1").textContent).toBe("PR #1");
+    expect(tab("PR #3").parentElement?.className).toContain("bg-merged");
+    await click(tab("GitHub"));
+    expect(button("Merged PR").querySelector(".bg-merged")).not.toBeNull();
+  });
+  test("[ADR-0041.D1] closing the last tab shows the empty state and + reopens one list tab", async () => {
+    await render();
+    await click(container.querySelector('button[aria-label="Close GitHub"]')!);
+    expect(container.textContent).toContain("No GitHub tabs open");
+    await click(container.querySelector('button[aria-label="New GitHub tab"]')!);
+    await click(container.querySelector('button[aria-label="New GitHub tab"]')!);
+    expect(container.querySelectorAll('[role="tab"]').length).toBe(1);
+  });
+  test("[ADR-0041.D2] same-repo links open a tab and others fall through", async () => {
+    let revealed = 0;
+    await act(async () => { root.render(<GitHubPanel projectPath="/repo" sessionId={1} onReveal={() => { revealed++; }} />); await flush(); });
+    let handled = false;
+    await act(async () => { handled = await routeGitHubLink("https://github.com/a/b/pull/9"); await flush(); });
+    expect(handled).toBe(true); expect(revealed).toBe(1);
+    expect(tab("#9")).toBeTruthy();
+    await act(async () => { handled = await routeGitHubLink("https://github.com/other/repo/pull/9"); });
+    expect(handled).toBe(false);
+    expect(container.querySelectorAll('[role="tab"]').length).toBe(1);
+  });
+  test("[ADR-0041.D3] tabs are restored for the same session only", async () => {
+    await render(); await click(button("Example issue"));
+    await act(async () => { root.unmount(); root = createRoot(container); root.render(<GitHubPanel projectPath="/repo" sessionId={1} />); await flush(); });
+    expect(tab("#42").getAttribute("aria-selected")).toBe("true");
+    await act(async () => { root.unmount(); root = createRoot(container); root.render(<GitHubPanel projectPath="/repo" sessionId={2} />); await flush(); });
+    expect(container.querySelectorAll('[role="tab"]').length).toBe(0);
   });
   test("[ADR-0036.D4] older list response cannot overwrite newer filter", async () => {
     let resolveOld!: (value: unknown) => void;

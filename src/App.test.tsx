@@ -329,15 +329,17 @@ test("[ADR-0029.D1] agent inspector toggle does not change the main panel prefer
   } finally { localStorage.removeItem("bentobox.rightCollapsed"); }
 });
 
-test("[ADR-0027.D4] returning from an agent preserves the selected GitHub tab and item", async () => {
+test("[ADR-0027.D4] returning from an agent preserves the open GitHub tabs and active item", async () => {
+  localStorage.clear();
   localStorage.setItem("bentobox.rightCollapsed", "false");
-  localStorage.removeItem("bentobox:github:/repo:tab");
   ghStatus = { installed: true, authenticated: true, username: "octocat", message: null };
   ghIssues = [{ number: 42, title: "Navigation PR", state: "OPEN", url: "https://github.com/org/repo/pull/42", createdAt: "2026-01-01", author: "alice", headRefName: "feature" }];
   ghIssueDetail = { number: 42, title: "Navigation PR", body: "Selected PR body", state: "OPEN", author: "alice", labels: [], assignees: [], milestone: null, comments: [], createdAt: "2026-01-01", url: "https://github.com/org/repo/pull/42", headRefName: "feature" };
   savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }, { ...plannedTasks(1).tasks[0], id: "sub-1", status: "running" }] };
   try {
     await mount();
+    await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
     await act(async () => { await flush(); });
     await click([...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "PRs"));
     await act(async () => { await flush(); });
@@ -867,6 +869,8 @@ test("[ADR-0038.D3] GitHub-created session applies project defaults for worktree
   try {
     await mount();
     await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Add auth provider"));
     await click(issueBtn);
     await act(async () => { await flush(); });
@@ -901,6 +905,8 @@ test("[ADR-0038.D3] GitHub-created session inherits global defaults when project
   try {
     await mount();
     await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Bug in parser"));
     await click(issueBtn);
     await act(async () => { await flush(); });
@@ -930,6 +936,8 @@ test("[ADR-0038.D3] GitHub-created session reports partial failure when default 
   localStorage.setItem("bentobox.rightCollapsed", "false");
   try {
     await mount();
+    await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Refactor API"));
     await click(issueBtn);
@@ -961,6 +969,8 @@ test("[ADR-0036.D3] GitHub session creation prefers default sub_agents team over
   try {
     await mount();
     await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("SubAgent intake"));
     await click(issueBtn);
     await act(async () => { await flush(); });
@@ -985,6 +995,8 @@ test("[ADR-0036.D3] GitHub session creation aborts before session_create on pref
   try {
     await mount();
     await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Unrunnable issue"));
     await click(issueBtn);
     await act(async () => { await flush(); });
@@ -1006,6 +1018,8 @@ test("[ADR-0036.D3] GitHub session creation is single-flight and surfaces busy e
   localStorage.setItem("bentobox.rightCollapsed", "false");
   try {
     await mount();
+    await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Single flight issue"));
     await click(issueBtn);
@@ -1035,6 +1049,8 @@ test("[ADR-0038.D3] GitHub session creation retains selected runnable harness wh
   localStorage.setItem("bentobox.rightCollapsed", "false");
   try {
     await mount();
+    await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Selected harness test"));
     await click(issueBtn);
