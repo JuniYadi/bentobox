@@ -176,16 +176,63 @@ jobs:
           tauriScript: bun run tauri
           args: --target ${{ matrix.target }}
           releaseId: ${{ github.event.release.id }}
-          uploadUpdaterJson: ${{ github.event_name == 'release' }}
+          # The manifest is written once, by the manifest job, never by a matrix job: builds finish
+          # seconds apart and a read-modify-write upload drops the entries of the other builds.
+          uploadUpdaterJson: false
           uploadWorkflowArtifacts: ${{ github.event_name == 'workflow_dispatch' }}
           retryAttempts: 1
 
   # @adr ADR-0013.D4
-  # Every matrix job downloads latest.json, adds its platform and uploads it again, so two jobs
-  # finishing together can drop each other's entry. Fail the run when the manifest is incomplete.
+  # One writer for latest.json: it reads the signatures every build uploaded and uploads the
+  # manifest once, so no build can overwrite another's entry.
+  manifest:
+    name: Assemble latest.json
+    needs: build
+    if: github.event_name == 'release' && github.event.release.tag_name != 'beta'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Download the updater signatures
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${TAG#v}"
+          mkdir -p updater
+          for asset in "bentobox_${version}_aarch64.app.tar.gz" "bentobox_${version}_x64.app.tar.gz" "bentobox_${version}_amd64.AppImage" "bentobox_${version}_x64-setup.exe"; do
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset.sig" --dir updater \
+              || { echo "::error::$asset.sig is missing from release $TAG"; exit 1; }
+          done
+
+      - name: Assemble and upload latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+          NOTES: ${{ github.event.release.body }}
+          PUB_DATE: ${{ github.event.release.published_at }}
+        run: |
+          bun scripts/latest-json.ts \
+            --version "${TAG#v}" \
+            --tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir updater \
+            --notes "$NOTES" \
+            --pub-date "$PUB_DATE" \
+            --out latest.json
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+  # @adr ADR-0013.D4
+  # Fail the run when the published manifest is not complete and signed for all four platforms.
   verify-updater-manifest:
     name: Verify latest.json is complete
-    needs: build
+    needs: manifest
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
@@ -203,7 +250,7 @@ jobs:
                 (if .version != $want then "version " + .version + " does not match tag " + $want else empty end) ]
             | join("; ")' latest.json)
           if [ -n "$problems" ]; then
-            echo "::error::latest.json is incomplete ($problems). Re-run the build job of the affected platform from the Actions UI; this check re-runs with it."
+            echo "::error::latest.json is incomplete ($problems). Re-run the Assemble latest.json job from the Actions UI; this check re-runs with it."
             exit 1
           fi
 

@@ -143,9 +143,10 @@ describe("[ADR-0013.D2][ADR-0013.D3] signing secrets exposure", () => {
     expect(build).toBe(Math.max(mac, windows) + 1);
   });
 
-  test("the workflow token is read-only by default and only the build job may write the release", () => {
+  test("the workflow token is read-only by default and only the build and manifest jobs may write the release", () => {
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(workflow.jobs.build.permissions).toEqual({ contents: "write" });
+    expect(workflow.jobs.manifest.permissions).toEqual({ contents: "write" });
     expect(workflow.jobs["verify-updater-manifest"].permissions).toBeUndefined();
   });
 
@@ -171,17 +172,37 @@ describe("[ADR-0013.D4] signed updates", () => {
     expect(permissions.filter((permission) => /^(updater|process):/.test(permission)).length).toBe(3);
   });
 
-  test("every build signs updater bundles with the private key, and only a release run uploads latest.json", () => {
+  test("every build signs updater bundles with the private key and leaves writing latest.json to the one manifest job", () => {
     const action = buildSteps.find((candidate) => String(candidate.uses).startsWith("tauri-apps/tauri-action"))!;
     expect(action.env.TAURI_SIGNING_PRIVATE_KEY).toBe("${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}");
     expect(action.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD).toBe("${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}");
-    expect(action.with.uploadUpdaterJson).toBe("${{ github.event_name == 'release' }}");
+    expect(action.with.uploadUpdaterJson).toBe(false);
   });
 
   test("both plugins are desktop-only dependencies", () => {
     const cargo = Bun.TOML.parse(read("src-tauri/Cargo.toml")) as Record<string, any>;
     const desktop = cargo.target['cfg(any(target_os = "macos", windows, target_os = "linux"))'].dependencies;
     expect(Object.keys(desktop).sort()).toEqual(["tauri-plugin-process", "tauri-plugin-updater"]);
+  });
+});
+
+describe("[ADR-0013.D4] latest.json writer", () => {
+  const job = workflow.jobs.manifest;
+
+  test("one job assembles the manifest after every build, and only for a published non-beta release", () => {
+    expect(job.needs).toBe("build");
+    expect(job.if).toBe("github.event_name == 'release' && github.event.release.tag_name != 'beta'");
+    expect(job.steps.some((step: Record<string, any>) => /scripts\/latest-json\.ts/.test(String(step.run)))).toBe(true);
+    expect(workflow.jobs["verify-updater-manifest"].needs).toBe("manifest");
+  });
+
+  test("no other job uploads latest.json to the release, so a build finishing late cannot drop another build's entry", () => {
+    const writers = Object.entries(workflow.jobs)
+      .filter(([, candidate]: [string, any]) =>
+        candidate.steps?.some((step: Record<string, any>) => /gh release upload\s+"\$TAG"\s+latest\.json/.test(String(step.run ?? ""))),
+      )
+      .map(([name]) => name);
+    expect(writers).toEqual(["manifest"]);
   });
 });
 
@@ -213,8 +234,8 @@ describe("[ADR-0013.D4] latest.json verification job", () => {
     return { exitCode: result.exitCode, stdout: result.stdout.toString() };
   }
 
-  test("runs only for releases, after every build job", () => {
-    expect(job.needs).toBe("build");
+  test("runs only for releases, after the manifest job", () => {
+    expect(job.needs).toBe("manifest");
     expect(job.if).toBe("github.event_name == 'release'");
   });
 
