@@ -42,6 +42,8 @@ import { ProjectSettingsPopover } from "./features/settings/ProjectSettingsPopov
 import { projectSettingsGet } from "./features/settings/api";
 import { handoffDispatch } from "./features/session/api";
 import type { HandoffSelection } from "./features/handoff/HandoffModal";
+import { UpdateDialog } from "./features/updater/UpdateDialog";
+import { useBackgroundUpdateCheck } from "./features/updater/useBackgroundUpdateCheck";
 
 
 const version = packageJson.version;
@@ -124,6 +126,7 @@ export function applyRecentTitles<T extends { id: number; title: string }>(items
 
 /** @adr ADR-0016.D2 */
 export default function App() {
+  const updates = useBackgroundUpdateCheck();
   const [projects, setProjects] = useState<Project[]>([]);
   const [tree, setTree] = useState<Record<number, ProjectSession[]>>({});
   const [unassigned, setUnassigned] = useState<ProjectSession[]>([]);
@@ -1050,7 +1053,7 @@ export default function App() {
               : view.kind === "worktree-diff" && activeSessionId === view.sessionId ? <WorktreeDiffView repoPath={view.repoPath} sessionId={view.sessionId} taskId={view.taskId} baseBranch={view.baseBranch} onBack={() => { focusWorktreeOnReturn.current = true; setView({ kind: "main" }); }} />
               : view.kind === "agent" && activeSession && activePlan && activeTask ? <div className="relative flex min-h-0 flex-1"><AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /><Button type="button" variant="ghost" size="icon" className="absolute right-4 top-2 size-7" aria-label={agentRightCollapsed ? "Show agent inspector" : "Hide agent inspector"} aria-expanded={!agentRightCollapsed} onClick={() => setAgentRightCollapsed((collapsed) => !collapsed)}><PanelRight className="size-4" /></Button></div>
               : <>
-                <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
+                <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} onUpdateClick={updates.available ? updates.openDialog : undefined} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
                 <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
               </>}
@@ -1061,6 +1064,7 @@ export default function App() {
           <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
         </SidebarProvider>
         <StatusBar selectedSessionId={activeSessionId} />
+        <UpdateDialog update={updates.available} open={updates.dialogOpen} installing={updates.installing} progress={updates.progress} error={updates.installError} onInstall={() => void updates.install()} onLater={updates.later} onSkip={updates.skip} />
         <AlertDialog open={stopCandidate !== null} onOpenChange={(open) => { if (!open && !stoppingRef.current) setStopCandidate(null); }}>
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Stop this agent?</AlertDialogTitle><AlertDialogDescription>The current run will stop. Completed work remains saved.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={stoppingTaskId !== null}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={stoppingTaskId !== null} onClick={() => void confirmStopChatTask()}>Stop agent</Button></AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
@@ -1109,6 +1113,7 @@ export function TopBar({
   teams,
   refreshToken,
   onViewDiff,
+  onUpdateClick,
 }: {
   session: Session | null;
   plan: Plan | null;
@@ -1121,6 +1126,7 @@ export function TopBar({
   teams?: Team[];
   refreshToken?: number;
   onViewDiff?: (taskId: string, baseBranch: string) => void;
+  onUpdateClick?: () => void;
 }) {
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1147,6 +1153,7 @@ export function TopBar({
       {!session?.optInWorktree && branch && <span className="ml-2 inline-flex items-center gap-1 rounded border px-2 py-1 text-xs"><GitBranch className="size-3" /><span className="font-mono">{branch}</span></span>}
 
       <div className="ml-auto flex items-center gap-2">
+        {onUpdateClick && <Button variant="outline" size="sm" onClick={onUpdateClick}>Update available</Button>}
         {/* Top-bar worktree popover (WT-2) */}
         <WorktreePopover
           sessionId={session?.id}

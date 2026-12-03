@@ -1,8 +1,10 @@
 import type { Update } from "@tauri-apps/plugin-updater";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Progress } from "../../components/ui/progress";
+import { Switch } from "../../components/ui/switch";
+import { settingsGet, settingsSet } from "../settings/api";
 import { checkForUpdate, installUpdate, type DownloadProgress } from "./api";
 
 type State =
@@ -16,7 +18,20 @@ type State =
 /** @adr ADR-0013.D4 */
 export function UpdatesSection() {
   const [state, setState] = useState<State>({ phase: "idle" });
+  const [auto, setAuto] = useState(true);
+  const [autoError, setAutoError] = useState<string | null>(null);
   const busy = state.phase === "checking" || state.phase === "installing";
+
+  useEffect(() => {
+    let active = true;
+    settingsGet("general.auto_check_updates").then((value) => { if (active && value === false) setAuto(false); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  async function saveAuto(value: boolean) {
+    try { await settingsSet("general.auto_check_updates", value); setAuto(value); setAutoError(null); }
+    catch (error) { setAutoError(error instanceof Error ? error.message : String(error)); }
+  }
 
   async function handleCheck() {
     setState({ phase: "checking" });
@@ -42,7 +57,11 @@ export function UpdatesSection() {
   return (
     <section aria-label="Updates">
       <h2 className="mb-2 font-medium">App updates</h2>
-      <p className="mb-4 text-sm text-muted-foreground">BentoBox checks for updates only when you ask. Every update is verified against the signing key built into this version before it installs.</p>
+      <p className="mb-4 text-sm text-muted-foreground">When automatic checks are on, BentoBox checks for updates in the background when it starts and at most once a day, and asks before installing anything. It never installs an update without your consent. Every update is verified against the signing key built into this version before it installs.</p>
+      <label className="mb-4 flex items-center justify-between gap-4 text-sm">Check for updates automatically
+        <Switch aria-label="Check for updates automatically" checked={auto} onCheckedChange={(value) => void saveAuto(value)} />
+      </label>
+      {autoError && <p role="alert" className="mb-4 text-sm text-destructive">Could not save the setting: {autoError}</p>}
       <Card className="shadow-none">
         <CardContent className="space-y-3">
           <p>{state.phase === "idle" && "No check has run yet."}

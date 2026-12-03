@@ -5,14 +5,13 @@
 // @adr ADR-0030.D4
 // @adr ADR-0027.D2
 // @adr ADR-0028.D4
+// @adr ADR-0013.D6
 use crate::db::Store;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use tauri::State;
 
-// Boolean remains available for typed preferences defined by future decisions.
-#[allow(dead_code)]
 #[derive(Clone, Copy)]
 enum SettingType { Boolean, String }
 
@@ -51,6 +50,9 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "routing.auto_approve_max_tasks", value_type: SettingType::String },
     SettingDef { key: "routing.auto_approve_max_files", value_type: SettingType::String },
     SettingDef { key: "general.update_channel", value_type: SettingType::String },
+    SettingDef { key: "general.auto_check_updates", value_type: SettingType::Boolean },
+    SettingDef { key: "general.update_last_check", value_type: SettingType::String },
+    SettingDef { key: "general.update_skipped_version", value_type: SettingType::String },
     SettingDef { key: "harness.claude.concurrency", value_type: SettingType::String },
     SettingDef { key: "harness.codex.concurrency", value_type: SettingType::String },
     SettingDef { key: "harness.omp.concurrency", value_type: SettingType::String },
@@ -182,6 +184,8 @@ impl Store {
             "general.editor" => value.as_str().is_some_and(crate::workspace::valid_editor_setting),
             "routing.auto_approve_max_tasks" | "routing.auto_approve_max_files" => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),
             "general.update_channel" => matches!(value.as_str(), Some("stable" | "beta")),
+            "general.update_last_check" => value.as_str().is_some_and(|s| s.len() <= 64 && (s.parse::<u64>().is_ok() || regex::Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$").unwrap().is_match(s))),
+            "general.update_skipped_version" => value.as_str().is_some_and(|s| s.len() <= 64 && (s.is_empty() || regex::Regex::new(r"^[vV]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$").unwrap().is_match(s))),
             key if key.starts_with("harness.") && key.ends_with(".concurrency") => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),
             "worktrees.base_directory" => value.as_str().is_some_and(|s| !s.contains('\0') && s.len() <= 4096 && (s.is_empty() || std::path::Path::new(s).is_absolute())),
             "worktrees.max_parallel" => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),

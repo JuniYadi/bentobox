@@ -146,6 +146,23 @@ fn activity_setting_validates_boolean() {
     assert!(store.setting_set_with(REGISTRY, "general.show_activity", &json!(true)).is_err(), "the duplicate key is no longer registered");
 }
 
+// [ADR-0013.D6] Update preferences are typed and bounded before persistence.
+#[test]
+fn update_preferences_validate_values() {
+    let store = Store::open(":memory:").unwrap();
+    assert_eq!(store.setting_value("general.auto_check_updates").unwrap(), None);
+    for (key, values) in [
+        ("general.auto_check_updates", vec![json!(true), json!(false)]),
+        ("general.update_last_check", vec![json!("1735689600000"), json!("2025-01-01T00:00:00.000Z")]),
+        ("general.update_skipped_version", vec![json!(""), json!("1.2.3-beta.1+build")]),
+    ] {
+        for value in values { store.setting_set(key, &value).unwrap(); assert_eq!(store.setting_value(key).unwrap(), Some(value)); }
+    }
+    for (key, value) in [("general.auto_check_updates", json!("false")), ("general.update_last_check", json!("yesterday")), ("general.update_last_check", json!("9".repeat(65))), ("general.update_skipped_version", json!("not a version")), ("general.update_skipped_version", json!(format!("1.2.3-{}", "a".repeat(65)))), ("general.update_skipped_version", json!(false))] {
+        assert!(store.setting_set(key, &value).is_err());
+    }
+}
+
 #[test]
 fn project_settings_roundtrip() { // [ADR-0038.D3]
     let store = Store::open(":memory:").unwrap();

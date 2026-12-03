@@ -31,6 +31,12 @@ decisions:
     paths: [".github/dependabot.yml", ".github/workflows/**"]
     protected: false
     use_cases: []
+  D6:
+    title: Check for updates in the background and prompt the user, never installing without consent
+    state: accepted
+    paths: ["src/features/updater/**", "src/features/settings/**", "src/App.tsx", "src-tauri/src/settings/**"]
+    protected: false
+    use_cases: []
 ---
 
 # ADR-0013: Release Build and Distribution Pipeline
@@ -48,6 +54,8 @@ D3: Windows `.msi`/`.exe` installers are Authenticode-signed (a certificate or A
 D4: The app ships `tauri-plugin-updater`, with a minisign public key in `tauri.conf.json`. The release workflow signs the bundles with `TAURI_SIGNING_PRIVATE_KEY` and uploads `latest.json` (`uploadUpdaterJson`). The app checks for updates only after the user agrees, matching PRD §4.7's opt-in rule.
 
 D5: `.github/dependabot.yml` checks the `github-actions` ecosystem weekly, so action versions such as `actions/checkout` stay current through reviewed PRs instead of manual bumps.
+
+D6: **BentoBox checks for updates in the background and asks the user before installing.** This supersedes only the sentence in D4, "The app checks for updates only after the user agrees". Signature verification, the minisign key, and the rule that an install is refused while agent tasks run are unchanged, and nothing is ever downloaded or installed without the user choosing **Install and restart**. The setting `general.auto_check_updates` (default on) controls it and has a toggle in Settings, Updates. The check runs once shortly after launch and then at most once every 24 hours while the app is open, on the selected update channel; it makes one request to the release `latest.json` and nothing else. When a newer version exists, a dialog shows the version and release notes with **Install and restart**, **Later** (hide until the next launch) and **Skip this version** (hide that version until a newer one appears; a manual check still shows it). After Later, a small "Update available" button stays in the top bar and reopens the dialog. A failed background check is silent; a manual check still shows its error. The Updates block that was duplicated in the General settings tab is removed, so the Updates tab is the only place for it. The installed version is the one compiled into the app binary; the app stores only the last check time and the skipped version in settings.
 
 ## Considered Options
 - **Manual local builds per OS**: not reproducible, needs three machines, no provenance.

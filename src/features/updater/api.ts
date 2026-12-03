@@ -12,7 +12,7 @@ export interface DownloadProgress {
   total: number | null;
 }
 
-/** Asks the release-hosted latest.json whether a newer signed build exists. Only called on a user action. @adr ADR-0013.D4 */
+/** Asks the release-hosted latest.json whether a newer signed build exists, on the selected update channel. Called by the background check (ADR-0013.D6) and by the manual check in Settings. @adr ADR-0013.D4 */
 export async function checkForUpdate(): Promise<UpdateCheck> {
   const channel = await settingsGet("general.update_channel");
   const metadata = channel === "beta" ? await invoke<{ rid: number; currentVersion: string; version: string; body?: string; rawJson: Record<string, unknown> } | null>("updater_check_beta") : null;
