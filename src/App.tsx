@@ -20,8 +20,8 @@ import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
 import { Onboarding } from "./features/project/Onboarding";
-import { approvePlan, cancelPlan, createSession, getPlan, listSessions, planGoal, rejectPlan, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, startDirectRun } from "./features/session/api";
-import { buildOneTaskPlan, getComposerHarnessOptions, parsePlanCommand, resolveSendRoute, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute } from "./features/session/composer";
+import { approvePlan, cancelPlan, createSession, getPlan, listSessions, planGoal, rejectPlan, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, spawnSubAgent, startDirectRun } from "./features/session/api";
+import { buildOneTaskPlan, buildSubAgentPrompt, buildSubAgentTask, getComposerHarnessOptions, parsePlanCommand, primaryTasks, resolveSendRoute, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute, type ResolvedSendRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
 import { agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
@@ -32,7 +32,7 @@ import { SettingsView } from "./features/settings/SettingsView";
 import type { Plan, Session } from "./features/session/types";
 import { teamsList, type Team } from "./features/teams/api";
 import { settingsGet, settingsSet } from "./features/settings/api";
-import { parseInlineRoute } from "./features/routing/parser";
+import { formatInlineRoute, parseInlineRoute, type InlineRoute } from "./features/routing/parser";
 import { applyPickerSelection, type ModelTarget } from "./features/picker/selection";
 import { getGitHubWorkspaceStatus } from "./features/github/api";
 import packageJson from "../package.json";
@@ -271,7 +271,7 @@ export default function App() {
   const activeProject = projects.find((project) => project.id === activeSessionProjectId);
   const chatScrollRef = useRef<HTMLElement>(null);
   const activePlan = plan?.session_id === activeSessionId ? plan : null;
-  const promptDisabled = !activeSession || !sendState({ text: "prompt", harness: selectedHarness ?? (activeSession.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan: activePlan }).enabled || !!activePlan?.tasks.some((task) => task.status === "running");
+  const promptDisabled = !activeSession || !sendState({ text: "prompt", harness: selectedHarness ?? (activeSession.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan: activePlan }).enabled || primaryTasks(activePlan).some((task) => task.status === "running");
   const activeTask = view.kind === "agent" ? activePlan?.tasks.find((task) => task.id === view.taskId) : undefined;
   const effectiveRightCollapsed = view.kind === "agent" ? agentRightCollapsed : rightCollapsed;
   const widths = regionWidths(windowWidth, { leftFraction, rightFraction, leftCollapsed, rightCollapsed: effectiveRightCollapsed });
@@ -698,7 +698,7 @@ export default function App() {
       const fallbackHarness = detectedHarnesses.find((item) => item.capabilities.transport.toLowerCase() === "acp" && item.runnable)?.capabilities.harness_id ?? null;
       const targetHarness = defaultHarness ?? runnableSelectedHarness ?? fallbackHarness;
       if (runnableHarnesses.length === 0 && !defaultTeam) throw new Error("No runnable harness is available.");
-      const decision = resolveSendRoute({ route: null, taskStatus: undefined, selectedHarness: targetHarness, sessionTeam: defaultTeam, sessionModel: defaultModel, teams: currentTeams, runnableHarnesses, unavailableAction: "ask" });
+      const decision = resolveSendRoute({ route: null, selectedHarness: targetHarness, sessionTeam: defaultTeam, sessionModel: defaultModel, teams: currentTeams, runnableHarnesses, unavailableAction: "ask" });
       if (!decision.harness) throw new Error("No runnable harness is available.");
       const state = sendState({ text: promptText, harness: decision.harness, plan: null });
       if (!state.enabled) throw new Error(state.reason ?? "Cannot start session");
@@ -841,7 +841,8 @@ export default function App() {
   async function handlePickerSelection(harnessId: string, modelId: ModelTarget, effort: string | null) {
     if (!activeSession) return;
     try {
-      const task = activePlan?.tasks.length === 1 ? activePlan.tasks[0] : null;
+      const primary = primaryTasks(activePlan);
+      const task = primary.length === 1 ? primary[0] : null;
       const live = task && (task.status === "running" || task.status === "review") && harnessId === selectedHarness;
       await applyPickerSelection(
         { harness: selectedHarness, model: activeSession.model, effort: activeSession.effort },
@@ -898,38 +899,80 @@ export default function App() {
     const parsed = parseInlineRoute(prompt, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
     if (parsed.error) { setRouteError(parsed.error); return; }
     if (!parsed.promptText.trim()) { setRouteError("Describe a goal for the agent."); return; }
-    const task = activePlan?.tasks.length === 1 ? activePlan.tasks[0] : null;
+    const primary = primaryTasks(activePlan);
+    const task = primary.length === 1 ? primary[0] : null;
     const generation = planGeneration.current;
     setSessionSubmitting(activeSession.id, true);
     try {
       const runnableHarnesses = getComposerHarnessOptions(detectedHarnesses).filter((item) => item.runnable).map((item) => item.harnessId);
+      const labelled = (route: InlineRoute | null, message: string) => route && parsed.routes.length > 1 ? `${formatInlineRoute(route)}: ${message}` : message;
       let unavailableAction: "ask" | "fallback" = "ask";
-      if (parsed.route?.kind === "harness" && !runnableHarnesses.includes(parsed.route.harness) && task?.status !== "running" && task?.status !== "review") {
+      if (parsed.routes.some((route) => route.kind === "harness" && !runnableHarnesses.includes(route.harness))) {
         const setting = await settingsGet("routing.unavailable_action").catch(() => null);
         if (activeSessionIdRef.current !== activeSession.id) return;
         if (setting === "fallback") unavailableAction = "fallback";
       }
-      const decision = resolveSendRoute({ route: parsed.route, taskStatus: task?.status, selectedHarness, sessionTeam: activeSession.team, sessionModel: activeSession.model, teams, runnableHarnesses, unavailableAction });
-      if (decision.error !== null) { setRouteError(decision.error); return; }
-      if (parsed.route?.kind === "harness" && decision.pinned) {
-        let catalog = modelCatalogs[parsed.route.harness];
-        if (!catalog || catalog === "loading" || catalog === "error") {
-          const catalogVersion = catalogGeneration.current;
-          catalog = await fetchCatalog(parsed.route.harness);
-          if (activeSessionIdRef.current !== activeSession.id) return;
-          if (catalogVersion !== catalogGeneration.current) { setRouteError("Harness settings changed while loading models. Please send again."); return; }
+      const routeList: (InlineRoute | null)[] = parsed.routes.length > 0 ? parsed.routes : [null];
+      const resolved: { route: InlineRoute | null; decision: ResolvedSendRoute }[] = [];
+      const fetchedCatalogs: Partial<Record<string, ModelCatalog | "error">> = {};
+      for (const route of routeList) {
+        const decision = resolveSendRoute({ route, selectedHarness, sessionTeam: activeSession.team, sessionModel: activeSession.model, teams, runnableHarnesses, unavailableAction });
+        if (decision.error !== null) { setRouteError(labelled(route, decision.error)); return; }
+        if (route?.kind === "harness" && decision.pinned) {
+          let catalog: ModelCatalog | "loading" | "error" | undefined = fetchedCatalogs[route.harness] ?? modelCatalogs[route.harness];
+          if (!catalog || catalog === "loading" || catalog === "error") {
+            const catalogVersion = catalogGeneration.current;
+            catalog = await fetchCatalog(route.harness);
+            if (activeSessionIdRef.current !== activeSession.id) return;
+            if (catalogVersion !== catalogGeneration.current) { setRouteError("Harness settings changed while loading models. Please send again."); return; }
+            fetchedCatalogs[route.harness] = catalog;
+          }
+          const validation = validateHarnessRoute(route, catalog);
+          if (validation) { setRouteError(labelled(route, validation)); return; }
         }
-        const validation = validateHarnessRoute(parsed.route, catalog);
-        if (validation) { setRouteError(validation); return; }
+        resolved.push({ route, decision });
       }
-      const state = sendState({ text: parsed.promptText, harness: decision.harness, plan: activePlan });
-      if (!state.enabled) { setRouteError(state.reason); return; }
-      if (task && (task.status === "running" || task.status === "review")) {
+      const spawning = Boolean(parsed.routes.length > 0 && task && activePlan?.approved && (activePlan.phase === "Approve" || activePlan.phase === "Build" || activePlan.phase === "Review"));
+      const state = sendState({ text: parsed.promptText, harness: resolved[0].decision.harness, plan: activePlan });
+      if (!spawning && !state.enabled) { setRouteError(state.reason); return; }
+      const worktree = activeProject?.isGit !== false && activeSession.optInWorktree;
+      const subAgentTask = ({ route, decision }: (typeof resolved)[number], index: number) => buildSubAgentTask(parsed.promptText, decision.harness, worktree, `${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 8)}`, decision.model, route?.kind === "harness" && decision.pinned ? route.effort : undefined);
+      if (spawning && task) {
+        const history: DbEvent[] = [];
+        let afterId = 0;
+        try {
+          for (;;) {
+            const page = await dbEvents(activeSession.id, afterId, 200);
+            history.push(...page);
+            if (page.length < 200) break;
+            afterId = page[page.length - 1].id;
+          }
+        } catch {
+          if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setRouteError("Could not load chat history for the sub-agent.");
+          return;
+        }
+        if (activeSessionIdRef.current !== activeSession.id || planGeneration.current !== generation) return;
+        const subPrompt = buildSubAgentPrompt(history, task.id, parsed.promptText);
+        let updated: Plan | null = null;
+        for (const [index, entry] of resolved.entries()) {
+          const subTask = subAgentTask(entry, index);
+          subTask.prompt = subPrompt;
+          updated = await spawnSubAgent(activeSession.id, subTask);
+        }
+        if (updated && activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
+      } else if (task && (task.status === "running" || task.status === "review")) {
         await runnerSend(activeSession.id, task.id, parsed.promptText);
       } else {
         const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        const tasks = buildOneTaskPlan(parsed.promptText, decision.harness, activeProject?.isGit !== false && activeSession.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(parsed.route?.kind === "harness" && decision.pinned ? { effort: parsed.route.effort } : {}) });
+        const [{ route, decision }, ...rest] = resolved;
+        const tasks = buildOneTaskPlan(parsed.promptText, decision.harness, worktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(route?.kind === "harness" && decision.pinned ? { effort: route.effort } : {}) });
         await startDirectRun(activeSession.id, tasks);
+        const subPrompt = buildSubAgentPrompt([], tasks[0].id, parsed.promptText);
+        for (const [index, entry] of rest.entries()) {
+          const subTask = subAgentTask(entry, index + 1);
+          subTask.prompt = subPrompt;
+          await spawnSubAgent(activeSession.id, subTask);
+        }
         const updated = await getPlan(activeSession.id);
         if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
         void reloadProjects().catch(() => {});
@@ -948,7 +991,7 @@ export default function App() {
     if (!goal) { setRouteError("Describe a goal for the agent."); return; }
     const parsed = parseInlineRoute(goal, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
     if (parsed.error) { setRouteError(parsed.error); return; }
-    if (parsed.route) { setRouteError("Inline routing is not supported when creating a plan."); return; }
+    if (parsed.routes.length > 0) { setRouteError("Inline routing is not supported when creating a plan."); return; }
     const sessionId = activeSession.id;
     const sentPrompt = prompt;
     setSessionSubmitting(sessionId, true);

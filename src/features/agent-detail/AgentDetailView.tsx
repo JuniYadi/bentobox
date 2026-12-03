@@ -126,7 +126,7 @@ export function AgentDetailView({
           <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
             <span className="truncate">{projectName}</span>
             <ChevronRight className="size-3 shrink-0" />
-            <span className="truncate">{sessionTitle}</span>
+            <button type="button" className="truncate hover:text-foreground" onClick={onBack}>{sessionTitle}</button>
             <ChevronRight className="size-3 shrink-0" />
             <span className="truncate font-medium text-foreground">{agentLabel}</span>
           </nav>

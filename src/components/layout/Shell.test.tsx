@@ -162,10 +162,26 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
     expect(html).toContain("Question");
     expect(html).toContain("Answer");
-    expect(html).toContain("Used 1 tool");
+    expect(html).toContain("Ran 1 tool");
     expect(html).not.toContain("tool_call");
     expect(html).not.toContain("Permission required");
-    expect(html).toContain("Open agent");
+    expect(html).not.toContain("Open agent");
+  });
+
+  test("[ADR-0012.D3] sub-agent events stay out of the primary conversation and controls", () => {
+    const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+    const task = { id: "main", title: "Main", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
+    const sub = { ...task, id: "sub-1", title: "Sub-agent task", harness: "codex" };
+    const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task, sub] };
+    const event = (id: number, kind: string, payload: DbEvent["payload"]): DbEvent => ({ id, session_id: 1, task_id: null, kind, payload, created_at: "2026-11-28" });
+    const events = [event(1, "agent_message", { plan_task_id: "main", text: "Main answer" }), event(2, "agent_message", { plan_task_id: "sub-1", text: "Private sub-agent answer" }), event(3, "permission_request", { plan_task_id: "sub-1", request_id: "sub-request" }), event(4, "session_modes", { plan_task_id: "sub-1", current: "private", available: [{ id: "private", name: "Private mode" }, { id: "other", name: "Other mode" }] })];
+    const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} selectedHarness="omp" /></TooltipProvider>);
+    expect(html).toContain("Main answer");
+    expect(html).not.toContain("Private sub-agent answer");
+    expect(html).not.toContain("Permission required");
+    expect(html).not.toContain("Private mode");
+    expect(html).toContain("Sub-agent task");
+    expect(html.match(/>Open agent<\/button>/g)).toHaveLength(1);
   });
 
   test("[ADR-0040.D2] disables worktree isolation for a non-git project", async () => {
@@ -302,7 +318,7 @@ test("[ADR-0018.D4] renders flushed agent messages in order and shows working st
   ];
   const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
   expect(html.indexOf("Hello ")).toBeLessThan(html.indexOf("world"));
-  expect(html).toContain("Agent working…");
+  expect(html).toContain("Running read...");
   expect(html).not.toContain("tool_call");
 });
 
@@ -315,7 +331,7 @@ test("[ADR-0018.D4] keeps agent replies on opposite sides of a user message sepa
   const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
   expect(html.indexOf("First reply")).toBeLessThan(html.indexOf("Follow up"));
   expect(html.indexOf("Follow up")).toBeLessThan(html.indexOf("Second reply"));
-  expect(html).not.toContain("Agent working…");
+  expect(html).not.toContain("Thinking...");
 });
 
 test("[ADR-0018.D2] running and review chats offer Stop, Send and pending permission controls", async () => {
@@ -329,17 +345,17 @@ test("[ADR-0018.D2] running and review chats offer Stop, Send and pending permis
     const element = <Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Follow up" onPromptChange={() => {}} error={null} loading={false} selectedHarness="omp" onStop={onStop} onPermission={onPermission} />;
     if (!root) await renderChat(element); else await React.act(async () => root!.render(<TooltipProvider>{element}</TooltipProvider>));
     const stop = [...host.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Stop");
-    expect(Boolean(stop)).toBe(status !== "completed");
-    if (status !== "completed") {
+    expect(Boolean(stop)).toBe(status === "running");
+    if (status === "running") {
       expect(button("Allow").disabled).toBe(false);
       expect(button("Deny").disabled).toBe(false);
       await React.act(async () => { stop!.click(); button("Allow").click(); button("Deny").click(); });
-      expect(Boolean(host.querySelector('button[aria-label="Send"]'))).toBe(status === "review");
+      expect(host.querySelector('button[aria-label="Send"]')).not.toBeNull();
     }
   }
-  expect(onStop).toHaveBeenCalledTimes(2);
+  expect(onStop).toHaveBeenCalledTimes(1);
   expect(onStop).toHaveBeenCalledWith("t1");
-  expect(onPermission).toHaveBeenCalledTimes(4);
+  expect(onPermission).toHaveBeenCalledTimes(2);
   expect(onPermission).toHaveBeenCalledWith("t1", "r1", "allow");
   expect(onPermission).toHaveBeenCalledWith("t1", "r1", "deny");
 });
@@ -417,7 +433,7 @@ test("[ADR-0021.D2] the disabled reason is visually hidden for the empty prompt"
   expect(noHarnessHtml).toContain('class="px-3 text-xs text-muted-foreground">Select an ACP harness to run this goal.</p>');
 });
 
-test("[ADR-0018.D4] the status row renders Open agent + Stop for running and review", () => {
+test("[ADR-0018.D4] the main status row renders Stop without Open agent", () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   for (const status of ["running", "review", "completed"] as const) {
     const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status };
@@ -427,15 +443,13 @@ test("[ADR-0018.D4] the status row renders Open agent + Stop for running and rev
         <Chat session={session} plan={plan} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} selectedHarness="omp" />
       </TooltipProvider>
     );
-    expect(html).toContain("Open agent");
+    expect(html).not.toContain("Open agent");
     if (status === "running") {
-      expect(html).toContain("Agent working…");
-      expect(html).toContain("Stop");
-    } else if (status === "review") {
-      expect(html).toContain("review");
+      expect(html).toContain("Thinking...");
       expect(html).toContain("Stop");
     } else {
-      expect(html).toContain("completed");
+      expect(html).not.toContain(status);
+      expect(html).not.toContain('role="status"');
       expect(html).not.toContain("Stop");
     }
   }

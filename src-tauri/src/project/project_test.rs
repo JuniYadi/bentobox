@@ -332,3 +332,29 @@ fn removal_rejects_multi_task_review_plan_awaiting_acceptance() {
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+// [ADR-0012.D3] A settled direct run with finished sub-agents no longer keeps its project registered.
+#[test]
+fn removal_allows_settled_direct_run_with_finished_sub_agents() {
+    let root = temp();
+    let repository = root.join("repository");
+    repo(&repository);
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let (root_path, name) = repository_root(&repository).unwrap();
+    let project = store.add_project(&name, &root_path).unwrap();
+    let session = store.create_named_session("chat", project.id, &root_path, false).unwrap();
+    let task = |id: &str| crate::session::PlanTask { id: id.into(), title: id.into(), team: String::new(), harness: "h".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: String::new(), pinned: true, prompt: None, base_branch: None, start_commit: None };
+    crate::session::propose(&store, session.id, vec![task("main")]).unwrap();
+    crate::session::approve(&store, session.id, 1).unwrap();
+    crate::session::transition(&store, session.id, "main", "running").unwrap();
+    crate::session::spawn_subagent(&store, session.id, task("sub-1")).unwrap();
+    crate::session::transition(&store, session.id, "sub-1", "running").unwrap();
+    assert!(crate::session::transition(&store, session.id, "main", "completed").is_err());
+    crate::session::transition(&store, session.id, "main", "review").unwrap();
+    assert_eq!(crate::session::transition(&store, session.id, "main", "completed").unwrap().phase, "Build");
+    assert!(store.remove_project(project.id, false).is_err());
+    assert_eq!(crate::session::transition(&store, session.id, "sub-1", "failed").unwrap().phase, "Review");
+    store.remove_project(project.id, false).unwrap();
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}

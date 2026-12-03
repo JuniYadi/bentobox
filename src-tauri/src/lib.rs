@@ -86,6 +86,7 @@ pub fn run() {
             settings::settings_get,
             settings::settings_set,
             session::session_propose_plan,
+            session::session_spawn_subagent,
             session::session_revise_plan,
             session::session_set_harness,
             session::session_approve_plan,

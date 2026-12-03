@@ -711,3 +711,84 @@ fn settled_one_task_review_plan_is_replaced_by_next_direct_run() {
     assert_eq!(next.phase, "Plan");
     cleanup(&root);
 }
+
+fn sub_task(id: &str) -> PlanTask {
+    PlanTask { id: id.into(), title: "question".into(), team: String::new(), harness: "codex".into(), model: Some("gpt-6-luna".into()), effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "running".into(), pinned: true, prompt: Some("question".into()), base_branch: None, start_commit: None }
+}
+
+// [ADR-0012.D3] A routed message adds a queued sub-agent beside the running main task without a new revision.
+#[test]
+fn spawn_subagent_appends_queued_task_to_build_plan() {
+    let (store, root) = store();
+    let session = store.create_session("chat").unwrap();
+    propose(&store, session, vec![task("main", &[])]).unwrap();
+    approve(&store, session, 1).unwrap();
+    transition(&store, session, "main", "running").unwrap();
+    let plan = spawn_subagent(&store, session, sub_task("sub-1")).unwrap();
+    assert_eq!((plan.revision, plan.phase.as_str(), plan.tasks_started), (1, "Build", true));
+    assert_eq!(plan.tasks.iter().map(|task| (task.id.as_str(), task.status.as_str())).collect::<Vec<_>>(), [("main", "running"), ("sub-1", "queued")]);
+    assert_eq!(plan.tasks[1].prompt.as_deref(), Some("question"));
+    drop(store);
+    let reopened = Store::open(root.join("db.sqlite")).unwrap();
+    assert_eq!(reopened.load_plan(session).unwrap().map(|raw| serde_json::from_str::<Plan>(&raw).unwrap()), Some(plan));
+    cleanup(&root);
+}
+
+// [ADR-0012.D3] A sub-agent can branch from a settled direct run, reopening the plan for building.
+#[test]
+fn spawn_subagent_reopens_settled_direct_run() {
+    let (store, root) = store();
+    let session = store.create_session("chat").unwrap();
+    propose(&store, session, vec![task("main", &[])]).unwrap();
+    approve(&store, session, 1).unwrap();
+    transition(&store, session, "main", "running").unwrap();
+    transition(&store, session, "main", "review").unwrap();
+    assert_eq!(transition(&store, session, "main", "completed").unwrap().phase, "Review");
+    let plan = spawn_subagent(&store, session, sub_task("sub-1")).unwrap();
+    assert_eq!((plan.revision, plan.phase.as_str(), plan.tasks.len()), (1, "Build", 2));
+    cleanup(&root);
+}
+
+// [ADR-0012.D3] Invalid sub-agent requests leave the stored plan unchanged.
+#[test]
+fn spawn_subagent_rejects_invalid_requests() {
+    let (store, root) = store();
+    let session = store.create_session("chat").unwrap();
+    assert!(spawn_subagent(&store, session, sub_task("sub-1")).unwrap_err().contains("does not exist"));
+    let proposed = propose(&store, session, vec![task("main", &[])]).unwrap();
+    assert!(spawn_subagent(&store, session, sub_task("sub-1")).unwrap_err().contains("not approved"));
+    approve(&store, session, 1).unwrap();
+    assert!(spawn_subagent(&store, session, sub_task("main-2")).unwrap_err().contains("sub-"));
+    let mut no_harness = sub_task("sub-1");
+    no_harness.harness = " ".into();
+    assert!(spawn_subagent(&store, session, no_harness).unwrap_err().contains("harness"));
+    let mut dependent = sub_task("sub-1");
+    dependent.dependencies = vec!["main".into()];
+    assert!(spawn_subagent(&store, session, dependent).unwrap_err().contains("dependencies"));
+    let spawned = spawn_subagent(&store, session, sub_task("sub-1")).unwrap();
+    assert!(spawn_subagent(&store, session, sub_task("sub-1")).unwrap_err().contains("already exists"));
+    assert_eq!(store.load_plan(session).unwrap().map(|raw| serde_json::from_str::<Plan>(&raw).unwrap()), Some(spawned));
+    assert_eq!(proposed.tasks.len(), 1);
+    cleanup(&root);
+}
+
+// [ADR-0012.D3] A direct run stays live while any sub-agent works, and settles once every task ends.
+#[test]
+fn settled_direct_run_counts_only_primary_tasks() {
+    let (store, root) = store();
+    let session = store.create_session("chat").unwrap();
+    propose(&store, session, vec![task("main", &[])]).unwrap();
+    approve(&store, session, 1).unwrap();
+    transition(&store, session, "main", "running").unwrap();
+    spawn_subagent(&store, session, sub_task("sub-1")).unwrap();
+    transition(&store, session, "sub-1", "running").unwrap();
+    transition(&store, session, "main", "review").unwrap();
+    let main_done = transition(&store, session, "main", "completed").unwrap();
+    assert_eq!(main_done.phase, "Build");
+    assert!(!settled_direct_run(&main_done));
+    let all_done = transition(&store, session, "sub-1", "failed").unwrap();
+    assert_eq!(all_done.phase, "Review");
+    assert!(settled_direct_run(&all_done));
+    assert_eq!(propose_with(&store, session, vec![task("next", &[])], ProposeGuard::Fresh, None).unwrap().phase, "Plan");
+    cleanup(&root);
+}

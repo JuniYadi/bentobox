@@ -130,10 +130,32 @@ pub enum ProposeGuard {
 
 fn finished_phase(phase: &str) -> bool { matches!(phase, "Rejected" | "Cancelled" | "Closed") }
 
+/// @adr ADR-0012.D3
+pub(crate) fn is_sub_agent(task: &PlanTask) -> bool { task.id.starts_with("sub-") }
+
 /// A direct one-task run whose task ended (completed, failed or cancelled) leaves its plan in Review; the next message replaces it.
 /// @adr ADR-0010.D1
 pub(crate) fn settled_direct_run(plan: &Plan) -> bool {
-    plan.phase == "Review" && plan.tasks.len() == 1 && matches!(plan.tasks[0].status.as_str(), "completed" | "failed" | "cancelled")
+    if plan.phase != "Review" { return false; }
+    let mut primary = plan.tasks.iter().filter(|task| !is_sub_agent(task));
+    primary.next().is_some_and(|task| matches!(task.status.as_str(), "completed" | "failed" | "cancelled")) && primary.next().is_none()
+}
+
+/// @adr ADR-0012.D3
+pub fn spawn_subagent(store: &Store, session_id: i64, mut task: PlanTask) -> Result<Plan, String> {
+    mutate_plan(store, session_id, |plan| {
+        if !plan.approved { return Err("plan is not approved".into()); }
+        if !matches!(plan.phase.as_str(), "Approve" | "Build") && !settled_direct_run(plan) { return Err("plan cannot spawn a sub-agent in its current phase".into()); }
+        if !is_sub_agent(&task) { return Err("sub-agent task id must start with sub-".into()); }
+        if plan.tasks.iter().any(|existing| existing.id == task.id) { return Err("sub-agent task id already exists".into()); }
+        if task.harness.trim().is_empty() { return Err("sub-agent harness is required".into()); }
+        if !task.dependencies.is_empty() { return Err("sub-agent cannot have dependencies".into()); }
+        task.status = "queued".into();
+        plan.tasks.push(task);
+        plan.phase = "Build".into();
+        plan.tasks_started = true;
+        Ok(())
+    })
 }
 
 /// @adr ADR-0010.D1
@@ -294,6 +316,14 @@ fn auto_approve_small_plan(store: &Store, plan: Plan) -> Result<Plan, String> {
 pub async fn session_propose_plan(store: State<'_, Store>, session_id: i64, tasks: Vec<PlanTask>) -> Result<Plan, String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || { let plan = propose(&store, session_id, tasks)?; auto_approve_small_plan(&store, plan) }).await.map_err(|e| e.to_string())?
+}
+/// @adr ADR-0012.D3
+#[tauri::command]
+pub async fn session_spawn_subagent(store: State<'_, Store>, runner: State<'_, crate::runner::Runner>, session_id: i64, task: PlanTask) -> Result<Plan, String> {
+    let store = store.inner().clone();
+    let plan = tauri::async_runtime::spawn_blocking(move || spawn_subagent(&store, session_id, task)).await.map_err(|e| e.to_string())??;
+    runner.inner().start(session_id)?;
+    Ok(plan)
 }
 /// Non-empty feedback asks the read-only orchestrator to revise the user's edited tasks; without feedback the
 /// edited tasks are saved directly. Both only replace `expected_revision` while it is still unapproved.

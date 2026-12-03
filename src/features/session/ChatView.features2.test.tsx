@@ -48,9 +48,9 @@ test("[ADR-0034.D4] route chip displays and can be removed with the × action", 
     );
   });
 
-  const chip = container.querySelector("#route");
+  const chip = container.querySelector("[data-route-chip]");
   expect(chip?.textContent).toContain("@codex/gpt-5:high");
-  const removeBtn = container.querySelector<HTMLButtonElement>("#remove-route");
+  const removeBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Remove route"]');
   expect(removeBtn).toBeTruthy();
   await act(async () => { removeBtn!.click(); });
   expect(promptText).toBe(" please inspect");
@@ -77,7 +77,7 @@ test("[ADR-0034.D4] route chip removes the active token rather than its fenced e
   await act(async () => {
     root!.render(<TooltipProvider><Chat session={session} plan={plan} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={promptText} onPromptChange={(next) => { promptText = next; }} error={null} loading={false} /></TooltipProvider>);
   });
-  await act(async () => { container.querySelector<HTMLButtonElement>("#remove-route")!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label^="Remove route"]')!.click(); });
   expect(promptText).toBe("```\n@codex/gpt-5:high\n```\n please inspect");
 });
 
@@ -91,7 +91,7 @@ test("[ADR-0020.D1] route chip removal preserves paragraph whitespace and indent
   await act(async () => {
     root!.render(<TooltipProvider><Chat session={session} plan={plan} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={promptText} onPromptChange={(next) => { promptText = next; }} error={null} loading={false} /></TooltipProvider>);
   });
-  await act(async () => { container.querySelector<HTMLButtonElement>("#remove-route")!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label^="Remove route"]')!.click(); });
   expect(promptText).toBe("  First paragraph.\n\n      indented text\n\n  Last paragraph.\n\t");
 });
 
@@ -234,7 +234,7 @@ test("[ADR-0034.D4] the route chip warns about an unknown harness, model, effort
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   const show = async (prompt: string) => {
     await act(async () => root!.render(<TooltipProvider><RoutingContext.Provider value={{ teams, catalogs: { omp: catalog }, error: null }}><Chat session={session} plan={null} harnesses={[harness]} selectedHarness="omp" busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={prompt} onPromptChange={() => {}} error={null} loading={false} /></RoutingContext.Provider></TooltipProvider>));
-    return container.querySelector("#route")?.parentElement?.textContent ?? "";
+    return container.querySelector("[data-route-chip]")?.parentElement?.textContent ?? "";
   };
   expect(await show("@omp/sonnet:high do it")).not.toContain("Unknown");
   expect(await show("@ghost/sonnet do it")).toContain("Unknown harness: ghost");
@@ -272,4 +272,151 @@ test("[ADR-0034.D4] typing @harness to nonselected harness initiates deduplicate
   expect(retryBtn).not.toBeNull();
   await act(async () => { retryBtn!.click(); });
   expect(ensureCalls).toEqual(["codex", "codex"]);
+});
+
+test("[ADR-0012.D4] each route gets its own chip and removing one keeps the other", async () => {
+  let promptText = "@codex/gpt-5 @codex/gpt-6 compare";
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<TooltipProvider><Chat session={session} plan={null} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={promptText} onPromptChange={(next) => { promptText = next; }} error={null} loading={false} /></TooltipProvider>);
+  });
+  expect(container.querySelectorAll("[data-route-chip]")).toHaveLength(2);
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Remove route @codex/gpt-5"]')!.click(); });
+  expect(promptText).toBe(" @codex/gpt-6 compare");
+});
+
+const timelineMain = { ...retryTask, status: "completed" as const };
+const timelineSub = { ...timelineMain, id: "sub-one", title: "First delegate" };
+const timelineMessage = (id: number, text: string): DbEvent => ({ id, session_id: 1, task_id: null, kind: "user_message", payload: { plan_task_id: "t1", text }, created_at: "2026-11-28" });
+
+async function renderTimeline(tasks: typeof timelineMain[], events: DbEvent[]) {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const plan = { ...retryPlan, tasks };
+  await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+}
+
+test("[ADR-0012.D5] unanchored sub-agents follow chat in plan order", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  await renderTimeline([timelineMain, timelineSub, second], [timelineMessage(1, "Latest message")]);
+  const text = container.querySelector("#chat")!.textContent!;
+  expect(text.indexOf("Latest message")).toBeLessThan(text.indexOf("First delegate"));
+  expect(text.indexOf("First delegate")).toBeLessThan(text.indexOf("Second delegate"));
+});
+
+test("[ADR-0012.D5] sub-agent card follows its earliest event between messages", async () => {
+  const subEvent = (id: number): DbEvent => ({ id, session_id: 1, task_id: null, kind: "task_state", payload: { task_id: "sub-one" }, created_at: "2026-11-28" });
+  await renderTimeline([timelineMain, timelineSub], [timelineMessage(1, "Before message"), subEvent(8), subEvent(2), timelineMessage(4, "After message")]);
+  const text = container.querySelector("#chat")!.textContent!;
+  expect(text.indexOf("Before message")).toBeLessThan(text.indexOf("First delegate"));
+  expect(text.indexOf("First delegate")).toBeLessThan(text.indexOf("After message"));
+});
+
+const toolEvent = (id: number, payload: Record<string, unknown> = {}): DbEvent => ({ id, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: "t1", tool: "read", ...payload } as DbEvent["payload"], created_at: "2026-11-28" });
+const agentReply = (id: number, text: string): DbEvent => ({ id, session_id: 1, task_id: null, kind: "agent_message", payload: { plan_task_id: "t1", text }, created_at: "2026-11-28" });
+const renderMain = async (status: "running" | "review" | "completed", events: DbEvent[]) => {
+  await renderTimeline([{ ...timelineMain, status } as typeof timelineMain], events);
+};
+
+test("[ADR-0012.D6] activity follows the agent reply and updates live", async () => {
+  const message = timelineMessage(1, "Run tools");
+  await renderTimeline([timelineMain], [message, toolEvent(2)]);
+  const user = container.querySelector('[data-chat-role="user"]')!;
+  const activity = container.querySelector('[data-chat-role="activity"]')!;
+  expect(user.querySelector('details[data-feature="CHAT2-3"]')).toBeNull();
+  expect(user.nextElementSibling).toBe(activity);
+  expect(activity.textContent).toContain("Ran 1 tool: read x1");
+  await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain] }} events={[message, toolEvent(2), toolEvent(3), agentReply(4, "All done")]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  const reply = container.querySelector('[data-chat-role="assistant"]')!;
+  expect(reply.nextElementSibling?.getAttribute("data-chat-role")).toBe("activity");
+  expect(reply.nextElementSibling?.textContent).toContain("Ran 2 tools: read x2");
+  expect(container.querySelectorAll('[data-chat-role="activity"]')).toHaveLength(1);
+});
+
+test("[ADR-0012.D6] a running main task shows Thinking... with Stop", async () => {
+  const stopped: string[] = [];
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [{ ...timelineMain, status: "running" }] }} events={[timelineMessage(1, "Go")]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onStop={(id) => stopped.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  const row = container.querySelector('#chat [role="status"]')!;
+  expect(row.textContent).toContain("Thinking...");
+  await act(async () => { [...row.querySelectorAll("button")].find((b) => b.textContent === "Stop")!.click(); });
+  expect(stopped).toEqual(["t1"]);
+});
+
+test("[ADR-0012.D6] a running main task names its unfinished tool call", async () => {
+  await renderMain("running", [timelineMessage(1, "Go"), toolEvent(2, { tool_call_id: "a", tool: "Read", status: "in_progress" }), toolEvent(3, { tool_call_id: "b", tool: "Edit", status: "in_progress" }), toolEvent(4, { tool_call_id: "b", tool: "Edit", status: "completed" })]);
+  expect(container.querySelector('#chat [role="status"]')!.textContent).toContain("Running Read...");
+  await renderMain("running", [timelineMessage(1, "Go"), toolEvent(2, { tool_call_id: "a", tool: "Read", status: "completed" })]);
+  expect(container.querySelector('#chat [role="status"]')!.textContent).toContain("Thinking...");
+});
+
+test("[ADR-0012.D6] review and completed main tasks render no status row or raw status text", async () => {
+  for (const status of ["review", "completed"] as const) {
+    await renderMain(status, [timelineMessage(1, "Go")]);
+    expect(container.querySelector('#chat [role="status"]')).toBeNull();
+    expect(container.querySelector("#chat")!.textContent).not.toMatch(/review|completed/i);
+    root!.unmount(); root = undefined; container.remove();
+  }
+});
+
+test("[ADR-0012.D6] Hand off... is in the composer menu only for review and completed", async () => {
+  for (const status of ["review", "running", "completed"] as const) {
+    await renderMain(status, [timelineMessage(1, "Go")]);
+    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === "Hand off...");
+    expect(Boolean(item)).toBe(status !== "running");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    root!.unmount(); root = undefined; container.remove();
+  }
+});
+
+test("[ADR-0012.D5] multi-task plan cards remain before chat", async () => {
+  await renderTimeline([timelineMain, { ...timelineMain, id: "t2", title: "Second primary" }], [timelineMessage(1, "Plan message")]);
+  const text = container.querySelector("#chat")!.textContent!;
+  expect(text.indexOf("Work")).toBeLessThan(text.indexOf("Plan message"));
+  expect(text.indexOf("Second primary")).toBeLessThan(text.indexOf("Plan message"));
+});
+
+const resultEvent = (id: number, payload: Record<string, unknown>): DbEvent => ({ id, session_id: 1, task_id: null, kind: "subagent_result", payload: { plan_task_id: "sub-one", label: "First delegate", harness: "codex", model: null, outcome: "review", duration_secs: 12, reply: "Found **two** bugs", error: null, ...payload } as DbEvent["payload"], created_at: "2026-11-28" });
+
+test("[ADR-0012.D7] sub-agent result renders in event order and opens the sub-agent", async () => {
+  const opened: string[] = [];
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const events = [timelineMessage(1, "Before"), resultEvent(2, {}), timelineMessage(3, "After"), toolEvent(4, { tool_call_id: "a" })];
+  await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain, timelineSub] }} events={events} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  const text = container.querySelector("#chat")!.textContent!;
+  expect(text.indexOf("Before")).toBeLessThan(text.indexOf("Done"));
+  expect(text.indexOf("Done")).toBeLessThan(text.indexOf("After"));
+  const card = container.querySelector('[data-chat-role="subagent-result"]')!;
+  expect(card.textContent).toContain("codex");
+  expect(card.textContent).toContain("12s");
+  expect(card.querySelector("details")!.textContent).toContain("two");
+  expect(container.querySelector('[data-chat-role="activity"]')!.textContent).not.toContain("subagent_result");
+  await act(async () => { [...card.querySelectorAll("button")].find((b) => b.textContent === "Open agent")!.click(); });
+  expect(opened).toEqual(["sub-one"]);
+});
+
+test("[ADR-0012.D7] sub-agent result is not part of the sub-agent's own timeline", async () => {
+  const { taskEvents, partitionChatTimeline } = await import("../agent-detail/timeline");
+  const events = [resultEvent(2, {})];
+  expect(taskEvents(events, timelineSub)).toEqual([]);
+  expect(partitionChatTimeline(events, timelineMain)).toEqual({ chatItems: [], activityItems: [] });
+});
+
+test("[ADR-0012.D8] tool summary counts by tool, highlights failures and never says Tool action", async () => {
+  await renderMain("completed", [timelineMessage(1, "Go"),
+    toolEvent(2, { tool_call_id: "a", tool: "bash", target: "ls", status: "in_progress" }), toolEvent(3, { tool_call_id: "a", tool: "bash", target: "ls", status: "failed" }),
+    toolEvent(4, { tool_call_id: "b", tool: "bash", status: "completed" }), toolEvent(5, { tool_call_id: "c", tool: "read", status: "completed" }),
+    toolEvent(6, { tool_call_id: "d", tool: "grep", status: "completed" }), toolEvent(7, { tool_call_id: "e", tool: "edit", status: "completed" }),
+    { id: 8, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: "t1", status: "completed" }, created_at: "2026-11-28" }, agentReply(9, "ok")]);
+  const activity = container.querySelector('[data-chat-role="activity"]')!;
+  const summary = activity.querySelector("summary")!;
+  expect(summary.textContent).toContain("Ran 6 tools: bash x2, ");
+  expect(summary.textContent).toContain("more");
+  expect(summary.textContent).toContain("1 failed");
+  expect(summary.querySelector(".text-destructive")!.textContent).toContain("1 failed");
+  expect(activity.textContent).toContain("bash ls · failed");
+  expect(activity.textContent).not.toContain("Tool action");
 });

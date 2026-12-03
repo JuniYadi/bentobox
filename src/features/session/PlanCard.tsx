@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import type { Plan, PlanTask } from "./types";
 import { revisePlan } from "./api";
-import { validateHarnessRoute } from "./composer";
+import { primaryTasks, validateHarnessRoute } from "./composer";
 import type { DetectedHarness, ModelCatalog } from "../agent/api";
 import type { Team } from "../teams/api";
 import type { ProjectSettings } from "../settings/api";
@@ -44,7 +44,8 @@ export interface PlanCardProps {
 
 /** @adr ADR-0018.D1 */
 export function showsPlanCard(plan: Plan | null | undefined): boolean {
-  return !!plan && (plan.tasks.length > 1 || !!plan.goal && plan.tasks.length === 1) && (plan.phase === "Plan" || plan.phase === "Approve");
+  const tasks = primaryTasks(plan);
+  return !!plan && (tasks.length > 1 || !!plan.goal && tasks.length === 1) && (plan.phase === "Plan" || plan.phase === "Approve");
 }
 
 /** @adr ADR-0016.D3 */

@@ -40,3 +40,15 @@ test("[ADR-0026.D1] agent detail disables every choice while a permission decisi
   await act(async () => { response.resolve(); await response.promise; });
   expect([deny!.disabled, allow!.disabled, always!.disabled]).toEqual([false, false, false]);
 });
+
+test("[ADR-0012.D8] the session breadcrumb segment returns to the chat", async () => {
+  const session = { id: 1, title: "My session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "completed" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  let backs = 0;
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<AgentDetailView session={session} plan={plan} task={task} events={[]} onBack={() => { backs += 1; }} />); });
+  const link = [...container.querySelectorAll('nav[aria-label="Breadcrumb"] button')].find((b) => b.textContent === "My session") as HTMLButtonElement;
+  await act(async () => { link.click(); });
+  expect(backs).toBe(1);
+});

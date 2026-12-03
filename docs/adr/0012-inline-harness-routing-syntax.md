@@ -13,6 +13,42 @@ decisions:
     paths: ["src/features/routing/**", "src/features/session/**"]
     protected: false
     use_cases: []
+  D3:
+    title: An inline route in a chat with a main task spawns a parallel sub-agent seeded with the chat so far
+    state: accepted
+    paths: ["src/features/session/**", "src/App.tsx", "src/features/agent-detail/**", "src-tauri/src/session/**", "src-tauri/src/runner/**", "src-tauri/src/project/**", "src-tauri/src/lib.rs"]
+    protected: false
+    use_cases: []
+  D4:
+    title: A message may contain several inline routes, each spawning its own sub-agent
+    state: accepted
+    paths: ["src/features/routing/**", "src/features/session/**", "src/App.tsx"]
+    protected: false
+    use_cases: []
+  D5:
+    title: Agent status, sub-agent cards and tool activity live in the timeline, at the bottom, not above it
+    state: accepted
+    paths: ["src/features/session/**"]
+    protected: false
+    use_cases: []
+  D6:
+    title: A running main agent shows live progress at the bottom, and tool activity follows the reply
+    state: accepted
+    paths: ["src/features/session/**"]
+    protected: false
+    use_cases: []
+  D7:
+    title: A finished sub-agent hands its result back to the main agent, which orchestrates
+    state: accepted
+    paths: ["src/features/session/**", "src/App.tsx", "src/features/agent-detail/**", "src-tauri/src/runner/**", "src-tauri/src/session/**"]
+    protected: false
+    use_cases: []
+  D8:
+    title: Tool activity is a summary with failures highlighted, and sub-agent navigation is clickable
+    state: accepted
+    paths: ["src/features/session/**", "src/features/agent-detail/**"]
+    protected: false
+    use_cases: []
 ---
 
 # ADR-0012: Inline Harness Routing Syntax
@@ -28,6 +64,18 @@ D1: A message can contain one **Inline Route**:
 Effort is `low`, `medium` or `high`. If effort is omitted, the model's default effort from Settings is used. The route applies to the tasks created from that message only and overrides the session team for them. If the routed harness is unavailable, BentoBox follows a user setting: ask the user (default), or fall back to the session team's chain. The composer autocompletes after `@` using detected harnesses, models and their availability.
 
 D2: **Effort in an inline route is any value the harness advertises.** This supersedes only the sentence in D1, "Effort is `low`, `medium` or `high`." Agents advertise their own effort values (for example `minimal` or `xhigh`), so the parser accepts any `:token` after the model and the composer checks it against the probed catalog for that harness (ADR-0022.D2). An effort the harness does not advertise is an error shown before sending. It is never dropped or mapped to a nearby value. A valid routed effort applies to the tasks created from that message only. The settings key `routing.default_effort` keeps its `low`, `medium`, `high` values.
+
+D3: **An inline route in a chat that already has a main task spawns a sub-agent automatically.** The syntax is unchanged: `@{harness}/{model}[:{effort}]` (effort optional) or `@team:name`; no slash command is added. The session's main agent (the orchestrator) keeps its harness, model, picker selection and running state. The routed message becomes an extra task in the same plan (id prefix `sub-`, pinned to the routed harness, model and effort) that runs in parallel, like a branch off the main branch, and its first prompt includes the previous messages of the chat followed by the new request. The route is validated first (availability, model, effort). Only sub-agents are shown as cards with an "Open agent" action; the main agent's status bar has no such toggle. A routed message in a chat with no main task still becomes the main run, and a message without a route still goes to the main agent. This supersedes the earlier rule that blocked routed messages while a task was active.
+
+D4: **A message may contain any number of inline routes.** This supersedes only D1's "one Inline Route" limit. Each distinct route (`@{harness}/{model}[:{effort}]` or `@team:name`) in the message spawns its own parallel sub-agent as in D3; all sub-agents receive the same request text, which is the message with every route token removed, preceded by the chat history. Identical routes are collapsed into one. Harness and team routes may be mixed. Every route is validated first (availability, model, effort); if any fails, nothing is spawned and the error names that route. In a chat with no main task, the first route becomes the main run and the remaining routes spawn as sub-agents. There is no cap on the number of routes.
+
+D5: **Everything about running agents lives in the chat timeline, with the newest at the bottom; nothing is pinned above the conversation.** (a) Sub-agent cards are placed in the timeline where they were spawned, ordered with the chat messages by when the sub-agent's first event was recorded; a just-spawned sub-agent (no events yet) is shown at the end, below the latest message. (b) The main agent's status row (status, Hand off, Stop) is shown at the end of the timeline, below the latest message or card, instead of above the conversation. (c) Tool activity ("Used N tools") is shown as its own block between the user's message and the agent's reply, not inside the user's message bubble, and updates live while the agent works. A multi-task plan keeps its task cards above the conversation.
+
+D6: **While the main agent is running, the bottom of the timeline shows a live indicator**: a spinner with "Thinking..." or, when a tool is in progress, that tool's name, with Stop beside it. **When the main agent is idle (task status "review" or "completed") no status row is shown**; its raw status text is never displayed. Hand off for the main agent moves to the composer's "..." menu. **The "Used N tools" block is shown after the agent's reply text of its turn**, not before it. This supersedes D5(b) and D5(c) where they conflict.
+
+D7: **The main agent is the orchestrator: when a sub-agent finishes its turn (task reaches "review", or "failed"/"cancelled"), its result is handed back to the main agent, which summarizes the sub-agent's work for the user.** The result is the sub-agent's complete final reply, with no length cap, together with its label, harness, model, outcome and duration. The message to the main agent ends with an instruction to summarize the sub-agent's inspection or work, say what it found or changed, and compare results when several sub-agents ran. It is delivered exactly once per sub-agent turn, as a recorded `subagent_result` event on the main task and as a message queued to the main agent. If the main agent is running, the message is queued behind its current turn; if it is idle, it starts a new turn. If several sub-agents finish together, their results are delivered in one combined message, in the order they finished. The chat timeline shows one result entry per finished sub-agent: label, harness, outcome, duration, a collapsible preview of the reply, and an "Open agent" link. A sub-agent that fails or is cancelled is reported the same way with its error.
+
+D8: **Tool activity is a summary.** The block reads "Ran N tools: bash x30, read x20, grep x14" (counts by tool name, most used first) and highlights the number of failed tools. Expanding it lists each tool as its name, its target and its outcome (ok, failed, running); the list never shows a generic "Tool action". **Sub-agent navigation:** the whole sub-agent card opens the agent when clicked (buttons inside it keep their own action). In the agent view, the breadcrumb segments for project and session are links; the session link returns to the chat.
 
 ## Considered Options
 - **Slash commands (`/route codex …`)**: clashes with agent-native slash commands passed through to harnesses.

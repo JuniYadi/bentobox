@@ -44,6 +44,8 @@ let configuredTeams: Array<{ id: string; name: string; role: "orchestrator" | "s
 let layoutSettings = new Map<string, boolean | string>();
 let layoutReadGate: PromiseResolvers<boolean | string | null> | null = null;
 let planFetchGates = new Map<number, PromiseResolvers<Plan | null>>();
+let historyEvents: Array<{ id: number; session_id: number; task_id: null; kind: string; payload: { plan_task_id: string; text: string }; created_at: string }> = [];
+let failHistory = false;
 Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
   transformCallback: () => 1,
@@ -51,7 +53,8 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
     calls.push(command); requests.push({ command, args });
     switch (command) {
       case "project_tree": return [{ project, sessions: createdSession ? [...summaries, { id: 3, title: "New session", phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }] : summaries }];
-      case "project_unassigned_sessions": case "db_events": case "favorites_list": case "harness_settings_list": case "list_session_worktrees": return [];
+      case "project_unassigned_sessions": case "favorites_list": case "harness_settings_list": case "list_session_worktrees": return [];
+      case "db_events": if (failHistory) throw new Error("history unavailable"); return historyEvents.filter((event) => event.session_id === args?.sessionId && event.id > Number(args?.afterId)).slice(0, Number(args?.limit));
       case "teams_list": return configuredTeams.length ? configuredTeams : failTeam ? [{ id: "t1", name: "Default", role: "orchestrator", isDefault: true, steps: [] }] : [];
       case "session_set_effort": if (failEffort) throw new Error("effort unsupported"); return null;
       case "session_set_team": if (failSessionSetTeam) throw new Error("team unavailable"); return null;
@@ -75,6 +78,7 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "session_propose_plan": { const gate = sendGates.get(args?.sessionId as number); if (gate) return gate.promise; if (sendGate) return sendGate.promise; return { session_id: (args?.sessionId as number) ?? 1, revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: (args?.tasks as Plan["tasks"]) ?? [] }; }
       case "session_approve_plan": if (rejectStaleApproval) throw new Error("stale plan revision"); return { session_id: (args?.sessionId as number) ?? 1, revision: (args?.expectedRevision as number) ?? 1, phase: "Approve", approved: true, estimated_tokens: null, tasks_started: false, tasks: [] };
       case "runner_start": return null;
+      case "session_spawn_subagent": return { ...savedPlan!, phase: "Build", tasks: [...savedPlan!.tasks, args?.task as Plan["tasks"][number]] };
       case "gh_check_status": return ghStatus;
       case "gh_list_issues": case "gh_list_prs": return ghIssues;
       case "gh_get_issue_detail": case "gh_get_detail": return ghIssueDetail;
@@ -94,7 +98,7 @@ beforeAll(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ default: App } = await import("./App"));
 });
-afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); planGate = null; savedPlan = null; savedPlans.clear(); modelGate = null; catalogGate = null; sendGate = null; planGates.clear(); sendGates.clear(); planFetchGates.clear(); layoutSettings.clear(); layoutReadGate = null; ghStatus = { installed: false, authenticated: false, username: null, message: "Unavailable" }; ghIssues = []; ghIssueDetail = null; failSessionSetTeam = true; configuredTeams = []; detectedHarnessesList = null; createSessionGate = null; });
+afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); planGate = null; savedPlan = null; savedPlans.clear(); modelGate = null; catalogGate = null; sendGate = null; planGates.clear(); sendGates.clear(); planFetchGates.clear(); layoutSettings.clear(); layoutReadGate = null; ghStatus = { installed: false, authenticated: false, username: null, message: "Unavailable" }; ghIssues = []; ghIssueDetail = null; failSessionSetTeam = true; configuredTeams = []; detectedHarnessesList = null; createSessionGate = null; historyEvents = []; failHistory = false; });
 async function mount() {
   calls = []; requests = []; createdSession = false; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });
@@ -291,7 +295,7 @@ test("[ADR-0035.D1] opening an agent reveals progress without changing the sessi
       Object.defineProperty(window, "innerWidth", { configurable: true, value: scenario.width });
       if (scenario.preference === null) localStorage.removeItem("bentobox.rightCollapsed");
       else localStorage.setItem("bentobox.rightCollapsed", scenario.preference);
-      savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }] };
+      savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }, { ...plannedTasks(1).tasks[0], id: "sub-1", status: "running" }] };
       await mount();
       expect(container.querySelector('[data-region="right"]') !== null).toBe(scenario.preference === "false");
       await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Open agent"));
@@ -310,7 +314,7 @@ test("[ADR-0035.D1] opening an agent reveals progress without changing the sessi
 });
 test("[ADR-0029.D1] agent inspector toggle does not change the main panel preference", async () => {
   localStorage.setItem("bentobox.rightCollapsed", "true");
-  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }] };
+  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }, { ...plannedTasks(1).tasks[0], id: "sub-1", status: "running" }] };
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Open agent"));
@@ -331,7 +335,7 @@ test("[ADR-0027.D4] returning from an agent preserves the selected GitHub tab an
   ghStatus = { installed: true, authenticated: true, username: "octocat", message: null };
   ghIssues = [{ number: 42, title: "Navigation PR", state: "OPEN", url: "https://github.com/org/repo/pull/42", createdAt: "2026-01-01", author: "alice", headRefName: "feature" }];
   ghIssueDetail = { number: 42, title: "Navigation PR", body: "Selected PR body", state: "OPEN", author: "alice", labels: [], assignees: [], milestone: null, comments: [], createdAt: "2026-01-01", url: "https://github.com/org/repo/pull/42", headRefName: "feature" };
-  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }] };
+  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }, { ...plannedTasks(1).tasks[0], id: "sub-1", status: "running" }] };
   try {
     await mount();
     await act(async () => { await flush(); });
@@ -390,7 +394,7 @@ test("[ADR-0027.D2] agent panel shortcut is independent and each opening reveals
 
 test("[ADR-0027.D2] hiding agent progress leaves an expanded session panel expanded", async () => {
   localStorage.setItem("bentobox.rightCollapsed", "false");
-  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }] };
+  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }, { ...plannedTasks(1).tasks[0], id: "sub-1", status: "running" }] };
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Open agent"));
@@ -794,6 +798,64 @@ test("[ADR-0020.D1] follow-up chat sends whitespace unchanged to the runner", as
   expect(requests.find(({ command }) => command === "runner_send")?.args).toEqual({ sessionId: 1, taskId: "planned-0", text });
 });
 
+test("[ADR-0012.D3] routing during a running main task spawns a sub-agent without replacing it", async () => {
+  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }] };
+  detectedHarnessesList = [harness, { ...harness, executable_path: "/codex", capabilities: { ...harness.capabilities, harness_id: "codex", display_name: "Codex", executable: "codex" } }];
+  await mount();
+  historyEvents = [{ id: 1, session_id: 1, task_id: null, kind: "user_message", payload: { plan_task_id: "planned-0", text: "Earlier question" }, created_at: "2026-01-01" }, { id: 2, session_id: 1, task_id: null, kind: "agent_message", payload: { plan_task_id: "planned-0", text: "Earlier answer" }, created_at: "2026-01-01" }];
+  expect([...container.querySelectorAll("button")].some((button) => button.textContent === "Open agent")).toBe(false);
+  const picker = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+  const pickerLabel = picker.textContent;
+  await enterPrompt("@codex/model-a Investigate");
+  await click(sendButton());
+  const request = requests.find(({ command }) => command === "session_spawn_subagent");
+  expect(request?.args).toEqual({ sessionId: 1, task: expect.objectContaining({ id: expect.stringMatching(/^sub-/), title: " Investigate", prompt: "User: Earlier question\nAgent: Earlier answer\n\nNew request:  Investigate", harness: "codex", model: "model-a", pinned: true }) });
+  expect(picker.textContent).toBe(pickerLabel);
+  expect(requests.some(({ command }) => command === "session_set_harness" || command === "session_set_model")).toBe(false);
+  expect(calls).not.toContain("runner_send");
+  expect(calls).not.toContain("runner_stop");
+  expect(calls).not.toContain("session_propose_plan");
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  failHistory = true;
+  await enterPrompt("@codex/model-a Another question");
+  await click(sendButton());
+  expect(container.textContent).toContain("Could not load chat history for the sub-agent.");
+  expect(requests.filter(({ command }) => command === "session_spawn_subagent")).toHaveLength(1);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("@codex/model-a Another question");
+  await act(async () => root!.unmount());
+  root = undefined;
+  container.remove();
+  failHistory = false;
+  historyEvents = [];
+  savedPlan = { ...plannedTasks(1), phase: "Approve", approved: true, tasks_started: false };
+  await mount();
+  await enterPrompt("@codex/model-a Delegate");
+  await click(sendButton());
+  expect(calls).toContain("session_spawn_subagent");
+  expect(calls).not.toContain("session_revise_plan");
+});
+
+test("[ADR-0012.D4] several routes in one message spawn one sub-agent each and validate all first", async () => {
+  savedPlan = { ...plannedTasks(1), phase: "Build", approved: true, tasks_started: true, tasks: [{ ...plannedTasks(1).tasks[0], status: "running" }] };
+  detectedHarnessesList = [harness, { ...harness, executable_path: "/codex", capabilities: { ...harness.capabilities, harness_id: "codex", display_name: "Codex", executable: "codex" } }];
+  await mount();
+  await enterPrompt("@omp/model-a @codex/model-a hi");
+  await click(sendButton());
+  const spawned = requests.filter(({ command }) => command === "session_spawn_subagent").map(({ args }) => args?.task as Plan["tasks"][number]);
+  expect(spawned).toHaveLength(2);
+  expect(new Set(spawned.map((item) => item.id)).size).toBe(2);
+  expect(spawned.every((item) => item.id.startsWith("sub-") && item.title === "  hi")).toBe(true);
+  expect(spawned.map((item) => item.harness)).toEqual(["omp", "codex"]);
+  expect(calls).not.toContain("runner_send");
+  expect(calls).not.toContain("session_propose_plan");
+  requests.length = 0;
+  calls.length = 0;
+  await enterPrompt("@codex/model-a @codex/model-b hi");
+  await click(sendButton());
+  expect(calls).not.toContain("session_spawn_subagent");
+  expect(container.textContent).toContain("@codex/model-b: Model model-b is not advertised by codex.");
+});
+
 test("[ADR-0038.D3] GitHub-created session applies project defaults for worktree, harness, model, effort, and team to direct run", async () => {
   projectDefaults = { harness: "omp", model: "model-a", effort: "high", team: "t1", worktree: true };
   failSessionSetTeam = false;
@@ -1003,12 +1065,12 @@ test("[ADR-0028.D1] planning goal rejects prompt with inline route to prevent fa
   expect(container.textContent).toContain("Inline routing is not supported when creating a plan.");
 });
 
-test("[ADR-0028.D1] planning goal rejects multiple inline routes with route error", async () => {
+test("[ADR-0012.D4] planning goal rejects multiple inline routes with route error", async () => {
   await mount();
   await enterPrompt("/plan @omp/model-a @omp/model-b Plan something");
   await click(sendButton());
   expect(calls).not.toContain("session_plan_goal");
-  expect(container.textContent).toContain("Only one inline route is allowed per message.");
+  expect(container.textContent).toContain("Inline routing is not supported when creating a plan.");
 });
 
 test("[ADR-0028.D3] retrying start after approve succeeds but runner_start failed calls runner_start without reapproving", async () => {
