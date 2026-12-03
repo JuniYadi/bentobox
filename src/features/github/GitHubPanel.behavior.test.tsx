@@ -200,16 +200,17 @@ describe("GitHub panel behavior", () => {
     await click(assigned);
     expect(container.textContent).toContain("Example issue");
   });
-  test("[ADR-0036.D2] selection loads details and older comments toggle", async () => {
+  test("[ADR-0036.D2] selection loads details with all comments visible and older ones collapsible", async () => {
     await render(); await click(button("Example issue"));
     expect(container.textContent).toContain("description");
     expect(container.textContent).toContain("Latest comment");
     const disclosure = container.querySelector("details")!;
+    expect(disclosure.open).toBe(true);
+    expect(container.textContent).toContain("Old comment");
+    await click(disclosure.querySelector("summary")!);
     expect(disclosure.open).toBe(false);
     await click(disclosure.querySelector("summary")!);
     expect(disclosure.open).toBe(true);
-    await click(disclosure.querySelector("summary")!);
-    expect(disclosure.open).toBe(false);
   });
   test("[ADR-0036.D2] pull request detail renders checks and changed files", async () => {
     list = async () => [{ ...issue, title: "Example PR", headRefName: "feature" }];
@@ -542,10 +543,33 @@ describe("GitHub panel behavior", () => {
       await click(button("Merge"));
       expect((button("Confirm merge") as HTMLButtonElement).disabled).toBe(true);
     });
+    test("[GH-21] the merge status box summarises checks, review and conflicts outside the scrolling body", async () => {
+      await openPr({ mergeable: "MERGEABLE", reviewDecision: "APPROVED", statusCheckRollup: [{ name: "build", conclusion: "SUCCESS" }, { name: "lint", conclusion: "SUCCESS" }] });
+      const box = container.querySelector('[aria-label="Merge status"]')!;
+      expect(box.textContent).toContain("All 2 checks passed");
+      expect(box.textContent).toContain("Approved");
+      expect(box.textContent).toContain("No conflicts with the base branch.");
+      expect(box.textContent).toContain("Merge");
+      expect(box.parentElement!.closest(".overflow-y-auto")).toBeNull();
+      expect(box.previousElementSibling!.className).toContain("overflow-y-auto");
+      expect(box.textContent).not.toContain("build");
+      await click(button("Show checks"));
+      expect(box.textContent).toContain("build");
+      expect(box.textContent).toContain("lint");
+    });
+    test("[GH-21] a failed merge error is shown outside the scrolling body", async () => {
+      await openPr();
+      await click(button("Merge"));
+      mergeRequest = async () => { throw new Error("blocked by branch protection"); };
+      await click(button("Confirm merge"));
+      const alert = container.querySelector('[role="alert"]')!;
+      expect(alert.textContent).toContain("blocked by branch protection");
+      expect(alert.parentElement!.closest(".overflow-y-auto")).toBeNull();
+    });
     test("[GH-20] failing checks only warn and do not disable confirming", async () => {
       await openPr({ mergeable: "MERGEABLE", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "FAILURE" }] });
       await click(button("Merge"));
-      expect(container.textContent).toContain("Some checks are failing.");
+      expect(container.textContent).toContain("1 of 1 checks failing");
       expect((button("Confirm merge") as HTMLButtonElement).disabled).toBe(false);
     });
   });
