@@ -200,16 +200,17 @@ describe("GitHub panel behavior", () => {
     await click(assigned);
     expect(container.textContent).toContain("Example issue");
   });
-  test("[ADR-0036.D2] selection loads details and older comments toggle", async () => {
+  test("[ADR-0036.D2] selection loads details with all comments visible and older ones collapsible", async () => {
     await render(); await click(button("Example issue"));
     expect(container.textContent).toContain("description");
     expect(container.textContent).toContain("Latest comment");
     const disclosure = container.querySelector("details")!;
+    expect(disclosure.open).toBe(true);
+    expect(container.textContent).toContain("Old comment");
+    await click(disclosure.querySelector("summary")!);
     expect(disclosure.open).toBe(false);
     await click(disclosure.querySelector("summary")!);
     expect(disclosure.open).toBe(true);
-    await click(disclosure.querySelector("summary")!);
-    expect(disclosure.open).toBe(false);
   });
   test("[ADR-0036.D2] pull request detail renders checks and changed files", async () => {
     list = async () => [{ ...issue, title: "Example PR", headRefName: "feature" }];
@@ -486,11 +487,13 @@ describe("GitHub panel behavior", () => {
       detailRequest = async () => ({ ...detail, ...overrides });
       await render(); await click(button("PRs")); await click(button("Example PR"));
     };
-    const radio = (value: string) => container.querySelector(`input[name="merge-method"][value="${value}"]`) as HTMLInputElement;
     const hasButton = (text: string) => Array.from(container.querySelectorAll("button")).some((entry) => entry.textContent?.trim() === text);
-    test("[GH-18] the button is only offered for an open, non-draft pull request and nothing runs before confirming", async () => {
+    const openMenu = async () => { await act(async () => { container.querySelector('[aria-label="Choose merge method"]')!.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); await flush(); }); };
+    const menuItem = (text: string) => Array.from(document.querySelectorAll('[role="menuitemradio"]')).find((entry) => entry.textContent?.includes(text)) as HTMLElement;
+    const chooseMethod = async (text: string) => { await openMenu(); await act(async () => { menuItem(text).click(); await flush(); }); };
+    test("[GH-18] the merge button is only offered for an open, non-draft pull request and nothing runs before confirming", async () => {
       await openPr();
-      await click(button("Merge"));
+      await click(button("Merge pull request"));
       expect(mergeCalls).toEqual([]);
       await click(button("Cancel"));
       expect(container.querySelector('[aria-label="Merge pull request"]')).toBeNull();
@@ -498,54 +501,99 @@ describe("GitHub panel behavior", () => {
     });
     test("[GH-18] a draft pull request has no merge button", async () => {
       await openPr({ isDraft: true });
-      expect(hasButton("Merge")).toBe(false);
+      expect(container.querySelector('[aria-label="Choose merge method"]')).toBeNull();
     });
     test("[GH-18] a merged pull request has no merge button", async () => {
       await openPr({ state: "MERGED" });
-      expect(hasButton("Merge")).toBe(false);
+      expect(container.querySelector('[aria-label="Choose merge method"]')).toBeNull();
     });
-    test("[GH-18] confirming squash merges with squash and reloads the detail", async () => {
+    test("[GH-22] the merge button is a split button whose menu lists the three methods", async () => {
       await openPr();
-      await click(button("Merge"));
-      await click(radio("squash"));
+      expect(container.querySelector('[role="group"] [aria-label="Merge pull request"]')).toBeNull();
+      expect(container.querySelector('input[type="radio"]')).toBeNull();
+      await openMenu();
+      expect(["Merge pull request", "Squash and merge", "Rebase and merge"].every((label) => menuItem(label))).toBe(true);
+    });
+    test("[GH-22] choosing squash relabels the button, and confirming merges with squash", async () => {
+      await openPr();
+      await chooseMethod("Squash and merge");
+      expect(hasButton("Squash and merge")).toBe(true);
+      expect(mergeCalls).toEqual([]);
       let detailLoads = 0;
       detailRequest = async () => { detailLoads++; return { ...detail, state: "MERGED" }; };
-      await click(button("Confirm merge"));
+      await click(button("Squash and merge"));
+      await click(button("Confirm squash and merge"));
       expect(mergeCalls).toEqual([{ projectPath: "/repo", number: 42, method: "squash" }]);
       expect(detailLoads).toBe(1);
-      expect(hasButton("Merge")).toBe(false);
+      expect(container.querySelector('[aria-label="Choose merge method"]')).toBeNull();
     });
-    test("[GH-19] a failed merge shows the error and keeps the panel open for another method", async () => {
+    test("[GH-22] the last chosen method is remembered for the next pull request and after a restart", async () => {
       await openPr();
-      await click(button("Merge"));
+      await chooseMethod("Squash and merge");
+      expect(localStorage.getItem("bentobox:github:merge-method")).toBe("squash");
+      await act(async () => root.unmount());
+      container.remove();
+      container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+      await openPr();
+      expect(hasButton("Squash and merge")).toBe(true);
+      expect(hasButton("Merge pull request")).toBe(false);
+    });
+    test("[GH-22] a corrupt remembered method falls back to a merge commit", async () => {
+      localStorage.setItem("bentobox:github:merge-method", "fast-forward");
+      await openPr();
+      expect(hasButton("Merge pull request")).toBe(true);
+    });
+    test("[GH-19] a failed merge shows the error and keeps the confirmation open", async () => {
+      await openPr();
+      await click(button("Merge pull request"));
       mergeRequest = async () => { throw new Error("Pull request is not mergeable"); };
       await click(button("Confirm merge"));
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("not mergeable");
       expect(container.querySelector('[aria-label="Merge pull request"]')).not.toBeNull();
-      mergeRequest = async () => undefined;
-      await click(radio("rebase")); await click(button("Confirm merge"));
-      expect(mergeCalls.map((call) => call?.method)).toEqual(["merge", "rebase"]);
     });
-    test("[GH-20] methods the repository disallows are disabled and the first allowed one is preselected", async () => {
+    test("[GH-20] methods the repository disallows are disabled, and a remembered disallowed method falls back to the first allowed one", async () => {
+      localStorage.setItem("bentobox:github:merge-method", "merge");
       mergeMethodsRequest = () => ({ mergeCommitAllowed: false, squashMergeAllowed: true, rebaseMergeAllowed: false });
       await openPr();
-      await click(button("Merge"));
-      expect(radio("merge").disabled).toBe(true);
-      expect(radio("rebase").disabled).toBe(true);
-      expect(radio("squash").disabled).toBe(false);
-      expect(radio("squash").checked).toBe(true);
-      await click(button("Confirm merge"));
-      expect(mergeCalls.map((call) => call?.method)).toEqual(["squash"]);
+      expect(hasButton("Squash and merge")).toBe(true);
+      await openMenu();
+      expect(menuItem("Merge pull request").getAttribute("aria-disabled")).toBe("true");
+      expect(menuItem("Rebase and merge").getAttribute("aria-disabled")).toBe("true");
+      expect(menuItem("Squash and merge").getAttribute("aria-disabled")).toBeNull();
+      expect(localStorage.getItem("bentobox:github:merge-method")).toBe("merge");
     });
-    test("[GH-20] a conflict disables confirming while failing checks only warn", async () => {
+    test("[GH-20] a conflict disables the merge button while failing checks do not", async () => {
       await openPr({ mergeable: "CONFLICTING" });
-      await click(button("Merge"));
-      expect((button("Confirm merge") as HTMLButtonElement).disabled).toBe(true);
+      expect((button("Merge pull request") as HTMLButtonElement).disabled).toBe(true);
     });
-    test("[GH-20] failing checks only warn and do not disable confirming", async () => {
+    test("[GH-21] the merge status box summarises checks, review and conflicts outside the scrolling body", async () => {
+      await openPr({ mergeable: "MERGEABLE", reviewDecision: "APPROVED", statusCheckRollup: [{ name: "build", conclusion: "SUCCESS" }, { name: "lint", conclusion: "SUCCESS" }] });
+      const box = container.querySelector('[aria-label="Merge status"]')!;
+      expect(box.textContent).toContain("All 2 checks passed");
+      expect(box.textContent).toContain("Approved");
+      expect(box.textContent).toContain("No conflicts with the base branch.");
+      expect(box.textContent).toContain("Merge pull request");
+      expect(box.parentElement!.closest(".overflow-y-auto")).toBeNull();
+      expect(box.previousElementSibling!.className).toContain("overflow-y-auto");
+      expect(box.textContent).not.toContain("build");
+      await click(button("Show checks"));
+      expect(box.textContent).toContain("build");
+      expect(box.textContent).toContain("lint");
+    });
+    test("[GH-21] a failed merge error is shown outside the scrolling body", async () => {
+      await openPr();
+      await click(button("Merge pull request"));
+      mergeRequest = async () => { throw new Error("blocked by branch protection"); };
+      await click(button("Confirm merge"));
+      const alert = container.querySelector('[role="alert"]')!;
+      expect(alert.textContent).toContain("blocked by branch protection");
+      expect(alert.parentElement!.closest(".overflow-y-auto")).toBeNull();
+    });
+    test("[GH-20] failing checks do not disable merging", async () => {
       await openPr({ mergeable: "MERGEABLE", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "FAILURE" }] });
-      await click(button("Merge"));
-      expect(container.textContent).toContain("Some checks are failing.");
+      expect(container.textContent).toContain("1 of 1 checks failing");
+      expect((button("Merge pull request") as HTMLButtonElement).disabled).toBe(false);
+      await click(button("Merge pull request"));
       expect((button("Confirm merge") as HTMLButtonElement).disabled).toBe(false);
     });
   });
