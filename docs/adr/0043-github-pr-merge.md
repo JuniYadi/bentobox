@@ -19,6 +19,12 @@ decisions:
     paths: ["src/features/github/**"]
     protected: false
     use_cases: ["GH-21"]
+  D4:
+    title: Offer merge as a GitHub-style split button whose dropdown picks the method, and remember the last method chosen
+    state: accepted
+    paths: ["src/features/github/**"]
+    protected: false
+    use_cases: ["GH-22"]
 ---
 
 # ADR-0043: Merge a pull request from its GitHub tab
@@ -48,6 +54,13 @@ D3: **Merge box pinned, body in sections.** Review of the first build found the 
 - Errors from any PR action show in a banner above the scrolling body, not inside it.
 - The body is split into bordered sections (header, details, description, comments, checks, changed files, actions) with a heading each. Comments are all shown: the older-comments disclosure (ADR-0036.D2, GH-6) is open by default and can still be collapsed.
 
+D4: **Split button, remembered method.** Review of D3 found that choosing a method through radio buttons on every merge is slow, and that the app forgot the choice. The merge action now matches GitHub's.
+- The pinned box shows one split button. Its label is the current method (`Merge pull request`, `Squash and merge` or `Rebase and merge`); a chevron beside it opens a menu of the three methods, each with a one-line description. Choosing a method only changes the button; it never merges.
+- Pressing the label shows `Confirm <method>` and `Cancel` in place of the button, as before; nothing merges on the first press (D1). The radio group is removed.
+- The last method chosen is saved in `localStorage` (`bentobox:github:merge-method`), shared by every project and PR, and survives a restart. A missing or unrecognised value means `merge`. The save happens when the user picks a method, not when a merge succeeds, so the preference holds even if the merge fails.
+- If the repository disallows the remembered method (D2), the first allowed method is used for that PR and shown; the saved preference is not overwritten. A disallowed method is shown disabled in the menu with its reason.
+- A conflict (D2) disables the split button, so the merge cannot be started. This replaces D2's preselection-on-open: methods load when the PR tab opens, not when the panel does.
+
 ## Considered Options
 
 - **Extend `gh_item_action` with `("pr", "merge")`**: Rejected. It has no method argument, and encoding the method in the action string (`merge-squash`) turns a closed enum into string parsing.
@@ -71,3 +84,7 @@ D3: **Merge box pinned, body in sections.** Review of the first build found the 
   - The merge status box states the check total, review and conflict result and is not inside the scrolling body; `Show checks` lists the checks (`GH-21`).
   - An action error shows outside the scrolling body (`GH-21`).
   - Older comments are visible by default and can be collapsed (`GH-6`).
+  - The merge control is a split button with no radio buttons; its menu lists the three methods (`GH-22`).
+  - Choosing a method relabels the button and does not call `gh_merge_pr`; confirming merges with that method (`GH-22`).
+  - The chosen method survives a remount, and a corrupt stored value falls back to `merge` (`GH-22`).
+  - A remembered method the repository disallows falls back to the first allowed one without overwriting the stored choice (`GH-20`).

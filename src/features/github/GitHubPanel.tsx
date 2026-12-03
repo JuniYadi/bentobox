@@ -7,6 +7,7 @@ import {
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
+  ChevronDown,
   Plus,
   RefreshCw,
   Search,
@@ -14,6 +15,8 @@ import {
 } from "lucide-react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
+import { loadMergeMethod, saveMergeMethod } from "./mergeMethod";
 import { Markdown } from "../../components/markdown/Markdown";
 import { listWorktrees, removeWorktree, type Worktree } from "../workspace/api";
 import {
@@ -522,7 +525,7 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
   const [mergeOpen, setMergeOpen] = useState(false);
   const [checksOpen, setChecksOpen] = useState(false);
   const [mergeMethods, setMergeMethods] = useState<GhMergeMethods | null>(null);
-  const [mergeMethod, setMergeMethod] = useState<GhMergeMethod>("merge");
+  const [chosenMethod, setChosenMethod] = useState<GhMergeMethod>(() => loadMergeMethod() ?? "merge");
 
   useEffect(() => {
     if (!projectPath || tab !== "pr") return;
@@ -651,17 +654,19 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
   };
 
   /** @adr ADR-0043.D2 */
-  const openMergePanel = () => {
-    if (!projectPath) return;
-    setMergeOpen(true);
+  useEffect(() => {
+    if (!projectPath || tab !== "pr") return;
+    let active = true;
     setMergeMethods(null);
-    setMergeMethod("merge");
-    void getGitHubMergeMethods(projectPath).then((methods) => {
-      setMergeMethods(methods);
-      const first = (["merge", "squash", "rebase"] as const).find((m) => methods[MERGE_METHODS[m].allowed]);
-      if (first) setMergeMethod(first);
-    }).catch(() => undefined);
-  };
+    void getGitHubMergeMethods(projectPath).then((methods) => { if (active) setMergeMethods(methods); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [projectPath, tab, selectedNumber]);
+
+  /** @adr ADR-0043.D4 The remembered method, or the first allowed one when the repository disallows it. */
+  const mergeMethod: GhMergeMethod = mergeMethods && !mergeMethods[MERGE_METHODS[chosenMethod].allowed]
+    ? (["merge", "squash", "rebase"] as const).find((method) => mergeMethods[MERGE_METHODS[method].allowed]) ?? chosenMethod
+    : chosenMethod;
+  const chooseMergeMethod = (method: GhMergeMethod) => { setChosenMethod(method); saveMergeMethod(method); setMergeOpen(false); };
 
   /** @adr ADR-0043.D1 */
   const handleMerge = async () => {
@@ -1036,29 +1041,38 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
           {detail.isDraft ? (
             <p className="text-muted-foreground">This is a draft. Mark it ready for review to merge.</p>
           ) : mergeOpen ? (
-            <div role="group" aria-label="Merge pull request" className="space-y-2" data-feature="GH-18">
-              <fieldset className="space-y-1" disabled={actionLoading === "merge"}>
-                <legend className="mb-1 font-semibold">Merge method</legend>
-                {(["merge", "squash", "rebase"] as const).map((method) => {
-                  const allowed = mergeMethods ? mergeMethods[MERGE_METHODS[method].allowed] : true;
-                  return (
-                    <label key={method} className={`flex items-center gap-2 ${allowed ? "" : "text-muted-foreground"}`}>
-                      <input type="radio" name="merge-method" value={method} checked={mergeMethod === method} disabled={!allowed} onChange={() => setMergeMethod(method)} />
-                      {MERGE_METHODS[method].label}
-                      {!allowed && <span className="text-meta" data-feature="GH-20">Disabled by the repository settings</span>}
-                    </label>
-                  );
-                })}
-              </fieldset>
-              <div className="flex gap-1.5">
-                <Button size="sm" className="h-7 text-xs" onClick={() => void handleMerge()} disabled={mergeBlocked || actionLoading === "merge" || (mergeMethods !== null && !mergeMethods[MERGE_METHODS[mergeMethod].allowed])}>
-                  {actionLoading === "merge" ? "Merging…" : "Confirm merge"}
-                </Button>
-                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setMergeOpen(false)} disabled={actionLoading === "merge"}>Cancel</Button>
-              </div>
+            <div role="group" aria-label="Merge pull request" className="flex gap-1.5" data-feature="GH-18">
+              <Button size="sm" className="h-7 text-xs" onClick={() => void handleMerge()} disabled={mergeBlocked || actionLoading === "merge"}>
+                {actionLoading === "merge" ? "Merging…" : `Confirm ${MERGE_METHODS[mergeMethod].confirm}`}
+              </Button>
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setMergeOpen(false)} disabled={actionLoading === "merge"}>Cancel</Button>
             </div>
           ) : (
-            <Button size="sm" className="h-7 text-xs" onClick={openMergePanel} disabled={!projectPath || !!actionLoading} data-feature="GH-18">Merge</Button>
+            <div className="inline-flex" data-feature="GH-22">
+              <Button size="sm" className="h-7 rounded-r-none text-xs" onClick={() => setMergeOpen(true)} disabled={!projectPath || !!actionLoading || mergeBlocked} data-feature="GH-18">
+                {MERGE_METHODS[mergeMethod].button}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" className="h-7 rounded-l-none border-l border-background/30 px-1.5" aria-label="Choose merge method" disabled={!projectPath || !!actionLoading}>
+                    <ChevronDown className="size-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-64">
+                  <DropdownMenuRadioGroup value={mergeMethod} onValueChange={(value) => chooseMergeMethod(value as GhMergeMethod)}>
+                    {(["merge", "squash", "rebase"] as const).map((method) => {
+                      const allowed = mergeMethods ? mergeMethods[MERGE_METHODS[method].allowed] : true;
+                      return (
+                        <DropdownMenuRadioItem key={method} value={method} disabled={!allowed} className="flex-col items-start gap-0 text-xs">
+                          <span className="font-medium">{MERGE_METHODS[method].button}</span>
+                          <span className="text-meta text-muted-foreground" data-feature={allowed ? undefined : "GH-20"}>{allowed ? MERGE_METHODS[method].hint : "Disabled by the repository settings"}</span>
+                        </DropdownMenuRadioItem>
+                      );
+                    })}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           )}
         </section>
       )}
@@ -1128,11 +1142,11 @@ function tabLabel(tab: GitHubTab): string {
   return tab.kind === "pr" ? `PR #${tab.number}` : `#${tab.number}`;
 }
 
-/** @adr ADR-0043.D2 */
-const MERGE_METHODS: Record<GhMergeMethod, { label: string; allowed: keyof GhMergeMethods }> = {
-  merge: { label: "Create a merge commit", allowed: "mergeCommitAllowed" },
-  squash: { label: "Squash and merge", allowed: "squashMergeAllowed" },
-  rebase: { label: "Rebase and merge", allowed: "rebaseMergeAllowed" },
+/** @adr ADR-0043.D4 */
+const MERGE_METHODS: Record<GhMergeMethod, { button: string; confirm: string; hint: string; allowed: keyof GhMergeMethods }> = {
+  merge: { button: "Merge pull request", confirm: "merge", hint: "All commits are added with a merge commit.", allowed: "mergeCommitAllowed" },
+  squash: { button: "Squash and merge", confirm: "squash and merge", hint: "The commits are combined into one commit.", allowed: "squashMergeAllowed" },
+  rebase: { button: "Rebase and merge", confirm: "rebase and merge", hint: "The commits are replayed onto the base branch.", allowed: "rebaseMergeAllowed" },
 };
 
 /** @adr ADR-0041.D1 */
