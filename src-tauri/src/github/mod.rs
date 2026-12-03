@@ -5,6 +5,7 @@
 // @adr ADR-0036.D3
 // @adr ADR-0036.D4
 // @adr ADR-0027.D4
+// @adr ADR-0041.D2
 use crate::db::Store;
 use tauri::State;
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,8 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, Strin
 }
 
 const GH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Reads of GitHub data (lists, details, repository name) cross the network; closed lists routinely take 3-10s.
+const GH_READ_TIMEOUT: Duration = Duration::from_secs(20);
 const GH_MUTATION_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[tauri::command]
@@ -169,7 +172,7 @@ fn check_status() -> Result<GhStatus, String> {
 }
 
 fn execute_gh(path: Option<&str>, args: &[String]) -> Result<Vec<u8>, String> {
-    execute_gh_with_timeout(path, args, GH_TIMEOUT)
+    execute_gh_with_timeout(path, args, GH_READ_TIMEOUT)
 }
 
 /// Saved GitHub list preferences (Settings, GitHub). The repository applies as `--repo` only when the caller gave no project path; state and assignee apply when the caller sends none.
@@ -232,6 +235,14 @@ pub async fn gh_item_action(project_path: String, kind: String, number: u64, act
         let mut args: Vec<String> = args.into_iter().map(String::from).collect();
         args.push(number.to_string());
         execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT).map(|_| ())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn gh_repo_name(project_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let args: Vec<String> = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"].iter().map(|s| s.to_string()).collect();
+        Ok(String::from_utf8_lossy(&execute_gh(Some(&project_path), &args)?).trim().to_string())
     }).await.map_err(|e| e.to_string())?
 }
 

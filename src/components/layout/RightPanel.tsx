@@ -6,6 +6,8 @@ export interface RightPanelProps {
   projectPath?: string;
   projectName?: string;
   projectId?: number;
+  sessionId?: number | null;
+  onReveal?: () => void;
   onUseAsPrompt?: (prompt: string) => void;
   promptDisabled?: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
@@ -18,6 +20,8 @@ export function RightPanel({
   projectPath,
   projectName,
   projectId,
+  sessionId = null,
+  onReveal,
   onUseAsPrompt,
   promptDisabled,
   onStartSession,
@@ -27,10 +31,12 @@ export function RightPanel({
   return (
     <aside className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l">
       <GitHubPanel
-        key={projectPath ?? "no-project"}
+        key={`${projectPath ?? "no-project"}:${sessionId ?? "none"}`}
         projectPath={projectPath}
         projectName={projectName}
         projectId={projectId}
+        sessionId={sessionId}
+        onReveal={onReveal}
         onUseAsPrompt={onUseAsPrompt}
         promptDisabled={promptDisabled}
         onStartSession={onStartSession}

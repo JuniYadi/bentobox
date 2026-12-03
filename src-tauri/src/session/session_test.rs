@@ -792,3 +792,43 @@ fn settled_direct_run_counts_only_primary_tasks() {
     assert_eq!(propose_with(&store, session, vec![task("next", &[])], ProposeGuard::Fresh, None).unwrap().phase, "Plan");
     cleanup(&root);
 }
+
+// [ADR-0010.D1] A failed main task with a sub-agent idle in review is settled, so the next run replaces the plan instead of locking the session.
+#[test]
+fn failed_main_with_idle_subagent_does_not_lock_the_session() {
+    let (store, root) = store();
+    let session = store.create_session("chat").unwrap();
+    propose(&store, session, vec![task("main", &[])]).unwrap();
+    approve(&store, session, 1).unwrap();
+    transition(&store, session, "main", "running").unwrap();
+    spawn_subagent(&store, session, sub_task("sub-1")).unwrap();
+    transition(&store, session, "sub-1", "running").unwrap();
+    transition(&store, session, "main", "failed").unwrap();
+    let locked = transition(&store, session, "sub-1", "review").unwrap();
+    assert_eq!(locked.phase, "Build");
+    assert!(settled_direct_run(&locked));
+    assert_eq!(idle_subagents(&locked), vec!["sub-1".to_string()]);
+    assert_eq!(propose_with(&store, session, vec![task("next", &[])], ProposeGuard::Fresh, None).unwrap().phase, "Plan");
+    cleanup(&root);
+}
+
+// [ADR-0010.D1] A sub-agent that is still running, or a main task that is still live, keeps the plan in progress.
+#[test]
+fn working_subagent_or_live_main_keeps_the_plan_in_progress() {
+    let (store, root) = store();
+    let session = store.create_session("chat").unwrap();
+    propose(&store, session, vec![task("main", &[])]).unwrap();
+    approve(&store, session, 1).unwrap();
+    transition(&store, session, "main", "running").unwrap();
+    spawn_subagent(&store, session, sub_task("sub-1")).unwrap();
+    transition(&store, session, "sub-1", "running").unwrap();
+    let live_main = transition(&store, session, "main", "review").unwrap();
+    assert!(!settled_direct_run(&live_main));
+    let mut working_sub = transition(&store, session, "main", "failed").unwrap();
+    assert_eq!(working_sub.tasks[1].status, "running");
+    assert!(!settled_direct_run(&working_sub));
+    assert!(propose_with(&store, session, vec![task("next", &[])], ProposeGuard::Fresh, None).is_err());
+    working_sub.phase = "Plan".into();
+    assert!(!settled_direct_run(&working_sub));
+    cleanup(&root);
+}

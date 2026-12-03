@@ -133,12 +133,22 @@ fn finished_phase(phase: &str) -> bool { matches!(phase, "Rejected" | "Cancelled
 /// @adr ADR-0012.D3
 pub(crate) fn is_sub_agent(task: &PlanTask) -> bool { task.id.starts_with("sub-") }
 
-/// A direct one-task run whose task ended (completed, failed or cancelled) leaves its plan in Review; the next message replaces it.
+/// A direct one-task run is settled when its primary task ended (completed, failed or cancelled) and no sub-agent is
+/// still working. A sub-agent parked in `review` is idle, so it does not keep the plan in progress; the plan then sits in
+/// Build or Review, and the next message replaces it.
 /// @adr ADR-0010.D1
 pub(crate) fn settled_direct_run(plan: &Plan) -> bool {
-    if plan.phase != "Review" { return false; }
+    if !matches!(plan.phase.as_str(), "Build" | "Review") { return false; }
+    let ended = |task: &PlanTask| matches!(task.status.as_str(), "completed" | "failed" | "cancelled");
     let mut primary = plan.tasks.iter().filter(|task| !is_sub_agent(task));
-    primary.next().is_some_and(|task| matches!(task.status.as_str(), "completed" | "failed" | "cancelled")) && primary.next().is_none()
+    primary.next().is_some_and(ended) && primary.next().is_none()
+        && plan.tasks.iter().filter(|task| is_sub_agent(task)).all(|task| ended(task) || task.status == "review")
+}
+
+/// Sub-agents parked in `review` when a settled run is replaced; their idle processes must be stopped.
+/// @adr ADR-0010.D1
+pub(crate) fn idle_subagents(plan: &Plan) -> Vec<String> {
+    plan.tasks.iter().filter(|task| is_sub_agent(task) && task.status == "review").map(|task| task.id.clone()).collect()
 }
 
 /// @adr ADR-0012.D3
@@ -313,9 +323,15 @@ fn auto_approve_small_plan(store: &Store, plan: Plan) -> Result<Plan, String> {
 
 /// @adr ADR-0010.D1
 #[tauri::command]
-pub async fn session_propose_plan(store: State<'_, Store>, session_id: i64, tasks: Vec<PlanTask>) -> Result<Plan, String> {
+pub async fn session_propose_plan(store: State<'_, Store>, runner: State<'_, crate::runner::Runner>, session_id: i64, tasks: Vec<PlanTask>) -> Result<Plan, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || { let plan = propose(&store, session_id, tasks)?; auto_approve_small_plan(&store, plan) }).await.map_err(|e| e.to_string())?
+    let runner = runner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let idle = store.load_plan(session_id)?.and_then(|raw| serde_json::from_str::<Plan>(&raw).ok()).filter(settled_direct_run).map(|plan| idle_subagents(&plan)).unwrap_or_default();
+        let plan = propose(&store, session_id, tasks)?;
+        runner.stop_idle(session_id, &idle);
+        auto_approve_small_plan(&store, plan)
+    }).await.map_err(|e| e.to_string())?
 }
 /// @adr ADR-0012.D3
 #[tauri::command]

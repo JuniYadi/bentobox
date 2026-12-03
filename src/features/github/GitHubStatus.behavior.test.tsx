@@ -32,9 +32,11 @@ afterEach(async () => { if (root) await act(async () => root?.unmount()); root =
 afterAll(async () => { await GlobalRegistrator.unregister(); });
 
 test("[ADR-0026.D1] GitHub panel replaces loading with a rejected status error", async () => {
+  localStorage.clear();
   const status = Promise.withResolvers<GhStatus>();
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  await act(async () => { root!.render(<GitHubPanel checkStatus={() => status.promise} />); });
+  await act(async () => { root!.render(<GitHubPanel sessionId={1} checkStatus={() => status.promise} />); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="New GitHub tab"]')!.click(); });
   expect(container.querySelector('[aria-label="Loading GitHub items"]')).not.toBeNull();
   await act(async () => { status.reject(new Error("status failed")); await status.promise.catch(() => {}); });
   expect(container.textContent).toContain("status failed");

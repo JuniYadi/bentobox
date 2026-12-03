@@ -132,12 +132,13 @@ export function parsePlanCommand(text: string): string | null {
   return /^\/plan(?:\s|$)/.test(trimmed) ? trimmed.slice(5).trim() : null;
 }
 
-/** A direct one-task run whose task ended leaves its plan in Review; the next message or `/plan` replaces it.
+/** A direct one-task run is settled when its primary task ended and no sub-agent is still working. A sub-agent parked in `review` is idle, so it does not keep the plan in progress; the next message or `/plan` replaces it.
  * @adr ADR-0040.D2 */
 export function settledDirectRun(plan: Plan | null | undefined): boolean {
   const tasks = primaryTasks(plan);
   const task = tasks.length === 1 ? tasks[0] : null;
-  return plan?.phase === "Review" && task !== null && plan.tasks.every((item) => item.status === "completed" || item.status === "failed" || item.status === "cancelled");
+  const ended = (status: string) => status === "completed" || status === "failed" || status === "cancelled";
+  return (plan?.phase === "Review" || plan?.phase === "Build") && task !== null && ended(task.status) && plan.tasks.every((item) => isSubAgent(item) ? ended(item.status) || item.status === "review" : ended(item.status));
 }
 
 /** @adr ADR-0018.D1 */

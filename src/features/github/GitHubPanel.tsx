@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import {
   AlertCircle,
+  CircleDot,
+  CircleX,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
+  Plus,
   RefreshCw,
   Search,
   X,
@@ -15,6 +22,7 @@ import {
   executeGitHubItemAction,
   getCiRollupStatus,
   getGitHubDetail,
+  getGitHubRepoName,
   getGitHubWorkspaceStatus,
   listGitHubIssues,
   listGitHubPullRequests,
@@ -26,6 +34,15 @@ import {
 } from "./api";
 import { settingsGetAll, type SettingValue } from "../settings/api";
 import { buildAgentPrompt } from "./prompt";
+import { registerGitHubLinkHandler } from "./links";
+import {
+  githubTabsReducer,
+  itemTabId,
+  loadGitHubTabs,
+  saveGitHubTabs,
+  type GitHubTab,
+  type GitHubTabsState,
+} from "./tabs";
 
 export type GitHubItem = (GhIssue | GhPullRequest) & { kind: "issue" | "pr" };
 
@@ -34,6 +51,10 @@ export interface GitHubPanelProps {
   projectPath?: string;
   projectName?: string;
   projectId?: number;
+  /** Tabs are remembered per session (ADR-0041.D3). */
+  sessionId?: number | null;
+  /** Called when a link opens a tab so the host can expand the panel (ADR-0041.D2). */
+  onReveal?: () => void;
   onUseAsPrompt?: (prompt: string) => void;
   promptDisabled?: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
@@ -72,18 +93,16 @@ function formatRelativeTime(dateStr?: string): string {
   }
 }
 
-/** @adr ADR-0036.D1 */
-export function GitHubPanel({
-  projectPath,
-  projectName,
-  projectId: _projectId,
-  onUseAsPrompt,
-  promptDisabled = false,
-  onStartSession,
-  onBranchCheckout,
-  checkStatus = checkGitHubStatus,
-  getSettings = settingsGetAll,
-}: GitHubPanelProps) {
+interface GitHubListTabProps {
+  projectPath?: string;
+  activeItemId: string | null;
+  refreshToken: number;
+  onOpenItem: (kind: "issue" | "pr", number: number, background: boolean, status: TabStatus) => void;
+  checkStatus: () => Promise<GhStatus>;
+  getSettings: () => Promise<Record<string, SettingValue>>;
+}
+
+function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, checkStatus, getSettings }: GitHubListTabProps) {
   const storageKey = `bentobox:github:${projectPath ?? "default"}`;
   
   const [tab, setTab] = useState<"issue" | "pr">(() => {
@@ -121,23 +140,11 @@ export function GitHubPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedNumber, setSelectedNumber] = useState<number | null>(null);
-  const [detail, setDetail] = useState<GhItemDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [detailRevision, setDetailRevision] = useState(0);
-
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [dirty, setDirty] = useState<boolean | null>(null);
-  const [worktrees, setWorktrees] = useState<Worktree[]>([]);
 
   const listContainerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRequestRef = useRef(0);
   const statusRequestRef = useRef<Promise<GhStatus> | null>(null);
-  const currentLoadRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -199,7 +206,6 @@ export function GitHubPanel({
 
   const handleSelectTab = (newTab: "issue" | "pr") => {
     setTab(newTab);
-    setSelectedNumber(null);
     try {
       localStorage.setItem(`${storageKey}:tab`, newTab);
     } catch {}
@@ -227,15 +233,6 @@ export function GitHubPanel({
       void loadData();
     }
   };
-
-  useEffect(() => {
-    if (!projectPath || tab !== "pr" || !selectedNumber) return;
-    let active = true;
-    setDirty(null);
-    void getGitHubWorkspaceStatus(projectPath).then(([, isDirty]) => { if (active) setDirty(isDirty); }).catch((err) => { if (active) setError(String(err)); });
-    void listWorktrees(projectPath, true).then((entries) => { if (active) setWorktrees(entries); }).catch((err) => { if (active) setError(String(err)); });
-    return () => { active = false; };
-  }, [projectPath, tab, selectedNumber]);
 
   const loadData = async (query = submittedQuery) => {
     const request = ++listRequestRef.current;
@@ -276,13 +273,12 @@ export function GitHubPanel({
       if (request === listRequestRef.current) setLoading(false);
     }
   };
-  currentLoadRef.current = loadData;
 
   useEffect(() => {
     if (!settingsLoaded) return;
     void loadData();
     return () => { listRequestRef.current++; };
-  }, [settingsLoaded, tab, stateFilter, assignedToMe, projectPath, submittedQuery]);
+  }, [settingsLoaded, tab, stateFilter, assignedToMe, projectPath, submittedQuery, refreshToken]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -295,9 +291,244 @@ export function GitHubPanel({
     if (!val.trim()) setSubmittedQuery("");
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const target = e.target as HTMLElement;
+    if (!target.matches("[data-item-number]")) return;
+    const rows = Array.from(listContainerRef.current?.querySelectorAll<HTMLButtonElement>("[data-item-number]") ?? []);
+    const index = rows.indexOf(target as HTMLButtonElement);
+    if (index < 0 || !rows.length) return;
+    e.preventDefault();
+    rows[(index + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+  };
+
+  return (
+    <section onKeyDown={handleKeyDown} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+          <div className="grid gap-2 p-3">
+            <form onSubmit={handleSearchSubmit}>
+              <label className="flex h-8 items-center gap-2 rounded-md border bg-background px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
+                <Search className="size-4 shrink-0" />
+                <input
+                  ref={searchInputRef}
+                  className="w-full min-w-0 bg-transparent text-xs outline-none text-foreground placeholder:text-muted-foreground"
+                  data-feature="GH-1"
+                  aria-label="Search issues and pull requests"
+                  placeholder="Search issues and pull requests"
+                  value={searchQuery}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                />
+              </label>
+            </form>
+
+            <div className="flex items-center gap-1 rounded-md border p-0.5" aria-label="Type" data-feature="GH-2">
+              <button
+                type="button"
+                className={`h-6 flex-1 rounded-sm text-xs font-medium transition-colors ${
+                  tab === "issue" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => handleSelectTab("issue")}
+                aria-selected={tab === "issue"}
+              >
+                Issues
+              </button>
+              <button
+                type="button"
+                className={`h-6 flex-1 rounded-sm text-xs font-medium transition-colors ${
+                  tab === "pr" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => handleSelectTab("pr")}
+                aria-selected={tab === "pr"}
+              >
+                PRs
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1" aria-label="State filter" data-feature="GH-3">
+              <button
+                type="button"
+                className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
+                  stateFilter === "open" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => handleSelectState("open")}
+              >
+                Open
+              </button>
+              <button
+                type="button"
+                className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
+                  stateFilter === "closed" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => handleSelectState("closed")}
+              >
+                Closed
+              </button>
+              <button
+                type="button"
+                className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
+                  stateFilter === "all" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => handleSelectState("all")}
+              >
+                All
+              </button>
+              <label className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-meta text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={assignedToMe}
+                  disabled={!status?.authenticated}
+                  onChange={(e) => handleToggleAssigned(e.target.checked)}
+                />
+                Assigned to me
+              </label>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t" data-feature="GH-4" ref={listContainerRef}>
+            {error && (
+              <div className="flex items-center justify-between border-b border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <div className="flex items-center gap-1.5 truncate">
+                  <AlertCircle className="size-4 shrink-0" />
+                  <span className="truncate">{error}</span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-xs"
+                  disabled={loading}
+                  onClick={handleRetry}
+                  data-feature="GH-5"
+                >
+                  <RefreshCw className="mr-1 size-3" />
+                  Retry
+                </Button>
+              </div>
+            )}
+
+            {status && (!status.installed || !status.authenticated) && (
+              <div className="p-4 text-center text-xs text-muted-foreground">
+                <AlertCircle className="mx-auto mb-2 size-6 text-muted-foreground" />
+                <p className="font-semibold text-foreground">GitHub CLI not available</p>
+                <p className="mt-1">
+                  Run <code>gh auth login</code> in your terminal to view issues and pull requests.
+                </p>
+              </div>
+            )}
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {loading ? (
+                <div className="space-y-1 p-2" role="status" aria-busy="true" aria-label="Loading GitHub items">
+                  {[...Array(5)].map((_, i) => (
+                    <div key={i} className="flex h-8 items-center gap-2 px-2.5">
+                      <span className="size-2 shrink-0 rounded-full bg-muted" />
+                      <span className="h-2.5 w-1/2 rounded bg-muted animate-pulse" />
+                      <span className="ml-auto h-2.5 w-1/6 rounded bg-muted animate-pulse" />
+                    </div>
+                  ))}
+                </div>
+              ) : items.length === 0 ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">
+                  {searchQuery
+                    ? "No issues or pull requests match query"
+                    : tab === "issue"
+                    ? "No issues found"
+                    : "No pull requests found"}
+                </div>
+              ) : (
+                <div className="divide-y border-b">
+                  {items.map((item) => {
+                    const ci = item.kind === "pr" ? getCiRollupStatus((item as GhPullRequest).statusCheckRollup) : null;
+                    const commentCount = getCommentCount(item);
+                    const isSelected = activeItemId === itemTabId(item.kind, item.number);
+                    const isOpen = item.state.toLowerCase() === "open";
+                    const isMerged = item.state.toLowerCase() === "merged";
+
+                    return (
+                      <button
+                        key={`${item.kind}-${item.number}`}
+                        type="button"
+                        data-item-number={item.number}
+                        className={`flex h-8 w-full items-center gap-1.5 px-2.5 text-left text-meta transition-colors whitespace-nowrap hover:bg-accent hover:text-accent-foreground ${
+                          isSelected ? "bg-accent font-medium text-accent-foreground" : ""
+                        }`}
+                        onClick={(event) => onOpenItem(item.kind, item.number, event.metaKey || event.ctrlKey, { state: item.state, isDraft: (item as GhPullRequest).isDraft })}
+                        onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onOpenItem(item.kind, item.number, true, { state: item.state, isDraft: (item as GhPullRequest).isDraft }); } }}
+                        onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
+                      >
+                        <span
+                          className={`size-2 shrink-0 rounded-full ${
+                            isOpen ? "bg-success" : isMerged ? "bg-merged" : "bg-danger"
+                          }`}
+                          title={item.state}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-xs text-foreground">{item.title}</span>
+                        <span className="text-muted-foreground">#{item.number}</span>
+                        {item.author && (
+                          <span className="text-muted-foreground">
+                            {getAuthorLogin(item.author)} · {formatRelativeTime(item.createdAt)}
+                          </span>
+                        )}
+                        {commentCount > 0 && (
+                          <span className="text-muted-foreground" title={`${commentCount} comments`}>
+                            ☏ {commentCount}
+                          </span>
+                        )}
+                        {ci && (
+                          <span
+                            className={`size-2 shrink-0 rounded-full ${
+                              ci === "passing" ? "bg-success" : ci === "pending" ? "bg-warning" : "bg-danger"
+                            }`}
+                            title={`CI ${ci}`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+    </section>
+  );
+}
+
+interface GitHubItemTabProps {
+  projectPath?: string;
+  tab: "issue" | "pr";
+  selectedNumber: number;
+  onStatus: (status: TabStatus) => void;
+  onActionDone: () => void;
+  onUseAsPrompt?: (prompt: string) => void;
+  promptDisabled: boolean;
+  onStartSession?: (title: string, promptText: string) => Promise<void>;
+  onBranchCheckout?: () => Promise<void> | void;
+}
+
+function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDone, onUseAsPrompt, promptDisabled, onStartSession, onBranchCheckout }: GitHubItemTabProps) {
+  const [detail, setDetail] = useState<GhItemDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(true);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailRevision, setDetailRevision] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [dirty, setDirty] = useState<boolean | null>(null);
+  const [worktrees, setWorktrees] = useState<Worktree[]>([]);
+
   useEffect(() => {
-    if (!selectedNumber || !projectPath) {
+    if (!projectPath || tab !== "pr") return;
+    let active = true;
+    setDirty(null);
+    void getGitHubWorkspaceStatus(projectPath).then(([, isDirty]) => { if (active) setDirty(isDirty); }).catch((err) => { if (active) setError(String(err)); });
+    void listWorktrees(projectPath, true).then((entries) => { if (active) setWorktrees(entries); }).catch((err) => { if (active) setError(String(err)); });
+    return () => { active = false; };
+  }, [projectPath, tab, selectedNumber]);
+
+  useEffect(() => {
+    if (!projectPath) {
       setDetail(null);
+      setDetailLoading(false);
       return;
     }
     let active = true;
@@ -306,7 +537,7 @@ export function GitHubPanel({
     void (async () => {
       try {
         const d = await getGitHubDetail(projectPath, tab, selectedNumber);
-        if (active) setDetail(d);
+        if (active) { setDetail(d); onStatus({ state: d.state, isDraft: d.isDraft, mergeable: d.mergeable }); }
       } catch (err) {
         if (active) setDetailError(String(err));
       } finally {
@@ -318,31 +549,14 @@ export function GitHubPanel({
     };
   }, [selectedNumber, tab, projectPath, detailRevision]);
 
-  const selectedItem = items.find((i) => i.number === selectedNumber) ?? null;
+  const selectedItem = detail ?? { number: selectedNumber, title: `#${selectedNumber}`, state: "", url: "" };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (previewOpen && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       setPreviewOpen(false);
-      return;
     }
-    if (selectedNumber && e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      const number = selectedNumber;
-      setSelectedNumber(null);
-      requestAnimationFrame(() => listContainerRef.current?.querySelector<HTMLButtonElement>(`[data-item-number="${number}"]`)?.focus());
-      return;
-    }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const target = e.target as HTMLElement;
-    if (!target.matches("[data-item-number]")) return;
-    const rows = Array.from(listContainerRef.current?.querySelectorAll<HTMLButtonElement>("[data-item-number]") ?? []);
-    const index = rows.indexOf(target as HTMLButtonElement);
-    if (index < 0 || !rows.length) return;
-    e.preventDefault();
-    rows[(index + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
   };
 
   const matchingWorktree = tab === "pr" ? worktrees.find((entry) => entry.branch && entry.branch === (detail?.headRefName ?? (selectedItem as GhPullRequest | null)?.headRefName)) : undefined;
@@ -415,7 +629,7 @@ export function GitHubPanel({
         setTimeout(() => setActionSuccess(null), 2000);
       }
       setDetailRevision((revision) => revision + 1);
-      await currentLoadRef.current?.();
+      onActionDone();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -424,26 +638,8 @@ export function GitHubPanel({
   };
 
   return (
-    <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      {selectedNumber && (
-        <div className="flex h-10 shrink-0 items-center justify-between border-b px-3 text-xs">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 px-1.5 text-muted-foreground hover:text-foreground"
-            onClick={() => setSelectedNumber(null)}
-            aria-label="Back to GitHub list"
-            data-feature="GH-4"
-          >
-            ‹ GitHub
-          </Button>
-          <span className="text-muted-foreground">{tab === "pr" ? "Pull request" : "Issue"}</span>
-        </div>
-      )}
-
-      <div className="flex min-h-0 flex-1 lg:flex-row">
-      {selectedNumber && selectedItem ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 text-xs lg:order-2 lg:border-l">
+    <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 text-xs">
           {error && <div role="alert" className="mb-2 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-destructive">{error}</div>}
           {detailLoading ? (
             <div className="space-y-3">
@@ -468,7 +664,7 @@ export function GitHubPanel({
                       (detail?.state || selectedItem.state).toLowerCase() === "open"
                         ? "bg-success"
                         : (detail?.state || selectedItem.state).toLowerCase() === "merged"
-                        ? "bg-primary"
+                        ? "bg-merged"
                         : "bg-danger"
                     }`}
                   />
@@ -552,7 +748,7 @@ export function GitHubPanel({
                     </>
                   )}
 
-                  {tab === "pr" && detail?.mergeable && (
+                  {tab === "pr" && detail?.mergeable && detail.state.toLowerCase() === "open" && (
                     <>
                       <dt className="text-muted-foreground">Mergeable</dt>
                       <dd className="col-span-3">
@@ -743,198 +939,7 @@ export function GitHubPanel({
               </section>
             </div>
           )}
-        </div>
-      ) : <div className="hidden min-w-0 flex-1 items-center justify-center p-4 text-center text-xs text-muted-foreground lg:order-2 lg:flex lg:border-l">Select an issue or pull request to inspect details</div>}
-        <div className={`${selectedNumber && selectedItem ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:order-1`}>
-          <div className="flex h-12 shrink-0 items-center justify-between border-b px-4 text-xs">
-            <strong className="font-medium">GitHub</strong>
-            <span className="text-muted-foreground">{projectName || "bentobox"}</span>
-          </div>
-
-          <div className="grid gap-2 p-3">
-            <form onSubmit={handleSearchSubmit}>
-              <label className="flex h-8 items-center gap-2 rounded-md border bg-background px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
-                <Search className="size-4 shrink-0" />
-                <input
-                  ref={searchInputRef}
-                  className="w-full min-w-0 bg-transparent text-xs outline-none text-foreground placeholder:text-muted-foreground"
-                  data-feature="GH-1"
-                  aria-label="Search issues and pull requests"
-                  placeholder="Search issues and pull requests"
-                  value={searchQuery}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                />
-              </label>
-            </form>
-
-            <div className="flex items-center gap-1 rounded-md border p-0.5" aria-label="Type" data-feature="GH-2">
-              <button
-                type="button"
-                className={`h-6 flex-1 rounded-sm text-xs font-medium transition-colors ${
-                  tab === "issue" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-                onClick={() => handleSelectTab("issue")}
-                aria-selected={tab === "issue"}
-              >
-                Issues
-              </button>
-              <button
-                type="button"
-                className={`h-6 flex-1 rounded-sm text-xs font-medium transition-colors ${
-                  tab === "pr" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-                onClick={() => handleSelectTab("pr")}
-                aria-selected={tab === "pr"}
-              >
-                PRs
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1" aria-label="State filter" data-feature="GH-3">
-              <button
-                type="button"
-                className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
-                  stateFilter === "open" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-                onClick={() => handleSelectState("open")}
-              >
-                Open
-              </button>
-              <button
-                type="button"
-                className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
-                  stateFilter === "closed" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-                onClick={() => handleSelectState("closed")}
-              >
-                Closed
-              </button>
-              <button
-                type="button"
-                className={`h-6 rounded-sm px-2 text-meta font-medium transition-colors ${
-                  stateFilter === "all" ? "bg-accent text-accent-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                }`}
-                onClick={() => handleSelectState("all")}
-              >
-                All
-              </button>
-              <label className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-meta text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={assignedToMe}
-                  disabled={!status?.authenticated}
-                  onChange={(e) => handleToggleAssigned(e.target.checked)}
-                />
-                Assigned to me
-              </label>
-            </div>
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t" data-feature="GH-4" ref={listContainerRef}>
-            {error && (
-              <div className="flex items-center justify-between border-b border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                <div className="flex items-center gap-1.5 truncate">
-                  <AlertCircle className="size-4 shrink-0" />
-                  <span className="truncate">{error}</span>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 px-2 text-xs"
-                  disabled={loading}
-                  onClick={handleRetry}
-                  data-feature="GH-5"
-                >
-                  <RefreshCw className="mr-1 size-3" />
-                  Retry
-                </Button>
-              </div>
-            )}
-
-            {status && (!status.installed || !status.authenticated) && (
-              <div className="p-4 text-center text-xs text-muted-foreground">
-                <AlertCircle className="mx-auto mb-2 size-6 text-muted-foreground" />
-                <p className="font-semibold text-foreground">GitHub CLI not available</p>
-                <p className="mt-1">
-                  Run <code>gh auth login</code> in your terminal to view issues and pull requests.
-                </p>
-              </div>
-            )}
-
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {loading ? (
-                <div className="space-y-1 p-2" role="status" aria-busy="true" aria-label="Loading GitHub items">
-                  {[...Array(5)].map((_, i) => (
-                    <div key={i} className="flex h-8 items-center gap-2 px-2.5">
-                      <span className="size-2 shrink-0 rounded-full bg-muted" />
-                      <span className="h-2.5 w-1/2 rounded bg-muted animate-pulse" />
-                      <span className="ml-auto h-2.5 w-1/6 rounded bg-muted animate-pulse" />
-                    </div>
-                  ))}
-                </div>
-              ) : items.length === 0 ? (
-                <div className="p-8 text-center text-xs text-muted-foreground">
-                  {searchQuery
-                    ? "No issues or pull requests match query"
-                    : tab === "issue"
-                    ? "No issues found"
-                    : "No pull requests found"}
-                </div>
-              ) : (
-                <div className="divide-y border-b">
-                  {items.map((item) => {
-                    const ci = item.kind === "pr" ? getCiRollupStatus((item as GhPullRequest).statusCheckRollup) : null;
-                    const commentCount = getCommentCount(item);
-                    const isSelected = selectedNumber === item.number;
-                    const isOpen = item.state.toLowerCase() === "open";
-                    const isMerged = item.state.toLowerCase() === "merged";
-
-                    return (
-                      <button
-                        key={`${item.kind}-${item.number}`}
-                        type="button"
-                        data-item-number={item.number}
-                        className={`flex h-8 w-full items-center gap-1.5 px-2.5 text-left text-meta transition-colors whitespace-nowrap hover:bg-accent hover:text-accent-foreground ${
-                          isSelected ? "bg-accent font-medium text-accent-foreground" : ""
-                        }`}
-                        onClick={() => setSelectedNumber(item.number)}
-                      >
-                        <span
-                          className={`size-2 shrink-0 rounded-full ${
-                            isOpen ? "bg-success" : isMerged ? "bg-primary" : "bg-danger"
-                          }`}
-                          title={item.state}
-                        />
-                        <span className="min-w-0 flex-1 truncate text-xs text-foreground">{item.title}</span>
-                        <span className="text-muted-foreground">#{item.number}</span>
-                        {item.author && (
-                          <span className="text-muted-foreground">
-                            {getAuthorLogin(item.author)} · {formatRelativeTime(item.createdAt)}
-                          </span>
-                        )}
-                        {commentCount > 0 && (
-                          <span className="text-muted-foreground" title={`${commentCount} comments`}>
-                            ☏ {commentCount}
-                          </span>
-                        )}
-                        {ci && (
-                          <span
-                            className={`size-2 shrink-0 rounded-full ${
-                              ci === "passing" ? "bg-success" : ci === "pending" ? "bg-warning" : "bg-danger"
-                            }`}
-                            title={`CI ${ci}`}
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
       </div>
-
       {previewOpen && selectedItem && (
         <div
           id="prompt-preview"
@@ -959,6 +964,203 @@ export function GitHubPanel({
           </div>
         </div>
       )}
+    </section>
+  );
+}
+
+interface TabStatus { state: string; isDraft?: boolean; mergeable?: string }
+type TabTone = "success" | "warning" | "danger" | "muted" | "merged" | "neutral";
+
+/** Tab tint follows GitHub state (ADR-0027.D4 / TREE-14): open green, draft gray, merged purple, closed red, conflict amber. */
+function tabTone(status?: TabStatus): TabTone {
+  if (!status?.state) return "neutral";
+  const state = status.state.toLowerCase();
+  if (state === "merged") return "merged";
+  if (state === "closed") return "danger";
+  if (status.isDraft) return "muted";
+  if (status.mergeable === "CONFLICTING") return "warning";
+  return state === "open" ? "success" : "neutral";
+}
+
+const toneClass: Record<TabTone, { active: string; idle: string; icon: string }> = {
+  success: { active: "bg-success/25 border-success/60 text-foreground", idle: "bg-success/15 hover:bg-success/20 border-transparent text-foreground", icon: "text-success" },
+  warning: { active: "bg-warning/25 border-warning/60 text-foreground", idle: "bg-warning/15 hover:bg-warning/20 border-transparent text-foreground", icon: "text-warning" },
+  danger: { active: "bg-danger/25 border-danger/60 text-foreground", idle: "bg-danger/15 hover:bg-danger/20 border-transparent text-foreground", icon: "text-danger" },
+  muted: { active: "bg-muted border-border text-foreground", idle: "bg-muted hover:bg-muted/80 border-transparent text-muted-foreground", icon: "text-muted-foreground" },
+  merged: { active: "bg-merged/25 border-merged/60 text-foreground", idle: "bg-merged/15 hover:bg-merged/20 border-transparent text-foreground", icon: "text-merged" },
+  neutral: { active: "bg-muted border-border text-foreground", idle: "hover:bg-accent border-transparent text-muted-foreground", icon: "text-muted-foreground" },
+};
+
+function TabIcon({ tab, status }: { tab: GitHubTab; status?: TabStatus }) {
+  if (tab.kind === "list") return null;
+  const state = status?.state.toLowerCase();
+  const className = `size-3 shrink-0 ${toneClass[tabTone(status)].icon}`;
+  if (tab.kind === "issue") return state === "closed" ? <CircleX className={className} aria-hidden /> : <CircleDot className={className} aria-hidden />;
+  if (state === "merged") return <GitMerge className={className} aria-hidden />;
+  if (state === "closed") return <GitPullRequestClosed className={className} aria-hidden />;
+  return status?.isDraft ? <GitPullRequestDraft className={className} aria-hidden /> : <GitPullRequest className={className} aria-hidden />;
+}
+
+function tabLabel(tab: GitHubTab): string {
+  if (tab.kind === "list") return "GitHub";
+  return tab.kind === "pr" ? `PR #${tab.number}` : `#${tab.number}`;
+}
+
+/** @adr ADR-0041.D1 */
+export function GitHubPanel({
+  projectPath,
+  projectName,
+  projectId: _projectId,
+  sessionId = null,
+  onReveal,
+  onUseAsPrompt,
+  promptDisabled = false,
+  onStartSession,
+  onBranchCheckout,
+  checkStatus = checkGitHubStatus,
+  getSettings = settingsGetAll,
+}: GitHubPanelProps) {
+  const [state, dispatch] = useReducer(githubTabsReducer, sessionId, (id): GitHubTabsState => loadGitHubTabs(id));
+  const [refreshToken, setRefreshToken] = useState(0);
+  const mounted = useRef(new Set<string>());
+  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
+  const onRevealRef = useRef(onReveal);
+  onRevealRef.current = onReveal;
+  if (state.activeId) mounted.current.add(state.activeId);
+
+  useEffect(() => { saveGitHubTabs(sessionId, state); }, [sessionId, state]);
+
+  /** @adr ADR-0041.D2 */
+  useEffect(() => {
+    if (!projectPath) return;
+    return registerGitHubLinkHandler(async (link) => {
+      const repository = await getGitHubRepoName(projectPath);
+      if (repository.toLowerCase() !== `${link.owner}/${link.repo}`.toLowerCase()) return false;
+      dispatch({ type: "open-item", kind: link.kind, number: link.number });
+      onRevealRef.current?.();
+      return true;
+    });
+  }, [projectPath]);
+
+  const [statuses, setStatuses] = useState<Record<string, TabStatus>>({});
+  const setStatus = (id: string, status: TabStatus) => setStatuses((current) => (current[id]?.state === status.state && current[id]?.isDraft === status.isDraft && current[id]?.mergeable === status.mergeable ? current : { ...current, [id]: status }));
+  const openItem = (kind: "issue" | "pr", number: number, background: boolean, status: TabStatus) => {
+    setStatus(itemTabId(kind, number), status);
+    dispatch({ type: "open-item", kind, number, background });
+  };
+
+  const focusTab = (id: string) => requestAnimationFrame(() => tabRefs.current.get(id)?.focus());
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLElement>, index: number) => {
+    const { tabs } = state;
+    const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    dispatch({ type: "activate", id: tabs[next].id });
+    focusTab(tabs[next].id);
+  };
+
+  const activeItemId = state.activeId && state.activeId !== "list" ? state.activeId : null;
+
+  return (
+    <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2" data-feature="GH-15">
+        <div role="tablist" aria-label="GitHub tabs" data-feature="GH-14" className="flex min-w-0 items-center gap-1 overflow-x-auto">
+          {state.tabs.map((tab, index) => {
+            const active = tab.id === state.activeId;
+            return (
+              <div
+                key={tab.id}
+                data-tone={tab.kind === "list" ? undefined : tabTone(statuses[tab.id])}
+                className={`group flex h-7 min-w-0 max-w-40 shrink-0 items-center gap-1 rounded-md border pl-1.5 font-mono text-meta tabular-nums ${
+                  tab.kind === "list" ? (active ? "border-border bg-muted text-foreground" : "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground") : active ? toneClass[tabTone(statuses[tab.id])].active : toneClass[tabTone(statuses[tab.id])].idle
+                }`}
+              >
+                <TabIcon tab={tab} status={statuses[tab.id]} />
+                <button
+                  ref={(element) => { if (element) tabRefs.current.set(tab.id, element); else tabRefs.current.delete(tab.id); }}
+                  type="button"
+                  role="tab"
+                  id={`github-tab-${tab.id}`}
+                  aria-selected={active}
+                  aria-controls={`github-tabpanel-${tab.id}`}
+                  tabIndex={active ? 0 : -1}
+                  title={tabLabel(tab)}
+                  className="min-w-0 flex-1 truncate pr-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  onClick={() => dispatch({ type: "activate", id: tab.id })}
+                  onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); dispatch({ type: "close", id: tab.id }); } }}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+                >
+                  {tabLabel(tab)}
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`Close ${tabLabel(tab)}`}
+                  className="mr-1 grid size-4 shrink-0 place-items-center rounded opacity-50 hover:opacity-100 group-hover:opacity-100"
+                  onClick={() => dispatch({ type: "close", id: tab.id })}
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          aria-label="New GitHub tab"
+          title={projectName ? `Browse ${projectName} issues and pull requests` : "Browse issues and pull requests"}
+          className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+          onClick={() => dispatch({ type: "open-list" })}
+        >
+          <Plus className="size-4" />
+        </button>
+        <span className="sr-only" data-feature="GH-17">Tabs restore per session</span>
+      </div>
+
+      {state.tabs.length === 0 && (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
+          <p>No GitHub tabs open</p>
+          <Button size="sm" variant="outline" onClick={() => dispatch({ type: "open-list" })}>Browse issues and pull requests</Button>
+        </div>
+      )}
+
+      {state.tabs.map((tab) => {
+        if (!mounted.current.has(tab.id)) return null;
+        const active = tab.id === state.activeId;
+        return (
+          <div
+            key={tab.id}
+            role="tabpanel"
+            id={`github-tabpanel-${tab.id}`}
+            aria-labelledby={`github-tab-${tab.id}`}
+            hidden={!active}
+            className={active ? "flex min-h-0 min-w-0 flex-1 flex-col" : undefined}
+          >
+            {tab.kind === "list" ? (
+              <GitHubListTab
+                projectPath={projectPath}
+                activeItemId={activeItemId}
+                refreshToken={refreshToken}
+                onOpenItem={openItem}
+                checkStatus={checkStatus}
+                getSettings={getSettings}
+              />
+            ) : (
+              <GitHubItemTab
+                projectPath={projectPath}
+                tab={tab.kind}
+                selectedNumber={tab.number}
+                onStatus={(status) => setStatus(tab.id, status)}
+                onActionDone={() => setRefreshToken((token) => token + 1)}
+                onUseAsPrompt={onUseAsPrompt}
+                promptDisabled={promptDisabled}
+                onStartSession={onStartSession}
+                onBranchCheckout={onBranchCheckout}
+              />
+            )}
+          </div>
+        );
+      })}
     </section>
   );
 }
