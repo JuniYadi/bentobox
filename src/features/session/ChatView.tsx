@@ -1,21 +1,22 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, MoreHorizontal } from "lucide-react";
 import { Button } from "../../components/ui/button";
+import { Badge } from "../../components/ui/badge";
 import { Textarea } from "../../components/ui/textarea";
 import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
-import { modelPickerState, parsePlanCommand, sendState } from "./composer";
+import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, sendState } from "./composer";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
 import { revisePlan } from "./api";
-import { partitionChatTimeline } from "../agent-detail/timeline";
+import { partitionChatTimeline, taskEvents } from "../agent-detail/timeline";
 import type { DetectedHarness, EffortCatalog, ModelCatalog, ModelOption } from "../agent/api";
 import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
 import type { Plan, PlanTask, Session } from "./types";
 import type { Team } from "../teams/api";
 import { autocompleteRoutes } from "../routing/suggest";
-import { parseInlineRoute } from "../routing/parser";
+import { formatInlineRoute, parseInlineRoute, removeInlineRoute, type InlineRoute } from "../routing/parser";
 import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
@@ -93,31 +94,29 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
   const candidates = [...prompt.matchAll(/@([^\s/:]+)\/[^\s]+|@team:([^\s]+)/g)];
   const knownHarnesses = harnesses.map((h) => h.capabilities.harness_id);
   const knownTeams = routing.teams.map((t) => t.name);
-  const parsed = parseInlineRoute(prompt, [...knownHarnesses, ...candidates.flatMap((m) => m[1] ? [m[1]] : [])], [...knownTeams, ...candidates.flatMap((m) => m[2] ? [m[2]] : [])]);
+  const parseHarnesses = [...knownHarnesses, ...candidates.flatMap((m) => m[1] ? [m[1]] : [])];
+  const parseTeams = [...knownTeams, ...candidates.flatMap((m) => m[2] ? [m[2]] : [])];
+  const parsed = parseInlineRoute(prompt, parseHarnesses, parseTeams);
   const typedHarness = /(?:^|\s)@([^\s/:]+)\//.exec(prompt)?.[1];
   const catalogState = typedHarness ? routing.catalogs[typedHarness] : undefined;
   const knownTypedHarness = typedHarness && knownHarnesses.includes(typedHarness) ? typedHarness : null;
   useEffect(() => {
     if (knownTypedHarness && !catalogState) routing.ensureCatalog?.(knownTypedHarness);
   }, [knownTypedHarness, catalogState, routing.ensureCatalog]);
-  let routeWarning: string | null = null;
-  let routeToken: string | null = null;
-  if (parsed.route?.kind === "harness") {
-    const route = parsed.route;
-    routeToken = `@${route.harness}/${route.model}${route.effort ? `:${route.effort}` : ""}`;
-    const catalog = routing.catalogs[route.harness];
-    if (!knownHarnesses.includes(route.harness)) routeWarning = `Unknown harness: ${route.harness}`;
-    else if (catalog === "loading" || !catalog) routeWarning = "Checking model…";
-    else if (catalog === "error") routeWarning = "Model catalog unavailable";
-    else if (!catalog.models.some((model) => model.id === route.model)) routeWarning = `Unknown model: ${route.model}`;
-    else if (route.effort && !catalog.effort?.options.some((option) => option.id === route.effort) && !(catalog.effort?.kind === "boolean" && ["true", "false"].includes(route.effort))) routeWarning = `Unknown effort: ${route.effort}`;
-  } else if (parsed.route?.kind === "team") {
-    routeToken = `@team:${parsed.route.name}`;
-    if (!knownTeams.includes(parsed.route.name)) routeWarning = `Unknown team: ${parsed.route.name}`;
-  }
-  function removeRoute() {
-    if (!parsed.route || !routeToken) return;
-    onPromptChange(parsed.promptText);
+  const routeChips = parsed.routes.map((route) => {
+    let warning: string | null = null;
+    if (route.kind === "harness") {
+      const catalog = routing.catalogs[route.harness];
+      if (!knownHarnesses.includes(route.harness)) warning = `Unknown harness: ${route.harness}`;
+      else if (catalog === "loading" || !catalog) warning = "Checking model…";
+      else if (catalog === "error") warning = "Model catalog unavailable";
+      else if (!catalog.models.some((model) => model.id === route.model)) warning = `Unknown model: ${route.model}`;
+      else if (route.effort && !catalog.effort?.options.some((option) => option.id === route.effort) && !(catalog.effort?.kind === "boolean" && ["true", "false"].includes(route.effort))) warning = `Unknown effort: ${route.effort}`;
+    } else if (!knownTeams.includes(route.name)) warning = `Unknown team: ${route.name}`;
+    return { route, token: formatInlineRoute(route), warning };
+  });
+  function removeRoute(route: InlineRoute) {
+    onPromptChange(removeInlineRoute(prompt, route, parseHarnesses, parseTeams));
   }
   return (
     <>
@@ -158,20 +157,24 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
           className="min-h-16 resize-none border-0 shadow-none focus-visible:ring-0"
         />
       </div>
-      {routeToken && (
+      {routeChips.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-1 text-xs">
-          <span className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-xs font-mono" id="route" data-feature="CHAT2-5">
-            {routeToken}
-            <button type="button" id="remove-route" aria-label="Remove route" className="text-sm leading-none text-muted-foreground hover:text-foreground" data-feature="CHAT2-5" onClick={removeRoute}>×</button>
-          </span>
-          <span className="text-muted-foreground">Overrides the session choice for this message.</span>
-          {routeWarning && (
-            <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
-              <span className="size-2 shrink-0 rounded-full bg-warning" />
-              {routeWarning}
-              {catalogState === "error" && knownTypedHarness && routing.ensureCatalog && <button type="button" onClick={() => routing.ensureCatalog?.(knownTypedHarness)}>Retry model catalog</button>}
+          {routeChips.map(({ route, token, warning }) => (
+            <span key={token} className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-xs font-mono" data-route-chip data-feature="CHAT2-5">
+                {token}
+                <button type="button" aria-label={routeChips.length > 1 ? `Remove route ${token}` : "Remove route"} className="text-sm leading-none text-muted-foreground hover:text-foreground" data-feature="CHAT2-5" onClick={() => removeRoute(route)}>×</button>
+              </span>
+              {warning && (
+                <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
+                  <span className="size-2 shrink-0 rounded-full bg-warning" />
+                  {warning}
+                  {catalogState === "error" && knownTypedHarness && routing.ensureCatalog && <button type="button" onClick={() => routing.ensureCatalog?.(knownTypedHarness)}>Retry model catalog</button>}
+                </span>
+              )}
             </span>
-          )}
+          ))}
+          <span className="text-muted-foreground">Overrides the session choice for this message.</span>
         </div>
       )}
       {routing.error && <p role="alert" className="px-3 text-xs text-destructive">{routing.error}</p>}
@@ -292,7 +295,7 @@ export function Chat({
     if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof payload.plan_task_id !== "string") continue;
     states.set(payload.plan_task_id, event);
   }
-  const failure = [...states.entries()].filter(([id, event]) => plan?.tasks.some((item) => item.id === id && item.status === "failed") && event.kind === "task_state" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.status === "failed").sort((a, b) => b[1].id - a[1].id)[0];
+  const failure = [...states.entries()].filter(([id, event]) => primaryTasks(plan).some((item) => item.id === id && item.status === "failed") && event.kind === "task_state" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.status === "failed").sort((a, b) => b[1].id - a[1].id)[0];
   const failureId = failure?.[1].id;
   const retryGeneration = useRef(0);
   useEffect(() => {
@@ -345,16 +348,25 @@ export function Chat({
     return () => { active = false; };
   }, []);
   const showingPlan = showsPlanCard(plan);
-  const currentSendState = showingPlan
+  const approvedRoute = showingPlan && plan?.phase === "Approve" && plan.approved && primaryTasks(plan).length === 1 && parseInlineRoute(prompt, harnesses.map((item) => item.capabilities.harness_id), teams.map((item) => item.name)).routes.length > 0;
+  const currentSendState = showingPlan && !approvedRoute
     ? { enabled: !!prompt.trim() && !busy && !revisionBusy, reason: null }
     : sendState({ text: prompt, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) || parsePlanCommand(prompt) !== null ? "route" : null), plan });
   const sendDisabled = busy || planLoading || !currentSendState.enabled || !session;
-  const send = showingPlan && parsePlanCommand(prompt) === null ? () => void reviseFromComposer() : onSend;
-  const tasks = plan?.tasks ?? [];
+  const send = showingPlan && !approvedRoute && parsePlanCommand(prompt) === null ? () => void reviseFromComposer() : onSend;
+  const tasks = primaryTasks(plan);
+  const subAgents = plan?.tasks.filter(isSubAgent) ?? [];
+  const cards = tasks.length > 1 ? plan?.tasks ?? [] : subAgents;
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
-  const chatItems = parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))).sort((a, b) => a.event.id - b.event.id);
-  const chatIds = new Set(chatItems.map(({ event }) => event.id));
-  const activityItems = (events ?? []).filter((event) => !chatIds.has(event.id) && (event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought" || event.kind === "permission_resolved"));
+  const chatItems = [
+    ...parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))),
+    ...(tasks[0] ? (events ?? []).filter((event) => event.kind === "subagent_result").map((event) => ({ task: tasks[0], event })) : []),
+  ].sort((a, b) => a.event.id - b.event.id);
+  const timeline = [
+    ...chatItems.filter(({ event }) => event.kind !== "permission_request").map((item) => ({ kind: "chat" as const, id: item.event.id, ...item })),
+    ...(tasks.length <= 1 && plan?.tasks_started ? cards.map((item) => ({ kind: "card" as const, id: taskEvents(events ?? [], item).reduce((first, event) => Math.min(first, event.id), Infinity), task: item })) : []),
+  ].sort((a, b) => a.id - b.id || (a.kind === b.kind ? 0 : a.kind === "chat" ? -1 : 1));
+  const activityItems = parts.flatMap(({ activityItems: items }) => items).filter((event) => event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought" || event.kind === "permission_resolved").sort((a, b) => a.id - b.id);
   const [activityNow, setActivityNow] = useState(Date.now);
   const hasActiveActivity = activityItems.length > 0 && tasks.some((item) => item.status === "running");
   useEffect(() => {
@@ -371,8 +383,34 @@ export function Chat({
     group.push(event);
     activityByTurn.set(preceding.event.id, group);
   }
+  const activityAnchors = new Map<number, number>();
+  for (let i = 0; i < chatItems.length; i++) {
+    const { task: turnTask, event } = chatItems[i];
+    if (event.kind !== "user_message" || !activityByTurn.has(event.id)) continue;
+    let anchor = event.id;
+    for (let j = i + 1; j < chatItems.length; j++) {
+      const next = chatItems[j];
+      if (next.task.id !== turnTask.id) continue;
+      if (next.event.kind === "user_message") break;
+      if (next.event.kind === "agent_message") anchor = next.event.id;
+    }
+    activityAnchors.set(anchor, event.id);
+  }
   const permissions = chatItems.filter(({ event }) => event.kind === "permission_request");
   const task = tasks.length === 1 ? tasks[0] : null;
+  const activeTools = new Map<string, { name: string | null; active: boolean; id: number }>();
+  if (task && (task.status === "running" || task.status === "queued")) {
+    const own = taskEvents(events ?? [], task);
+    const turnStart = own.reduce((last, event) => event.kind === "user_message" ? event.id : last, 0);
+    for (const event of own) {
+      if (event.id < turnStart || (event.kind !== "tool_call" && event.kind !== "tool_call_update")) continue;
+      const data = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
+      const key = typeof data.tool_call_id === "string" && data.tool_call_id ? data.tool_call_id : `event:${event.id}`;
+      const status = typeof data.status === "string" ? data.status : null;
+      activeTools.set(key, { name: typeof data.tool === "string" ? data.tool : activeTools.get(key)?.name ?? null, active: status !== "completed" && status !== "failed" && status !== "cancelled", id: event.id });
+    }
+  }
+  const activeTool = [...activeTools.values()].filter((tool) => tool.active && tool.name).sort((a, b) => b.id - a.id)[0]?.name ?? null;
   useEffect(() => { setHandoffOpen(false); }, [session?.id, task?.id, task?.status]);
   let modes: { id: string; name: string }[] = [];
   let currentMode: string | null = null;
@@ -408,6 +446,56 @@ export function Chat({
   const liveCatalog: ModelCatalog | null = isRunActive && liveModels !== null ? { status: liveModels.length ? "ready" : "unadvertised", note: null, currentModel: liveModelId ?? null, models: liveModels, effort: liveEffort ?? null } : null;
   const selectedPickerCatalog = liveCatalog ?? (modelCatalog && typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog);
 
+  const renderActivity = (userId: number, turnTask: PlanTask) => {
+    const turnEvents = activityByTurn.get(userId)!;
+    const tools = new Map<string, { id: number; name: string; target: string; status: string }>();
+    for (const item of turnEvents) {
+      if (item.kind !== "tool_call" && item.kind !== "tool_call_update") continue;
+      const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
+      const key = typeof data.tool_call_id === "string" && data.tool_call_id ? data.tool_call_id : `event:${item.id}`;
+      const previous = tools.get(key);
+      tools.set(key, {
+        id: previous?.id ?? item.id,
+        name: typeof data.tool === "string" && data.tool ? data.tool : previous?.name ?? item.kind,
+        target: typeof data.target === "string" ? data.target : previous?.target ?? "",
+        status: typeof data.status === "string" ? data.status : previous?.status ?? "in_progress",
+      });
+    }
+    const toolCount = tools.size;
+    const counts = new Map<string, number>();
+    for (const tool of tools.values()) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
+    const ranked = [...counts].sort((a, b) => b[1] - a[1]);
+    const failed = [...tools.values()].filter((tool) => tool.status === "failed").length;
+    const times = turnEvents.map((item) => Date.parse(item.created_at)).filter((time) => !Number.isNaN(time));
+    const lastActivityId = turnEvents[turnEvents.length - 1].id;
+    const following = chatItems.filter((item) => item.task.id === turnTask.id && item.event.id > userId);
+    const nextUserId = following.find((item) => item.event.kind === "user_message")?.event.id ?? Infinity;
+    const reply = following.find((item) => item.event.kind === "agent_message" && item.event.id > lastActivityId && item.event.id < nextUserId)?.event;
+    const replyTime = reply ? Date.parse(reply.created_at) : NaN;
+    const inProgress = turnTask.status === "running" && !reply && nextUserId === Infinity;
+    const end = inProgress ? activityNow : !Number.isNaN(replyTime) ? replyTime : Math.max(...times);
+    const elapsed = times.length ? ` · ${Math.max(0, Math.floor((end - Math.min(...times)) / 1000))}s` : "";
+    const countLabel = toolCount > 0 ? `Ran ${toolCount} ${toolCount === 1 ? "tool" : "tools"}: ${ranked.slice(0, 3).map(([name, count]) => `${name} x${count}`).join(", ")}${ranked.length > 3 ? `, +${ranked.length - 3} more` : ""}` : `${turnEvents.length} ${turnEvents.length === 1 ? "step" : "steps"}`;
+    return (
+      <div key={`activity-${userId}`} data-chat-role="activity" className="text-sm"><details open={showActivity || undefined} className="text-xs text-muted-foreground" data-feature="CHAT2-3">
+        <summary className="w-fit cursor-pointer rounded-full border border-border px-2 py-1">
+          {countLabel}{failed > 0 && <span className="text-destructive"> · {failed} failed</span>}{elapsed}
+        </summary>
+        <ul className="list-disc pt-1.5 pl-5 space-y-1">
+          {[...tools.values()].map((tool) => <li key={`tool-${tool.id}`} className="truncate">{tool.name}{tool.target ? ` ${tool.target}` : ""} · {tool.status === "failed" ? "failed" : tool.status === "completed" ? "ok" : "running"}</li>)}
+          {turnEvents.filter((item) => item.kind !== "tool_call" && item.kind !== "tool_call_update").map((item) => {
+            const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
+            if (item.kind === "permission_resolved") {
+              const decision = data.decision === "allow" ? "allowed" : data.decision === "deny" ? "denied" : data.decision === "allow_always" ? "always allowed" : data.decision === "cancelled" ? "cancelled" : "resolved";
+              return <li key={item.id}>Permission {decision}{typeof data.request_id === "string" ? ` (request ${data.request_id})` : ""}</li>;
+            }
+            return <li key={item.id} className="truncate">{typeof data.text === "string" ? data.text : item.kind === "agent_thought" ? "Thinking" : item.kind}</li>;
+          })}
+        </ul>
+      </details></div>
+    );
+  };
+
   return <>
     <div className="relative flex min-h-0 flex-1 flex-col">
     <section ref={effectiveScrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
@@ -429,95 +517,46 @@ export function Chat({
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
           {planLoading && !plan && <div role="status" aria-busy="true" aria-label="Loading plan" className="space-y-3 rounded-lg border border-border p-3"><Skeleton className="h-5 w-1/3" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>}
           {showsPlanCard(plan) && plan && <PlanCard key={plan.session_id} plan={plan} busy={busy || revisionBusy} error={revisionError ?? defaultsError ?? undefined} onApprove={onApprove} onDismiss={onDismiss} onPlanChange={(updated) => { if (activeSessionRef.current === updated.session_id) onPlanChange?.(updated); }} onRevisionBusyChange={setRevisionBusy} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} onProbeCatalog={onProbePicker} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
-          {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />)}
-          {task && plan?.tasks_started && (
-            <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">
-              <div className="flex items-center gap-2 text-muted-foreground">
-                {task.status === "running" ? (
-                  <span role="status">Agent working…</span>
-                ) : (
-                  <span className="capitalize">{task.status}</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {(task.status === "review" || task.status === "completed") && (
-                  <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" data-feature="WT-11" onClick={() => setHandoffOpen(true)}>
-                    Hand off…
-                  </Button>
-                )}
-                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onOpenAgent(task.id)}>
-                  Open agent
-                </Button>
-                {(task.status === "running" || task.status === "review") && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2 text-xs"
-                    disabled={stoppingTaskId === task.id}
-                    onClick={() => onStop?.(task.id)}
-                  >
-                    {stoppingTaskId === task.id ? "Stopping…" : "Stop"}
-                  </Button>
-                )}
-              </div>
-              {handoffOpen && (task.status === "review" || task.status === "completed") && <HandoffModal task={task} isOpen onClose={() => setHandoffOpen(false)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmit={onSubmitHandoff ? (selection) => onSubmitHandoff(task.id, selection) : undefined} />}
-            </div>
-          )}
+          {tasks.length > 1 && plan?.tasks_started && cards.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />)}
           {eventsError && <p role="alert">{eventsError}</p>}
           {eventsTruncated && <p role="status">Showing the first 5,000 events</p>}
           {events === null && !eventsError && <div aria-busy="true" aria-label="Loading chat" className="space-y-4"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div>}
-          {chatItems.filter(({ event }) => event.kind !== "permission_request").map(({ task: turnTask, event }) => {
+          {timeline.map((entry) => {
+            if (entry.kind === "card") {
+              const item = entry.task;
+              return <SubAgentCard key={`card-${item.id}`} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />;
+            }
+            const { task: turnTask, event } = entry;
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
+            if (event.kind === "subagent_result") {
+              const outcome = payload.outcome === "review" ? "Done" : payload.outcome === "failed" ? "Failed" : "Cancelled";
+              const reply = typeof payload.reply === "string" ? payload.reply : "";
+              const error = typeof payload.error === "string" ? payload.error : "";
+              return <div key={event.id} data-chat-role="subagent-result" className="rounded-lg border border-border p-3 text-sm">
+                <div className="flex flex-wrap items-center gap-2"><strong>{String(payload.label ?? "Agent")}</strong><Badge variant="outline">{String(payload.harness ?? "")}</Badge><span>{outcome}</span><span className="text-muted-foreground">{typeof payload.duration_secs === "number" ? `${payload.duration_secs}s` : ""}</span></div>
+                <details className="mt-2"><summary className="cursor-pointer text-xs text-muted-foreground">View reply</summary>{reply && <Markdown source={reply} />}{error && <p className="text-destructive">{error}</p>}</details>
+                <Button type="button" variant="ghost" size="sm" className="mt-1 h-7 text-xs" onClick={() => onOpenAgent(String(payload.plan_task_id))}>Open agent</Button>
+              </div>;
+            }
             if (event.kind === "user_message" || event.kind === "queued_message") {
               const isPending = event.kind === "queued_message";
               return (
-                <div key={event.id} data-chat-role="user" data-pending={isPending ? "true" : undefined} className={`self-end max-w-[80%] rounded-lg px-3 py-2 text-sm text-foreground ${isPending ? "bg-surface-elevated/70 opacity-80" : "bg-surface-elevated"}`}>
-                  <Markdown source={typeof payload.text === "string" ? payload.text : ""} />
-                  {activityByTurn.has(event.id) && (() => {
-                    const turnEvents = activityByTurn.get(event.id)!;
-                    const toolCount = turnEvents.filter((item) => item.kind === "tool_call").length;
-                    const times = turnEvents.map((item) => Date.parse(item.created_at)).filter((time) => !Number.isNaN(time));
-                    const lastActivityId = turnEvents[turnEvents.length - 1].id;
-                    const following = chatItems.filter((item) => item.task.id === turnTask.id && item.event.id > event.id);
-                    const nextUserId = following.find((item) => item.event.kind === "user_message")?.event.id ?? Infinity;
-                    const reply = following.find((item) => item.event.kind === "agent_message" && item.event.id > lastActivityId && item.event.id < nextUserId)?.event;
-                    const replyTime = reply ? Date.parse(reply.created_at) : NaN;
-                    const inProgress = turnTask.status === "running" && !reply && nextUserId === Infinity;
-                    const end = inProgress ? activityNow : !Number.isNaN(replyTime) ? replyTime : Math.max(...times);
-                    const elapsed = times.length ? ` · ${Math.max(0, Math.floor((end - Math.min(...times)) / 1000))}s` : "";
-                    const countLabel = toolCount > 0 ? `Used ${toolCount} ${toolCount === 1 ? "tool" : "tools"}` : `${turnEvents.length} ${turnEvents.length === 1 ? "step" : "steps"}`;
-                    return (
-                      <details open={showActivity || undefined} className="mt-2 text-xs text-muted-foreground" data-feature="CHAT2-3">
-                        <summary className="w-fit cursor-pointer rounded-full border border-border px-2 py-1">
-                          {countLabel}{elapsed}
-                        </summary>
-                        <ul className="list-disc pt-1.5 pl-5 space-y-1">
-                          {turnEvents.map((item) => {
-                            const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
-                            if (item.kind === "permission_resolved") {
-                              const decision = data.decision === "allow" ? "allowed" : data.decision === "deny" ? "denied" : data.decision === "allow_always" ? "always allowed" : data.decision === "cancelled" ? "cancelled" : "resolved";
-                              return <li key={item.id}>Permission {decision}{typeof data.request_id === "string" ? ` (request ${data.request_id})` : ""}</li>;
-                            }
-                            const desc = typeof data.tool === "string" && typeof data.target === "string" ? `${data.tool} ${data.target}` : [data.tool, data.target, data.text, data.status].find((v) => typeof v === "string");
-                            return (
-                              <li key={item.id} className="truncate">
-                                {typeof desc === "string" ? desc : item.kind === "agent_thought" ? "Thinking" : "Tool action"}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </details>
-                    );
-                  })()}
-                </div>
+                <Fragment key={event.id}>
+                  <div data-chat-role="user" data-pending={isPending ? "true" : undefined} className={`self-end max-w-[80%] rounded-lg px-3 py-2 text-sm text-foreground ${isPending ? "bg-surface-elevated/70 opacity-80" : "bg-surface-elevated"}`}>
+                    <Markdown source={typeof payload.text === "string" ? payload.text : ""} />
+                  </div>
+                  {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
+                </Fragment>
               );
             }
             if (event.kind === "agent_message") {
               return (
-                <div key={event.id} data-chat-role="assistant" className="text-sm text-foreground">
-                  <Markdown source={typeof payload.text === "string" ? payload.text : ""} />
-                </div>
+                <Fragment key={event.id}>
+                  <div data-chat-role="assistant" className="text-sm text-foreground">
+                    <Markdown source={typeof payload.text === "string" ? payload.text : ""} />
+                  </div>
+                  {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
+                </Fragment>
               );
             }
             if (event.kind === "undelivered_message") {
@@ -528,6 +567,25 @@ export function Chat({
           {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
           )}
+          {task && plan?.tasks_started && (task.status === "running" || task.status === "queued") && (
+            <div role="status" className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <span aria-hidden="true" className="size-3.5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+                <span>{activeTool ? `Running ${activeTool}...` : "Thinking..."}</span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                disabled={stoppingTaskId === task.id}
+                onClick={() => onStop?.(task.id)}
+              >
+                {stoppingTaskId === task.id ? "Stopping…" : "Stop"}
+              </Button>
+            </div>
+          )}
+          {task && handoffOpen && (task.status === "review" || task.status === "completed") && <HandoffModal task={task} isOpen onClose={() => setHandoffOpen(false)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmit={onSubmitHandoff ? (selection) => onSubmitHandoff(task.id, selection) : undefined} />}
 
         </>}
       </div>
@@ -646,6 +704,7 @@ export function Chat({
                   setActivityError(`Could not save Show activity: ${String(reason)}`);
                 });
               }}>Show tool activity</DropdownMenuCheckboxItem>
+              {task && plan?.tasks_started && (task.status === "review" || task.status === "completed") && <DropdownMenuItem onClick={() => setHandoffOpen(true)} data-feature="WT-11">Hand off...</DropdownMenuItem>}
               {teams.length > 0 && <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={!session || !onSelectTeam}>Team</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
@@ -656,7 +715,7 @@ export function Chat({
             </DropdownMenuContent>
           </DropdownMenu>
           {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
-          {task?.status === "running" ? <Button type="button" size="sm" aria-label="Stop" className="ml-auto" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>}
+          {task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" className="ml-auto" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>}
         </div>
       </form>
       <div className="pt-1 text-meta text-muted-foreground text-xs">

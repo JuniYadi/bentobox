@@ -4,6 +4,11 @@ import type { Team } from "../teams/api";
 import type { Plan } from "./types";
 import {
   buildOneTaskPlan,
+  buildSubAgentTask,
+  buildSubAgentPrompt,
+  isSubAgent,
+  primaryTasks,
+  settledDirectRun,
   getComposerHarnessOptions,
   getModelDisplayName,
   modelPickerState,
@@ -12,7 +17,6 @@ import {
   sendState,
   toggleSessionConcise,
   unavailableRouteDecision,
-  inlineRouteActiveTaskError,
   validateHarnessRoute,
 } from "./composer";
 
@@ -135,6 +139,39 @@ describe("[ADR-0017.D4] buildOneTaskPlan shape", () => {
   });
 });
 
+test("[ADR-0012.D3] sub-agent tasks retain the routed prompt and settings", () => {
+  const primary = buildOneTaskPlan("Main", "omp", false, "main")[0];
+  const sub = buildSubAgentTask("  Question  ", "codex", true, "123", "luna", "high");
+  expect(sub).toEqual({ id: "sub-123", title: "  Question  ", team: "", pinned: true, prompt: "  Question  ", harness: "codex", model: "luna", effort: "high", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: "queued" });
+  expect(isSubAgent(sub)).toBe(true);
+  expect(isSubAgent(primary)).toBe(false);
+  const plan: Plan = { session_id: 1, revision: 1, phase: "Build", approved: true, estimated_tokens: null, tasks_started: true, tasks: [primary, sub] };
+  expect(primaryTasks(plan)).toEqual([primary]);
+  expect(primaryTasks(null)).toEqual([]);
+});
+
+test("[ADR-0012.D3] a running sub-agent neither settles the run nor blocks a running primary", () => {
+  const primary = buildOneTaskPlan("Main", "omp", false, "main")[0];
+  const sub = buildSubAgentTask("Question", "codex", false, "sub");
+  const plan: Plan = { session_id: 1, revision: 1, phase: "Review", approved: true, estimated_tokens: null, tasks_started: true, tasks: [{ ...primary, status: "completed" }, { ...sub, status: "running" }] };
+  expect(settledDirectRun(plan)).toBe(false);
+  expect(settledDirectRun({ ...plan, tasks: [plan.tasks[0], { ...sub, status: "completed" }] })).toBe(true);
+  expect(sendState({ text: "@codex/luna Next", harness: "omp", plan: { ...plan, phase: "Build", tasks: [{ ...primary, status: "running" }, { ...sub, status: "running" }] } }).enabled).toBe(true);
+  expect(sendState({ text: "@codex/luna Next", harness: "omp", plan: { ...plan, phase: "Build" } }).enabled).toBe(true);
+  expect(sendState({ text: "(@codex/luna) Next", harness: "omp", plan: { ...plan, phase: "Build" } }).enabled).toBe(true);
+  const approvedPlan = { ...plan, phase: "Approve" as const, tasks_started: false, tasks: [primary] };
+  expect(sendState({ text: "@codex/luna Next", harness: "omp", plan: approvedPlan }).enabled).toBe(true);
+  expect(sendState({ text: "@codex/luna Next", harness: "omp", plan: { ...approvedPlan, approved: false } }).enabled).toBe(false);
+});
+
+test("[ADR-0012.D3] sub-agent prompt includes recent primary conversation and the new request", () => {
+  const event = (id: number, kind: string, task: string, text: string) => ({ id, session_id: 1, task_id: null, kind, payload: { plan_task_id: task, text }, created_at: "2026-01-01" });
+  const events = [event(1, "user_message", "main", "Hello"), event(2, "agent_message", "main", "Answer"), event(3, "agent_message", "sub-x", "Private"), event(4, "tool_call", "main", "ignored")];
+  expect(buildSubAgentPrompt(events, "main", "Inspect")).toBe("User: Hello\nAgent: Answer\n\nNew request: Inspect");
+  expect(buildSubAgentPrompt([event(1, "user_message", "main", "x".repeat(21000)), event(2, "agent_message", "main", "Latest")], "main", "Next")).toEndWith("Agent: Latest\n\nNew request: Next");
+  expect(buildSubAgentPrompt(events, "missing", "Inspect")).toBe("New request: Inspect");
+});
+
 test("[ADR-0012.D1] carries the selected team into the task", () => {
   expect(buildOneTaskPlan("goal", "codex", false, "id", "model", { team: "team-id" })[0].team).toBe("team-id");
 });
@@ -149,15 +186,6 @@ test("[ADR-0012.D1] unavailable routes ask or fall back", () => {
   expect(unavailableRouteDecision("codex", true, "fallback")).toEqual({ useFallback: false, error: null });
 });
 
-test("[ADR-0012.D1] blocks routed messages on running and review tasks until stopped", () => {
-  for (const status of ["running", "review"] as const) {
-    expect(inlineRouteActiveTaskError(true, status)).toBe("Inline routes cannot change an active agent. Stop the task first before routing a new message.");
-    expect(inlineRouteActiveTaskError(false, status)).toBeNull();
-  }
-  expect(inlineRouteActiveTaskError(true, "completed")).toBeNull();
-  expect(inlineRouteActiveTaskError(true, undefined)).toBeNull();
-});
-
 test("[ADR-0012.D1] resolves routes without changing the session team", () => {
   const teams: Team[] = [{ id: "t1", name: "cheap", role: "orchestrator", isDefault: true, steps: [{ harness: "omp", model: "local", effort: null }] }, { id: "t2", name: "review", role: "review", isDefault: false, steps: [{ harness: "codex", model: "review-model", effort: null }] }];
   const input = { route: null, selectedHarness: "omp", sessionTeam: "t1", sessionModel: "original", teams, runnableHarnesses: ["codex", "omp"], unavailableAction: "ask" as const };
@@ -166,9 +194,6 @@ test("[ADR-0012.D1] resolves routes without changing the session team", () => {
   expect(resolveSendRoute({ ...input, route: { kind: "team", name: "review" } })).toEqual({ error: null, harness: "codex", model: "review-model", team: "t2", pinned: false });
   expect(resolveSendRoute(input)).toEqual({ error: null, harness: "omp", model: "local", team: "t1", pinned: false });
   expect(input.sessionTeam).toBe("t1");
-  for (const taskStatus of ["running", "review"] as const) {
-    expect(resolveSendRoute({ ...input, route: harnessRoute, taskStatus })).toEqual({ error: "Inline routes cannot change an active agent. Stop the task first before routing a new message." });
-  }
   expect(resolveSendRoute({ ...input, route: harnessRoute, runnableHarnesses: ["omp"] })).toEqual({ error: expect.stringContaining("codex is unavailable") });
   expect(resolveSendRoute({ ...input, route: harnessRoute, runnableHarnesses: ["omp"], unavailableAction: "fallback" })).toEqual({ error: null, harness: "omp", model: "local", team: "t1", pinned: false });
   expect(resolveSendRoute({ ...input, route: harnessRoute, runnableHarnesses: ["omp"], unavailableAction: "fallback", sessionTeam: null })).toEqual({ error: null, harness: "omp", model: "original", team: "", pinned: false });

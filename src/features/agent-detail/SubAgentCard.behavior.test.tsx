@@ -209,3 +209,22 @@ test("[ADR-0038.D5] task and status changes close the handoff without reopening 
   await act(async () => render(review));
   expect(container.querySelector('[role="dialog"]')).toBeNull();
 });
+
+test("[ADR-0012.D8] the whole card opens the agent and inner buttons do not double-open", async () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  let opens = 0;
+  await act(async () => { root!.render(<SubAgentCard task={completedTask} onOpen={() => { opens += 1; }} />); });
+  const card = container.querySelector('[role="button"]') as HTMLElement;
+  await act(async () => { card.click(); });
+  expect(opens).toBe(1);
+  await act(async () => { card.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  expect(opens).toBe(2);
+  const openBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Open agent")!;
+  await act(async () => { openBtn.click(); });
+  expect(opens).toBe(3);
+  const handoff = container.querySelector('[data-feature="WT-11"]') as HTMLButtonElement;
+  await act(async () => { handoff.click(); });
+  expect(opens).toBe(3);
+});

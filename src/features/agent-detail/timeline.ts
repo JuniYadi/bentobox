@@ -69,6 +69,7 @@ export function getPermissionResolution(events: DbEvent[], requestId: string): "
  */
 export function taskEvents(events: DbEvent[], task: PlanTask): DbEvent[] {
   return events.filter((event) => {
+    if (event.kind === "subagent_result") return false;
     const payload = event.payload !== null && typeof event.payload === "object" && !Array.isArray(event.payload)
       ? event.payload as Record<string, JsonValue>
       : null;

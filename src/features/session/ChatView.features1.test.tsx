@@ -147,7 +147,7 @@ test("[ADR-0034.D3] raw event kinds are not exposed in quiet activity", async ()
     const text = container.textContent ?? "";
     expect(text).not.toContain("tool_call");
     expect(text).not.toContain("agent_thought");
-    expect(text).toContain("Used 1 tool · 0s");
+    expect(text).toContain("Ran 1 tool: read x1 · 0s");
   } finally {
     Date.now = originalNow;
   }
@@ -294,7 +294,10 @@ test("[ADR-0040.D2] Show tool activity shows save and load failures and rolls ba
   } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
 
-test("[ADR-0038.D5] single-task chat shows Hand off button for review and completed, but not running or queued, preserving Open agent and Stop", async () => {
+const openMore = () => act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+const handoffItem = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes("Hand off"));
+
+test("[ADR-0012.D6] single-task chat offers Hand off in the composer menu for review and completed only", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
 
   container = document.createElement("div");
@@ -304,47 +307,19 @@ test("[ADR-0038.D5] single-task chat shows Hand off button for review and comple
   for (const status of ["review" as const, "completed" as const]) {
     const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status };
     const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
-    let agentOpened = false;
-    let stopped = false;
 
     await act(async () => {
       root!.render(
         <TooltipProvider>
-          <Chat
-            session={session}
-            plan={plan}
-            events={[]}
-            busy={false}
-            onApprove={() => {}}
-            onOpenAgent={() => { agentOpened = true; }}
-            onStop={() => { stopped = true; }}
-            onToggleWorktree={() => {}}
-            onCreateSession={() => {}}
-            prompt=""
-            onPromptChange={() => {}}
-            error={null}
-            loading={false}
-          />
+          <Chat session={session} plan={plan} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} />
         </TooltipProvider>
       );
     });
 
-    const handoffBtn = container.querySelector('[data-feature="WT-11"]') as HTMLButtonElement | null;
-    expect(handoffBtn).not.toBeNull();
-    expect(handoffBtn?.textContent).toContain("Hand off…");
-
-    const buttons = Array.from(container.querySelectorAll("button"));
-    const openBtn = buttons.find((b) => b.textContent?.includes("Open agent"));
-    expect(openBtn).toBeDefined();
-    await act(async () => { openBtn?.click(); });
-    expect(agentOpened).toBe(true);
-
-    if (status === "review") {
-      const stopBtn = buttons.find((b) => b.textContent?.trim() === "Stop");
-      expect(stopBtn).toBeDefined();
-      await act(async () => { stopBtn?.click(); });
-      expect(stopped).toBe(true);
-    }
+    expect(container.querySelector('#chat [data-feature="WT-11"]')).toBeNull();
+    await openMore();
+    expect(handoffItem()?.textContent).toBe("Hand off...");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   }
 
   for (const status of ["running" as const, "queued" as const]) {
@@ -354,30 +329,18 @@ test("[ADR-0038.D5] single-task chat shows Hand off button for review and comple
     await act(async () => {
       root!.render(
         <TooltipProvider>
-          <Chat
-            session={session}
-            plan={plan}
-            events={[]}
-            busy={false}
-            onApprove={() => {}}
-            onOpenAgent={() => {}}
-            onToggleWorktree={() => {}}
-            onCreateSession={() => {}}
-            prompt=""
-            onPromptChange={() => {}}
-            error={null}
-            loading={false}
-          />
+          <Chat session={session} plan={plan} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} />
         </TooltipProvider>
       );
     });
 
-    const handoffBtn = container.querySelector('[data-feature="WT-11"]');
-    expect(handoffBtn).toBeNull();
+    await openMore();
+    expect(handoffItem()).toBeUndefined();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   }
 });
 
-test("[ADR-0038.D5] single-task chat handoff button opens modal and wires onSubmitHandoff", async () => {
+test("[ADR-0012.D6] the composer menu Hand off item opens the modal", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const task = { id: "t1", title: "Single task", team: "Core", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "review" as const };
   const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
@@ -411,12 +374,9 @@ test("[ADR-0038.D5] single-task chat handoff button opens modal and wires onSubm
   });
 
   expect(container.querySelector('[role="dialog"]')).toBeNull();
-  const handoffBtn = container.querySelector('[data-feature="WT-11"]') as HTMLButtonElement;
-  expect(handoffBtn).not.toBeNull();
-
-  await act(async () => {
-    handoffBtn.click();
-  });
+  await openMore();
+  expect(handoffItem()).toBeDefined();
+  await act(async () => { handoffItem()!.click(); });
 
   const dialog = container.querySelector('[role="dialog"]');
   expect(dialog).not.toBeNull();

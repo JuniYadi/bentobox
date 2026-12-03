@@ -8,6 +8,7 @@
 // @adr ADR-0022.D1
 // @adr ADR-0037.D6
 // @adr ADR-0030.D2
+// @adr ADR-0012.D7
 mod notify;
 // @adr ADR-0013.D4
 // @adr ADR-0022.D3
@@ -118,6 +119,7 @@ struct ActiveSession {
 struct QueuedItem {
     id: String,
     text: String,
+    subagent_result: bool,
 }
 
 struct SendQueue {
@@ -130,6 +132,7 @@ struct TaskControl {
     pending: Mutex<HashMap<String, PendingPermission>>,
     active_session: Mutex<Option<ActiveSession>>,
     send_queue: Mutex<SendQueue>,
+    turn_started: Mutex<Option<std::time::Instant>>,
     #[cfg(test)]
     dequeue_hook: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     prompt_notify: Arc<tokio::sync::Notify>,
@@ -205,6 +208,7 @@ pub struct Runner {
     title_emit: Arc<dyn Fn(i64, &str) + Send + Sync>,
     registry: Arc<Mutex<Registry>>,
     worktree_gate: Arc<Mutex<()>>,
+    result_gate: Arc<Mutex<()>>,
     app: Option<tauri::AppHandle>,
     harness_slots: Arc<HarnessSlots>,
     launch: Arc<dyn Fn(&str) -> Option<agent::LaunchSpec> + Send + Sync>,
@@ -289,6 +293,7 @@ impl Runner {
             app: None,
             registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), team_status: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), shutting_down: false })),
             worktree_gate: Arc::new(Mutex::new(())),
+            result_gate: Arc::new(Mutex::new(())),
             harness_slots: Arc::new(HarnessSlots::default()),
             launch: {
                 let launch_store = store.clone();
@@ -403,6 +408,7 @@ impl Runner {
                 dequeue_hook: Mutex::new(None),
                 active_session: Mutex::new(None),
                 send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
+                turn_started: Mutex::new(Some(std::time::Instant::now())),
                 prompt_notify: Arc::new(tokio::sync::Notify::new()),
                 abort: Mutex::new(None),
                 preserve_worktree: AtomicBool::new(false),
@@ -617,6 +623,11 @@ impl Runner {
     }
 
     fn send(&self, session_id: i64, task_id: &str, text: String) -> Result<(), String> {
+        self.send_message(session_id, task_id, text, false)
+    }
+
+    /// @adr ADR-0012.D7
+    fn send_message(&self, session_id: i64, task_id: &str, text: String, subagent_result: bool) -> Result<(), String> {
         let control = self.control(session_id, task_id)?;
         if *control.stop.borrow() { return Err("task is stopping".into()); }
         let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
@@ -625,9 +636,18 @@ impl Runner {
             "running" => {
                 let mut queue = control.send_queue.lock().map_err(|_| "send queue lock poisoned")?;
                 if queue.closed || *control.stop.borrow() { return Err("task is stopping".into()); }
+                if subagent_result {
+                    if let Some(item) = queue.messages.iter_mut().find(|item| item.subagent_result) {
+                        let suffix = format!("\n\n{SUBAGENT_INSTRUCTION}");
+                        if let Some(body) = item.text.strip_suffix(&suffix) {
+                            item.text = format!("{body}\n\n{text}");
+                            return Ok(());
+                        }
+                    }
+                }
                 let message_id = uuid::Uuid::new_v4().to_string();
                 control.events.lock().map_err(|_| "event lock poisoned")?.append("queued_message", json!({"text": text, "message_id": message_id}))?;
-                queue.messages.push_back(QueuedItem { id: message_id, text });
+                queue.messages.push_back(QueuedItem { id: message_id, text, subagent_result });
                 control.prompt_notify.notify_one();
                 Ok(())
             }
@@ -652,12 +672,50 @@ impl Runner {
                     }
                     return Err(e);
                 }
-                queue.messages.push_back(QueuedItem { id: message_id, text });
+                queue.messages.push_back(QueuedItem { id: message_id, text, subagent_result });
                 control.prompt_notify.notify_one();
                 Ok(())
             }
             status => Err(format!("task is in state {status}, expected running or review")),
         }
+    }
+    /// @adr ADR-0012.D7
+    fn report_subagent_result(&self, session_id: i64, task: &PlanTask, control: &TaskControl, outcome: &str, error: Option<&str>) -> Result<(), String> {
+        if !session::is_sub_agent(task) { return Ok(()); }
+        let _gate = self.result_gate.lock().map_err(|_| "result lock poisoned")?;
+        let mut turn = control.turn_started.lock().map_err(|_| "turn lock poisoned")?;
+        let Some(started) = *turn else { return Ok(()); };
+        let mut reply = String::new();
+        let mut after = 0;
+        loop {
+            let page = self.store.events(session_id, after, 500)?;
+            if page.is_empty() { break; }
+            let count = page.len();
+            for event in page {
+                after = event.id;
+                if event.payload.get("plan_task_id").and_then(|v| v.as_str()) != Some(task.id.as_str()) { continue; }
+                match event.kind.as_str() {
+                    "user_message" => reply.clear(),
+                    "agent_message" => if let Some(text) = event.payload.get("text").and_then(|v| v.as_str()) { reply.push_str(text); },
+                    _ => {}
+                }
+            }
+            if count < 500 { break; }
+        }
+        let duration = started.elapsed().as_secs_f64();
+        let payload = json!({"plan_task_id": task.id, "label": task.title, "harness": task.harness, "model": task.model, "outcome": outcome, "duration_secs": duration, "reply": reply, "error": error});
+        let id = self.store.append_event(session_id, None, "subagent_result", payload)?;
+        *turn = None;
+        (self.emit)(session_id, id);
+        let plan = self.plan(session_id)?;
+        let Some(main) = plan.as_ref().and_then(|plan| plan.tasks.iter().find(|item| !session::is_sub_agent(item))) else { return Ok(()); };
+        if !matches!(main.status.as_str(), "running" | "review") { return Ok(()); }
+        let model = task.model.as_deref().unwrap_or("default");
+        let body = if reply.is_empty() { error.unwrap_or("") } else { &reply };
+        let message = format!("Sub-agent {} ({}/{}) finished: {} in {:.1}s\n\n{}\n\n{}", task.title, task.harness, model, outcome, duration, body, SUBAGENT_INSTRUCTION);
+        // A main task may stop between the state check and send; the recorded result remains valid.
+        let _ = self.send_message(session_id, &main.id, message, true);
+        Ok(())
     }
     fn retry(&self, session_id: i64, task_id: &str) -> Result<(), String> {
         let event_id = {
@@ -922,9 +980,12 @@ impl Runner {
             if let Ok(mut events) = control.events.lock() {
                 let _ = events.flush();
                 let mut payload = json!({"status": status});
-                if let Some(reason) = reason { payload["reason"] = json!(reason); }
+                if let Some(reason) = &reason { payload["reason"] = json!(reason); }
                 let _ = events.append("task_state", payload);
             }
+        }
+        if let Err(error) = self.report_subagent_result(session_id, &task, &control, status, reason.as_deref()) {
+            if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to report sub-agent result: {error}")})); }
         }
         let sessions = if let Ok(mut registry) = self.registry.lock() {
             registry.running.remove(&(session_id, task.id.clone()));
@@ -1085,7 +1146,7 @@ impl Runner {
             if count < 500 { break; }
         }
         let follow_up_text = retry.as_ref().filter(|(_, initial)| !initial).map(|(text, _)| text.clone());
-        let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.len() == 1 && task.files.is_empty()).unwrap_or(false);
+        let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.iter().filter(|task| !session::is_sub_agent(task)).count() == 1 && task.files.is_empty()).unwrap_or(false);
         let mut prompt = if let Some(text) = follow_up_text { text } else if let Some(envelope) = task.prompt.clone() { envelope } else if is_single_task_chat {
             task.title.clone()
         } else {
@@ -1259,6 +1320,8 @@ impl Runner {
         let permissions = incoming.clone();
         let foreground_events = incoming.clone();
         let foreground = control.clone();
+        let result_runner = self.clone();
+        let result_task = task.clone();
         let capability_store = self.store.clone();
         let harness = task.harness.clone();
         let task_id_clone = task.id.clone();
@@ -1637,6 +1700,7 @@ impl Runner {
                             let request = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(outgoing))])).block_task();
                             if let Some(item) = pending_item.take() {
                                 if let Ok(events) = foreground.events.lock() {
+                                    if let Ok(mut turn) = foreground.turn_started.lock() { *turn = Some(std::time::Instant::now()); }
                                     let _ = events.append("user_message", json!({"text": item.text, "message_id": item.id}));
                                     let _ = events.append("task_state", json!({"status": "running"}));
                                 }
@@ -1662,9 +1726,14 @@ impl Runner {
                     let _ = flushed.await;
                     match response.stop_reason {
                         StopReason::EndTurn => {
-                            let _ = session::transition_at_revision(&capability_store, session_id, &task_id_clone, "review", foreground.revision);
+                            let reviewed = session::transition_at_revision(&capability_store, session_id, &task_id_clone, "review", foreground.revision).is_ok();
                             if let Ok(events) = foreground.events.lock() {
                                 let _ = events.append("task_state", json!({"status": "review"}));
+                            }
+                            if reviewed {
+                                if let Err(error) = result_runner.report_subagent_result(session_id, &result_task, &foreground, "review", None) {
+                                    if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to report sub-agent result: {error}")})); }
+                                }
                             }
                             loop {
                                 let queued = {
@@ -1812,6 +1881,9 @@ fn clean_title(raw: &str) -> String {
         text.char_indices().nth(60).map(|(i, _)| text[..i].to_string()).unwrap_or(text)
     }
 }
+
+/// @adr ADR-0012.D7
+const SUBAGENT_INSTRUCTION: &str = "Summarize the sub-agent's inspection or work for the user: what it found or changed. If several sub-agents ran, compare their results.";
 
 /// @adr ADR-0020.D2
 const CONCISE_INSTRUCTION: &str = "Keep replies short and direct. Do not describe the repository or your tools unless asked.";

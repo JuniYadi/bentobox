@@ -69,7 +69,7 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
   }
 
   return (
-    <Card className="flex flex-col gap-2 p-3 text-sm">
+    <Card role="button" tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }} className="flex cursor-pointer flex-col gap-2 p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium">{task.title}</span>
@@ -112,11 +112,11 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
       <div className="flex items-center justify-end gap-2 pt-1 text-xs">
         <div className="flex items-center gap-1.5">
           {(task.status === "review" || task.status === "completed") && (
-            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" data-feature="WT-11" onClick={() => { setHandoffSource({ sessionId: sourceSessionId, taskId: task.id, status: task.status }); onHandoff?.(task); }}>
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" data-feature="WT-11" onClick={(event) => { event.stopPropagation(); setHandoffSource({ sessionId: sourceSessionId, taskId: task.id, status: task.status }); onHandoff?.(task); }}>
               Hand off…
             </Button>
           )}
-          <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={onOpen}>
+          <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={(event) => { event.stopPropagation(); onOpen(); }}>
             Open agent
           </Button>
         </div>

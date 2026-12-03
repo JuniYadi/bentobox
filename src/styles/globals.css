@@ -32,6 +32,28 @@
   }
 }
 
+/* Tailwind's reset removes element spacing; restore readable rhythm for rendered Markdown. */
+.markdown { line-height: 1.65; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p { margin: 0.75rem 0; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 { margin: 1.5rem 0 0.5rem; font-weight: 600; line-height: 1.3; }
+.markdown h1 { font-size: 1.35em; }
+.markdown h2 { font-size: 1.2em; }
+.markdown h3 { font-size: 1.1em; }
+.markdown ul, .markdown ol { margin: 0.75rem 0; padding-left: 1.5rem; }
+.markdown ul { list-style: disc; }
+.markdown ol { list-style: decimal; }
+.markdown li { margin: 0.25rem 0; }
+.markdown li > ul, .markdown li > ol { margin: 0.25rem 0; }
+.markdown blockquote { margin: 0.75rem 0; padding-left: 1rem; border-left: 3px solid var(--border); color: var(--muted-foreground); }
+.markdown hr { margin: 1.5rem 0; border: 0; border-top: 1px solid var(--border); }
+.markdown :not(pre) > code { padding: 0.1rem 0.35rem; border-radius: 0.25rem; background: var(--muted); font-size: 0.9em; }
+.markdown table { display: block; max-width: 100%; margin: 1rem 0; overflow-x: auto; border-collapse: collapse; font-size: 0.95em; }
+.markdown th, .markdown td { padding: 0.5rem 0.75rem; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+.markdown th { background: var(--muted); font-weight: 600; }
+.markdown tbody tr:nth-child(even) { background: color-mix(in srgb, var(--muted) 40%, transparent); }
+
 /* Syntax colors use the theme's readable foreground tokens in both themes. */
 .markdown pre code { color: var(--foreground); }
 .markdown pre code .hljs-comment,

@@ -2,6 +2,7 @@ import type { DetectedHarness, ModelCatalog, ModelOption } from "../agent/api";
 import type { InlineRoute } from "../routing/parser";
 import type { Team } from "../teams/api";
 import type { Plan, PlanTask } from "./types";
+import type { DbEvent } from "../../../src-tauri/src/db/api";
 
 /** @adr ADR-0017.D4 */
 export interface SendStateInput {
@@ -46,18 +47,45 @@ export function buildOneTaskPlan(text: string, harnessId: string, worktree: bool
   ];
 }
 
+/** @adr ADR-0012.D3 */
+export function isSubAgent(task: PlanTask): boolean {
+  return task.id.startsWith("sub-");
+}
+
+/** @adr ADR-0012.D3 */
+export function primaryTasks(plan: Plan | null | undefined): PlanTask[] {
+  return plan?.tasks.filter((task) => !isSubAgent(task)) ?? [];
+}
+
+/** @adr ADR-0012.D3 */
+export function buildSubAgentPrompt(events: DbEvent[], primaryTaskId: string, text: string): string {
+  const messages: string[] = [];
+  let remaining = 20000;
+  for (let index = events.length - 1; index >= 0 && remaining > 0; index--) {
+    const event = events[index];
+    const payload = event.payload;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) || (payload.plan_task_id !== primaryTaskId && payload.task_id !== primaryTaskId) || typeof payload.text !== "string") continue;
+    const role = event.kind === "user_message" ? "User" : event.kind === "agent_message" ? "Agent" : null;
+    if (!role) continue;
+    const message = `${role}: ${payload.text}`;
+    if (messages.length && --remaining === 0) break;
+    messages.push(message.slice(-remaining));
+    remaining -= Math.min(message.length, remaining);
+  }
+  const history = messages.reverse().join("\n");
+  return `${history ? `${history}\n\n` : ""}New request: ${text}`;
+}
+
+/** @adr ADR-0012.D3 */
+export function buildSubAgentTask(text: string, harnessId: string, worktree: boolean, uniqueSuffix: string, model?: string | null, effort?: string | null): PlanTask {
+  return { id: `sub-${uniqueSuffix}`, title: text, team: "", pinned: true, prompt: text, harness: harnessId, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), worktree, files: [], dependencies: [], estimated_tokens: null, status: "queued" };
+}
+
 /** @adr ADR-0012.D1 */
 export function unavailableRouteDecision(harness: string, runnable: boolean, action: "ask" | "fallback"): { useFallback: boolean; error: string | null } {
   if (runnable) return { useFallback: false, error: null };
   if (action === "fallback") return { useFallback: true, error: null };
   return { useFallback: false, error: `${harness} is unavailable. Remove the route to send with the session team or selected harness.` };
-}
-
-/** @adr ADR-0012.D1 */
-export function inlineRouteActiveTaskError(hasRoute: boolean, status: PlanTask["status"] | undefined): string | null {
-  return hasRoute && (status === "running" || status === "review")
-    ? "Inline routes cannot change an active agent. Stop the task first before routing a new message."
-    : null;
 }
 
 /** @adr ADR-0022.D2 */
@@ -69,12 +97,13 @@ export function validateHarnessRoute(route: Extract<InlineRoute, { kind: "harnes
   return null;
 }
 
+/** @adr ADR-0012.D4 */
+export interface ResolvedSendRoute { error: null; harness: string; model: string | null; team: string; pinned: boolean }
+
 /** @adr ADR-0012.D1 */
-export function resolveSendRoute(input: { route: InlineRoute | null; taskStatus?: PlanTask["status"]; selectedHarness: string | null; sessionTeam: string | null; sessionModel: string | null; teams: Team[]; runnableHarnesses: string[]; unavailableAction: "ask" | "fallback" }):
+export function resolveSendRoute(input: { route: InlineRoute | null; selectedHarness: string | null; sessionTeam: string | null; sessionModel: string | null; teams: Team[]; runnableHarnesses: string[]; unavailableAction: "ask" | "fallback" }):
   | { error: string; harness?: never; model?: never; team?: never; pinned?: never }
-  | { error: null; harness: string; model: string | null; team: string; pinned: boolean } {
-  const activeError = inlineRouteActiveTaskError(input.route !== null, input.taskStatus);
-  if (activeError) return { error: activeError };
+  | ResolvedSendRoute {
   if (input.route?.kind === "team") {
     const name = input.route.name;
     const team = input.teams.find((item) => item.name === name);
@@ -106,15 +135,18 @@ export function parsePlanCommand(text: string): string | null {
 /** A direct one-task run whose task ended leaves its plan in Review; the next message or `/plan` replaces it.
  * @adr ADR-0040.D2 */
 export function settledDirectRun(plan: Plan | null | undefined): boolean {
-  const task = plan?.tasks.length === 1 ? plan.tasks[0] : null;
-  return plan?.phase === "Review" && task !== null && (task.status === "completed" || task.status === "failed" || task.status === "cancelled");
+  const tasks = primaryTasks(plan);
+  const task = tasks.length === 1 ? tasks[0] : null;
+  return plan?.phase === "Review" && task !== null && plan.tasks.every((item) => item.status === "completed" || item.status === "failed" || item.status === "cancelled");
 }
 
 /** @adr ADR-0018.D1 */
 export function sendState({ text, harness, plan }: SendStateInput): SendStateResult {
   const inProgressPhases: Plan["phase"][] = ["Plan", "Approve", "Build", "Review"];
-  const task = plan?.tasks.length === 1 ? plan.tasks[0] : null;
-  if (plan && inProgressPhases.includes(plan.phase) && !settledDirectRun(plan) && !(task && (task.status === "running" || task.status === "review"))) {
+  const tasks = primaryTasks(plan);
+  const task = tasks.length === 1 ? tasks[0] : null;
+  const routedSubAgent = !!task && !!plan?.approved && (plan.phase === "Approve" || plan.phase === "Build" || plan.phase === "Review") && /(?:^|[\s(])@(?:team:[^\s]+|[^\s/]+\/[^\s]+)/.test(text);
+  if (plan && inProgressPhases.includes(plan.phase) && !settledDirectRun(plan) && !routedSubAgent && !(task && (task.status === "running" || task.status === "review"))) {
     return { enabled: false, reason: `Plan in progress (${plan.phase}). Complete or cancel it before starting a new goal.` };
   }
   if (!harness) {

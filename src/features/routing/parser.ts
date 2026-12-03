@@ -3,16 +3,23 @@ export type InlineRoute =
   | { kind: "harness"; harness: string; model: string; effort: string | null }
   | { kind: "team"; name: string };
 
-/** @adr ADR-0012.D1 */
+/** @adr ADR-0012.D4 */
 export interface ParsedMessage {
-  route: InlineRoute | null;
+  routes: InlineRoute[];
   promptText: string;
   error?: string;
 }
 
-/** @adr ADR-0012.D1, ADR-0012.D2 */
-export function parseInlineRoute(text: string, knownHarnesses: string[], knownTeams: string[]): ParsedMessage {
-  let found: { route: InlineRoute; start: number; end: number } | null = null;
+/** Canonical `@harness/model[:effort]` or `@team:name` text of a route.
+ * @adr ADR-0012.D4 */
+export function formatInlineRoute(route: InlineRoute): string {
+  return route.kind === "team" ? `@team:${route.name}` : `@${route.harness}/${route.model}${route.effort ? `:${route.effort}` : ""}`;
+}
+
+interface RouteOccurrence { route: InlineRoute; key: string; start: number; end: number }
+
+function scanRoutes(text: string, knownHarnesses: string[], knownTeams: string[]): RouteOccurrence[] {
+  const found: RouteOccurrence[] = [];
   let fenced = false;
   for (const match of text.matchAll(/(^[ \t]*```[^\n]*(?:\n|$))|(^|[\s(])(@\S+)/gm)) {
     if (match[1]) { fenced = !fenced; continue; }
@@ -30,10 +37,32 @@ export function parseInlineRoute(text: string, knownHarnesses: string[], knownTe
       }
     }
     if (!route) continue;
-    if (found) return { route: null, promptText: text, error: "Only one inline route is allowed per message." };
     const start = match.index! + match[0].length - candidate.length;
-    found = { route, start, end: start + token.length };
+    found.push({ route, key: formatInlineRoute(route), start, end: start + token.length });
   }
-  if (!found) return { route: null, promptText: text };
-  return { route: found.route, promptText: text.slice(0, found.start) + text.slice(found.end) };
+  return found;
+}
+
+function cutOccurrences(text: string, occurrences: RouteOccurrence[]): string {
+  let result = "";
+  let last = 0;
+  for (const { start, end } of occurrences) {
+    result += text.slice(last, start);
+    last = end;
+  }
+  return result + text.slice(last);
+}
+
+/** @adr ADR-0012.D1, ADR-0012.D2, ADR-0012.D4 */
+export function parseInlineRoute(text: string, knownHarnesses: string[], knownTeams: string[]): ParsedMessage {
+  const occurrences = scanRoutes(text, knownHarnesses, knownTeams);
+  const routes = [...new Map(occurrences.map((item) => [item.key, item.route])).values()];
+  return { routes, promptText: cutOccurrences(text, occurrences) };
+}
+
+/** Removes every token of one route from the text, leaving other routes and fenced examples untouched.
+ * @adr ADR-0012.D4 */
+export function removeInlineRoute(text: string, route: InlineRoute, knownHarnesses: string[], knownTeams: string[]): string {
+  const key = formatInlineRoute(route);
+  return cutOccurrences(text, scanRoutes(text, knownHarnesses, knownTeams).filter((item) => item.key === key));
 }

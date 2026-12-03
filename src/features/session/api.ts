@@ -8,6 +8,11 @@ export function proposePlan(sessionId: number, tasks: PlanTask[]): Promise<Plan>
   return invoke("session_propose_plan", { sessionId, tasks });
 }
 
+/** @adr ADR-0012.D3 */
+export function spawnSubAgent(sessionId: number, task: PlanTask): Promise<Plan> {
+  return invoke("session_spawn_subagent", { sessionId, task });
+}
+
 /** @adr ADR-0018.D1 */
 export async function startDirectRun(sessionId: number, tasks: PlanTask[]): Promise<Plan> {
   const proposed = await proposePlan(sessionId, tasks);

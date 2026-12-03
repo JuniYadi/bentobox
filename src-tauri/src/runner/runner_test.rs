@@ -405,6 +405,7 @@ fn setup() -> (Runner, i64, Arc<TaskControl>, watch::Receiver<bool>, PlanTask) {
         pending: Mutex::new(HashMap::new()),
         active_session: Mutex::new(None),
         send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
+        turn_started: Mutex::new(Some(std::time::Instant::now())),
         prompt_notify: Arc::new(tokio::sync::Notify::new()),
         abort: Mutex::new(None),
         preserve_worktree: AtomicBool::new(false),
@@ -1177,6 +1178,7 @@ fn send_in_review_does_not_stick_in_running_if_revision_mismatches() { // [ADR-0
         pending: Mutex::new(HashMap::new()),
         active_session: Mutex::new(None),
         send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
+        turn_started: Mutex::new(Some(std::time::Instant::now())),
         prompt_notify: Arc::new(tokio::sync::Notify::new()),
         abort: Mutex::new(None),
         preserve_worktree: AtomicBool::new(false),
@@ -4101,6 +4103,7 @@ fn adr0030_team_runtime_concurrent_live_attempts() {
             events: Arc::new(Mutex::new(EventWriter::new(runner.store.clone(), session, second.id.clone(), runner.emit.clone()))),
             pending: Mutex::new(HashMap::new()), active_session: Mutex::new(None),
             send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
+            turn_started: Mutex::new(Some(std::time::Instant::now())),
             dequeue_hook: Mutex::new(None), prompt_notify: Arc::new(tokio::sync::Notify::new()),
             abort: Mutex::new(None), preserve_worktree: AtomicBool::new(false), keep_worktree: AtomicBool::new(false), revision: 1, stop,
         });
@@ -4325,4 +4328,127 @@ fn adr0030_team_runtime_invalidates_successful_mode_change() {
         runner.stop(session, "task").unwrap();
         handle.await.unwrap().unwrap();
     });
+}
+
+fn sub_control(runner: &Runner, session: i64, id: &str) -> Arc<TaskControl> {
+    let (stop, _) = watch::channel(false);
+    let control = Arc::new(TaskControl {
+        events: Arc::new(Mutex::new(EventWriter::new(runner.store.clone(), session, id.into(), runner.emit.clone()))),
+        pending: Mutex::new(HashMap::new()),
+        active_session: Mutex::new(None),
+        send_queue: Mutex::new(SendQueue { messages: VecDeque::new(), closed: false }),
+        turn_started: Mutex::new(Some(std::time::Instant::now())),
+        dequeue_hook: Mutex::new(None),
+        prompt_notify: Arc::new(tokio::sync::Notify::new()),
+        abort: Mutex::new(None),
+        preserve_worktree: AtomicBool::new(false),
+        keep_worktree: AtomicBool::new(false),
+        revision: 1,
+        stop,
+    });
+    runner.registry.lock().unwrap().running.insert((session, id.into()), control.clone());
+    control
+}
+
+fn orchestrated(main_status: &str, subs: &[&str]) -> (Runner, i64, Arc<TaskControl>, Vec<(PlanTask, Arc<TaskControl>)>) {
+    let (runner, session, main_control, _stop, main) = setup();
+    session::propose(&runner.store, session, vec![main.clone()]).unwrap();
+    session::approve(&runner.store, session, 1).unwrap();
+    session::transition(&runner.store, session, "task", "running").unwrap();
+    let mut spawned = Vec::new();
+    for id in subs {
+        let mut sub = main.clone();
+        sub.id = (*id).into();
+        sub.title = format!("Inspect {id}");
+        sub.harness = "codex".into();
+        sub.model = Some("gpt".into());
+        session::spawn_subagent(&runner.store, session, sub.clone()).unwrap();
+        session::transition(&runner.store, session, id, "running").unwrap();
+        let control = sub_control(&runner, session, id);
+        control.events.lock().unwrap().append("user_message", json!({"text": "go"})).unwrap();
+        control.events.lock().unwrap().append("agent_message", json!({"text": format!("found {id} ")})).unwrap();
+        control.events.lock().unwrap().append("agent_message", json!({"text": "done"})).unwrap();
+        spawned.push((sub, control));
+    }
+    if main_status == "review" { session::transition(&runner.store, session, "task", "review").unwrap(); }
+    (runner, session, main_control, spawned)
+}
+
+#[test]
+fn subagent_result_is_recorded_once_per_turn_and_queued_behind_running_main() { // [ADR-0012.D7]
+    let (runner, session, main, subs) = orchestrated("running", &["sub-1"]);
+    let (sub, control) = &subs[0];
+    runner.report_subagent_result(session, sub, control, "review", None).unwrap();
+    runner.report_subagent_result(session, sub, control, "review", None).unwrap();
+    let events = runner.store.events(session, 0, 1000).unwrap();
+    let results: Vec<_> = events.iter().filter(|e| e.kind == "subagent_result").collect();
+    assert_eq!(results.len(), 1);
+    let payload = &results[0].payload;
+    assert_eq!(payload["plan_task_id"], "sub-1");
+    assert_eq!(payload["label"], "Inspect sub-1");
+    assert_eq!(payload["harness"], "codex");
+    assert_eq!(payload["model"], "gpt");
+    assert_eq!(payload["outcome"], "review");
+    assert_eq!(payload["reply"], "found sub-1 done");
+    assert!(payload["error"].is_null());
+    assert!(payload["duration_secs"].is_number());
+    let queue = main.send_queue.lock().unwrap();
+    assert_eq!(queue.messages.len(), 1);
+    let text = &queue.messages[0].text;
+    assert!(text.starts_with("Sub-agent Inspect sub-1 (codex/gpt) finished: review in "));
+    assert!(text.contains("found sub-1 done"));
+    assert!(text.ends_with(SUBAGENT_INSTRUCTION));
+    drop(queue);
+    // A follow-up turn on the same sub-agent produces a new result.
+    *control.turn_started.lock().unwrap() = Some(std::time::Instant::now());
+    control.events.lock().unwrap().append("user_message", json!({"text": "again"})).unwrap();
+    control.events.lock().unwrap().append("agent_message", json!({"text": "second"})).unwrap();
+    runner.report_subagent_result(session, sub, control, "review", None).unwrap();
+    let events = runner.store.events(session, 0, 1000).unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "subagent_result").last().unwrap().payload["reply"], "second");
+}
+
+#[test]
+fn subagent_result_starts_a_turn_when_main_is_idle() { // [ADR-0012.D7]
+    let (runner, session, main, subs) = orchestrated("review", &["sub-1"]);
+    let (sub, control) = &subs[0];
+    runner.report_subagent_result(session, sub, control, "failed", Some("max_tokens")).unwrap();
+    assert_eq!(runner.plan(session).unwrap().unwrap().tasks[0].status, "running");
+    let queue = main.send_queue.lock().unwrap();
+    assert_eq!(queue.messages.len(), 1);
+    assert!(queue.messages[0].text.contains("finished: failed in"));
+    let events = runner.store.events(session, 0, 1000).unwrap();
+    assert_eq!(events.iter().find(|e| e.kind == "subagent_result").unwrap().payload["error"], "max_tokens");
+}
+
+#[test]
+fn subagent_results_coalesce_in_finish_order_without_touching_user_messages() { // [ADR-0012.D7]
+    let (runner, session, main, subs) = orchestrated("running", &["sub-1", "sub-2"]);
+    runner.send(session, "task", "user question".into()).unwrap();
+    runner.report_subagent_result(session, &subs[1].0, &subs[1].1, "review", None).unwrap();
+    runner.report_subagent_result(session, &subs[0].0, &subs[0].1, "review", None).unwrap();
+    let queue = main.send_queue.lock().unwrap();
+    assert_eq!(queue.messages.len(), 2);
+    assert_eq!(queue.messages[0].text, "user question");
+    let merged = &queue.messages[1].text;
+    assert!(merged.find("Inspect sub-2").unwrap() < merged.find("Inspect sub-1").unwrap());
+    assert_eq!(merged.matches(SUBAGENT_INSTRUCTION).count(), 1);
+    assert!(merged.ends_with(SUBAGENT_INSTRUCTION));
+}
+
+#[test]
+fn subagent_result_is_only_recorded_when_main_is_terminal() { // [ADR-0012.D7]
+    let (runner, session, main, subs) = orchestrated("running", &["sub-1"]);
+    session::transition(&runner.store, session, "task", "failed").unwrap();
+    runner.report_subagent_result(session, &subs[0].0, &subs[0].1, "review", None).unwrap();
+    assert!(main.send_queue.lock().unwrap().messages.is_empty());
+    assert_eq!(runner.store.events(session, 0, 1000).unwrap().iter().filter(|e| e.kind == "subagent_result").count(), 1);
+}
+
+#[test]
+fn main_task_never_reports_a_subagent_result() { // [ADR-0012.D7]
+    let (runner, session, main, _subs) = orchestrated("running", &[]);
+    let plan = runner.plan(session).unwrap().unwrap();
+    runner.report_subagent_result(session, &plan.tasks[0], &main, "review", None).unwrap();
+    assert!(runner.store.events(session, 0, 1000).unwrap().iter().all(|e| e.kind != "subagent_result"));
 }
