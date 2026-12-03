@@ -132,6 +132,8 @@ pub fn run() {
             github::gh_item_action,
             github::gh_workspace_status,
             github::gh_repo_name,
+            github::gh_merge_pr,
+            github::gh_repo_merge_methods,
             runner::workspace_prune_worktrees,
             runner::updater_check_beta,
             runner::workspace_prune_candidates,

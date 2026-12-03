@@ -170,6 +170,26 @@ export function executeGitHubItemAction(projectPath: string, kind: "issue" | "pr
   return invoke<void>("gh_item_action", { projectPath, kind, number, action });
 }
 
+/** @adr ADR-0043.D1 */
+export type GhMergeMethod = "merge" | "squash" | "rebase";
+
+/** @adr ADR-0043.D1 */
+export function mergeGitHubPullRequest(projectPath: string, number: number, method: GhMergeMethod): Promise<void> {
+  return invoke<void>("gh_merge_pr", { projectPath, number, method });
+}
+
+/** @adr ADR-0043.D2 */
+export interface GhMergeMethods {
+  mergeCommitAllowed: boolean;
+  squashMergeAllowed: boolean;
+  rebaseMergeAllowed: boolean;
+}
+
+/** @adr ADR-0043.D2 */
+export function getGitHubMergeMethods(projectPath: string): Promise<GhMergeMethods> {
+  return invoke<GhMergeMethods>("gh_repo_merge_methods", { projectPath });
+}
+
 /** @adr ADR-0036.D3 */
 export function getGitHubWorkspaceStatus(projectPath: string): Promise<[string, boolean]> {
   return invoke("gh_workspace_status", { projectPath });

@@ -6,6 +6,8 @@
 // @adr ADR-0036.D4
 // @adr ADR-0027.D4
 // @adr ADR-0041.D2
+// @adr ADR-0043.D1
+// @adr ADR-0043.D2
 use crate::db::Store;
 use tauri::State;
 use serde::{Deserialize, Serialize};
@@ -235,6 +237,28 @@ pub async fn gh_item_action(project_path: String, kind: String, number: u64, act
         let mut args: Vec<String> = args.into_iter().map(String::from).collect();
         args.push(number.to_string());
         execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT).map(|_| ())
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// `gh pr merge` arguments for one merge method. The set is closed so a bad value never reaches `gh`; no branch deletion, admin bypass or auto-merge.
+fn merge_args(number: u64, method: &str) -> Result<Vec<String>, String> {
+    let flag = match method { "merge" => "--merge", "squash" => "--squash", "rebase" => "--rebase", _ => return Err("Unsupported merge method".into()) };
+    Ok(vec!["pr".into(), "merge".into(), number.to_string(), flag.into()])
+}
+
+#[tauri::command]
+pub async fn gh_merge_pr(project_path: String, number: u64, method: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let args = merge_args(number, &method)?;
+        execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT).map(|_| ())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn gh_repo_merge_methods(project_path: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let args: Vec<String> = ["repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"].iter().map(|s| s.to_string()).collect();
+        serde_json::from_slice(&execute_gh(Some(&project_path), &args)?).map_err(|e| format!("Failed to parse merge methods: {e}"))
     }).await.map_err(|e| e.to_string())?
 }
 

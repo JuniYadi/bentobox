@@ -19,6 +19,9 @@ let detailArgs: unknown;
 let opened: string[] = [];
 let worktrees: Array<{ path: string; branch: string; instance?: string | null }> = [];
 let removalArgs: unknown;
+let mergeCalls: Array<Record<string, unknown> | undefined> = [];
+let mergeRequest: () => Promise<unknown> = async () => undefined;
+let mergeMethodsRequest: () => unknown = () => ({ mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true });
 let actionRequest: () => Promise<unknown> = async () => undefined;
 let dirty = false;
 let statusProbes = 0;
@@ -43,6 +46,8 @@ function installIpc() {
     if (command === "list_worktrees") return worktrees;
     if (command === "remove_worktree") { removalArgs = args; throw new Error("worktree contains modified files"); }
     if (command === "gh_item_action") return actionRequest();
+    if (command === "gh_merge_pr") { mergeCalls.push(args); return mergeRequest(); }
+    if (command === "gh_repo_merge_methods") return mergeMethodsRequest();
     if (command === "plugin:opener|open_url" && args && "url" in args && typeof args.url === "string") opened.push(args.url);
     return undefined;
   };
@@ -56,7 +61,7 @@ const backToList = () => click(tab("GitHub"));
 async function render(open = true) { await act(async () => { root.render(<GitHubPanel projectPath="/repo" sessionId={1} />); await flush(); }); if (open) await click(container.querySelector('button[aria-label="New GitHub tab"]')!); }
 async function click(element: Element) { await act(async () => { (element as HTMLElement).click(); await flush(); }); }
 function button(text: string) { const result = Array.from(container.querySelectorAll("button")).find((entry) => entry.textContent?.includes(text)); if (!result) throw new Error(`Button not found: ${text}`); return result; }
-beforeEach(() => { localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; listCalls = []; settingsRequest = async () => ({}); actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
+beforeEach(() => { mergeCalls = []; mergeRequest = async () => undefined; mergeMethodsRequest = () => ({ mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true }); localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; listCalls = []; settingsRequest = async () => ({}); actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); handler = null; });
 afterAll(() => { GlobalRegistrator.unregister(); });
 
@@ -473,5 +478,75 @@ describe("GitHub panel behavior", () => {
     await act(async () => { resolveOld([issue]); await flush(); });
     expect(container.textContent).toContain("New result");
     expect(container.textContent).not.toContain("Example issue");
+  });
+  describe("[ADR-0043] merge a pull request", () => {
+    const prItem = { ...issue, title: "Example PR", url: "https://github.com/a/b/pull/42" };
+    const openPr = async (overrides: Record<string, unknown> = {}) => {
+      list = async () => [prItem];
+      detailRequest = async () => ({ ...detail, ...overrides });
+      await render(); await click(button("PRs")); await click(button("Example PR"));
+    };
+    const radio = (value: string) => container.querySelector(`input[name="merge-method"][value="${value}"]`) as HTMLInputElement;
+    const hasButton = (text: string) => Array.from(container.querySelectorAll("button")).some((entry) => entry.textContent?.trim() === text);
+    test("[GH-18] the button is only offered for an open, non-draft pull request and nothing runs before confirming", async () => {
+      await openPr();
+      await click(button("Merge"));
+      expect(mergeCalls).toEqual([]);
+      await click(button("Cancel"));
+      expect(container.querySelector('[aria-label="Merge pull request"]')).toBeNull();
+      expect(mergeCalls).toEqual([]);
+    });
+    test("[GH-18] a draft pull request has no merge button", async () => {
+      await openPr({ isDraft: true });
+      expect(hasButton("Merge")).toBe(false);
+    });
+    test("[GH-18] a merged pull request has no merge button", async () => {
+      await openPr({ state: "MERGED" });
+      expect(hasButton("Merge")).toBe(false);
+    });
+    test("[GH-18] confirming squash merges with squash and reloads the detail", async () => {
+      await openPr();
+      await click(button("Merge"));
+      await click(radio("squash"));
+      let detailLoads = 0;
+      detailRequest = async () => { detailLoads++; return { ...detail, state: "MERGED" }; };
+      await click(button("Confirm merge"));
+      expect(mergeCalls).toEqual([{ projectPath: "/repo", number: 42, method: "squash" }]);
+      expect(detailLoads).toBe(1);
+      expect(hasButton("Merge")).toBe(false);
+    });
+    test("[GH-19] a failed merge shows the error and keeps the panel open for another method", async () => {
+      await openPr();
+      await click(button("Merge"));
+      mergeRequest = async () => { throw new Error("Pull request is not mergeable"); };
+      await click(button("Confirm merge"));
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("not mergeable");
+      expect(container.querySelector('[aria-label="Merge pull request"]')).not.toBeNull();
+      mergeRequest = async () => undefined;
+      await click(radio("rebase")); await click(button("Confirm merge"));
+      expect(mergeCalls.map((call) => call?.method)).toEqual(["merge", "rebase"]);
+    });
+    test("[GH-20] methods the repository disallows are disabled and the first allowed one is preselected", async () => {
+      mergeMethodsRequest = () => ({ mergeCommitAllowed: false, squashMergeAllowed: true, rebaseMergeAllowed: false });
+      await openPr();
+      await click(button("Merge"));
+      expect(radio("merge").disabled).toBe(true);
+      expect(radio("rebase").disabled).toBe(true);
+      expect(radio("squash").disabled).toBe(false);
+      expect(radio("squash").checked).toBe(true);
+      await click(button("Confirm merge"));
+      expect(mergeCalls.map((call) => call?.method)).toEqual(["squash"]);
+    });
+    test("[GH-20] a conflict disables confirming while failing checks only warn", async () => {
+      await openPr({ mergeable: "CONFLICTING" });
+      await click(button("Merge"));
+      expect((button("Confirm merge") as HTMLButtonElement).disabled).toBe(true);
+    });
+    test("[GH-20] failing checks only warn and do not disable confirming", async () => {
+      await openPr({ mergeable: "MERGEABLE", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "FAILURE" }] });
+      await click(button("Merge"));
+      expect(container.textContent).toContain("Some checks are failing.");
+      expect((button("Confirm merge") as HTMLButtonElement).disabled).toBe(false);
+    });
   });
 });

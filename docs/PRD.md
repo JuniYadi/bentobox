@@ -335,9 +335,9 @@ Spec: [`docs/design/github-detail.md`](design/github-detail.md)
 | GH-15 | Browse the list from a `+` tab, and close and switch tabs with mouse and keyboard | ADR-0041.D1 | listGitHubIssues, listGitHubPullRequests (src/features/github/api.ts) |
 | GH-16 | Open same-repository issue and pull request links from chat and sub-agent messages in a tab | ADR-0041.D2 | getGitHubRepoName (src/features/github/api.ts); gh_repo_name (src-tauri/src/github/mod.rs) |
 | GH-17 | Restore the open GitHub tabs of a session | ADR-0041.D3 | localStorage `bentobox:github:tabs:<sessionId>` (src/features/github/tabs.ts) |
-| GH-18 | Merge an open pull request from its tab with merge, squash or rebase after confirming | ADR-0043.D1 | none yet: needs mergeGitHubPullRequest (src/features/github/api.ts) and gh_merge_pr (src-tauri/src/github/mod.rs) |
-| GH-19 | A failed merge shows the GitHub error and keeps the method panel open | ADR-0043.D1 | none yet: needs gh_merge_pr (src-tauri/src/github/mod.rs) |
-| GH-20 | Disallowed merge methods are disabled, and conflicts block the merge | ADR-0043.D2 | none yet: needs getGitHubMergeMethods (src/features/github/api.ts) and gh_repo_merge_methods (src-tauri/src/github/mod.rs) |
+| GH-18 | Merge an open pull request from its tab with merge, squash or rebase after confirming | ADR-0043.D1 | mergeGitHubPullRequest (src/features/github/api.ts); gh_merge_pr (src-tauri/src/github/mod.rs) |
+| GH-19 | A failed merge shows the GitHub error and keeps the method panel open | ADR-0043.D1 | gh_merge_pr (src-tauri/src/github/mod.rs) |
+| GH-20 | Disallowed merge methods are disabled, and conflicts block the merge | ADR-0043.D2 | getGitHubMergeMethods (src/features/github/api.ts); gh_repo_merge_methods (src-tauri/src/github/mod.rs) |
 
 ### Onboarding, dialogs & states (`onboarding-and-dialogs`)
 

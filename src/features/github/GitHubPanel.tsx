@@ -22,13 +22,17 @@ import {
   executeGitHubItemAction,
   getCiRollupStatus,
   getGitHubDetail,
+  getGitHubMergeMethods,
   getGitHubRepoName,
   getGitHubWorkspaceStatus,
   listGitHubIssues,
   listGitHubPullRequests,
+  mergeGitHubPullRequest,
   openGitHubUrl,
   type GhIssue,
   type GhItemDetail,
+  type GhMergeMethod,
+  type GhMergeMethods,
   type GhPullRequest,
   type GhStatus,
 } from "./api";
@@ -515,6 +519,9 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [dirty, setDirty] = useState<boolean | null>(null);
   const [worktrees, setWorktrees] = useState<Worktree[]>([]);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeMethods, setMergeMethods] = useState<GhMergeMethods | null>(null);
+  const [mergeMethod, setMergeMethod] = useState<GhMergeMethod>("merge");
 
   useEffect(() => {
     if (!projectPath || tab !== "pr") return;
@@ -552,6 +559,11 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
   const selectedItem = detail ?? { number: selectedNumber, title: `#${selectedNumber}`, state: "", url: "" };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (mergeOpen && !previewOpen && e.key === "Escape" && actionLoading !== "merge") {
+      e.preventDefault();
+      e.stopPropagation();
+      setMergeOpen(false);
+    }
     if (previewOpen && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -636,6 +648,44 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
       setActionLoading(null);
     }
   };
+
+  /** @adr ADR-0043.D2 */
+  const openMergePanel = () => {
+    if (!projectPath) return;
+    setMergeOpen(true);
+    setMergeMethods(null);
+    setMergeMethod("merge");
+    void getGitHubMergeMethods(projectPath).then((methods) => {
+      setMergeMethods(methods);
+      const first = (["merge", "squash", "rebase"] as const).find((m) => methods[MERGE_METHODS[m].allowed]);
+      if (first) setMergeMethod(first);
+    }).catch(() => undefined);
+  };
+
+  /** @adr ADR-0043.D1 */
+  const handleMerge = async () => {
+    if (!projectPath || !selectedItem) return;
+    setActionLoading("merge");
+    setError(null);
+    try {
+      await mergeGitHubPullRequest(projectPath, selectedItem.number, mergeMethod);
+      setMergeOpen(false);
+      setDetailRevision((revision) => revision + 1);
+      onActionDone();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const mergeBlocked = tab === "pr" && detail?.mergeable === "CONFLICTING";
+  const mergeWarnings = tab !== "pr" || !detail ? [] : [
+    getCiRollupStatus(detail.statusCheckRollup) === "failing" ? "Some checks are failing." : null,
+    getCiRollupStatus(detail.statusCheckRollup) === "pending" ? "Some checks are still running." : null,
+    detail.reviewDecision === "CHANGES_REQUESTED" ? "Changes were requested." : null,
+    detail.reviewDecision === "REVIEW_REQUIRED" ? "A review is required." : null,
+  ].filter((warning): warning is string => warning !== null);
 
   return (
     <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
@@ -923,6 +973,17 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
                     {actionLoading === "reopen" ? "Reopening…" : "Reopen"}
                   </Button>
                 )}
+                {tab === "pr" && (detail?.state ?? "").toUpperCase() === "OPEN" && !detail?.isDraft && (
+                  <Button
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={openMergePanel}
+                    disabled={!projectPath || !!actionLoading || mergeOpen}
+                    data-feature="GH-18"
+                  >
+                    Merge
+                  </Button>
+                )}
                 {tab === "pr" && <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("review")}>Review with agent</Button>}
                 <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("resolve")}>Resolve with agent</Button>
                 {matchingWorktree && <><Button size="sm" variant="outline" disabled={!!actionLoading || !matchingWorktree.instance} onClick={() => void handleRemoveWorktree()}>Remove worktree</Button>{!matchingWorktree.instance && <span className="text-xs text-muted-foreground" role="status">Cannot remove worktree: instance identity is unavailable.</span>}</>}
@@ -937,6 +998,31 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
                   Open in browser ↗
                 </Button>
               </section>
+              {mergeOpen && (
+                <section role="group" aria-label="Merge pull request" className="space-y-2 rounded-md border p-3" data-feature="GH-18">
+                  <fieldset className="space-y-1" disabled={actionLoading === "merge"}>
+                    <legend className="mb-1 font-semibold">Merge method</legend>
+                    {(["merge", "squash", "rebase"] as const).map((method) => {
+                      const allowed = mergeMethods ? mergeMethods[MERGE_METHODS[method].allowed] : true;
+                      return (
+                        <label key={method} className={`flex items-center gap-2 ${allowed ? "" : "text-muted-foreground"}`}>
+                          <input type="radio" name="merge-method" value={method} checked={mergeMethod === method} disabled={!allowed} onChange={() => setMergeMethod(method)} />
+                          {MERGE_METHODS[method].label}
+                          {!allowed && <span className="text-meta" data-feature="GH-20">Disabled by the repository settings</span>}
+                        </label>
+                      );
+                    })}
+                  </fieldset>
+                  {mergeBlocked && <p role="status" className="text-destructive" data-feature="GH-20">This pull request has conflicts. Resolve them before merging.</p>}
+                  {mergeWarnings.map((warning) => <p key={warning} role="status" className="text-meta text-muted-foreground" data-feature="GH-20">{warning} GitHub decides whether the merge is allowed.</p>)}
+                  <div className="flex gap-1.5">
+                    <Button size="sm" className="h-7 text-xs" onClick={() => void handleMerge()} disabled={mergeBlocked || actionLoading === "merge" || (mergeMethods !== null && !mergeMethods[MERGE_METHODS[mergeMethod].allowed])}>
+                      {actionLoading === "merge" ? "Merging…" : "Confirm merge"}
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setMergeOpen(false)} disabled={actionLoading === "merge"}>Cancel</Button>
+                  </div>
+                </section>
+              )}
             </div>
           )}
       </div>
@@ -1005,6 +1091,13 @@ function tabLabel(tab: GitHubTab): string {
   if (tab.kind === "list") return "GitHub";
   return tab.kind === "pr" ? `PR #${tab.number}` : `#${tab.number}`;
 }
+
+/** @adr ADR-0043.D2 */
+const MERGE_METHODS: Record<GhMergeMethod, { label: string; allowed: keyof GhMergeMethods }> = {
+  merge: { label: "Create a merge commit", allowed: "mergeCommitAllowed" },
+  squash: { label: "Squash and merge", allowed: "squashMergeAllowed" },
+  rebase: { label: "Rebase and merge", allowed: "rebaseMergeAllowed" },
+};
 
 /** @adr ADR-0041.D1 */
 export function GitHubPanel({
