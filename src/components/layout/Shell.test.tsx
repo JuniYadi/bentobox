@@ -79,7 +79,7 @@ describe("[ADR-0016.D2] session composer", () => {
 });
 
 describe("[ADR-0016.D3] plan in the shell", () => {
-  test("renders the plan composer placeholder and sends the displayed revision", async () => {
+  test("[ADR-0040.D2] Run plan approves the displayed revision", async () => {
     const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const task = { id: "t1", title: "First task", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const };
     const plan = { session_id: 1, revision: 17, phase: "Plan" as const, approved: false, estimated_tokens: null, tasks_started: false, tasks: [task, { ...task, id: "t2" }] };
@@ -89,7 +89,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     expect(html).toContain('placeholder="Reply to revise the plan, or approve above…"');
     expect(html).toContain('data-revision="17"');
     await renderChat(<Chat {...props} />);
-    await React.act(async () => button("Approve & build").click());
+    await React.act(async () => button("Run plan").click());
     expect(onApprove).toHaveBeenCalledTimes(1);
     expect(onApprove).toHaveBeenCalledWith(17);
   });
@@ -98,7 +98,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const plan = { session_id: 1, revision: 2, phase: "Plan" as const, approved: false, estimated_tokens: null, tasks_started: false, tasks: [{ id: "t1", title: "Implement feature", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const }] };
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
-    expect(html).not.toContain("Approve &amp; build");
+    expect(html).not.toContain("Run plan");
   });
 
   test("[ADR-0018.D4] multi-task plans show sub-agents only after tasks start", () => {
@@ -114,7 +114,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const plan = { session_id: 1, revision: 2, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [] };
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
-    expect(html).not.toContain("Approve &amp; build");
+    expect(html).not.toContain("Run plan");
     expect(html).not.toContain("Reply to revise the plan");
     expect(html).toContain("Describe the goal");
   });
@@ -127,14 +127,11 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const props = { session, plan, busy: false, onApprove: () => {}, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false };
     const render = (events: DbEvent[]) => renderToStaticMarkup(<TooltipProvider><Chat {...props} events={events} /></TooltipProvider>);
     expect(render([request])).not.toContain("Always allow");
-    // PICK-9: the control is always present and reads Auto until the agent advertises modes; it never names an unadvertised mode.
-    expect(render([request])).toContain("Mode: Auto");
-    expect(render([request])).not.toContain("Mode: Automatic");
+    expect(render([request])).not.toContain("Mode:");
     const events: DbEvent[] = [{ ...request, payload: { plan_task_id: "t1", request_id: "r1", allow_always: true } }, { ...request, id: 2, kind: "session_modes", payload: { plan_task_id: "t1", available: [{ id: "auto", name: "Automatic" }], current: "auto" } }];
     const html = render(events);
     expect(html).toContain("Always allow");
-    expect(html).toContain("Mode: Automatic");
-    expect(html).toContain("Automatic");
+    expect(html).not.toContain("Mode:");
   });
 
   test("[ADR-0018.D3] mode and always-allow controls dispatch their selected values", async () => {
@@ -171,11 +168,13 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     expect(html).toContain("Open agent");
   });
 
-  test("[ADR-0019.D2] disables worktree isolation for a non-git project", () => {
+  test("[ADR-0040.D2] disables worktree isolation for a non-git project", async () => {
     const session = { id: 1, title: "Session", workspacePath: "/folder", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
-    const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={null} nonGit busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
-    expect(html).toContain("Unavailable: this project is not a Git repository.");
-    expect(html).toMatch(/role="switch"[^>]*disabled/);
+    await renderChat(<Chat session={session} plan={null} nonGit busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} />);
+    await React.act(async () => host.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const item = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((element) => element.textContent?.includes("Run in worktree"));
+    expect(item?.getAttribute("aria-disabled")).toBe("true");
+    expect(document.body.textContent).toContain("Unavailable: this project is not a Git repository.");
   });
 });
 
@@ -251,7 +250,7 @@ describe("[ADR-0016.D2] session telemetry", () => {
 
 test("[ADR-0018.D3] mode picker reflects the latest mode change", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
-  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "review" as const };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
   const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
   const events: DbEvent[] = [
     { id: 1, session_id: 1, task_id: null, kind: "session_modes", payload: { plan_task_id: "t1", available: [{ id: "auto", name: "Automatic" }, { id: "default", name: "Default" }], current: "auto" }, created_at: "2026-11-28" },
@@ -335,7 +334,7 @@ test("[ADR-0018.D2] running and review chats offer Stop, Send and pending permis
       expect(button("Allow").disabled).toBe(false);
       expect(button("Deny").disabled).toBe(false);
       await React.act(async () => { stop!.click(); button("Allow").click(); button("Deny").click(); });
-      expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
+      expect(Boolean(host.querySelector('button[aria-label="Send"]'))).toBe(status === "review");
     }
   }
   expect(onStop).toHaveBeenCalledTimes(2);
@@ -394,10 +393,10 @@ test("[ADR-0020.D2] Concise toggle does not call sessionSetConcise on render and
   // Does not call on render
   expect(onToggleConcise).not.toHaveBeenCalled();
 
-  const concise = [...host.querySelectorAll("label")].find((item) => item.textContent?.includes("Concise"));
-  const conciseSwitch = concise?.querySelector<HTMLButtonElement>('[role="switch"]');
-  expect(conciseSwitch).toBeDefined();
-  await React.act(async () => conciseSwitch!.click());
+  await React.act(async () => host.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  const concise = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((item) => item.textContent?.includes("Concise replies")) as HTMLElement;
+  expect(concise).toBeDefined();
+  await React.act(async () => concise.click());
   expect(onToggleConcise).toHaveBeenCalledTimes(1);
 });
 

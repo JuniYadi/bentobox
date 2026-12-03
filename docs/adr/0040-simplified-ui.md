@@ -9,7 +9,7 @@ decisions:
     use_cases: [SIMP-1, SIMP-3, SIMP-6]
   D2:
     title: Chat has no plan modes; the composer is picker, overflow menu and Send, and multi-step work appears as an inline plan card
-    state: proposed
+    state: accepted
     paths: ["src/features/session/**", "src/features/picker/**", "src/features/runner/**", "src-tauri/src/session/**", "src-tauri/src/runner/**"]
     protected: false
     use_cases: [SIMP-4, SIMP-9]
@@ -70,6 +70,7 @@ The app shell follows one rule: a control is visible when it can act, not becaus
 
 The user types and presses Send; there is one submit path (SIMP-4, SIMP-9).
 - **Composer toolbar:** model picker (ADR-0024.D1, ADR-0032.D1), a `⋯` menu, and Send, which becomes Stop while running. The `⋯` menu holds Run in worktree, Concise replies, Show tool activity, and Team (only when teams exist). Inline `@harness/model:effort` and `@team:` routes stay (ADR-0012, ADR-0022.D2).
+- **Plan entry:** a prompt that starts with `/plan ` sends the rest of the text to the orchestrator as a goal, and the reply appears as the inline plan card. Any other prompt starts a direct run (ADR-0018.D1). `/plan` cannot be combined with an inline route.
 - **Removed from chat:** the `Create plan` button, the `Mode` dropdown, the Team picker, the toolbar Worktree, Concise and Show activity controls, and the `Plan → Approve → Build → Review` stepper.
 - **Inline plan card:** when the orchestrator proposes multi-step work, one card appears in the conversation with numbered steps, each step's harness and model, and the actions `Run plan`, `Edit` and `Dismiss`.
   - `Run plan` approves the displayed revision and starts its tasks. It is the approval boundary of ADR-0010.D1 and ADR-0028.D3 under a new label, not a removal of approval.

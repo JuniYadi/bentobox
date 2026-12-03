@@ -289,3 +289,46 @@ fn repository_root_path_expansion_and_worktree_rejection() {
     std::fs::remove_dir_all(home_dir).unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+// [ADR-0016.D2] A project whose plans ended in Review with no live task can be removed without force.
+#[test]
+fn removal_allows_review_plans_with_settled_tasks() {
+    let root = temp();
+    let repository = root.join("repository");
+    repo(&repository);
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let (root_path, name) = repository_root(&repository).unwrap();
+    let project = store.add_project(&name, &root_path).unwrap();
+    let session = store.create_named_session("failed", project.id, &root_path, false).unwrap();
+    let task = crate::session::PlanTask { id: "a".into(), title: "a".into(), team: String::new(), harness: "h".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: String::new(), pinned: false, prompt: None, base_branch: None, start_commit: None };
+    crate::session::propose(&store, session.id, vec![task]).unwrap();
+    crate::session::approve(&store, session.id, 1).unwrap();
+    crate::session::transition(&store, session.id, "a", "running").unwrap();
+    assert_eq!(crate::session::transition(&store, session.id, "a", "failed").unwrap().phase, "Review");
+    store.remove_project(project.id, false).unwrap();
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// [ADR-0016.D2] A multi-task plan in Review still awaits acceptance, so it keeps its project registered.
+#[test]
+fn removal_rejects_multi_task_review_plan_awaiting_acceptance() {
+    let root = temp();
+    let repository = root.join("repository");
+    repo(&repository);
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let (root_path, name) = repository_root(&repository).unwrap();
+    let project = store.add_project(&name, &root_path).unwrap();
+    let session = store.create_named_session("multi", project.id, &root_path, false).unwrap();
+    let task = |id: &str| crate::session::PlanTask { id: id.into(), title: id.into(), team: String::new(), harness: "h".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: String::new(), pinned: false, prompt: None, base_branch: None, start_commit: None };
+    crate::session::propose(&store, session.id, vec![task("a"), task("b")]).unwrap();
+    crate::session::approve(&store, session.id, 1).unwrap();
+    let mut last = None;
+    for id in ["a", "b"] {
+        for next in ["running", "review", "completed"] { last = Some(crate::session::transition(&store, session.id, id, next).unwrap()); }
+    }
+    assert_eq!(last.unwrap().phase, "Review");
+    assert!(store.remove_project(project.id, false).is_err());
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}

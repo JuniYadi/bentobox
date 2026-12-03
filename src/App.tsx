@@ -20,8 +20,8 @@ import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
 import { Onboarding } from "./features/project/Onboarding";
-import { approvePlan, createSession, getPlan, listSessions, planGoal, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, startDirectRun } from "./features/session/api";
-import { buildOneTaskPlan, getComposerHarnessOptions, phaseStepState, resolveSendRoute, sendState, toggleSessionConcise, validateHarnessRoute } from "./features/session/composer";
+import { approvePlan, cancelPlan, createSession, getPlan, listSessions, planGoal, rejectPlan, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, startDirectRun } from "./features/session/api";
+import { buildOneTaskPlan, getComposerHarnessOptions, parsePlanCommand, resolveSendRoute, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
 import { agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
@@ -802,6 +802,18 @@ export default function App() {
       setApprovingSessionId(null);
     }
   }
+  async function dismissCurrentPlan() {
+    if (!activeSession || approvingSessionId !== null) return;
+    const sessionId = activeSession.id;
+    const generation = planGeneration.current;
+    setApprovingSessionId(sessionId);
+    try {
+      const rejected = activePlan?.approved ? await cancelPlan(sessionId) : await rejectPlan(sessionId);
+      if (activeSessionIdRef.current === sessionId && planGeneration.current === generation) { setPlan(rejected); setError(null); }
+    } catch (reason) {
+      if (activeSessionIdRef.current === sessionId && planGeneration.current === generation) setError(`Could not dismiss plan: ${String(reason)}`);
+    } finally { setApprovingSessionId(null); }
+  }
   function stopChatTask(taskId: string) {
     if (activeSession && !stoppingRef.current) setStopCandidate({ sessionId: activeSession.id, taskId });
   }
@@ -881,6 +893,8 @@ export default function App() {
   }
   async function handleSend() {
     if (!activeSession || !prompt.trim() || sendingRef.current.has(activeSession.id)) return;
+    const planGoalText = parsePlanCommand(prompt);
+    if (planGoalText !== null) { await handlePlanGoal(planGoalText); return; }
     const parsed = parseInlineRoute(prompt, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
     if (parsed.error) { setRouteError(parsed.error); return; }
     if (!parsed.promptText.trim()) { setRouteError("Describe a goal for the agent."); return; }
@@ -928,11 +942,12 @@ export default function App() {
       }
     } finally { setSessionSubmitting(activeSession.id, false); }
   }
-  async function handlePlanGoal() {
-    if (!activeSession || !prompt.trim() || sendingRef.current.has(activeSession.id) || (activePlan && ["Plan", "Approve", "Build", "Review"].includes(activePlan.phase))) return;
-    const parsed = parseInlineRoute(prompt, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
+  async function handlePlanGoal(goal: string) {
+    if (!activeSession || sendingRef.current.has(activeSession.id)) return;
+    if (activePlan && ["Plan", "Approve", "Build", "Review"].includes(activePlan.phase) && !settledDirectRun(activePlan)) { setRouteError(`Plan in progress (${activePlan.phase}). Complete or cancel it before starting a new goal.`); return; }
+    if (!goal) { setRouteError("Describe a goal for the agent."); return; }
+    const parsed = parseInlineRoute(goal, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
     if (parsed.error) { setRouteError(parsed.error); return; }
-    if (!parsed.promptText.trim()) { setRouteError("Describe a goal for the agent."); return; }
     if (parsed.route) { setRouteError("Inline routing is not supported when creating a plan."); return; }
     const sessionId = activeSession.id;
     const sentPrompt = prompt;
@@ -994,7 +1009,7 @@ export default function App() {
               : <>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} onPlanGoal={() => void handlePlanGoal()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
+                <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>
@@ -1064,7 +1079,6 @@ export function TopBar({
   refreshToken?: number;
   onViewDiff?: (taskId: string, baseBranch: string) => void;
 }) {
-  const phase = plan && plan.session_id === session?.id ? plan.phase : null;
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [branch, setBranch] = useState("");
@@ -1124,40 +1138,6 @@ export function TopBar({
           />
         )}
 
-        <div className="flex items-center" aria-label="Plan phases">
-          {(["Plan", "Approve", "Build", "Review"] as const).map((step, idx) => {
-            const state = phaseStepState(phase, step);
-            return (
-              <span key={step} className="flex items-center">
-                {idx > 0 && <span className="h-px w-3 bg-border" />}
-                <span
-                  aria-current={state === "current" ? "step" : undefined}
-                  className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs ${
-                    state === "current"
-                      ? "bg-surface-elevated font-medium text-foreground"
-                      : state === "done"
-                      ? "text-foreground"
-                      : "text-muted-foreground"
-                  }`}
-                >
-                  <span
-                    className={`size-1.5 rounded-full ${
-                      state === "current"
-                        ? "bg-warning"
-                        : state === "done"
-                        ? "bg-success"
-                        : "bg-muted-foreground"
-                    }`}
-                  />
-                  {step}
-                </span>
-              </span>
-            );
-          })}
-          {phase === "Rejected" || phase === "Closed" || phase === "Cancelled" ? (
-            <span className="ml-2 text-xs text-muted-foreground">{phase}</span>
-          ) : null}
-        </div>
 
         <Tooltip>
           <TooltipTrigger asChild>

@@ -1,12 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronDown } from "lucide-react";
+import { ArrowUp, ChevronDown, MoreHorizontal } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
-import { Switch } from "../../components/ui/switch";
 import { Skeleton } from "../../components/ui/skeleton";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
-import { modelPickerState, sendState } from "./composer";
+import { modelPickerState, parsePlanCommand, sendState } from "./composer";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
 import { revisePlan } from "./api";
@@ -27,12 +26,14 @@ import { defaultShortcuts, formatShortcut, isMacPlatform } from "../../component
 /** @adr ADR-0018.D1 */
 export const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; ensureCatalog?: (harnessId: string) => void; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
 /** @adr ADR-0018.D1 */
+/** @adr ADR-0040.D2 */
 export interface ChatProps {
   session: Session | null;
   plan: Plan | null;
   busy: boolean;
   onApprove: (revision: number) => void;
   onOpenAgent: (taskId: string) => void;
+  onDismiss?: () => void;
   onPlanChange?: (updatedPlan: Plan) => void;
   prompt: string;
   onPromptChange: (value: string) => void;
@@ -52,7 +53,6 @@ export interface ChatProps {
   pickerCatalogs?: Record<string, ModelCatalog | "loading" | "error">;
   modelCatalog?: ModelCatalog | "loading" | "error";
   onSend?: () => void;
-  onPlanGoal?: () => void;
   events?: DbEvent[] | null;
   eventsError?: string | null;
   eventsTruncated?: boolean;
@@ -179,26 +179,16 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
   );
 }
 
-function TeamPicker({ session }: { session: Session | null }) {
-  const routing = useContext(RoutingContext);
-  return <>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="sm" disabled={!session || !routing.onSelectTeam} className="h-7 px-2 text-xs">Team: {routing.teams.find((team) => team.id === session?.team)?.name ?? "No team"}<ChevronDown className="ml-1 size-3.5" /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48 p-1">
-              <DropdownMenuItem onClick={() => routing.onSelectTeam?.(null)}>No team</DropdownMenuItem>
-              {routing.teams.map((team) => <DropdownMenuItem key={team.id} onClick={() => routing.onSelectTeam?.(team.id)}>{team.name}</DropdownMenuItem>)}
-            </DropdownMenuContent>
-          </DropdownMenu>
-  </>;
-}
 
 /** @adr ADR-0031.D1 */
 /** @adr ADR-0037.D3 */
+/** @adr ADR-0040.D2 */
 export function Chat({
   session,
   plan,
   busy,
   onApprove,
+  onDismiss,
   onOpenAgent,
   prompt,
   onPromptChange,
@@ -218,7 +208,6 @@ export function Chat({
   onPickerSignalHandled,
   pickerCatalogs,
   onSend,
-  onPlanGoal,
   events = null,
   eventsError,
   eventsTruncated,
@@ -237,7 +226,7 @@ export function Chat({
   handoffSessions = [],
   shortcutHint = formatShortcut(defaultShortcuts(isMacPlatform()).shortcuts, isMacPlatform()),
 }: ChatProps) {
-  const { teams } = useContext(RoutingContext);
+  const { teams, onSelectTeam } = useContext(RoutingContext);
   const [editedTasks, setEditedTasks] = useState<PlanTask[]>(plan?.tasks ?? []);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [planFeedback, setPlanFeedback] = useState<string>("");
@@ -358,10 +347,9 @@ export function Chat({
   const showingPlan = showsPlanCard(plan);
   const currentSendState = showingPlan
     ? { enabled: !!prompt.trim() && !busy && !revisionBusy, reason: null }
-    : sendState({ text: prompt, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan });
+    : sendState({ text: prompt, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) || parsePlanCommand(prompt) !== null ? "route" : null), plan });
   const sendDisabled = busy || planLoading || !currentSendState.enabled || !session;
-  const planDisabled = busy || planLoading || !session || !prompt.trim() || !!(plan && ["Plan", "Approve", "Build", "Review"].includes(plan.phase));
-  const send = showingPlan ? () => void reviseFromComposer() : onSend;
+  const send = showingPlan && parsePlanCommand(prompt) === null ? () => void reviseFromComposer() : onSend;
   const tasks = plan?.tasks ?? [];
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
   const chatItems = parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))).sort((a, b) => a.event.id - b.event.id);
@@ -440,7 +428,7 @@ export function Chat({
 
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
           {planLoading && !plan && <div role="status" aria-busy="true" aria-label="Loading plan" className="space-y-3 rounded-lg border border-border p-3"><Skeleton className="h-5 w-1/3" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>}
-          {showsPlanCard(plan) && plan && <PlanCard key={plan.session_id} plan={plan} busy={busy || revisionBusy} error={revisionError ?? defaultsError ?? undefined} onApprove={onApprove} onPlanChange={(updated) => { if (activeSessionRef.current === updated.session_id) onPlanChange?.(updated); }} onRevisionBusyChange={setRevisionBusy} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} onProbeCatalog={onProbePicker} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
+          {showsPlanCard(plan) && plan && <PlanCard key={plan.session_id} plan={plan} busy={busy || revisionBusy} error={revisionError ?? defaultsError ?? undefined} onApprove={onApprove} onDismiss={onDismiss} onPlanChange={(updated) => { if (activeSessionRef.current === updated.session_id) onPlanChange?.(updated); }} onRevisionBusyChange={setRevisionBusy} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} onProbeCatalog={onProbePicker} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
           {plan?.tasks_started && tasks.length > 1 && tasks.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />)}
           {task && plan?.tasks_started && (
             <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">
@@ -618,8 +606,8 @@ export function Chat({
           </p>
         )}
         <div className="flex flex-wrap items-center gap-2 p-2">
-          <TeamPicker session={session} />
-          {task && isRunActive && modes.length > 0 ? (
+          <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
+          {task && task.status === "running" && modes.length > 1 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
@@ -640,27 +628,14 @@ export function Chat({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" title="Auto prefers advertised modes in order: auto, acceptEdits, then default, and never automatically chooses bypassPermissions. The agent's own modes appear once it starts.">
-                  Mode: Auto <ChevronDown className="ml-1 size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64 p-1">
-                <DropdownMenuItem className="flex items-center justify-between p-2 text-xs">Auto <span className="text-xs text-primary">✓</span></DropdownMenuItem>
-                <p className="px-2 pb-2 text-xs text-muted-foreground">Auto prefers advertised modes in order: auto, acceptEdits, then default, and never automatically chooses bypassPermissions. The agent's own modes appear once it starts.</p>
-              </DropdownMenuContent>
-            </DropdownMenu>
           )}
-          <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
-          <label className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground cursor-pointer" data-feature="CHAT2-3">
-            <input
-              type="checkbox"
-              id="show-activity"
-              checked={showActivity}
-              onChange={(event) => {
-                const next = event.target.checked;
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon-sm" aria-label="More options"><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuCheckboxItem checked={session?.optInWorktree ?? false} disabled={!session || nonGit} onCheckedChange={onToggleWorktree}>Run in worktree</DropdownMenuCheckboxItem>
+              {nonGit && <p className="px-2 py-1 text-xs text-muted-foreground">Unavailable: this project is not a Git repository.</p>}
+              <DropdownMenuCheckboxItem checked={session?.conciseReplies ?? false} disabled={!session} onCheckedChange={onToggleConcise}>Concise replies</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showActivity} onCheckedChange={(next) => {
                 const previous = showActivity;
                 const write = ++activityWrite.current;
                 setShowActivity(next);
@@ -670,28 +645,18 @@ export function Chat({
                   setShowActivity(previous);
                   setActivityError(`Could not save Show activity: ${String(reason)}`);
                 });
-              }}
-            />
-            Show activity
-          </label>
+              }}>Show tool activity</DropdownMenuCheckboxItem>
+              {teams.length > 0 && <DropdownMenuSub>
+                <DropdownMenuSubTrigger disabled={!session || !onSelectTeam}>Team</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  <DropdownMenuCheckboxItem checked={!session?.team} onCheckedChange={() => onSelectTeam?.(null)}>No team</DropdownMenuCheckboxItem>
+                  {teams.map((team) => <DropdownMenuCheckboxItem key={team.id} checked={session?.team === team.id} onCheckedChange={() => onSelectTeam?.(team.id)}>{team.name}</DropdownMenuCheckboxItem>)}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>}
+            </DropdownMenuContent>
+          </DropdownMenu>
           {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
-          <label className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={session?.conciseReplies ?? false} onCheckedChange={onToggleConcise} disabled={!session} />Concise</label>
-          {nonGit ? (
-            <span className="group relative inline-flex items-center gap-1.5 text-xs text-muted-foreground opacity-55 cursor-help" tabIndex={0} aria-label="Worktree disabled: this project is not a Git repository" data-feature="CHAT2-9">
-              <Switch checked={false} disabled aria-hidden="true" />
-              Worktree
-              <span className="absolute bottom-full left-0 z-20 mb-1 hidden w-48 rounded-md border border-border bg-popover p-2 text-[11px] text-popover-foreground shadow-lg group-hover:block group-focus:block" role="tooltip">
-                Unavailable: this project is not a Git repository.
-              </span>
-            </span>
-          ) : (
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Switch checked={session?.optInWorktree ?? false} onCheckedChange={onToggleWorktree} disabled={!session} />
-              Worktree
-            </label>
-          )}
-          {onPlanGoal && <Button type="button" variant="outline" size="sm" disabled={planDisabled} onClick={onPlanGoal}>Create plan</Button>}
-          <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>
+          {task?.status === "running" ? <Button type="button" size="sm" aria-label="Stop" className="ml-auto" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>}
         </div>
       </form>
       <div className="pt-1 text-meta text-muted-foreground text-xs">

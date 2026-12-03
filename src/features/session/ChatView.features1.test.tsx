@@ -264,28 +264,33 @@ async function renderActivityToggle(handlers: { get: () => unknown; set: (args: 
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<TooltipProvider><Chat session={session} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
-  return { calls, box: () => container.querySelector<HTMLInputElement>("#show-activity")! };
+  const open = async () => act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  const box = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((item) => item.textContent?.includes("Show tool activity"))!;
+  await open();
+  return { calls, box, open };
 }
 
-test("[ADR-0034.D3] Show activity reads and writes only chat.show_activity", async () => {
+test("[ADR-0040.D2] Show tool activity reads and writes only chat.show_activity", async () => {
   const view = await renderActivityToggle({ get: () => true, set: () => null });
   try {
     expect(view.calls.filter((call) => call.cmd === "settings_get").map((call) => call.args)).toEqual([{ key: "chat.show_activity" }]);
-    expect(view.box().checked).toBe(true);
+    expect(view.box().getAttribute("aria-checked")).toBe("true");
     await act(async () => { view.box().click(); });
     expect(view.calls.filter((call) => call.cmd === "settings_set").map((call) => call.args)).toEqual([{ key: "chat.show_activity", value: false }]);
-    expect(view.box().checked).toBe(false);
+    await view.open();
+    expect(view.box().getAttribute("aria-checked")).toBe("false");
     expect(container.querySelector('[role="alert"]')).toBeNull();
   } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
 
-test("[ADR-0034.D3] Show activity shows save and load failures instead of swallowing them", async () => {
+test("[ADR-0040.D2] Show tool activity shows save and load failures and rolls back", async () => {
   const failing = await renderActivityToggle({ get: () => { throw new Error("store offline"); }, set: () => { throw new Error("disk full"); } });
   try {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Show activity unavailable: Error: store offline");
     await act(async () => { failing.box().click(); });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not save Show activity: Error: disk full");
-    expect(failing.box().checked).toBe(false);
+    await failing.open();
+    expect(failing.box().getAttribute("aria-checked")).toBe("false");
   } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
 

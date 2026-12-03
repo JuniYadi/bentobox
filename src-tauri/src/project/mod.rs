@@ -110,7 +110,10 @@ impl Store {
             let mut active = running;
             for plan in plans {
                 let plan: serde_json::Value = serde_json::from_str(&plan.map_err(|e| e.to_string())?).map_err(|e| format!("invalid persisted plan: {e}"))?;
-                let terminal = matches!(plan.get("phase").and_then(|p| p.as_str()), Some("Closed" | "Accepted" | "Rejected" | "Cancelled"));
+                let phase = plan.get("phase").and_then(|p| p.as_str());
+                // A one-task direct run whose task ended stays in Review; multi-task Review plans still await acceptance.
+                let settled_direct_run = phase == Some("Review") && plan.get("tasks").and_then(|t| t.as_array()).is_some_and(|tasks| tasks.len() == 1 && matches!(tasks[0].get("status").and_then(|s| s.as_str()), Some("completed" | "failed" | "cancelled")));
+                let terminal = matches!(phase, Some("Closed" | "Accepted" | "Rejected" | "Cancelled")) || settled_direct_run;
                 let running_task = plan.get("tasks").and_then(|t| t.as_array()).is_some_and(|tasks| tasks.iter().any(|task| matches!(task.get("status").and_then(|s| s.as_str()), Some("running" | "review"))));
                 active |= !terminal || running_task;
             }

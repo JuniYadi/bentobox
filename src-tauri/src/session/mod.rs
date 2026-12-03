@@ -130,6 +130,12 @@ pub enum ProposeGuard {
 
 fn finished_phase(phase: &str) -> bool { matches!(phase, "Rejected" | "Cancelled" | "Closed") }
 
+/// A direct one-task run whose task ended (completed, failed or cancelled) leaves its plan in Review; the next message replaces it.
+/// @adr ADR-0010.D1
+pub(crate) fn settled_direct_run(plan: &Plan) -> bool {
+    plan.phase == "Review" && plan.tasks.len() == 1 && matches!(plan.tasks[0].status.as_str(), "completed" | "failed" | "cancelled")
+}
+
 /// @adr ADR-0010.D1
 pub fn propose(store: &Store, session_id: i64, tasks: Vec<PlanTask>) -> Result<Plan, String> {
     propose_with(store, session_id, tasks, ProposeGuard::Any, None)
@@ -148,8 +154,8 @@ pub fn propose_with(store: &Store, session_id: i64, tasks: Vec<PlanTask>, guard:
                 if plan.revision != expected { return Err("plan revision mismatch: the plan changed while this revision was prepared".into()); }
                 if plan.approved || plan.phase != "Plan" { return Err("plan can only be revised before approval".into()); }
             }
-            (ProposeGuard::Fresh, Some(plan)) if !finished_phase(&plan.phase) => return Err("session already has a plan in progress".into()),
-            (ProposeGuard::Any, Some(plan)) if (plan.tasks_started || plan.tasks.iter().any(|task| task.status != "queued")) && !finished_phase(&plan.phase) => {
+            (ProposeGuard::Fresh, Some(plan)) if !finished_phase(&plan.phase) && !settled_direct_run(plan) => return Err("session already has a plan in progress".into()),
+            (ProposeGuard::Any, Some(plan)) if (plan.tasks_started || plan.tasks.iter().any(|task| task.status != "queued")) && !finished_phase(&plan.phase) && !settled_direct_run(plan) => {
                 return Err("cannot revise a plan after a task has started; cancel the plan first".into());
             }
             _ => {}
