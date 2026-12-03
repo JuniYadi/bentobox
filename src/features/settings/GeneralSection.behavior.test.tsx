@@ -13,15 +13,13 @@ beforeAll(async () => { ({ createRoot } = await import("react-dom/client")); ({ 
 afterEach(() => { ipc.handler = async () => null; });
 afterAll(() => GlobalRegistrator.unregister());
 
-test("[ADR-0030.D3] theme is saved before being applied and beta check uses the saved channel", async () => {
-  const writes: Array<[unknown, unknown]> = []; let channel = "stable"; const calls: string[] = [];
+test("[ADR-0030.D3] theme is saved before being applied and the update channel is saved without a duplicate Updates block", async () => {
+  const writes: Array<[unknown, unknown]> = []; const calls: string[] = [];
   ipc.handler = async (command, args) => {
     calls.push(command);
     if (command === "settings_get_all") return {};
     if (command === "plugin:autostart|is_enabled") return false;
-    if (command === "settings_set") { writes.push([args?.key, args?.value]); if (args?.key === "general.update_channel") channel = String(args.value); return null; }
-    if (command === "settings_get") return channel;
-    if (command === "updater_check_beta") return null;
+    if (command === "settings_set") { writes.push([args?.key, args?.value]); return null; }
     throw new Error(`Unexpected command ${command}`);
   };
   const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node); let applied = "";
@@ -33,8 +31,8 @@ test("[ADR-0030.D3] theme is saved before being applied and beta check uses the 
   expect(writes).toContainEqual(["general.theme", "light"]); expect(applied).toBe("light");
   const update = Array.from(node.querySelectorAll("select")).find((item) => Array.from(item.options).some((option) => option.value === "beta"))!;
   await act(async () => { update.value = "beta"; update.dispatchEvent(new Event("change", { bubbles: true })); });
-  await act(async () => { Array.from(node.querySelectorAll("button")).find((button) => button.textContent === "Check for updates")!.click(); });
-  expect(writes).toContainEqual(["general.update_channel", "beta"]); expect(calls).toContain("updater_check_beta");
+  expect(writes).toContainEqual(["general.update_channel", "beta"]);
+  expect(node.textContent).not.toContain("App updates"); expect(node.textContent).not.toContain("Check for updates"); expect(calls).not.toContain("updater_check_beta");
   await act(async () => root.unmount()); node.remove(); window.removeEventListener("bentobox-theme", changed);
 });
 

@@ -4,7 +4,6 @@ import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { settingsGetAll, settingsSet } from "./api";
-import { UpdatesSection } from "../updater/UpdatesSection";
 
 /** @adr ADR-0030.D3 */
 export function GeneralSection() {
@@ -102,6 +101,5 @@ export function GeneralSection() {
       <Input aria-label="Editor command" disabled={loading} value={editor} onChange={(event) => setEditor(event.target.value)} onBlur={() => void saveEditor()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} placeholder="System default" />
     </label>
     </fieldset>
-    <UpdatesSection />
   </div>;
 }
