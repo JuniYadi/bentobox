@@ -6,7 +6,7 @@
 
 ## 1. Summary
 
-Build a desktop application that lets developers run and coordinate Claude Code, OpenAI Codex, Oh My Pi (`omp`), pi, and OpenCode from a unified workspace. The app uses the Agent Client Protocol (ACP) where a compatible agent provides it, and provider/tool-specific adapters or native command-line processes otherwise. It presents sessions, workspaces, agent activity, permissions, and usage information without implying that ACP provides subscription or account quota data.
+Build a desktop application that lets developers run and coordinate Claude Code, OpenAI Codex, Oh My Pi (`omp`), pi, OpenCode, and Google Antigravity (`agy`) from a unified workspace. The app uses the Agent Client Protocol (ACP) where a compatible agent provides it, and provider/tool-specific adapters or native command-line processes otherwise. It presents sessions, workspaces, agent activity, permissions, and usage information without implying that ACP provides subscription or account quota data.
 
 The product is an orchestration and visibility layer, not a replacement for the agents' own models, credentials, policies, or safety mechanisms. Integration and feature availability vary by agent and version.
 
@@ -53,6 +53,7 @@ A capability registry shall record per agent and detected version: transport (AC
 | Oh My Pi (`omp`) | ACP where supported; otherwise `omp` native command integration | Preserve omp's own agent/model configuration; do not infer capabilities from other ACP clients. |
 | pi | ACP where supported; otherwise pi native command integration | Treat extensions and provider configuration as installation-specific; surface detected support only. |
 | OpenCode | ACP where supported; otherwise OpenCode native command integration | Preserve its provider/model and permission behavior; show unsupported operations explicitly. |
+| Google Antigravity (`agy`) | Native ACP: the installed `agy` binary runs its own `agy acp` stdio server; no adapter package | Verified against `agy` 1.5.23: `session/new` advertises modes, models and thought-level effort; edits request permission; `-32000` when signed out. Its `_meta.antigravity.tier` is subscription tier metadata, never account quota or remaining allowance. Authentication stays with `agy` (`agy acp --login`); BentoBox stores no Google credentials. |
 
 The table describes integration strategies, not a claim that every named agent currently ships an ACP server or exposes all listed functions. Before implementation, validate current official docs and release/version support. The app must not bundle an undocumented protocol shim while presenting it as native ACP.
 **Running agents:**
@@ -149,6 +150,7 @@ These are primary project/protocol documentation starting points, not evidence t
 - Oh My Pi (`omp`) project: https://github.com/can1357/oh-my-pi
 - pi project: https://github.com/badlogic/pi-mono
 - OpenCode documentation: https://opencode.ai/docs/
+- Google Antigravity CLI (`agy`): `agy help` and `agy acp --help` on the installed binary; ACP behavior recorded in [`research/agy-acp-integration.md`](research/agy-acp-integration.md)
 
 ## 8. Design feature use cases
 
@@ -277,6 +279,20 @@ Spec: [`docs/design/settings-harnesses.md`](design/settings-harnesses.md)
 | HARN-6 | Settings navigation and session return links | ADR-0033.D4 | none (example data) |
 | HARN-7 | Authentication status display and live refresh | ADR-0033.D1 | getAuthStatus (src/features/auth/api.ts) |
 | HARN-8 | Composer model and effort catalog cache invalidation | ADR-0033.D2 | onHarnessesChanged (src/features/settings/HarnessesSection.tsx) |
+
+### Antigravity harness (`agy-acp`)
+
+Research: [`docs/research/agy-acp-integration.md`](research/agy-acp-integration.md). Decision record: [ADR-0045](adr/0045-agy-acp-harness.md). Verified against `agy` 1.5.23.
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| AGY-1 | Detect the installed `agy` binary and show its version and readiness beside the other harnesses | ADR-0045.D1 | listDetectedHarnesses (src/features/agent/api.ts); harnessSettingsList (src/features/harness-paths/api.ts) |
+| AGY-2 | Start and resume a session over `agy acp` and send prompts on it | ADR-0045.D1 | startDirectRun (src/features/session/api.ts); src-tauri/src/runner/mod.rs |
+| AGY-3 | Choose an executable path for `agy` and reset it to PATH detection | ADR-0045.D1 | harnessPathSet / harnessPathClear (src/features/harness-paths/api.ts) |
+| AGY-4 | Pick an `agy` model and thought level from what the agent advertises | ADR-0045.D1 | agentListModels (src/features/agent/api.ts) |
+| AGY-5 | Answer `agy`'s edit and command permission requests, and select one of its modes | ADR-0045.D2 | runnerRespondPermission, runnerSetMode (src/features/runner/api.ts) |
+| AGY-6 | Sign in through `agy`'s own flow and see that a signed-out agent needs sign-in | ADR-0045.D3 | authLogin (src/features/auth/api.ts); none yet: needs `agy` in StatusBar auth state |
+| AGY-7 | Configure `agy` enablement, default effort and concurrency with the other harnesses | ADR-0045.D4 | settingsGet/settingsSet (src/features/settings/api.ts) |
 
 ### Chat v2 · Markdown, hidden activity, pinned permission (`chat-v2`)
 
