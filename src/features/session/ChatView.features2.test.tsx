@@ -4,9 +4,11 @@ import { act } from "react";
 import type { Root, createRoot as CreateRootType } from "react-dom/client";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "./types";
+import { agentElapsed } from "./AgentRail";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const originalResizeObserver = globalThis.ResizeObserver;
 
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -25,6 +27,7 @@ afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = undefined;
   container?.remove();
+  globalThis.ResizeObserver = originalResizeObserver;
 });
 
 afterAll(async () => {
@@ -423,13 +426,51 @@ test("[ADR-0044.D1] routed prompt stays before its card and synthetic handback i
   }
 });
 
+test("[ADR-0044.D1] shared routed text renders one bubble and both anchor cards", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
+  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "Routed request"), routed(2, "sub-one", " Routed request "), routed(3, "sub-two", "Routed request")]);
+  const chat = container.querySelector("#chat")!;
+  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent?.includes("Routed request"))).toHaveLength(1);
+  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
+});
+
+test("[ADR-0044.D1] duplicate sub-agent prompts keep the earliest nonempty bubble", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  const blank = { ...timelineSub, id: "sub-blank", title: "Blank delegate" };
+  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
+  await renderTimeline([timelineMain, timelineSub, second, blank], [routed(3, "sub-one", " Shared "), routed(2, "sub-two", "Shared"), routed(4, "sub-blank", "   ")]);
+  const bubbles = [...container.querySelectorAll('[data-chat-role="user"]')];
+  expect(bubbles).toHaveLength(1);
+  expect(bubbles[0].textContent).toBe("Shared");
+});
+
+test("[ADR-0044.D1] elapsed starts at the current non-synthetic turn", async () => {
+  const event = (id: number, kind: string, time: string, synthetic = false): DbEvent => ({ id, session_id: 1, task_id: null, kind, payload: { plan_task_id: "sub-one", synthetic }, created_at: `2026-11-28T00:${time}Z` });
+  const now = Date.parse("2026-11-28T00:05:00Z");
+  const events = [event(1, "tool_call", "00:00"), event(2, "user_message", "01:00"), event(3, "user_message", "04:00"), event(4, "user_message", "04:50", true)];
+  expect(agentElapsed(events, [timelineSub], now)).toBe("1:00");
+  expect(agentElapsed([events[0], events[3]], [timelineSub], now)).toBe("5:00");
+  expect(agentElapsed([events[3]], [timelineSub], now)).toBe("0:00");
+});
+
+
 test("[ADR-0044.D1] rail and composer chip show active agents without moving the composer", async () => {
-  const opened: string[] = [], stopped: string[] = [];
+  const opened: string[] = [], stopped: string[] = [], batches: string[][] = [];
+  let notifyResize: (width: number) => void = () => {};
+  globalThis.ResizeObserver = class {
+    constructor(callback: ResizeObserverCallback) {
+      notifyResize = (width) => callback([{ contentRect: { width } } as ResizeObserverEntry], this as ResizeObserver);
+    }
+    observe() { notifyResize(1400); }
+    unobserve() {}
+    disconnect() {}
+  };
   const running = { ...timelineSub, status: "running" as const, model: "model-a" };
   const queued = { ...timelineSub, id: "sub-queued", title: "Queued agent", status: "queued" as const };
   const previous = { ...timelineSub, id: "sub-old", title: "Previous agent" };
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  const render = async (tasks: PlanTask[]) => act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks }} events={[]} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onStop={(id) => stopped.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  const render = async (tasks: PlanTask[]) => act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks }} events={[]} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onStop={(id) => stopped.push(id)} onStopAgents={(ids) => batches.push(ids)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
   await render([timelineMain, previous]);
   const textarea = container.querySelector("textarea")!;
   const textareaClass = textarea.className, textareaStyle = textarea.getAttribute("style");
@@ -443,9 +484,9 @@ test("[ADR-0044.D1] rail and composer chip show active agents without moving the
   expect(textarea.className).toBe(textareaClass);
   expect(textarea.getAttribute("style")).toBe(textareaStyle);
   const rail = container.querySelector<HTMLElement>('aside[aria-label="Agents"]')!;
-  expect(rail.className).toContain("min-[1180px]:flex");
-  expect(rail.className).toContain("hidden");
-  expect(container.querySelector("#chat > div")!.className).toContain("min-[1180px]:pe-[320px]");
+  expect(rail.parentElement).toBe(container.querySelector("#chat")!.parentElement);
+  expect(rail.className).not.toContain("absolute");
+  expect(container.querySelector("#chat > div")!.className).not.toContain("min-[1180px]:pe-[320px]");
   expect(rail.textContent!.indexOf("First delegate")).toBeLessThan(rail.textContent!.indexOf("Previous agent"));
   expect(rail.querySelector("details")!.open).toBe(false);
   expect(rail.querySelector("summary")!.textContent).toContain("Previous · 1");
@@ -456,7 +497,14 @@ test("[ADR-0044.D1] rail and composer chip show active agents without moving the
   expect(opened).toEqual(["sub-one"]);
   stopped.length = 0;
   await act(async () => { chip.querySelector("button")!.click(); });
-  expect(stopped).toEqual(["sub-one", "sub-queued"]);
+  expect(batches).toEqual([["sub-one", "sub-queued"]]);
+  expect(stopped).toEqual([]);
+  await act(async () => { notifyResize(800); });
+  expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
+  await act(async () => { notifyResize(1060); });
+  expect(container.querySelector('aside[aria-label="Agents"]')).not.toBeNull();
+  await act(async () => { notifyResize(1059); });
+  expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
 });
 
 test("[ADR-0044.D1] failed and cancelled results show their outcome without reply text", async () => {

@@ -65,6 +65,7 @@ export interface ChatProps {
   onMode?: (taskId: string, modeId: string) => void;
   stoppingTaskId?: string | null;
   onStop?: (taskId: string) => void;
+  onStopAgents?: (taskIds: string[]) => void;
   defaultHarness?: string;
   defaultTeam?: string;
   onSubmitHandoff?: (taskId: string, selection: HandoffSelection) => Promise<void>;
@@ -223,6 +224,7 @@ export function Chat({
   onMode,
   stoppingTaskId = null,
   onStop,
+  onStopAgents,
   onPlanChange,
   defaultHarness,
   defaultTeam,
@@ -231,6 +233,15 @@ export function Chat({
   shortcutHint = formatShortcut(defaultShortcuts(isMacPlatform()).shortcuts, isMacPlatform()),
 }: ChatProps) {
   const { teams, onSelectTeam } = useContext(RoutingContext);
+  const chatWrapperRef = useRef<HTMLDivElement>(null);
+  const [showRail, setShowRail] = useState(false);
+  useEffect(() => {
+    const wrapper = chatWrapperRef.current;
+    if (!wrapper || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setShowRail(entry.contentRect.width >= 1060));
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, []);
   const [editedTasks, setEditedTasks] = useState<PlanTask[]>(plan?.tasks ?? []);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [planFeedback, setPlanFeedback] = useState<string>("");
@@ -360,9 +371,17 @@ export function Chat({
   const runningAgents = runningSubAgents(plan);
   const cards = tasks.length > 1 ? plan?.tasks ?? [] : subAgents;
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
-  const subPrompts = subAgents.flatMap((sub) => {
+  const promptText = (event: DbEvent) => event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text.trim() : "";
+  const seenPrompts = new Set(parts.flatMap(({ chatItems: items }) => items.filter((event) => event.kind === "user_message").map(promptText)).filter(Boolean));
+  const subAgentPrompts = subAgents.flatMap((sub) => {
     const first = partitionChatTimeline(events ?? [], sub).chatItems.filter((event) => event.kind === "user_message").sort((a, b) => a.id - b.id)[0];
     return first ? [{ task: sub, event: first }] : [];
+  }).sort((a, b) => a.event.id - b.event.id);
+  const subPrompts = subAgentPrompts.filter(({ event }) => {
+    const text = promptText(event);
+    if (!text || seenPrompts.has(text)) return false;
+    seenPrompts.add(text);
+    return true;
   });
   const chatItems = [
     ...parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))),
@@ -373,7 +392,7 @@ export function Chat({
     ...chatItems.filter(({ event }) => event.kind !== "permission_request").map((item) => ({ kind: "chat" as const, id: item.event.id, ...item })),
     ...(plan?.tasks_started ? cards.map((item) => {
       const first = taskEvents(events ?? [], item).reduce((id, event) => event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true ? id : Math.min(id, event.id), Infinity);
-      const prompt = subPrompts.find((entry) => entry.task.id === item.id);
+      const prompt = subAgentPrompts.find((entry) => entry.task.id === item.id);
       return { kind: "card" as const, id: prompt ? Math.max(first, prompt.event.id) : first, task: item };
     }) : []),
   ].sort((a, b) => a.id - b.id || (a.kind === b.kind ? 0 : a.kind === "chat" ? -1 : 1));
@@ -509,9 +528,10 @@ export function Chat({
   };
 
   return <>
-    <div className="relative flex min-h-0 flex-1 flex-col">
-    <section ref={effectiveScrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
-      <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 min-[1180px]:pe-[320px] max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
+    <div ref={chatWrapperRef} className="relative flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1">
+    <section ref={effectiveScrollRef} onScroll={handleScroll} className="min-h-0 min-w-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
+      <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
         {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
         {!errorDismissed && (failure || retryMessage) && (
           <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-2 text-xs" id="error-banner" role="alert">
@@ -605,9 +625,10 @@ export function Chat({
         </>}
       </div>
     </section>
-    {session && plan && <AgentRail main={tasks} running={runningAgents} previous={subAgents.filter((item) => item.status !== "running" && item.status !== "queued")} events={events ?? []} now={activityNow} onOpenAgent={onOpenAgent} onStop={onStop} />}
+    {showRail && session && plan && <AgentRail main={tasks} running={runningAgents} previous={subAgents.filter((item) => item.status !== "running" && item.status !== "queued")} events={events ?? []} now={activityNow} onOpenAgent={onOpenAgent} onStop={onStop} />}
+    </div>
     {showJump && (
-      <button type="button" className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-input bg-surface px-3 py-1 text-xs whitespace-nowrap shadow-sm" id="jump" data-feature="CHAT2-7" onClick={jumpToLatest}>
+      <button type="button" className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-input bg-surface px-3 py-1 text-xs whitespace-nowrap shadow-sm" id="jump" data-feature="CHAT2-7" onClick={jumpToLatest}>
         ↓ &nbsp; Jump to latest
       </button>
     )}
@@ -673,7 +694,7 @@ export function Chat({
         {runningAgents.length > 0 && <div data-feature="CHAT-RAIL" className="absolute -top-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border bg-background px-2.5 py-0.5 text-meta text-muted-foreground whitespace-nowrap">
           <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning" />
           <span>{runningAgents.length} {runningAgents.length === 1 ? "agent" : "agents"} running · {agentElapsed(events ?? [], runningAgents, activityNow)}</span>
-          <button type="button" className="underline" onClick={() => runningAgents.forEach((item) => onStop?.(item.id))}>Stop</button>
+          <button type="button" className="underline" onClick={() => onStopAgents?.(runningAgents.map((item) => item.id))}>Stop</button>
         </div>}
         <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
         {currentSendState.reason && (
