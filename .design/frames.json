@@ -3227,6 +3227,22 @@
           "behavior": "Popover lists each agent's readiness, quota and gh status."
         }
       ]
+    },
+    {
+      "id": "chat-subagent-rail",
+      "title": "CHAT-03 · Sub-agent rail, kept prompt, bounded reply",
+      "file": "frames/chat-subagent-rail.html",
+      "group": "chat-rail-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 3140,
+        "y": 6200
+      },
+      "status": "draft",
+      "notes": "Routed prompt stays a bubble with a route chip; the spawn is a compact anchor card; one collapsed handback row; replies clamp at 168px; the running chip straddles the composer top edge so the harness picker bar is untouched; absolute agent rail."
     }
   ]
 }
