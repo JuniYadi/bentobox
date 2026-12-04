@@ -6,7 +6,7 @@ import { act } from "react";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 afterAll(() => GlobalRegistrator.unregister());
 
-test("[ADR-0027.D5] harness readiness and unavailable status are labeled without relying on color", async () => {
+test("[ADR-0051.D1] harness, quota and gh items show an indicator and name, with status in the accessible label", async () => {
   const harnesses = [
     { capabilities: { harness_id: "claude", display_name: "Claude Code" }, runnable: true, launch_note: null },
     { capabilities: { harness_id: "codex", display_name: "Codex" }, runnable: true, launch_note: null },
@@ -29,12 +29,12 @@ test("[ADR-0027.D5] harness readiness and unavailable status are labeled without
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   await act(async () => root.render(<StatusBar />));
-  expect(container.textContent).toContain("Claude Code ready");
-  expect(container.textContent).toContain("Codex authentication unavailable");
-  expect(container.textContent).toContain("omp unavailable");
+  expect(container.innerHTML).toContain('aria-label="Claude Code: ready"');
+  expect(container.innerHTML).toContain('aria-label="Codex: authentication unavailable"');
+  expect(container.innerHTML).toContain('aria-label="omp: unavailable"');
   expect(container.textContent).toContain("Context unavailable");
-  expect(container.textContent).toContain("quota Unavailable");
-  expect(container.textContent).toContain("gh Unavailable");
+  expect(container.innerHTML).toContain('aria-label="quota: unavailable"');
+  expect(container.innerHTML).toContain('aria-label="gh: unavailable"');
   await act(async () => root.unmount());
   container.remove();
 });
@@ -66,8 +66,8 @@ test("[ADR-0027.D5] status values show loading until probes resolve", async () =
   await act(async () => { harnesses.resolve([]); usage.resolve({ session_id: 42, total: { input_tokens: 0, output_tokens: 0, costs: {} }, tasks: {}, skipped_events: 0, reported_events: 0 }); await Promise.all([harnesses.promise, usage.promise]); });
   expect(container.textContent).toContain("Harnesses unavailable");
   expect(container.textContent).toContain("Usage unavailable");
-  expect(container.textContent).toContain("quota Unavailable");
-  expect(container.textContent).toContain("gh Unavailable");
+  expect(container.innerHTML).toContain('aria-label="quota: unavailable"');
+  expect(container.innerHTML).toContain('aria-label="gh: unavailable"');
   await act(async () => root.unmount());
   container.remove();
 });
@@ -89,7 +89,7 @@ test("[ADR-0027.D5] failed harness detection is distinguished from an empty inve
   const error = container.querySelector('[role="alert"]');
   expect(error?.textContent).toBe("Harness detection failed");
   expect(error?.getAttribute("title")).toContain("probe failed");
-  expect(container.textContent).toContain("gh @alice");
+  expect(container.innerHTML).toContain('aria-label="gh: @alice"');
   await act(async () => root.unmount());
   container.remove();
 });
@@ -111,14 +111,12 @@ test("[ADR-0027.D5] GitHub probe failures are reported and clear after a success
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   await act(async () => root.render(<StatusBar />));
-  const error = container.querySelector('[title="GitHub probe failed"]');
-  expect(error?.textContent).toBe("gh Unavailable");
-  expect(error?.getAttribute("title")).toContain("GitHub probe failed");
-  expect(error?.getAttribute("aria-label")).toBe("gh unavailable: GitHub probe failed");
+  const error = container.querySelector('[aria-label="gh: unavailable"]');
+  expect(error?.textContent).toBe("gh");
   failed = false;
   await act(async () => window.dispatchEvent(new Event("bentobox-harnesses-changed")));
   expect(container.querySelector('[title="GitHub probe failed"]')).toBeNull();
-  expect(container.textContent).toContain("gh @alice");
+  expect(container.innerHTML).toContain('aria-label="gh: @alice"');
   await act(async () => root.unmount());
   container.remove();
 });
@@ -219,15 +217,15 @@ test("[ADR-0045.D3] agy readiness comes from its model catalog, never a shell au
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   await act(async () => { root.render(<StatusBar />); await new Promise((resolve) => setTimeout(resolve, 0)); });
-  expect(container.textContent).toContain("Antigravity ready");
+  expect(container.innerHTML).toContain('aria-label="Antigravity: ready"');
   expect(probed).toContain("agy");
   expect(probed).not.toContain("claude");
 
   await act(async () => { agyCatalog = "auth_required"; window.dispatchEvent(new Event("bentobox-harnesses-changed")); await new Promise((resolve) => setTimeout(resolve, 0)); });
-  expect(container.textContent).toContain("Antigravity not signed in");
+  expect(container.innerHTML).toContain('aria-label="Antigravity: not signed in"');
 
   await act(async () => { agyCatalog = "timeout"; window.dispatchEvent(new Event("bentobox-harnesses-changed")); await new Promise((resolve) => setTimeout(resolve, 0)); });
-  expect(container.textContent).toContain("Antigravity authentication unavailable");
+  expect(container.innerHTML).toContain('aria-label="Antigravity: authentication unavailable"');
   await act(async () => root.unmount());
   container.remove();
 });
