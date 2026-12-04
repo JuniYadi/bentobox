@@ -46,6 +46,10 @@ let layoutReadGate: PromiseResolvers<boolean | string | null> | null = null;
 let planFetchGates = new Map<number, PromiseResolvers<Plan | null>>();
 let historyEvents: Array<{ id: number; session_id: number; task_id: null; kind: string; payload: { plan_task_id: string; text: string }; created_at: string }> = [];
 let failHistory = false;
+let forkRefreshGate: PromiseResolvers<void> | null = null;
+let forkRefreshFails = false;
+let forkStarted = false;
+const originalResizeObserver = globalThis.ResizeObserver;
 Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
   transformCallback: () => 1,
@@ -53,12 +57,14 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
     calls.push(command); requests.push({ command, args });
     switch (command) {
       case "project_tree": return [{ project, sessions: createdSession ? [...summaries, { id: 3, title: "New session", phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }] : summaries }];
-      case "project_unassigned_sessions": case "favorites_list": case "harness_settings_list": case "list_session_worktrees": return [];
+      case "project_unassigned_sessions": case "favorites_list": case "harness_settings_list": return [];
+      case "list_session_worktrees": return forkRefreshGate || forkRefreshFails ? [{ path: "/work/fork-source", branch: "bentobox/fork-source", taskId: "fork-source" }] : [];
+      case "get_repo_branch": return "main";
       case "db_events": if (failHistory) throw new Error("history unavailable"); return historyEvents.filter((event) => event.session_id === args?.sessionId && event.id > Number(args?.afterId)).slice(0, Number(args?.limit));
       case "teams_list": return configuredTeams.length ? configuredTeams : failTeam ? [{ id: "t1", name: "Default", role: "orchestrator", isDefault: true, steps: [] }] : [];
       case "session_set_effort": if (failEffort) throw new Error("effort unsupported"); return null;
       case "session_set_team": if (failSessionSetTeam) throw new Error("team unavailable"); return null;
-      case "session_list": if (failHandoffRefresh && calls.includes("handoff_dispatch")) throw new Error("session refresh failed"); return (createdSession ? [...sessions, { id: 3, title: "New session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] }] : sessions).map((session) => ({ ...session, model: session.id === 1 ? persistedModel : session.model }));
+      case "session_list": if (forkStarted && forkRefreshGate) await forkRefreshGate.promise; if (forkStarted && forkRefreshFails) throw new Error("session refresh failed"); if (failHandoffRefresh && calls.includes("handoff_dispatch")) throw new Error("session refresh failed"); return (createdSession ? [...sessions, { id: 3, title: "New session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] }] : sessions).map((session) => ({ ...session, model: session.id === 1 ? persistedModel : session.model }));
       case "session_create": if (createSessionGate) await createSessionGate.promise; createdSession = true; return { ...sessions[0], id: 3, title: (args?.title as string) ?? "New session", optInWorktree: Boolean(args?.optInWorktree) };
       case "project_settings_get": return projectDefaults;
       case "settings_get": return typeof args?.key === "string" && args.key.startsWith("layout.") ? args.key === "layout.left_collapsed" && layoutReadGate ? layoutReadGate.promise : layoutSettings.get(args.key) ?? null : args?.key === "routing.default_effort" ? storedEffort : args?.key === "worktrees.default_opt_in" ? globalWorktree : null;
@@ -72,6 +78,7 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "handoff_preview": return "Rendered handoff";
       case "handoff_changed_files": return ["src/changed.ts"];
       case "handoff_dispatch": return { session_id: 2, task_id: "new-task" };
+      case "session_fork_from_branch": forkStarted = true; createdSession = true; return { session_id: 3, task_id: "forked", branch: "bentobox/fork-source", commit: "abc1234def", uncommitted: false };
       case "list_detected_harnesses": return detectedHarnessesList ?? [harness];
       case "agent_list_models": return catalogGate ? catalogGate.promise : { models: [{ id: "model-a", name: "Model A" }], currentModel: null, effort: null, status: "ready", note: null };
       case "session_set_model": return modelGate ? modelGate.promise : null;
@@ -98,7 +105,7 @@ beforeAll(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ default: App } = await import("./App"));
 });
-afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); planGate = null; savedPlan = null; savedPlans.clear(); modelGate = null; catalogGate = null; sendGate = null; planGates.clear(); sendGates.clear(); planFetchGates.clear(); layoutSettings.clear(); layoutReadGate = null; ghStatus = { installed: false, authenticated: false, username: null, message: "Unavailable" }; ghIssues = []; ghIssueDetail = null; failSessionSetTeam = true; configuredTeams = []; detectedHarnessesList = null; createSessionGate = null; historyEvents = []; failHistory = false; });
+afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); planGate = null; savedPlan = null; savedPlans.clear(); modelGate = null; catalogGate = null; sendGate = null; planGates.clear(); sendGates.clear(); planFetchGates.clear(); layoutSettings.clear(); layoutReadGate = null; ghStatus = { installed: false, authenticated: false, username: null, message: "Unavailable" }; ghIssues = []; ghIssueDetail = null; failSessionSetTeam = true; configuredTeams = []; detectedHarnessesList = null; createSessionGate = null; historyEvents = []; failHistory = false; forkRefreshGate = null; forkRefreshFails = false; forkStarted = false; globalThis.ResizeObserver = originalResizeObserver; });
 async function mount() {
   calls = []; requests = []; createdSession = false; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });
@@ -117,6 +124,42 @@ function plannedTasks(count: number): Plan {
   return { session_id: 1, goal: "Build a feature", revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: Array.from({ length: count }, (_, index) => ({ id: `planned-${index}`, title: `Planned task ${index + 1}`, team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const })) };
 }
 function flush(ms = 20) { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); return promise; }
+
+for (const outcome of ["success", "failure", "navigated"] as const) {
+  test(`[ADR-0047.D2] fork loads its new chat safely on ${outcome}`, async () => {
+    forkRefreshGate = outcome === "failure" ? null : Promise.withResolvers<void>();
+    forkRefreshFails = outcome === "failure";
+    globalThis.ResizeObserver = class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe() { this.callback([{ contentRect: { width: 1400 } } as ResizeObserverEntry], this as ResizeObserver); }
+      unobserve() {}
+      disconnect() {}
+    };
+    historyEvents = [
+      { id: 1, session_id: 2, task_id: null, kind: "agent_message", payload: { plan_task_id: "other", text: "Other session reply" }, created_at: "2026-11-28" },
+      { id: 2, session_id: 3, task_id: null, kind: "agent_message", payload: { plan_task_id: "forked", text: "Fork session reply" }, created_at: "2026-11-28" },
+    ];
+    savedPlans.set(1, { session_id: 1, revision: 1, phase: "Build", approved: true, estimated_tokens: null, tasks_started: true, tasks: [{ id: "fork-source", title: "Fork source", team: "", harness: "omp", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: "running" }] });
+    for (const [id, taskId] of [[2, "other"], [3, "forked"]] as const) {
+      savedPlans.set(id, { session_id: id, revision: 1, phase: "Build", approved: true, estimated_tokens: null, tasks_started: true, tasks: [{ id: taskId, title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" }] });
+    }
+    await mount();
+    await click(container.querySelector('button[aria-label="New session from bentobox/fork-source"]'));
+    if (outcome === "navigated") await click(container.querySelector('button[title="Session 2"]'));
+    if (forkRefreshGate) await act(async () => { forkRefreshGate!.resolve(); await forkRefreshGate!.promise; });
+    if (outcome === "success") {
+      expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')).not.toBeNull();
+      expect(container.textContent).toContain("Session started from bentobox/fork-source");
+      expect(container.querySelector("#chat")?.textContent).toContain("Fork session reply");
+    } else if (outcome === "failure") {
+      expect(container.textContent).toContain("new session could not be loaded");
+      expect(container.querySelector('textarea[aria-label="Prompt"]')).not.toBeNull();
+    } else {
+      expect(container.querySelector("#chat")?.textContent).toContain("Other session reply");
+      expect(container.textContent).not.toContain("Session started from bentobox/fork-source");
+    }
+  });
+}
 
 test("[ADR-0034.D1] shortcut help opens and toggles closed from the composer", async () => {
   await mount();

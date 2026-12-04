@@ -48,3 +48,6 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0042](./0042-settled-run-with-idle-subagent.md) | Settled run with an idle sub-agent | Accepted |
 | [0043](./0043-github-pr-merge.md) | Merge a pull request from its GitHub tab | Accepted |
 | [0045](./0045-agy-acp-harness.md) | Add Google Antigravity (`agy acp`) as a native ACP harness | Accepted |
+| [0046](./0046-active-agent-rail-and-file-attachments.md) | Active-agent rail and file attachments | Accepted |
+| [0047](./0047-agent-reply-actions-and-branch-fork.md) | Agent reply actions and starting from an agent's branch | Accepted |
+| [0048](./0048-attachment-hardening.md) | Attachment hardening and composer chips | Accepted |

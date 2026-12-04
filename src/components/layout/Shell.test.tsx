@@ -58,10 +58,11 @@ describe("[ADR-0016.D2] session composer", () => {
   });
 
   test("creating a session retains the current composer draft", () => {
-    const previous = { sessions: [{ id: 1, title: "Existing", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] }], prompt: "Keep this draft" };
+    const previous = { sessions: [{ id: 1, title: "Existing", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] }], prompt: "Keep this draft", attachments: ["/repo/spec.pdf"] };
     const created = { id: 2, title: "New session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     const next = nextStateAfterCreate(previous, created);
     expect(next.prompt).toBe("Keep this draft");
+    expect(next.attachments).toEqual(["/repo/spec.pdf"]);
     expect(next.sessions).toEqual([...previous.sessions, created]);
   });
 

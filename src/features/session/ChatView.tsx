@@ -1,15 +1,18 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, MoreHorizontal } from "lucide-react";
+import { ArrowUp, ChevronDown, Copy, Check, GitFork, MoreHorizontal, Paperclip } from "lucide-react";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { appendAttachments, attachmentFilters, attachmentLabel, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
+import { copyText, forkOrigin } from "./replies";
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
 import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
 import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSubAgents, sendState } from "./composer";
-import { AgentRail, agentElapsed } from "./AgentRail";
+import { AgentRail, activeAgents, agentElapsed } from "./AgentRail";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
-import { revisePlan } from "./api";
+import { revisePlan, forkFromBranch, attachmentStats, type ForkedSession } from "./api";
 import { partitionChatTimeline, taskEvents } from "../agent-detail/timeline";
 import type { DetectedHarness, EffortCatalog, ModelCatalog, ModelOption } from "../agent/api";
 import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
@@ -70,6 +73,10 @@ export interface ChatProps {
   defaultTeam?: string;
   onSubmitHandoff?: (taskId: string, selection: HandoffSelection) => Promise<void>;
   handoffSessions?: { id: number; title: string }[];
+  onForked?: (forked: ForkedSession) => void;
+  attachments?: string[];
+  onAttach?: (paths: string[]) => void;
+  onDetachAttachment?: (path: string) => void;
   shortcutHint?: string;
 }
 
@@ -230,11 +237,18 @@ export function Chat({
   defaultTeam,
   onSubmitHandoff,
   handoffSessions = [],
+  onForked,
+  attachments = [],
+  onAttach,
+  onDetachAttachment,
   shortcutHint = formatShortcut(defaultShortcuts(isMacPlatform()).shortcuts, isMacPlatform()),
 }: ChatProps) {
   const { teams, onSelectTeam } = useContext(RoutingContext);
   const chatWrapperRef = useRef<HTMLDivElement>(null);
   const [showRail, setShowRail] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [forkState, setForkState] = useState<{ busy: string | null; error: string | null }>({ busy: null, error: null });
+  const [copyResult, setCopyResult] = useState<{ id: number; ok: boolean } | null>(null);
   useEffect(() => {
     const wrapper = chatWrapperRef.current;
     if (!wrapper || typeof ResizeObserver === "undefined") return;
@@ -250,14 +264,27 @@ export function Chat({
   const revisionLock = useRef(false);
   const activeSessionRef = useRef(session?.id);
   activeSessionRef.current = session?.id;
+  const draftRef = useRef({ prompt, promptVersion: 0, attachments: new Map(attachments.map((path) => [path, 0])), nextVersion: 1 });
+  const draft = draftRef.current;
+  if (draft.prompt !== prompt) { draft.prompt = prompt; draft.promptVersion++; }
+  for (const path of draft.attachments.keys()) if (!attachments.includes(path)) draft.attachments.delete(path);
+  for (const path of attachments) if (!draft.attachments.has(path)) draft.attachments.set(path, draft.nextVersion++);
+  const sentDraft = () => ({ promptVersion: draft.promptVersion, attachments: new Map(draft.attachments) });
+  const clearSentDraft = (sent: { promptVersion: number; attachments: Map<string, number> }) => {
+    if (draftRef.current.promptVersion === sent.promptVersion) onPromptChange("");
+    for (const [path, version] of sent.attachments) {
+      if (draftRef.current.attachments.get(path) === version) onDetachAttachment?.(path);
+    }
+  };
   const reviseFromComposer = async () => {
     if (!plan || !prompt.trim() || revisionLock.current || revisionBusy || busy) return;
     revisionLock.current = true;
     setRevisionBusy(true);
     setRevisionError(null);
+    const sent = sentDraft();
     try {
-      const revised = await revisePlan(plan.session_id, editedTasks, prompt.trim(), plan.revision);
-      if (activeSessionRef.current === plan.session_id) { onPlanChange?.(revised); onPromptChange(""); }
+      const revised = await revisePlan(plan.session_id, editedTasks, appendAttachments(prompt.trim(), attachments), plan.revision);
+      if (activeSessionRef.current === plan.session_id) { onPlanChange?.(revised); clearSentDraft(sent); }
     } catch (reason) { if (activeSessionRef.current === plan.session_id) setRevisionError(`Revision failed: ${String(reason)}`); }
     finally { revisionLock.current = false; setRevisionBusy(false); }
   };
@@ -369,6 +396,9 @@ export function Chat({
   const tasks = primaryTasks(plan);
   const subAgents = plan?.tasks.filter(isSubAgent) ?? [];
   const runningAgents = runningSubAgents(plan);
+  const railAgents = activeAgents(plan?.tasks, plan?.tasks_started ?? false);
+  const railVisible = showRail && railAgents.length > 0;
+  const forkSource = forkOrigin(events ?? []);
   const cards = tasks.length > 1 ? plan?.tasks ?? [] : subAgents;
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
   const promptText = (event: DbEvent) => event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text.trim() : "";
@@ -433,6 +463,28 @@ export function Chat({
       if (next.event.kind === "agent_message") anchor = next.event.id;
     }
     activityAnchors.set(anchor, event.id);
+  }
+  async function attachFiles() {
+    try {
+      const picked = await openFileDialog({ multiple: true, directory: false, filters: attachmentFilters, ...(session?.workspacePath ? { defaultPath: session.workspacePath } : {}) });
+      if (picked === null) return;
+      const paths = Array.isArray(picked) ? picked : [picked];
+      const stats: AttachmentStat[] = await attachmentStats(paths);
+      const review: AttachmentReview = reviewAttachments(paths, stats, attachments);
+      setAttachError(review.rejected.length === 0 ? null : review.rejected.map((item) => `Skipped ${attachmentLabel(item.path)}: ${item.reason}`).join(" · "));
+      if (review.accepted.length > 0) onAttach?.(review.accepted);
+    } catch (reason) { setAttachError(`Could not attach files: ${String(reason)}`); }
+  }
+  async function forkAgent(taskId: string) {
+    if (!session || forkState.busy) return;
+    setForkState({ busy: taskId, error: null });
+    const sent = sentDraft();
+    try {
+      const forked = await forkFromBranch(session.id, taskId, appendAttachments(prompt, attachments));
+      if (session.id === activeSessionRef.current) { setForkState({ busy: null, error: null }); clearSentDraft(sent); onForked?.(forked); }
+    } catch (reason) {
+      if (session.id === activeSessionRef.current) setForkState({ busy: null, error: `Could not start a session from ${taskId}: ${String(reason)}` });
+    }
   }
   const permissions = chatItems.filter(({ event }) => event.kind === "permission_request");
   const task = tasks.length === 1 ? tasks[0] : null;
@@ -592,10 +644,14 @@ export function Chat({
               );
             }
             if (event.kind === "agent_message") {
+              const text = typeof payload.text === "string" ? payload.text : "";
               return (
                 <Fragment key={event.id}>
-                  <div data-chat-role="assistant" className="text-sm text-foreground">
-                    <Markdown source={typeof payload.text === "string" ? payload.text : ""} />
+                  <div data-chat-role="assistant" className="group text-sm text-foreground">
+                    <Markdown source={text} />
+                    {text.trim() && <div className={`mt-1 flex items-center gap-1 text-meta text-muted-foreground transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${copyResult?.id === event.id && !copyResult.ok ? "opacity-100" : "opacity-0"}`}>
+                      <button type="button" aria-label={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} title={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} className="inline-flex items-center gap-1 rounded border px-1.5 hover:bg-surface-elevated" onClick={async () => { const ok = await copyText(text); setCopyResult({ id: event.id, ok }); }}>{copyResult?.id === event.id && copyResult.ok ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}{copyResult?.id === event.id ? (copyResult.ok ? "Copied" : "Copy unavailable") : "Copy"}</button>
+                    </div>}
                   </div>
                   {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
                 </Fragment>
@@ -632,7 +688,7 @@ export function Chat({
         </>}
       </div>
     </section>
-    {showRail && session && plan && <AgentRail main={tasks} running={runningAgents} previous={subAgents.filter((item) => item.status !== "running" && item.status !== "queued")} events={events ?? []} now={activityNow} onOpenAgent={onOpenAgent} onStop={onStop} />}
+    {railVisible && session && <AgentRail active={railAgents} events={events ?? []} now={activityNow} repoPath={session.workspacePath} sessionId={session.id} onOpenAgent={onOpenAgent} onStop={onStop} onFork={onForked ? (taskId) => void forkAgent(taskId) : undefined} />}
     </div>
     {showJump && (
       <button type="button" className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-input bg-surface px-3 py-1 text-xs whitespace-nowrap shadow-sm" id="jump" data-feature="CHAT2-7" onClick={jumpToLatest}>
@@ -640,7 +696,7 @@ export function Chat({
       </button>
     )}
     </div>
-    <div className={`mx-auto w-full px-6 pb-5 max-w-(--chat-max-width) ${showRail ? "me-[308px]" : ""}`} style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
+    <div className={`mx-auto w-full px-6 pb-5 max-w-(--chat-max-width) ${railVisible ? "me-[308px]" : ""}`} style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
       {permissions.map(({ task: itemTask, event }) => {
         const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
         const requestId = String(payload.request_id ?? event.id);
@@ -704,6 +760,18 @@ export function Chat({
           <button type="button" className="underline" onClick={() => onStopAgents?.(runningAgents.map((item) => item.id))}>Stop</button>
         </div>}
         <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
+        {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">
+          <GitFork className="size-3 text-muted-foreground" aria-hidden="true" />
+          <span className="text-muted-foreground">Based on</span>
+          <span className="rounded border border-border px-1.5 py-0.5 font-mono text-meta">{forkSource.branch} @ {forkSource.commit.slice(0, 7)}</span>
+        </div>}
+        {forkState.error && <p role="alert" className="px-3 pb-1 text-xs text-destructive">{forkState.error}</p>}
+        {attachments.length > 0 && <ul className="flex flex-wrap items-center gap-1.5 px-3 pb-1" data-feature="CHAT-ATTACH" aria-label="Attachments">
+          {attachments.map((path) => <li key={path} className="flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-meta font-mono" title={path}>
+            <span className="max-w-48 truncate">{attachmentLabel(path)}</span>
+            <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={`Remove ${attachmentLabel(path)}`} onClick={() => onDetachAttachment?.(path)}>×</button>
+          </li>)}
+        </ul>}
         {currentSendState.reason && (
           <p
             id="send-disabled-reason"
@@ -754,6 +822,7 @@ export function Chat({
                 });
               }}>Show tool activity</DropdownMenuCheckboxItem>
               {task && plan?.tasks_started && (task.status === "review" || task.status === "completed") && <DropdownMenuItem onClick={() => setHandoffOpen(true)} data-feature="WT-11">Hand off...</DropdownMenuItem>}
+              <DropdownMenuItem disabled={!session} onClick={() => void attachFiles()}>Attach files…</DropdownMenuItem>
               {teams.length > 0 && <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={!session || !onSelectTeam}>Team</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
@@ -763,6 +832,8 @@ export function Chat({
               </DropdownMenuSub>}
             </DropdownMenuContent>
           </DropdownMenu>
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Attach files" title="Attach files (images, documents, code; 10 MB each)" disabled={!session} onClick={() => void attachFiles()}><Paperclip className="size-4" /></Button>
+          {attachError && <span role="alert" className="text-xs text-destructive">{attachError}</span>}
           {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
           {task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" className="ml-auto" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>}
         </div>

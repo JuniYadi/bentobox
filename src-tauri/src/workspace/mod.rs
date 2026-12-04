@@ -1052,16 +1052,19 @@ pub async fn remove_worktree(app: tauri::AppHandle, repo_path: String, task_id: 
     tauri::async_runtime::spawn_blocking(move || guarded_remove(&runner, Path::new(&repo_path), &task_id, Path::new(&path), &instance, force, enabled)).await.map_err(|e| e.to_string())?
 }
 
+/// The branch checked out in a repository, or an error for a detached HEAD.
+/// @adr ADR-0038.D2
+pub(crate) fn current_branch(repo: &Path) -> Result<String, String> {
+    let branch = git(repo, &["branch", "--show-current"])?;
+    let branch = branch.trim();
+    if branch.is_empty() { return Err("Repository is in detached HEAD state".into()); }
+    Ok(branch.to_owned())
+}
+
 /// @adr ADR-0038.D2
 #[tauri::command]
 pub async fn get_repo_branch(repo_path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let repo = Path::new(&repo_path);
-        let branch = git(repo, &["branch", "--show-current"])?;
-        let branch = branch.trim();
-        if branch.is_empty() { return Err("Repository is in detached HEAD state".into()); }
-        Ok(branch.to_owned())
-    }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || current_branch(Path::new(&repo_path))).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0038.D2

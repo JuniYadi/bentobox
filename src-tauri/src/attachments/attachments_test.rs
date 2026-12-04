@@ -1,0 +1,33 @@
+#![cfg(test)]
+use super::*;
+use std::{fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+fn temp_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bentobox-attachments-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn attachment_stats_reports_size_and_file_kind() {
+    let dir = temp_dir();
+    let file = dir.join("spec.pdf");
+    fs::write(&file, b"12345").unwrap();
+    let stats = stats(&[file.to_string_lossy().into_owned(), dir.to_string_lossy().into_owned()]);
+    assert_eq!(stats[0].size, Some(5));
+    assert!(stats[0].file);
+    assert_eq!(stats[1].size, None);
+    assert!(!stats[1].file);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn attachment_stats_tolerates_a_missing_path() {
+    let missing = std::env::temp_dir().join(format!("bentobox-attachments-missing-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let stats = stats(&[missing.to_string_lossy().into_owned()]);
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].size, None);
+    assert!(!stats[0].file);
+}
