@@ -3,25 +3,25 @@ adr: ADR-0045
 decisions:
   D1:
     title: Register Google Antigravity as a native ACP harness launched with `agy acp`, with an executable-only path override
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/agent/**", "src-tauri/src/harness_paths/**", "src/features/harness-paths/**", "src/features/project/**"]
     protected: false
     use_cases: ["AGY-1", "AGY-2", "AGY-3", "AGY-4"]
   D2:
     title: Trust `agy`'s advertised modes, models and thought levels per session, and keep every permission request answered through the existing Allow and Deny controls
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/runner/**", "src/features/runner/**", "src/features/agent-detail/**"]
     protected: false
     use_cases: ["AGY-5"]
   D3:
     title: Sign in through `agy acp --login` and derive the Antigravity auth state from the model probe, never from stored Google credentials
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/auth/**", "src/components/layout/StatusBar.tsx", "src/features/auth/**"]
     protected: false
     use_cases: ["AGY-6"]
   D4:
     title: Give Antigravity the same enablement, default effort and concurrency settings as the other ACP harnesses, and widen the stored effort value set to what a harness advertises
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/settings/**", "src-tauri/src/runner/**", "src/features/settings/**"]
     protected: false
     use_cases: ["AGY-7"]

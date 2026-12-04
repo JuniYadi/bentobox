@@ -53,7 +53,7 @@ D3: **Permission policy.** After `session/new`, the runner reads `modes` from th
 
 A composer mode picker lets the user change mode with `session/set_mode`. A permission card has an “Always allow” action, sent as `AllowAlways` only when the agent offers that option and scoped to that session. Remove the unused “View diff” action. Routine edits within the worktree should not prompt in the selected modes; shell commands and other operations still prompt when requested by the agent. The permission card appears inline only while the request is pending.
 
-The reported mode ids and the claim that `acceptEdits` or `auto` stop Claude Bash prompts are **unverified** until a manual run against a real Claude agent is recorded. Codex and opencode modes are also unchecked.
+The reported mode ids and the claim that `acceptEdits` or `auto` stop Claude Bash prompts are **unverified** until a manual run against a real Claude agent is recorded. Codex and opencode modes are also unchecked. For Google Antigravity (`agy`, ADR-0045.D2) the claim is **false**: `agy` 1.5.23 still sends `session/request_permission` for edits in `default`, `accept-edits` and `auto`, so the permission card remains the only gate.
 
 D4: **Quiet main chat.** The main Chat loads events and refreshes them incrementally. It shows user messages, `agent_message` text, and a permission card only while a request is pending. Other events—`tool_call`, `agent_thought`, `agent_log`, `task_state`, `handoff`, resolved permissions and sub-agent items—collapse into one expandable “Activity” row. AgentDetailView and the right panel remain the inspector. Sub-agent and background tool-call event payloads carry `parent_tool_call_id` so the UI can group them; this extends the payload keys in ADR-0017.D3.
 

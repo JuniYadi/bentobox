@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getAuthStatus, type AuthStatus } from "../../features/auth/api";
-import { listDetectedHarnesses, type DetectedHarness } from "../../features/agent/api";
+import { agentListModels, listDetectedHarnesses, type DetectedHarness } from "../../features/agent/api";
 import { checkGitHubStatus, type GhStatus } from "../../features/github/api";
 import { getAccountQuota, getSessionUsage, type AccountQuota, type SessionUsage } from "../../features/usage/api";
 import { onRunnerEvent } from "../../features/runner/api";
@@ -36,6 +36,7 @@ export function QuotaIndicators({ states }: { states: QuotaState[] }) {
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0027.D5 */
+/** @adr ADR-0045.D3 */
 export function StatusBar({ selectedSessionId }: StatusBarProps) {
   const [harnesses, setHarnesses] = useState<HarnessState[]>([]);
   const [harnessError, setHarnessError] = useState<string | null>(null);
@@ -55,7 +56,10 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
       let detectionError: string | null = null;
       const detected = await listDetectedHarnesses().catch((error: unknown) => { detectionError = error instanceof Error ? error.message : String(error); return []; });
       if (!current) return;
+      // agy has no auth status command; its readiness is the model probe that already runs for the composer.
+      const needsCatalog = (harness: DetectedHarness) => harness.capabilities.harness_id === "agy" && harness.runnable;
       const states = await Promise.all(detected.map(async (harness): Promise<HarnessState> => {
+        if (needsCatalog(harness)) return { harness, auth: null, reason: "" };
         try { return { harness, auth: await getAuthStatus(harness.capabilities.harness_id), reason: "" }; }
         catch (error) { return { harness, auth: null, reason: error instanceof Error ? error.message : String(error) }; }
       }));
@@ -65,6 +69,16 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
       }));
       const gh = await checkGitHubStatus().catch((error: unknown): GhStatus => ({ installed: false, authenticated: false, message: error instanceof Error ? error.message : String(error) }));
       if (current && request === generation) { setHarnesses(states); setHarnessError(detectionError); setQuotaStates(quotas); setGithub(gh); setStatusLoading(false); }
+      for (const harness of detected.filter(needsCatalog)) {
+        void agentListModels(harness.capabilities.harness_id).then((catalog): AuthStatus => ({
+          state: catalog.status === "ready" || catalog.status === "unadvertised" ? "authenticated" : catalog.status === "auth_required" ? "unauthenticated" : "unknown",
+          auth_method: null,
+        })).then((auth) => {
+          if (current && request === generation) setHarnesses((previous) => previous.map((state) => (state.harness === harness ? { ...state, auth } : state)));
+        }).catch((error: unknown) => {
+          if (current && request === generation) setHarnesses((previous) => previous.map((state) => (state.harness === harness ? { ...state, reason: error instanceof Error ? error.message : String(error) } : state)));
+        });
+      }
     };
     void refresh();
     window.addEventListener("bentobox-harnesses-changed", refresh);

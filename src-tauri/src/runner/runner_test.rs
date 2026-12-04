@@ -109,6 +109,12 @@ for line in sys.stdin:
             }]
         elif scenario == 'probe_unadvertised':
             res['configOptions'] = []
+        elif scenario == 'probe_agy':
+            res['modes'] = {'currentModeId': 'default', 'availableModes': [{'id': 'default', 'name': 'Default'}, {'id': 'accept-edits', 'name': 'Accept Edits'}, {'id': 'auto', 'name': 'Auto'}, {'id': 'plan', 'name': 'Plan'}]}
+            res['configOptions'] = [
+                {'id': 'model', 'name': 'Model', 'category': 'model', 'type': 'select', 'currentValue': 'gemini-4-neon-low', 'options': [{'value': 'gemini-4-neon-low', 'name': 'Gemini 4 Neon Low'}, {'value': 'claude-sonnet-5-5', 'name': 'Claude Sonnet 5.5'}]},
+                {'id': 'thought_level', 'name': 'Thought level', 'category': 'thought_level', 'type': 'select', 'currentValue': 'xhigh', 'options': [{'value': 'low', 'name': 'Low'}, {'value': 'medium', 'name': 'Medium'}, {'value': 'high', 'name': 'High'}, {'value': 'xhigh', 'name': 'Extra high'}]}
+            ]
         elif session_counter > 1 or scenario.startswith('title_') or scenario in ('models', 'model_apply', 'model_inspect', 'model_update', 'model_update_before_response', 'model_removed_update', 'team_model_crash', 'probe_ready', 'probe_timeout_scenario', 'probe_flight'):
             res['configOptions'] = [{
                 'id': 'model-select',
@@ -798,6 +804,112 @@ fn startup_recovery_marks_running_plan_tasks_interrupted() {
     session::transition(&runner.store, session_id, "task", "running").unwrap();
     let corrupt = runner.store.create_session("active").unwrap();
     runner.store.mutate_plan(corrupt, |_| Ok(("{invalid json".into(), ()))).unwrap();
+    runner.recover().unwrap();
+    assert_eq!(runner.plan(session_id).unwrap().unwrap().tasks[0].status, "failed");
+    let events = runner.store.events(session_id, 0, 100).unwrap();
+    assert!(events.iter().any(|event| event.kind == "task_state" && event.payload["reason"] == "interrupted"));
+}
+
+/// A real `agy` binary is a shell script that runs the fake ACP agent; `launch_spec` still supplies `acp`.
+fn agy_fixture(dir: &std::path::Path, scenario: &str) -> agent::LaunchSpec {
+    let fake = dir.join("fake_agent.py");
+    std::fs::write(&fake, FAKE).unwrap();
+    let scenario_file = dir.join("scenario.txt");
+    std::fs::write(&scenario_file, scenario).unwrap();
+    let script = format!(
+        "#!/bin/sh\nexec python3 -u \"{}\" \"$(cat \"{}\")\"\n",
+        fake.display(),
+        scenario_file.display()
+    );
+    let directory = dir.join("bin");
+    std::fs::create_dir_all(&directory).unwrap();
+    let executable = directory.join("agy");
+    std::fs::write(&executable, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let overrides = crate::harness_paths::HarnessOverrides::default();
+    agent::launch_spec("agy", directory.as_os_str(), &overrides).expect("agy launch spec")
+}
+
+fn agy_dir(label: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("bentobox-agy-{label}-{}-{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn agy_session_reaches_end_turn_and_answers_permission_with_allow() {
+    // [ADR-0045.D1] [ADR-0045.D2] The registered agy harness streams a prompt; Allow answers its permission request.
+    tauri::async_runtime::block_on(async {
+        let dir = agy_dir("allow");
+        let spec = agy_fixture(&dir, "allow");
+        assert_eq!(spec.args, ["acp"]);
+        assert_eq!(spec.program.file_name().unwrap(), "agy");
+        let (runner, session, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = dir.to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, spec, Duration::from_secs(5)).await });
+        let events = wait_for(&runner.store, session, "permission_request", 1).await;
+        let request = events.iter().find(|event| event.kind == "permission_request").unwrap();
+        assert_eq!(request.payload["can_allow"], true);
+        assert_eq!(request.payload["allow_always"], false);
+        runner.respond(session, "task", request.payload["request_id"].as_str().unwrap(), "allow").unwrap();
+        let events = wait_for(&runner.store, session, "permission_resolved", 1).await;
+        assert!(events.iter().any(|event| event.kind == "permission_resolved" && event.payload["decision"] == "allow"));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if runner.store.events(session, 0, 1000).unwrap().iter().any(|event| event.kind == "task_state" && event.payload["status"] == "review") { break; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("agy did not reach end_turn");
+        runner.stop(session, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn agy_stop_cancels_the_running_turn() {
+    // [ADR-0045.D2] Stop on agy yields cancelled while a permission request is pending.
+    tauri::async_runtime::block_on(async {
+        let dir = agy_dir("stop");
+        let spec = agy_fixture(&dir, "stop");
+        let (runner, session, control, stop, task) = setup();
+        let worker = runner.clone();
+        let cwd = dir.to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, control, stop, spec, Duration::from_secs(5)).await });
+        wait_for(&runner.store, session, "permission_request", 1).await;
+        runner.stop(session, "task").unwrap();
+        assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn signed_out_agy_run_fails_with_authentication_required() {
+    // [ADR-0045.D3] A signed-out agy reports agent-owned authentication, never a guessed state.
+    tauri::async_runtime::block_on(async {
+        let dir = agy_dir("auth");
+        let spec = agy_fixture(&dir, "auth_required");
+        let (runner, session, control, stop, task) = setup();
+        let cwd = dir.to_string_lossy().into_owned();
+        assert_eq!(runner.execute(session, &task, &cwd, control, stop, spec, Duration::from_secs(5)).await.unwrap(), ("failed", Some("authentication_required".to_string())));
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn startup_recovery_marks_an_adopted_agy_task_interrupted() {
+    // [ADR-0045.D1] An agy task left running by a crash is not recovered as running.
+    let (runner, session_id, _, _, mut task) = setup();
+    runner.registry.lock().unwrap().running.clear();
+    task.harness = "agy".into();
+    session::propose(&runner.store, session_id, vec![task]).unwrap();
+    session::approve(&runner.store, session_id, 1).unwrap();
+    session::transition(&runner.store, session_id, "task", "running").unwrap();
     runner.recover().unwrap();
     assert_eq!(runner.plan(session_id).unwrap().unwrap().tasks[0].status, "failed");
     let events = runner.store.events(session_id, 0, 100).unwrap();

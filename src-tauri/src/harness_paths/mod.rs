@@ -1,5 +1,6 @@
 // @adr ADR-0025.D1
 // @adr ADR-0033.D2
+// @adr ADR-0045.D1
 use crate::agent::{self, CapabilityRegistry, TransportKind};
 use crate::db::Store;
 use rusqlite::{params, OptionalExtension};
