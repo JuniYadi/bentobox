@@ -4596,3 +4596,91 @@ fn main_task_never_reports_a_subagent_result() { // [ADR-0012.D7]
     runner.report_subagent_result(session, &plan.tasks[0], &main, "review", None).unwrap();
     assert!(runner.store.events(session, 0, 1000).unwrap().iter().all(|e| e.kind != "subagent_result"));
 }
+
+/// Runs `task` to its first `review` in a session whose earlier primary run said `history`, returning the
+/// session's events and the generated title, if any.
+fn run_with_history(task: PlanTask, history: &[(&str, &str)]) -> (Vec<crate::db::Event>, Option<String>) {
+    tauri::async_runtime::block_on(async {
+        let captured = Arc::new(Mutex::new(None));
+        let cap = captured.clone();
+        let store = Store::open(":memory:").unwrap();
+        let session_id = store.create_session("active").unwrap();
+        store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
+        for (kind, text) in history { store.append_event(session_id, None, kind, json!({"plan_task_id": "earlier", "text": text})).unwrap(); }
+        let mut runner = Runner::with_emitters(store.clone(), Arc::new(|_, _| {}), Arc::new(move |_, title| { *cap.lock().unwrap() = Some(title.to_string()); }));
+        runner.launch = Arc::new(|_| Some(launch("models")));
+        let id = task.id.clone();
+        session::propose(&runner.store, session_id, vec![task]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        runner.start(session_id).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async { loop {
+            let done = runner.store.events(session_id, 0, 1000).unwrap().iter().any(|e| e.kind == "task_state" && e.payload["status"] == "review" && e.payload["plan_task_id"] == id.as_str());
+            if done { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }}).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        runner.shutdown();
+        let title = captured.lock().unwrap().clone();
+        (events, title)
+    })
+}
+
+fn history_task(id: &str, prompt: Option<&str>) -> PlanTask {
+    PlanTask { id: id.into(), title: "next question".into(), team: "".into(), pinned: false, prompt: prompt.map(str::to_owned), base_branch: None, start_commit: None, harness: "claude-code".into(), model: None, effort: None, worktree: false, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() }
+}
+
+fn first_prompt(events: &[crate::db::Event], task: &str) -> String {
+    let reply = events.iter().find(|e| e.kind == "agent_message" && e.payload["plan_task_id"] == task).expect("agent reply");
+    let echoed: serde_json::Value = serde_json::from_str(reply.payload["text"].as_str().unwrap()).unwrap();
+    echoed["prompt"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn fresh_primary_run_is_seeded_with_the_session_transcript() {
+    // [ADR-0049.D1] a new primary run in a session with an earlier conversation starts from that conversation, not from nothing
+    let (events, _) = run_with_history(history_task("task-2", None), &[("user_message", "what is bentobox?"), ("agent_message", "a desktop agent runner")]);
+    let prompt = first_prompt(&events, "task-2");
+    assert!(prompt.contains("User: what is bentobox?\nAgent: a desktop agent runner"), "{prompt}");
+    assert!(prompt.ends_with("New message:\nnext question"), "{prompt}");
+    let shown = events.iter().find(|e| e.kind == "user_message" && e.payload["plan_task_id"] == "task-2").unwrap();
+    assert_eq!(shown.payload["text"], "next question");
+}
+
+#[test]
+fn fresh_session_run_keeps_the_bare_prompt() {
+    // [ADR-0049.D1] a session with no earlier conversation sends the message as is
+    let (events, _) = run_with_history(history_task("task-1", None), &[]);
+    assert_eq!(first_prompt(&events, "task-1"), "next question");
+}
+
+#[test]
+fn title_is_generated_only_for_the_first_message_of_a_session() {
+    // [ADR-0018.D5] the first message names the session; a later run in the same session never renames it
+    let (_, first) = run_with_history(history_task("task-1", None), &[]);
+    assert!(first.is_some());
+    let (_, later) = run_with_history(history_task("task-2", None), &[("user_message", "earlier"), ("agent_message", "reply")]);
+    assert_eq!(later, None);
+}
+
+#[test]
+fn sub_agent_never_renames_the_session() {
+    // [ADR-0018.D5] a sub-agent's request is not the session's first message
+    let (_, title) = run_with_history(history_task("sub-1", Some("check the tests")), &[]);
+    assert_eq!(title, None);
+}
+
+#[test]
+fn sub_agent_starts_from_a_brief_and_records_it() {
+    // [ADR-0049.D2] a sub-agent receives a generated brief ending with its request, never the transcript as its prompt, and its handoff shows that brief
+    let (events, _) = run_with_history(history_task("sub-1", Some("check the tests")), &[("user_message", "we use bun"), ("agent_message", "noted")]);
+    let prompt = first_prompt(&events, "sub-1");
+    assert!(prompt.ends_with("## Original request\ncheck the tests"), "{prompt}");
+    assert!(!prompt.starts_with("This message continues an earlier conversation"), "{prompt}");
+    assert!(prompt.chars().count() <= session::transcript::BRIEF_LIMIT);
+    let handoff = events.iter().find(|e| e.kind == "handoff" && e.payload["plan_task_id"] == "sub-1").expect("handoff");
+    assert_eq!(handoff.payload["handoff"]["brief"], prompt.as_str());
+    assert_eq!(handoff.payload["handoff"]["brief_fallback"], false);
+    // The side session's reply feeds the brief only; the log holds just the sub-agent's own turn.
+    assert_eq!(events.iter().filter(|e| e.kind == "agent_message" && e.payload["plan_task_id"] == "sub-1").count(), 1);
+}

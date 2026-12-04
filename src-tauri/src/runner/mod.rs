@@ -11,6 +11,10 @@
 // @adr ADR-0012.D7
 // @adr ADR-0045.D2
 // @adr ADR-0045.D4
+// @adr ADR-0018.D5
+// @adr ADR-0049.D1
+// @adr ADR-0049.D2
+// @adr ADR-0049.D3
 mod notify;
 // @adr ADR-0044.D1
 // @adr ADR-0013.D4
@@ -23,7 +27,8 @@ use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, LineDirecti
 use agent_client_protocol::v1::{
     ConnectionTo,
     schema::{
-        CancelNotification, ClientCapabilities, ContentBlock, Implementation, InitializeRequest,
+        CancelNotification, ClientCapabilities, ClientSessionCapabilities, CloseSessionRequest,
+        CompactionCapabilities, ContentBlock, Implementation, InitializeRequest,
         NewSessionRequest, PermissionOptionId, PermissionOptionKind, PromptRequest,
         RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
         SelectedPermissionOutcome, SessionConfigId, SessionConfigKind, SessionConfigOption,
@@ -44,6 +49,8 @@ use tauri_plugin_updater::UpdaterExt;
 const MAX_RUNNING: usize = 3;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 const STOP_GRACE: Duration = Duration::from_secs(2);
+/// How long a sub-agent waits for its handoff brief before falling back (ADR-0049.D2).
+const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
 
 type TaskKey = (i64, String);
 
@@ -98,6 +105,52 @@ impl Drop for TitleSessionGuard {
             }
         }
     }
+}
+
+type SideBuffers = Arc<Mutex<HashMap<SessionId, Arc<Mutex<String>>>>>;
+
+/// Picks the harness's cheap model from a side session's advertised model options, if any.
+fn cheap_model_option(configs: &[SessionConfigOption], harness: &str) -> Option<(SessionConfigId, SessionConfigValueId)> {
+    let model_cfg = configs.iter().find(|c| c.category == Some(SessionConfigOptionCategory::Model))?;
+    let SessionConfigKind::Select(select) = &model_cfg.kind else { return None };
+    let opts: Vec<&SessionConfigSelectOption> = match &select.options {
+        SessionConfigSelectOptions::Ungrouped(o) => o.iter().collect(),
+        SessionConfigSelectOptions::Grouped(g) => g.iter().flat_map(|grp| grp.options.iter()).collect(),
+        _ => Vec::new(),
+    };
+    let h = harness.to_lowercase();
+    opts.into_iter().find(|opt| {
+        let text = format!("{} {}", opt.value.0, opt.name).to_lowercase();
+        let desc = opt.description.as_deref().unwrap_or("").to_lowercase();
+        if h.contains("claude") { text.contains("haiku") } else if h.contains("codex") { text.contains("luna") } else if h.contains("opencode") { text.contains("free") || desc.contains("free") } else { false }
+    }).map(|chosen| (model_cfg.id.clone(), chosen.value.clone()))
+}
+
+/// Sends one prompt on a throwaway side session that uses the harness's cheap model and returns the
+/// streamed reply. The side session's notifications never reach the event log and its permission requests
+/// are cancelled; it is closed afterwards when the agent supports `session/close`.
+/// @adr ADR-0018.D5
+/// @adr ADR-0049.D2
+async fn side_prompt(connection: ConnectionTo<Agent>, cwd: PathBuf, harness: String, buffers: SideBuffers, text: String) -> Result<String, String> {
+    let mut guard = TitleSessionGuard { session_id: None, title_map: buffers.clone(), connection: connection.clone(), completed: false };
+    let side = connection.send_request(NewSessionRequest::new(cwd)).block_task().await.map_err(|e| e.to_string())?;
+    let buf = Arc::new(Mutex::new(String::new()));
+    buffers.lock().unwrap().insert(side.session_id.clone(), buf.clone());
+    guard.session_id = Some(side.session_id.clone());
+    if let Some((config_id, value)) = side.config_options.as_deref().and_then(|configs| cheap_model_option(configs, &harness)) {
+        let _ = connection.send_request(SetSessionConfigOptionRequest::new(side.session_id.clone(), config_id, SessionConfigOptionValue::from(value))).block_task().await;
+    }
+    let result = connection.send_request(PromptRequest::new(side.session_id.clone(), vec![ContentBlock::Text(TextContent::new(text))])).block_task().await;
+    guard.completed = true;
+    drop(guard);
+    let reply = buf.lock().unwrap().clone();
+    // Closing is best effort and never delays the caller; agents without `session/close` simply reject it.
+    let closing = connection.clone();
+    let side_id = side.session_id.clone();
+    tauri::async_runtime::spawn(async move { let _ = tokio::time::timeout(Duration::from_secs(5), closing.send_request(CloseSessionRequest::new(side_id)).block_task()).await; });
+    // Some agents end a side prompt with an error after streaming a usable reply; keep what arrived.
+    if reply.trim().is_empty() { result.map_err(|e| e.to_string())?; }
+    Ok(reply)
 }
 
 struct ActiveSession {
@@ -1155,6 +1208,7 @@ impl Runner {
             if count < 500 { break; }
         }
         let follow_up_text = retry.as_ref().filter(|(_, initial)| !initial).map(|(text, _)| text.clone());
+        let fresh_turn = follow_up_text.is_none();
         let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.iter().filter(|task| !session::is_sub_agent(task)).count() == 1 && task.files.is_empty()).unwrap_or(false);
         let mut prompt = if let Some(text) = follow_up_text { text } else if let Some(envelope) = task.prompt.clone() { envelope } else if is_single_task_chat {
             task.title.clone()
@@ -1164,17 +1218,36 @@ impl Runner {
             wrapped.push_str(&format!("\nWorktree: {}", cwd.display()));
             wrapped
         };
-        if self.store.session_concise(session_id).unwrap_or(false) {
+        // ADR-0049.D1: a fresh ACP session knows nothing, so the session's own transcript seeds it. A follow-up
+        // replayed on retry keeps its prompt.
+        let is_sub = session::is_sub_agent(&task);
+        let transcript = if fresh_turn {
+            session::transcript::Transcript::load(&self.store, session_id, &task.id).unwrap_or_else(|error| {
+                if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"text": format!("Could not load the session transcript: {error}")})); }
+                session::transcript::Transcript::default()
+            })
+        } else { session::transcript::Transcript::default() };
+        // ADR-0018.D5: only the first message of a session names it; sub-agents, later runs and retries never do.
+        let generate_title = !is_sub && first_attempt && retry.is_none() && transcript.is_empty();
+        // ADR-0049.D2: a sub-agent never receives the transcript, only a brief written from it.
+        let brief_job = (is_sub && fresh_turn && !transcript.is_empty()).then(|| (transcript.clone(), prompt.clone()));
+        if !is_sub && fresh_turn && !transcript.is_empty() {
+            prompt = session::transcript::continuation_prompt(&transcript.render(), &prompt);
+        }
+        let concise = self.store.session_concise(session_id).unwrap_or(false);
+        if concise {
             prompt = apply_concise_instruction(&prompt);
         }
+        let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
+        if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
+        let record_handoff = first_attempt && retry.is_none();
         if first_attempt {
             let mut events = control.events.lock().map_err(|_| "event lock poisoned")?;
             events.set_branch(branch);
-            if retry.is_none() {
+            if record_handoff {
                 events.append("user_message", json!({"text": task.title}))?;
-                let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
-                if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
-                events.append("handoff", json!({"handoff": handoff}))?;
+                // A sub-agent's handoff is recorded once its brief exists, so it shows what was sent.
+                if brief_job.is_none() { events.append("handoff", json!({"handoff": handoff}))?; }
             }
         }
         let (incoming, mut receiver) = mpsc::unbounded_channel::<Incoming>();
@@ -1418,7 +1491,7 @@ impl Runner {
             }, agent_client_protocol::on_receive_request!())
             .connect_with(agent, move |connection: ConnectionTo<Agent>| async move {
                 let handshake = async {
-                    let init = connection.send_request(InitializeRequest::new(ProtocolVersion::V1).client_info(Implementation::new("bentobox", "0.1.0")).client_capabilities(ClientCapabilities::default().terminal(false))).block_task().await?;
+                    let init = connection.send_request(InitializeRequest::new(ProtocolVersion::V1).client_info(Implementation::new("bentobox", "0.1.0")).client_capabilities(ClientCapabilities::default().terminal(false).session(ClientSessionCapabilities::default().compaction(CompactionCapabilities::new())))).block_task().await?;
                     let _ = capability_store.set_capability(&format!("acp:{harness}"), &serde_json::to_value(&init.agent_capabilities).unwrap_or_default());
                     let session = connection.send_request(NewSessionRequest::new(cwd.clone())).block_task().await;
                     if session.as_ref().err().is_some_and(|error| error.code == agent_client_protocol::ErrorCode::AUTH_REQUIRED) && !init.auth_methods.is_empty() { *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("failed", Some("authentication_required".into())); }
@@ -1626,54 +1699,10 @@ impl Runner {
                 let mut title_stop = stop.clone();
                 if *title_stop.borrow() { *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None); return Ok(()); }
                 let title_handle = tauri::async_runtime::spawn(async move {
+                    if !generate_title { return; }
                     let title_gen = async move {
-                        let mut guard = TitleSessionGuard {
-                            session_id: None,
-                            title_map: title_map.clone(),
-                            connection: title_conn.clone(),
-                            completed: false,
-                        };
-                        let title_sess = title_conn.send_request(NewSessionRequest::new(title_cwd)).block_task().await.map_err(|e| e.to_string())?;
-                        let buf = Arc::new(Mutex::new(String::new()));
-                        title_map.lock().unwrap().insert(title_sess.session_id.clone(), buf.clone());
-                        guard.session_id = Some(title_sess.session_id.clone());
-                        if let Some(configs) = &title_sess.config_options {
-                            if let Some(model_cfg) = configs.iter().find(|c| c.category == Some(SessionConfigOptionCategory::Model)) {
-                                if let SessionConfigKind::Select(select) = &model_cfg.kind {
-                                    let opts: Vec<&SessionConfigSelectOption> = match &select.options {
-                                        SessionConfigSelectOptions::Ungrouped(o) => o.iter().collect(),
-                                        SessionConfigSelectOptions::Grouped(g) => g.iter().flat_map(|grp| grp.options.iter()).collect(),
-                                        _ => Vec::new(),
-                                    };
-                                    let target_opt = opts.into_iter().find(|opt| {
-                                        let text = format!("{} {}", opt.value.0, opt.name).to_lowercase();
-                                        let desc = opt.description.as_deref().unwrap_or("").to_lowercase();
-                                        let h = title_harness.to_lowercase();
-                                        if h.contains("claude") {
-                                            text.contains("haiku")
-                                        } else if h.contains("codex") {
-                                            text.contains("luna")
-                                        } else if h.contains("opencode") {
-                                            text.contains("free") || desc.contains("free")
-                                        } else {
-                                            false
-                                        }
-                                    });
-                                    if let Some(chosen) = target_opt {
-                                        let _ = title_conn.send_request(SetSessionConfigOptionRequest::new(
-                                            title_sess.session_id.clone(),
-                                            model_cfg.id.clone(),
-                                            SessionConfigOptionValue::from(chosen.value.clone()),
-                                        )).block_task().await;
-                                    }
-                                }
-                            }
-                        }
                         let prompt_text = format!("Generate a short plain-text title of at most 4 words and 36 characters for the following user request. Do not include quotes, markdown formatting, or preamble:\n\n{title_task_title}");
-                        let _ = title_conn.send_request(PromptRequest::new(title_sess.session_id.clone(), vec![ContentBlock::Text(TextContent::new(prompt_text))])).block_task().await;
-                        guard.completed = true;
-                        drop(guard);
-                        let raw = buf.lock().unwrap().clone();
+                        let raw = side_prompt(title_conn, title_cwd, title_harness, title_map, prompt_text).await?;
                         let cleaned = clean_title(&raw);
                         if !cleaned.is_empty() {
                             if let Ok(true) = title_store.update_generated_title(session_id, &cleaned) {
@@ -1688,6 +1717,35 @@ impl Runner {
                         _ = tokio::time::timeout(Duration::from_secs(30), title_gen) => {},
                     }
                 });
+                let mut prompt = prompt;
+                // ADR-0049.D2: write the sub-agent's handoff brief on a cheap side session before its first turn.
+                if let Some((brief_transcript, request)) = brief_job {
+                    let job = side_prompt(connection.clone(), cwd.clone(), harness.clone(), title_sessions.clone(), session::transcript::brief_request(&brief_transcript.render(), &request));
+                    let generated = tokio::select! {
+                        biased;
+                        _ = stop.changed() => {
+                            let _ = title_handle.await;
+                            *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("cancelled", None);
+                            return Ok(());
+                        }
+                        result = tokio::time::timeout(BRIEF_TIMEOUT, job) => result.ok().and_then(Result::ok).map(|reply| reply.trim().to_owned()).filter(|reply| !reply.is_empty()),
+                    };
+                    let fallback = generated.is_none();
+                    let brief = match generated {
+                        Some(reply) => session::transcript::brief_prompt(&reply, &request),
+                        None => brief_transcript.fallback_brief(&request),
+                    };
+                    if let Ok(events) = foreground.events.lock() {
+                        if fallback { let _ = events.append("agent_log", json!({"level": "warn", "text": "Could not write a handoff brief; the sub-agent starts from the latest exchange of the main chat instead."})); }
+                        if record_handoff {
+                            let mut handoff = handoff.clone();
+                            handoff["brief"] = json!(brief);
+                            handoff["brief_fallback"] = json!(fallback);
+                            let _ = events.append("handoff", json!({"handoff": handoff}));
+                        }
+                    }
+                    prompt = if concise { apply_concise_instruction(&brief) } else { brief };
+                }
                 let mut next_prompt = prompt;
                 let mut pending_item: Option<QueuedItem> = None;
                 let mut is_first_prompt = true;

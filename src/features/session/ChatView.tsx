@@ -71,6 +71,8 @@ export interface ChatProps {
   stoppingTaskId?: string | null;
   onStop?: (taskId: string) => void;
   onStopAgents?: (taskIds: string[]) => void;
+  /** Sends the agent's advertised compact command on the live session (ADR-0049.D3). */
+  onCompact?: (taskId: string) => void;
   defaultHarness?: string;
   defaultTeam?: string;
   onSubmitHandoff?: (taskId: string, selection: HandoffSelection) => Promise<void>;
@@ -197,6 +199,8 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
 /** @adr ADR-0037.D3 */
 /** @adr ADR-0040.D2 */
 /** @adr ADR-0044.D1 */
+/** @adr ADR-0049.D1 */
+/** @adr ADR-0049.D3 */
 export function Chat({
   session,
   plan,
@@ -234,6 +238,7 @@ export function Chat({
   stoppingTaskId = null,
   onStop,
   onStopAgents,
+  onCompact,
   onPlanChange,
   defaultHarness,
   defaultTeam,
@@ -405,6 +410,15 @@ export function Chat({
   const forkSource = forkOrigin(events ?? []);
   const cards = tasks.length > 1 ? plan?.tasks ?? [] : subAgents;
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
+  // ADR-0049.D1: the conversation of earlier primary runs stays visible after its plan was replaced.
+  const planTaskIds = new Set((plan?.tasks ?? []).map((item) => item.id));
+  const earlierMessages = (events ?? []).filter((event) => {
+    if (event.kind !== "user_message" && event.kind !== "agent_message") return false;
+    const data = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload : null;
+    if (!data || typeof data.plan_task_id !== "string" || typeof data.text !== "string" || !data.text.trim()) return false;
+    return !planTaskIds.has(data.plan_task_id) && !data.plan_task_id.startsWith("sub-") && typeof data.parent_tool_call_id !== "string" && data.synthetic !== true;
+  });
+  const compactions = sessionCompactions(events ?? [], new Set(tasks.map((item) => item.id)));
   const promptText = (event: DbEvent) => event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text.trim() : "";
   const primaryMessages = parts.flatMap(({ chatItems: items }) => items.filter((event) => event.kind === "user_message"));
   const seenPrompts = new Map<number | null, Set<string>>();
@@ -436,6 +450,7 @@ export function Chat({
       const prompt = subAgentPrompts.find((entry) => entry.task.id === item.id);
       return { kind: "card" as const, id: prompt ? Math.max(first, prompt.event.id) : first, task: item };
     }) : []),
+    ...compactions.map((compaction) => ({ kind: "compaction" as const, id: compaction.id, compaction })),
   ].sort((a, b) => a.id - b.id || (a.kind === b.kind ? 0 : a.kind === "chat" ? -1 : 1));
   const activityItems = parts.flatMap(({ activityItems: items }) => items).filter((event) => event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought" || event.kind === "permission_resolved").sort((a, b) => a.id - b.id);
   const [activityNow, setActivityNow] = useState(Date.now);
@@ -533,6 +548,8 @@ export function Chat({
   let liveModels: ModelOption[] | null = null;
   let liveModelId: string | null | undefined;
   let liveEffort: EffortCatalog | null | undefined;
+  let contextUsage: { used: number; size: number } | null = null;
+  let agentCommands: string[] = [];
   for (const event of events ?? []) {
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
     if (!task || payload.plan_task_id !== task.id) continue;
@@ -552,6 +569,10 @@ export function Chat({
       liveEffort = { configId: payload.configId, kind: payload.kind, options: payload.available.flatMap((value) => value && typeof value === "object" && !Array.isArray(value) && typeof value.id === "string" && typeof value.name === "string" ? [{ id: value.id, name: value.name, description: typeof value.description === "string" ? value.description : null }] : []), current: typeof payload.current === "string" ? payload.current : null };
     } else if (event.kind === "session_effort_changed" && liveEffort) {
       liveEffort = { ...liveEffort, current: typeof payload.current === "string" ? payload.current : null };
+    } else if (event.kind === "acp_usage_snapshot" && typeof payload.used === "number" && typeof payload.size === "number") {
+      contextUsage = { used: payload.used, size: payload.size };
+    } else if (event.kind === "available_commands" && Array.isArray(payload.commands)) {
+      agentCommands = payload.commands.filter((name): name is string => typeof name === "string");
     }
   }
 
@@ -637,7 +658,25 @@ export function Chat({
           {eventsError && <p role="alert">{eventsError}</p>}
           {eventsTruncated && <p role="status">Showing the first 5,000 events</p>}
           {events === null && !eventsError && <div aria-busy="true" aria-label="Loading chat" className="space-y-4"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div>}
+          {earlierMessages.length > 0 && <div data-chat-role="earlier" className="flex flex-col gap-5">
+            {earlierMessages.map((event) => {
+              const text = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text : "";
+              return event.kind === "user_message"
+                ? <div key={event.id} data-chat-role="user" className="self-end max-w-[80%] rounded-lg bg-surface-elevated px-3 py-2 text-sm text-foreground"><Markdown source={text} /></div>
+                : <div key={event.id} data-chat-role="assistant" className="text-sm text-foreground"><Markdown source={text} /></div>;
+            })}
+            {timeline.length > 0 && <div role="separator" className="flex items-center gap-2 text-meta text-muted-foreground"><span className="h-px flex-1 bg-border" />Continued in a new run<span className="h-px flex-1 bg-border" /></div>}
+          </div>}
           {timeline.map((entry) => {
+            if (entry.kind === "compaction") {
+              const { compaction } = entry;
+              const label = compaction.status === "completed" ? "Context compacted" : compaction.status === "failed" ? "Context compaction failed" : compaction.status === "cancelled" ? "Context compaction cancelled" : "Compacting context…";
+              return <div key={`compaction-${compaction.id}`} data-chat-role="compaction" className="text-sm"><details className="text-xs text-muted-foreground">
+                <summary className={`w-fit cursor-pointer rounded-full border border-border px-2 py-1 ${compaction.status === "failed" ? "text-destructive" : ""}`}>{label}</summary>
+                {compaction.error && <p className="pt-1.5 text-destructive">{compaction.error}</p>}
+                {compaction.summary.trim() && <div className="pt-1.5"><Markdown source={compaction.summary} /></div>}
+              </details></div>;
+            }
             if (entry.kind === "card") {
               const item = entry.task;
               return <SubAgentCard key={`card-${item.id}`} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />;
@@ -831,6 +870,7 @@ export function Chat({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          {isRunActive && contextUsage && contextUsage.size > 0 && <span data-feature="CHAT-CONTEXT" className="text-meta text-muted-foreground" title="Context window usage reported by the agent">Context {formatTokens(contextUsage.used)} / {formatTokens(contextUsage.size)}</span>}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon-sm" aria-label="More options"><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="start">
@@ -850,6 +890,7 @@ export function Chat({
               }}>Show tool activity</DropdownMenuCheckboxItem>
               {task && plan?.tasks_started && (task.status === "review" || task.status === "completed") && <DropdownMenuItem onClick={() => setHandoffOpen(true)} data-feature="WT-11">Hand off...</DropdownMenuItem>}
               <DropdownMenuItem disabled={!session} onClick={() => void attachFiles()}>Attach files…</DropdownMenuItem>
+              {task && isRunActive && agentCommands.includes("compact") && onCompact && <DropdownMenuItem data-feature="CHAT-COMPACT" onClick={() => onCompact(task.id)}>Compact context</DropdownMenuItem>}
               {teams.length > 0 && <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={!session || !onSelectTeam}>Team</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
@@ -870,4 +911,33 @@ export function Chat({
       </div>
     </div>
   </>;
+}
+
+/** A context compaction reported by an agent, folded from its patch events (ADR-0049.D3). */
+interface CompactionView { id: number; compactionId: string; status: string; summary: string; error: string | null }
+
+/** @adr ADR-0049.D3 */
+export function sessionCompactions(events: DbEvent[], taskIds: ReadonlySet<string>): CompactionView[] {
+  const byId = new Map<string, CompactionView>();
+  for (const event of events) {
+    if (event.kind !== "compaction" && event.kind !== "compaction_summary_chunk") continue;
+    const data = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload : null;
+    if (!data || typeof data.compaction_id !== "string" || typeof data.plan_task_id !== "string" || !taskIds.has(data.plan_task_id)) continue;
+    const key = `${data.plan_task_id}:${data.compaction_id}`;
+    const entry = byId.get(key) ?? { id: event.id, compactionId: data.compaction_id, status: "in_progress", summary: "", error: null };
+    if (event.kind === "compaction") {
+      if (typeof data.status === "string") entry.status = data.status;
+      if (typeof data.summary === "string") entry.summary = data.summary;
+      if (typeof data.error === "string") entry.error = data.error;
+    } else if (typeof data.text === "string") entry.summary += data.text;
+    byId.set(key, entry);
+  }
+  return [...byId.values()];
+}
+
+/** @adr ADR-0049.D3 */
+export function formatTokens(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(count >= 10_000_000 ? 0 : 1)}M`;
+  if (count >= 1_000) return `${Math.round(count / 1_000)}k`;
+  return String(count);
 }

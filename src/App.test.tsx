@@ -854,19 +854,19 @@ test("[ADR-0012.D3] routing during a running main task spawns a sub-agent withou
   await enterPrompt("@codex/model-a Investigate");
   await click(sendButton());
   const request = requests.find(({ command }) => command === "session_spawn_subagent");
-  expect(request?.args).toEqual({ sessionId: 1, task: expect.objectContaining({ id: expect.stringMatching(/^sub-/), title: " Investigate", prompt: "User: Earlier question\nAgent: Earlier answer\n\nNew request:  Investigate", harness: "codex", model: "model-a", pinned: true }) });
+  expect(request?.args).toEqual({ sessionId: 1, task: expect.objectContaining({ id: expect.stringMatching(/^sub-/), title: " Investigate", prompt: " Investigate", harness: "codex", model: "model-a", pinned: true }) });
   expect(picker.textContent).toBe(pickerLabel);
   expect(requests.some(({ command }) => command === "session_set_harness" || command === "session_set_model")).toBe(false);
   expect(calls).not.toContain("runner_send");
   expect(calls).not.toContain("runner_stop");
   expect(calls).not.toContain("session_propose_plan");
   expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  // [ADR-0049.D2] the frontend no longer reads chat history to spawn a sub-agent; the backend writes the brief.
   failHistory = true;
   await enterPrompt("@codex/model-a Another question");
   await click(sendButton());
-  expect(container.textContent).toContain("Could not load chat history for the sub-agent.");
-  expect(requests.filter(({ command }) => command === "session_spawn_subagent")).toHaveLength(1);
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("@codex/model-a Another question");
+  expect(container.textContent).not.toContain("Could not load chat history for the sub-agent.");
+  expect(requests.filter(({ command }) => command === "session_spawn_subagent")).toHaveLength(2);
   await act(async () => root!.unmount());
   root = undefined;
   container.remove();
