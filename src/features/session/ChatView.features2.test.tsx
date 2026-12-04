@@ -435,6 +435,24 @@ test("[ADR-0044.D1] shared routed text renders one bubble and both anchor cards"
   expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
 });
 
+test("[ADR-0044.D1] repeated routed text renders once per send with both cards", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
+  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "run tests"), routed(2, "sub-one", "run tests"), routed(3, "t1", "another request"), routed(4, "sub-two", "run tests")]);
+  const chat = container.querySelector("#chat")!;
+  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent === "run tests")).toHaveLength(2);
+  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
+});
+
+test("[ADR-0044.D1] duplicate routed prompts within a send render one bubble", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
+  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "delegate work"), routed(2, "sub-one", "run tests"), routed(3, "sub-two", " run tests ")]);
+  const chat = container.querySelector("#chat")!;
+  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent === "run tests")).toHaveLength(1);
+  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
+});
+
 test("[ADR-0044.D1] duplicate sub-agent prompts keep the earliest nonempty bubble", async () => {
   const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
   const blank = { ...timelineSub, id: "sub-blank", title: "Blank delegate" };
@@ -487,6 +505,8 @@ test("[ADR-0044.D1] rail and composer chip show active agents without moving the
   expect(rail.parentElement).toBe(container.querySelector("#chat")!.parentElement);
   expect(rail.className).not.toContain("absolute");
   expect(container.querySelector("#chat > div")!.className).not.toContain("min-[1180px]:pe-[320px]");
+  const composerWrapper = textarea.closest("form")!.parentElement!;
+  expect(composerWrapper.classList.contains("me-[308px]")).toBe(true);
   expect(rail.textContent!.indexOf("First delegate")).toBeLessThan(rail.textContent!.indexOf("Previous agent"));
   expect(rail.querySelector("details")!.open).toBe(false);
   expect(rail.querySelector("summary")!.textContent).toContain("Previous · 1");
@@ -501,6 +521,7 @@ test("[ADR-0044.D1] rail and composer chip show active agents without moving the
   expect(stopped).toEqual([]);
   await act(async () => { notifyResize(800); });
   expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
+  expect(composerWrapper.classList.contains("me-[308px]")).toBe(false);
   await act(async () => { notifyResize(1060); });
   expect(container.querySelector('aside[aria-label="Agents"]')).not.toBeNull();
   await act(async () => { notifyResize(1059); });

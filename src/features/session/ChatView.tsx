@@ -372,15 +372,22 @@ export function Chat({
   const cards = tasks.length > 1 ? plan?.tasks ?? [] : subAgents;
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
   const promptText = (event: DbEvent) => event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text.trim() : "";
-  const seenPrompts = new Set(parts.flatMap(({ chatItems: items }) => items.filter((event) => event.kind === "user_message").map(promptText)).filter(Boolean));
+  const primaryMessages = parts.flatMap(({ chatItems: items }) => items.filter((event) => event.kind === "user_message"));
+  const seenPrompts = new Map<number | null, Set<string>>();
   const subAgentPrompts = subAgents.flatMap((sub) => {
     const first = partitionChatTimeline(events ?? [], sub).chatItems.filter((event) => event.kind === "user_message").sort((a, b) => a.id - b.id)[0];
     return first ? [{ task: sub, event: first }] : [];
   }).sort((a, b) => a.event.id - b.event.id);
   const subPrompts = subAgentPrompts.filter(({ event }) => {
     const text = promptText(event);
-    if (!text || seenPrompts.has(text)) return false;
-    seenPrompts.add(text);
+    if (!text) return false;
+    const preceding = primaryMessages.reduce<DbEvent | null>((nearest, primary) => primary.id < event.id && (!nearest || primary.id > nearest.id) ? primary : nearest, null);
+    if (preceding && promptText(preceding) === text) return false;
+    const key = preceding?.id ?? null;
+    const seen = seenPrompts.get(key) ?? new Set<string>();
+    if (seen.has(text)) return false;
+    seen.add(text);
+    seenPrompts.set(key, seen);
     return true;
   });
   const chatItems = [
@@ -633,7 +640,7 @@ export function Chat({
       </button>
     )}
     </div>
-    <div className="mx-auto w-full px-6 pb-5 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
+    <div className={`mx-auto w-full px-6 pb-5 max-w-(--chat-max-width) ${showRail ? "me-[308px]" : ""}`} style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
       {permissions.map(({ task: itemTask, event }) => {
         const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
         const requestId = String(payload.request_id ?? event.id);

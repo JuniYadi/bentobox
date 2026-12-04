@@ -829,8 +829,8 @@ export default function App() {
     setStoppingTaskId(stopCandidate.taskIds[0]);
     try {
       const results = await Promise.allSettled(stopCandidate.taskIds.map((taskId) => runnerStop(stopCandidate.sessionId, taskId)));
-      const failure = results.find((result) => result.status === "rejected");
-      setError(failure?.status === "rejected" ? `Could not stop task: ${String(failure.reason)}` : null);
+      const failures = results.flatMap((result, index) => result.status === "rejected" ? [`Could not stop task ${stopCandidate.taskIds[index]}: ${String(result.reason)}`] : []);
+      setError(failures.length ? failures.join("\n") : null);
     } finally { stoppingRef.current = false; setStoppingTaskId(null); setStopCandidate(null); }
   }
   async function respondToPermission(taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always") {
