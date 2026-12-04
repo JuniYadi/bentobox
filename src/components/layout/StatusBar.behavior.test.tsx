@@ -12,7 +12,7 @@ afterAll(() => GlobalRegistrator.unregister());
 
 test("[ADR-0027.D5] an unavailable quota remains explicitly labeled", () => {
   const markup = renderToStaticMarkup(<TooltipProvider><QuotaIndicators states={[]} /></TooltipProvider>);
-  expect(markup).toContain("quota Unavailable");
+  expect(markup).toContain('aria-label="quota: unavailable"');
 });
 
 test("[ADR-0027.D5] latest task context is visible without reported cost or tokens", async () => {

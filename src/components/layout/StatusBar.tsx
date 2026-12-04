@@ -14,23 +14,31 @@ export interface StatusBarProps {
 type HarnessState = { harness: DetectedHarness; auth: AuthStatus | null; reason: string };
 type QuotaState = { harnessId: string; quota: AccountQuota | null; reason: string };
 
+type Tone = "success" | "warning" | "muted";
+const TONE_CLASS: Record<Tone, string> = { success: "bg-success", warning: "bg-warning", muted: "bg-muted-foreground" };
+
+/** @adr ADR-0051.D1 */
+export function StatusItem({ tone, name, status, detail }: { tone: Tone; name: string; status: string; detail?: string }) {
+  return <Tooltip><TooltipTrigger asChild><span tabIndex={0} role="img" aria-label={`${name}: ${status}`} className="flex shrink-0 items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 rounded-full ${TONE_CLASS[tone]}`} /><span aria-hidden="true">{name}</span></span></TooltipTrigger><TooltipContent><div className="font-medium">{name} · {status}</div>{detail && detail !== status ? <div className="opacity-80">{detail}</div> : null}</TooltipContent></Tooltip>;
+}
+
 /** @adr ADR-0016.D2 */
 export function QuotaIndicators({ states }: { states: QuotaState[] }) {
-  if (states.length === 0) return <Tooltip><TooltipTrigger asChild><span className="shrink-0">quota Unavailable</span></TooltipTrigger><TooltipContent>No harness quota available</TooltipContent></Tooltip>;
+  if (states.length === 0) return <StatusItem tone="muted" name="quota" status="unavailable" detail="No harness quota available" />;
 
-  const describe = (state: QuotaState) => {
+  const describe = (state: QuotaState): { tone: Tone; status: string; detail: string } => {
     const remaining = state.quota?.remaining;
-    if (!remaining) return { status: "error", text: "quota Unavailable", detail: state.reason };
-    if (remaining.status === "available") return { status: remaining.status, text: `quota ${remaining.value} remaining`, detail: "Account quota" };
-    return { status: remaining.status, text: "quota Unavailable", detail: remaining.reason };
+    if (!remaining) return { tone: "muted", status: "unavailable", detail: state.reason };
+    if (remaining.status === "available") return { tone: "success", status: `${remaining.value} remaining`, detail: "Account quota" };
+    return { tone: "muted", status: "unavailable", detail: remaining.reason };
   };
   const descriptions = states.map(describe);
   const first = descriptions[0];
-  const identical = descriptions.every((item) => item.status === first.status && item.text === first.text && item.detail === first.detail);
+  const identical = descriptions.every((item) => item.status === first.status && item.detail === first.detail);
   const shown = identical ? states.slice(0, 1) : states;
   return <>{shown.map((state, index) => {
-    const { text, detail } = descriptions[index];
-    return <Tooltip key={state.harnessId}><TooltipTrigger asChild><span className="shrink-0" title={detail}>{identical ? text : `${state.harnessId} ${text}`}</span></TooltipTrigger><TooltipContent>{detail}</TooltipContent></Tooltip>;
+    const { tone, status, detail } = descriptions[index];
+    return <StatusItem key={state.harnessId} tone={tone} name={identical ? "quota" : `${state.harnessId} quota`} status={status} detail={detail} />;
   })}</>;
 }
 
@@ -111,10 +119,10 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
   return <TooltipProvider><footer data-region="status" aria-label="Workspace status" tabIndex={0} className="flex h-7 shrink-0 items-center gap-4 overflow-x-auto whitespace-nowrap border-t px-3 text-[11px] text-muted-foreground">
     {statusLoading ? <span role="status" className="shrink-0">Loading harnesses…</span> : harnesses.length === 0 ? <Tooltip><TooltipTrigger asChild><span role={harnessError ? "alert" : undefined} title={harnessError ?? "No harnesses detected"} className="truncate">{harnessError ? "Harness detection failed" : "Harnesses unavailable"}</span></TooltipTrigger><TooltipContent>{harnessError ?? "No harnesses detected"}</TooltipContent></Tooltip> : harnesses.map(({ harness, auth, reason }) => {
       const state = auth?.state;
-      const dot = !harness.runnable ? "bg-warning" : state === "authenticated" ? "bg-success" : state === "unauthenticated" ? "bg-warning" : "bg-muted-foreground";
-      const message = !harness.runnable ? harness.launch_note ?? "Harness unavailable" : reason || (state === "authenticated" ? "Ready · signed in" : state === "unauthenticated" ? "Not signed in" : "Authentication status unavailable");
+      const tone: Tone = !harness.runnable ? "warning" : state === "authenticated" ? "success" : state === "unauthenticated" ? "warning" : "muted";
+      const detail = !harness.runnable ? harness.launch_note ?? "Harness unavailable" : reason || (state === "authenticated" ? "Signed in" : state === "unauthenticated" ? "Not signed in" : "Authentication status unavailable");
       const readiness = !harness.runnable ? "unavailable" : state === "authenticated" ? "ready" : state === "unauthenticated" ? "not signed in" : "authentication unavailable";
-      return <Tooltip key={harness.capabilities.harness_id}><TooltipTrigger asChild><span className="flex shrink-0 items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 rounded-full ${dot}`} />{harness.capabilities.display_name} {readiness}</span></TooltipTrigger><TooltipContent>{message}</TooltipContent></Tooltip>;
+      return <StatusItem key={harness.capabilities.harness_id} tone={tone} name={harness.capabilities.display_name} status={readiness} detail={detail} />;
     })}
     <span className="flex-1" />
     {selectedSessionId != null && !usageLoading && usage?.session_id === selectedSessionId && (usage.reported_events > 0 || usage.context != null) ? (() => {
@@ -176,6 +184,6 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
     <Tooltip><TooltipTrigger asChild><span aria-label={selectedSessionId != null && usageReason ? `Usage unavailable: ${usageReason}` : undefined} title={selectedSessionId != null && usageReason ? usageReason : undefined} className="shrink-0">{selectedSessionId == null ? "No session · Context unavailable" : usageLoading ? "Loading usage… · Context unavailable" : "Usage unavailable · Context unavailable"}</span></TooltipTrigger><TooltipContent>{selectedSessionId == null ? "No session selected" : usageReason || "Context window size is not reported"}</TooltipContent></Tooltip>
     )}
     {statusLoading ? <span role="status" className="shrink-0">Loading quota…</span> : <QuotaIndicators states={quotaStates} />}
-    {statusLoading ? <span role="status" className="shrink-0">Checking gh…</span> : <Tooltip><TooltipTrigger asChild><span aria-label={!github?.authenticated && github?.message ? `gh unavailable: ${github.message}` : undefined} title={github?.message ?? "GitHub status unavailable"} className="shrink-0">{github?.authenticated ? `gh @${github.username ?? "signed in"}` : "gh Unavailable"}</span></TooltipTrigger><TooltipContent>{github?.message ?? "GitHub status unavailable"}</TooltipContent></Tooltip>}
+    {statusLoading ? <span role="status" className="shrink-0">Checking gh…</span> : <StatusItem tone={github?.authenticated ? "success" : "muted"} name="gh" status={github?.authenticated ? `@${github.username ?? "signed in"}` : "unavailable"} detail={github?.message ?? "GitHub status unavailable"} />}
   </footer></TooltipProvider>;
 }

@@ -249,9 +249,9 @@ describe("[ADR-0016.D2] session telemetry", () => {
       { harnessId: "omp", quota: null, reason: "Not implemented" },
     ];
     const html = renderToStaticMarkup(<TooltipProvider><QuotaIndicators states={identicalStates} /></TooltipProvider>);
-    const matches = html.match(/quota Unavailable/g);
+    const matches = html.match(/aria-label="quota: unavailable"/g);
     expect(matches?.length).toBe(1);
-    expect(html).not.toContain("claude quota Unavailable");
+    expect(html).not.toContain("claude quota");
   });
 
   test("[ADR-0016.D2] distinguishes differing quota states with harness prefix", () => {
@@ -260,8 +260,8 @@ describe("[ADR-0016.D2] session telemetry", () => {
       { harnessId: "omp", quota: null, reason: "Not implemented" },
     ];
     const html = renderToStaticMarkup(<TooltipProvider><QuotaIndicators states={mixedStates} /></TooltipProvider>);
-    expect(html).toContain("claude quota 50 remaining");
-    expect(html).toContain("omp quota Unavailable");
+    expect(html).toContain('aria-label="claude quota: 50 remaining"');
+    expect(html).toContain('aria-label="omp quota: unavailable"');
   });
 
 
