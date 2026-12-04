@@ -2,6 +2,7 @@
 @import "./tokens.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "highlight.js/styles/default.css"; /* @adr ADR-0050.D2 */
 
 @custom-variant dark (&:is(.dark *));
 
@@ -61,8 +62,7 @@
 .markdown pre code .hljs-string,
 .markdown pre code .hljs-regexp,
 .markdown pre code .hljs-attr,
-.markdown pre code .hljs-attribute,
-.markdown pre code .hljs-addition { color: var(--muted-foreground); }
+.markdown pre code .hljs-attribute { color: var(--muted-foreground); }
 .markdown pre code .hljs-keyword,
 .markdown pre code .hljs-selector-tag,
 .markdown pre code .hljs-literal,

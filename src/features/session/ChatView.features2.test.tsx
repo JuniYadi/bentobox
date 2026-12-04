@@ -35,6 +35,24 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
+test("[ADR-0050.D1] preview renders the draft and switching back preserves it", async () => {
+  const draft = "**Hello**\n\n```diff\n-old\n+new\n```";
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<TooltipProvider><Chat session={null} plan={null} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={draft} onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+  });
+  const button = (label: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
+  await act(async () => { button("Preview").click(); });
+  const preview = container.querySelector('[aria-label="Markdown preview"]');
+  expect(preview?.querySelector("strong")?.textContent).toBe("Hello");
+  expect(preview?.querySelector(".hljs-addition")?.textContent).toBe("+new");
+  expect(preview?.querySelector(".hljs-deletion")?.textContent).toBe("-old");
+  await act(async () => { button("Write").click(); });
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe(draft);
+});
+
 test("[ADR-0034.D4] route chip displays and can be removed with the × action", async () => {
   let promptText = "@codex/gpt-5:high please inspect";
   const setPrompt = (next: string) => { promptText = next; };

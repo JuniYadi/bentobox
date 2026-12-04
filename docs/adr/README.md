@@ -52,3 +52,4 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0047](./0047-agent-reply-actions-and-branch-fork.md) | Agent reply actions and starting from an agent's branch | Accepted |
 | [0048](./0048-attachment-hardening.md) | Attachment hardening and composer chips | Accepted |
 | [0049](./0049-session-owned-conversation-transcript.md) | Session-owned conversation transcript, handoff briefs and context compaction | Accepted |
+| [0050](./0050-markdown-composer-and-diff-highlighting.md) | Markdown composer preview and diff highlighting | Accepted |

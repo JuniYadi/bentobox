@@ -201,6 +201,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
 /** @adr ADR-0044.D1 */
 /** @adr ADR-0049.D1 */
 /** @adr ADR-0049.D3 */
+/** @adr ADR-0050.D1 */
 export function Chat({
   session,
   plan,
@@ -255,6 +256,7 @@ export function Chat({
   const [showRail, setShowRail] = useState(false);
   const composerRef = useRef<HTMLFormElement>(null);
   const [draggingFiles, setDraggingFiles] = useState(false);
+  const [previewPrompt, setPreviewPrompt] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [forkState, setForkState] = useState<{ busy: string | null; error: string | null }>({ busy: null, error: null });
   const [copyResult, setCopyResult] = useState<{ id: number; ok: boolean } | null>(null);
@@ -825,7 +827,13 @@ export function Chat({
           <button type="button" className="underline" onClick={() => onStopAgents?.(runningAgents.map((item) => item.id))}>Stop</button>
         </div>}
         {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-b-lg bg-background/90 text-sm">Drop files to attach</div>}
-        <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
+        <div className="flex gap-3 px-3 pt-2 text-xs">
+          <button type="button" aria-pressed={!previewPrompt} className={!previewPrompt ? "font-semibold text-foreground" : "text-muted-foreground"} onClick={() => setPreviewPrompt(false)}>Write</button>
+          <button type="button" aria-pressed={previewPrompt} className={previewPrompt ? "font-semibold text-foreground" : "text-muted-foreground"} onClick={() => setPreviewPrompt(true)}>Preview</button>
+        </div>
+        {previewPrompt
+          ? <div aria-label="Markdown preview" className="max-h-64 min-h-16 overflow-auto px-3 py-2 text-sm">{prompt.trim() ? <Markdown source={prompt} /> : <span className="text-muted-foreground">Nothing to preview.</span>}</div>
+          : <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />}
         {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">
           <GitFork className="size-3 text-muted-foreground" aria-hidden="true" />
           <span className="text-muted-foreground">Based on</span>
