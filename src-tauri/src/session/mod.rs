@@ -8,6 +8,8 @@
 // @adr ADR-0047.D2
 mod store;
 pub mod fork;
+// @adr ADR-0049.D1
+pub(crate) mod transcript;
 use crate::db::Store;
 use serde::{Deserialize, Serialize};
 use tauri::State;

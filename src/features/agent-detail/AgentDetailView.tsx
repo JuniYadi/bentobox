@@ -33,6 +33,7 @@ export interface AgentDetailViewProps {
 }
 
 /** @adr ADR-0017.D2 */
+/** @adr ADR-0049.D2 */
 export function AgentDetailView({
   session,
   plan: _plan,
@@ -288,6 +289,8 @@ export function AgentDetailView({
                 : typeof handoffData.check === "string"
                 ? [handoffData.check]
                 : [];
+              const brief = typeof handoffData.brief === "string" && handoffData.brief.trim() ? handoffData.brief : null;
+              const briefFallback = handoffData.brief_fallback === true;
               const worktreePath = typeof handoffData.worktree_path === "string"
                 ? handoffData.worktree_path
                 : typeof handoffData.worktreePath === "string"
@@ -344,6 +347,12 @@ export function AgentDetailView({
                         <span className="text-muted-foreground">Acceptance commands: </span>
                         <span className="font-mono">{acceptanceCommands.join(", ")}</span>
                       </div>
+                    )}
+                    {brief && (
+                      <details data-feature="SUBAGENT-BRIEF" className="text-xs">
+                        <summary className="cursor-pointer text-muted-foreground">{briefFallback ? "Latest exchange from main chat (brief unavailable)" : "Brief from main chat"}</summary>
+                        <pre className="mt-1.5 max-h-80 overflow-auto whitespace-pre-wrap font-sans text-foreground">{brief}</pre>
+                      </details>
                     )}
                   </Card>
                 </div>

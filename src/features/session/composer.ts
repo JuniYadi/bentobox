@@ -2,7 +2,6 @@ import type { DetectedHarness, ModelCatalog, ModelOption } from "../agent/api";
 import type { InlineRoute } from "../routing/parser";
 import type { Team } from "../teams/api";
 import type { Plan, PlanTask } from "./types";
-import type { DbEvent } from "../../../src-tauri/src/db/api";
 
 /** @adr ADR-0017.D4 */
 export interface SendStateInput {
@@ -60,25 +59,6 @@ export function primaryTasks(plan: Plan | null | undefined): PlanTask[] {
 /** @adr ADR-0044.D1 */
 export function runningSubAgents(plan: Plan | null | undefined): PlanTask[] {
   return plan?.tasks.filter((task) => isSubAgent(task) && (task.status === "running" || task.status === "queued")) ?? [];
-}
-
-/** @adr ADR-0012.D3 */
-export function buildSubAgentPrompt(events: DbEvent[], primaryTaskId: string, text: string): string {
-  const messages: string[] = [];
-  let remaining = 20000;
-  for (let index = events.length - 1; index >= 0 && remaining > 0; index--) {
-    const event = events[index];
-    const payload = event.payload;
-    if (!payload || typeof payload !== "object" || Array.isArray(payload) || (payload.plan_task_id !== primaryTaskId && payload.task_id !== primaryTaskId) || typeof payload.text !== "string") continue;
-    const role = event.kind === "user_message" ? "User" : event.kind === "agent_message" ? "Agent" : null;
-    if (!role) continue;
-    const message = `${role}: ${payload.text}`;
-    if (messages.length && --remaining === 0) break;
-    messages.push(message.slice(-remaining));
-    remaining -= Math.min(message.length, remaining);
-  }
-  const history = messages.reverse().join("\n");
-  return `${history ? `${history}\n\n` : ""}New request: ${text}`;
 }
 
 /** @adr ADR-0012.D3 */

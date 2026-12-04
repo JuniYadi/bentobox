@@ -21,7 +21,7 @@ import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
 import { Onboarding } from "./features/project/Onboarding";
 import { approvePlan, cancelPlan, createSession, getPlan, listSessions, planGoal, rejectPlan, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, spawnSubAgent, startDirectRun, type ForkedSession } from "./features/session/api";
-import { buildOneTaskPlan, buildSubAgentPrompt, buildSubAgentTask, getComposerHarnessOptions, parsePlanCommand, primaryTasks, resolveSendRoute, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute, type ResolvedSendRoute } from "./features/session/composer";
+import { buildOneTaskPlan, buildSubAgentTask, getComposerHarnessOptions, parsePlanCommand, primaryTasks, resolveSendRoute, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute, type ResolvedSendRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { appendAttachments } from "./features/session/attachments";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
@@ -978,27 +978,9 @@ export default function App() {
       const worktree = activeProject?.isGit !== false && activeSession.optInWorktree;
       const subAgentTask = ({ route, decision }: (typeof resolved)[number], index: number) => buildSubAgentTask(messageText, decision.harness, worktree, `${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 8)}`, decision.model, route?.kind === "harness" && decision.pinned ? route.effort : undefined);
       if (spawning && task) {
-        const history: DbEvent[] = [];
-        let afterId = 0;
-        try {
-          for (;;) {
-            const page = await dbEvents(activeSession.id, afterId, 200);
-            history.push(...page);
-            if (page.length < 200) break;
-            afterId = page[page.length - 1].id;
-          }
-        } catch {
-          if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setRouteError("Could not load chat history for the sub-agent.");
-          return;
-        }
-        if (activeSessionIdRef.current !== activeSession.id || planGeneration.current !== generation) return;
-        const subPrompt = buildSubAgentPrompt(history, task.id, messageText);
+        // ADR-0049.D2: the backend writes each sub-agent's brief from the session transcript.
         let updated: Plan | null = null;
-        for (const [index, entry] of resolved.entries()) {
-          const subTask = subAgentTask(entry, index);
-          subTask.prompt = subPrompt;
-          updated = await spawnSubAgent(activeSession.id, subTask);
-        }
+        for (const [index, entry] of resolved.entries()) updated = await spawnSubAgent(activeSession.id, subAgentTask(entry, index));
         if (updated && activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
       } else if (task && (task.status === "running" || task.status === "review")) {
         await runnerSend(activeSession.id, task.id, messageText);
@@ -1007,12 +989,7 @@ export default function App() {
         const [{ route, decision }, ...rest] = resolved;
         const tasks = buildOneTaskPlan(messageText, decision.harness, worktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(route?.kind === "harness" && decision.pinned ? { effort: route.effort } : {}) });
         await startDirectRun(activeSession.id, tasks);
-        const subPrompt = buildSubAgentPrompt([], tasks[0].id, messageText);
-        for (const [index, entry] of rest.entries()) {
-          const subTask = subAgentTask(entry, index + 1);
-          subTask.prompt = subPrompt;
-          await spawnSubAgent(activeSession.id, subTask);
-        }
+        for (const [index, entry] of rest.entries()) await spawnSubAgent(activeSession.id, subAgentTask(entry, index + 1));
         const updated = await getPlan(activeSession.id);
         if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
         void reloadProjects().catch(() => {});
@@ -1092,7 +1069,7 @@ export default function App() {
               : <>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} onUpdateClick={updates.available ? updates.openDialog : undefined} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onAttach={(paths) => setConversation((current) => ({ ...current, attachments: [...new Set([...current.attachments, ...paths])] }))} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} />
+                <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onAttach={(paths) => setConversation((current) => ({ ...current, attachments: [...new Set([...current.attachments, ...paths])] }))} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} onCompact={(taskId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSend(sessionId, taskId, "/compact").catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not compact the context: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>

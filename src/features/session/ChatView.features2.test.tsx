@@ -742,3 +742,52 @@ test("[ADR-0012.D8] tool summary counts by tool, highlights failures and never s
   expect(activity.textContent).toContain("bash ls · failed");
   expect(activity.textContent).not.toContain("Tool action");
 });
+
+const sessionEvent = (id: number, kind: string, payload: Record<string, unknown>): DbEvent => ({ id, session_id: 1, task_id: null, kind, payload: payload as DbEvent["payload"], created_at: "2026-12-05" });
+
+test("[ADR-0049.D1] the conversation of an earlier, replaced run stays visible above the current run", async () => {
+  await renderTimeline([timelineMain], [
+    sessionEvent(1, "user_message", { plan_task_id: "old", text: "Earlier question" }),
+    sessionEvent(2, "agent_message", { plan_task_id: "old", text: "Earlier answer" }),
+    sessionEvent(3, "agent_message", { plan_task_id: "sub-x", text: "Sub-agent chatter" }),
+    timelineMessage(4, "Follow-up"),
+  ]);
+  const earlier = container.querySelector('[data-chat-role="earlier"]')!;
+  expect(earlier.textContent).toContain("Earlier question");
+  expect(earlier.textContent).toContain("Earlier answer");
+  expect(earlier.textContent).not.toContain("Sub-agent chatter");
+  expect(earlier.querySelector('[role="separator"]')?.textContent).toContain("Continued in a new run");
+  expect(container.textContent).toContain("Follow-up");
+});
+
+test("[ADR-0049.D3] a compaction shows as one row that expands to its summary", async () => {
+  await renderTimeline([timelineMain], [
+    timelineMessage(1, "Go"),
+    sessionEvent(2, "compaction", { plan_task_id: "t1", compaction_id: "c1", status: "in_progress" }),
+    sessionEvent(3, "compaction_summary_chunk", { plan_task_id: "t1", compaction_id: "c1", text: "Summary text" }),
+    sessionEvent(4, "compaction", { plan_task_id: "t1", compaction_id: "c1", status: "completed" }),
+  ]);
+  const rows = container.querySelectorAll('[data-chat-role="compaction"]');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].querySelector("summary")?.textContent).toBe("Context compacted");
+  expect(rows[0].textContent).toContain("Summary text");
+});
+
+test("[ADR-0049.D3] context usage and Compact appear only for a live run whose agent advertises compact", async () => {
+  const compacted: string[] = [];
+  const render = async (events: DbEvent[]) => {
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [{ ...timelineMain, status: "review" }] }} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onCompact={(id) => compacted.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  };
+  await render([timelineMessage(1, "Go"), sessionEvent(2, "acp_usage_snapshot", { plan_task_id: "t1", used: 12_400, size: 200_000 })]);
+  expect(container.querySelector('[data-feature="CHAT-CONTEXT"]')?.textContent).toBe("Context 12k / 200k");
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })); });
+  expect(document.querySelector('[data-feature="CHAT-COMPACT"]')).toBeNull();
+  await act(async () => root?.unmount()); root = undefined; container.remove();
+  await render([timelineMessage(1, "Go"), sessionEvent(2, "available_commands", { plan_task_id: "t1", commands: ["compact"] })]);
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })); });
+  const item = document.querySelector<HTMLElement>('[data-feature="CHAT-COMPACT"]');
+  expect(item?.textContent).toBe("Compact context");
+  await act(async () => { item!.click(); });
+  expect(compacted).toEqual(["t1"]);
+});

@@ -4,8 +4,10 @@
 // @adr ADR-0035.D1
 // @adr ADR-0035.D2
 // @adr ADR-0027.D3
+// @adr ADR-0049.D3
 use crate::db::Store;
 use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate, ToolCallContent};
+use agent_client_protocol::schema::MaybeUndefined;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use serde_json::{Value, json};
@@ -21,6 +23,10 @@ struct PendingDiffs {
     tool_id: String,
     diffs: Vec<(u64, Value)>,
     truncated: bool,
+}
+
+fn content_text(blocks: &[ContentBlock]) -> String {
+    blocks.iter().filter_map(|block| if let ContentBlock::Text(text) = block { Some(text.text.as_str()) } else { None }).collect::<Vec<_>>().join("")
 }
 
 pub(crate) fn scoped_tool_id(session: &str, tool: &str) -> String {
@@ -193,6 +199,23 @@ impl EventWriter {
                 // An omitted cost means "unchanged", so it is not written as null.
                 if let Some(cost) = usage.cost { snapshot["cost"] = json!(cost); }
                 self.append("acp_usage_snapshot", snapshot)?;
+            },
+            // ADR-0049.D3: compactions are recorded as patches keyed by their agent-owned id.
+            SessionUpdate::CompactionUpdate(update) => {
+                self.flush()?;
+                let mut payload = json!({"compaction_id": update.compaction_id.0.as_ref(), "status": update.status});
+                if let MaybeUndefined::Value(summary) = &update.summary { payload["summary"] = json!(content_text(summary)); }
+                if let MaybeUndefined::Value(error) = &update.error { payload["error"] = json!(error); }
+                self.append("compaction", payload)?;
+            },
+            SessionUpdate::CompactionSummaryChunk(chunk) => {
+                self.flush()?;
+                self.append("compaction_summary_chunk", json!({"compaction_id": chunk.compaction_id.0.as_ref(), "text": content_text(std::slice::from_ref(&chunk.content))}))?;
+            },
+            SessionUpdate::AvailableCommandsUpdate(update) => {
+                self.flush()?;
+                let names: Vec<&str> = update.available_commands.iter().map(|command| command.name.trim_start_matches('/')).collect();
+                self.append("available_commands", json!({"commands": names}))?;
             },
             _ => {}
         }

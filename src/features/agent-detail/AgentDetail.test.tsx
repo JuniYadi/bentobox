@@ -759,6 +759,18 @@ describe("[ADR-0016.D4] agent detail navigation and presentation", () => {
     expect(html).not.toContain("[object Object]");
   });
 
+  test("[ADR-0049.D2] a sub-agent handoff shows the brief exactly as sent, collapsed", () => {
+    const brief = "## Task\nCheck the tests\n\n## Original request\ncheck the tests";
+    const event = (fallback: boolean): DbEvent => ({ id: 60, session_id: 42, task_id: null, kind: "handoff", payload: { plan_task_id: "task-1", handoff: { goal: "check the tests", worktree_path: "/repo", brief, brief_fallback: fallback } }, created_at: "2026-12-05T10:00:00Z" });
+    const html = renderToStaticMarkup(<AgentDetailView session={sampleSession} plan={samplePlan} task={sampleTask} onBack={() => {}} events={[event(false)]} />);
+    expect(html).toContain('data-feature="SUBAGENT-BRIEF"');
+    expect(html).toContain("Brief from main chat");
+    expect(html).toContain("## Original request");
+    expect(html).not.toMatch(/<details[^>]*open/);
+    const fallback = renderToStaticMarkup(<AgentDetailView session={sampleSession} plan={samplePlan} task={sampleTask} onBack={() => {}} events={[event(true)]} />);
+    expect(fallback).toContain("Latest exchange from main chat (brief unavailable)");
+  });
+
   test("uses monospace for branch, timer, and diff counts without hex colors", () => {
     const html = renderToStaticMarkup(
       <AgentDetailView

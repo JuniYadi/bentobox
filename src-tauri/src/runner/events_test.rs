@@ -502,3 +502,26 @@ fn acp_update_without_cost_keeps_the_last_known_cost() {
     assert_eq!(usage.tasks_by_plan_id["task-cost"].costs["USD"], 0.012);
     assert_eq!(usage.total.costs["USD"], 0.012);
 }
+
+#[test]
+fn records_compactions_and_advertised_commands() {
+    // [ADR-0049.D3] compaction updates, summary chunks and the agent's advertised commands are recorded for the chat and the transcript
+    use agent_client_protocol::v1::schema::{AvailableCommand, AvailableCommandsUpdate, CompactionStatus, CompactionSummaryChunk, CompactionUpdate, TextContent};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task".into(), Arc::new(|_, _| {}));
+    writer.update(SessionUpdate::CompactionUpdate(CompactionUpdate::new("c1", CompactionStatus::InProgress))).unwrap();
+    writer.update(SessionUpdate::CompactionSummaryChunk(CompactionSummaryChunk::new("c1", ContentBlock::Text(TextContent::new("We built X."))))).unwrap();
+    writer.update(SessionUpdate::CompactionUpdate(CompactionUpdate::new("c1", CompactionStatus::Completed))).unwrap();
+    writer.update(SessionUpdate::CompactionUpdate(CompactionUpdate::new("c2", CompactionStatus::Failed).error("too large".to_string()))).unwrap();
+    writer.update(SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(vec![AvailableCommand::new("compact", "Compact the context"), AvailableCommand::new("/review", "Review")]))).unwrap();
+    let events = store.events(session_id, 0, 100).unwrap();
+    let kinds: Vec<_> = events.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(kinds, ["compaction", "compaction_summary_chunk", "compaction", "compaction", "available_commands"]);
+    assert_eq!(events[0].payload["status"], "in_progress");
+    assert_eq!(events[1].payload["text"], "We built X.");
+    assert_eq!(events[2].payload["status"], "completed");
+    assert_eq!(events[3].payload["error"], "too large");
+    assert_eq!(events[4].payload["commands"], json!(["compact", "review"]));
+    assert!(events.iter().all(|e| e.payload["plan_task_id"] == "task"));
+}
