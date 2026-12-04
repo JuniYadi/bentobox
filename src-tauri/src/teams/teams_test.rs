@@ -520,7 +520,7 @@ fn adr0011_max_depth_truncation() {
 fn adr0011_generator_uses_cached_catalog_models() {
     let (store, root) = test_store();
 
-    let catalog = ModelCatalog {
+    let catalog = ModelCatalog { cached_at: None,
         models: vec![
             ModelOption {
                 id: "claude-3-7-sonnet".to_string(),

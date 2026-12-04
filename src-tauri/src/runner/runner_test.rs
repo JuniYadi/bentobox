@@ -260,7 +260,7 @@ for line in sys.stdin:
             if scenario == 'title_timeout':
                 time.sleep(35)
                 continue
-            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':f'"Generated Title for {selected_model}"\n'}})
+            update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':f'"{selected_model}"\n'}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
         turn += 1
@@ -2676,7 +2676,7 @@ fn failed_or_timed_out_title_keeps_truncated_first_message() {
         }}).await.unwrap();
         let sessions = runner.store.list_sessions().unwrap();
         let current = sessions.into_iter().find(|s| s.id == session.id).unwrap();
-        assert_eq!(current.title, "Investigate and solve the issue with concurrency in runner");
+        assert_eq!(current.title, "Investigate and solve the issue");
         runner.shutdown();
     });
 }

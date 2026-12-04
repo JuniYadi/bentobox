@@ -58,6 +58,7 @@ pub fn run() {
             agent::list_detected_harnesses,
             attachments::attachment_stats,
             agent::agent_list_models,
+            agent::agent_cached_models,
             favorites::favorites_list,
             favorites::favorite_add,
             favorites::favorite_remove,

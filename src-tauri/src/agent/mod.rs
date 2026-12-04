@@ -133,6 +133,8 @@ pub struct EffortCatalog {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCatalog {
+    #[serde(default)]
+    pub cached_at: Option<u64>,
     pub models: Vec<ModelOption>,
     pub current_model: Option<String>,
     #[serde(default)]
@@ -140,6 +142,8 @@ pub struct ModelCatalog {
     pub status: String,
     pub note: Option<String>,
 }
+
+const MODEL_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -244,9 +248,36 @@ pub(crate) fn cache_probe_if_current(store: &Store, harness: &str, version: Opti
     if !((catalog.status == "ready" && !catalog.models.is_empty()) || catalog.status == "unadvertised") { return Ok(()); }
     let key = model_cache_key(harness, version);
     let generation_key = format!("acp_models_generation:{harness}");
-    let value = serde_json::to_string(catalog).map_err(|e| e.to_string())?;
+    let mut catalog = catalog.clone();
+    if catalog.cached_at.is_none() { catalog.cached_at = Some(now_secs()); }
+    let value = serde_json::to_string(&catalog).map_err(|e| e.to_string())?;
     store.connection()?.execute("INSERT INTO capability_cache (key, value) SELECT ?1, ?2 WHERE COALESCE((SELECT CAST(value AS INTEGER) FROM capability_cache WHERE key = ?3), 0) = ?4 ON CONFLICT(key) DO UPDATE SET value = excluded.value", rusqlite::params![key, value, generation_key, generation]).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() }
+
+fn cached_catalogs(store: &Store) -> Result<HashMap<String, ModelCatalog>, String> {
+    let conn = store.connection()?;
+    let mut stmt = conn.prepare("SELECT key, value FROM capability_cache WHERE key LIKE 'acp_models_v2:%'").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
+    let mut catalogs: HashMap<String, ModelCatalog> = HashMap::new();
+    for row in rows {
+        let (key, value) = row.map_err(|e| e.to_string())?;
+        let Some((harness, _)) = key.trim_start_matches("acp_models_v2:").rsplit_once(':') else { continue; };
+        let Ok(catalog) = serde_json::from_str::<ModelCatalog>(&value) else { continue; };
+        if catalogs.get(harness).map_or(true, |old| catalog.cached_at.unwrap_or(0) > old.cached_at.unwrap_or(0)) { catalogs.insert(harness.to_string(), catalog); }
+    }
+    Ok(catalogs)
+}
+
+fn cache_is_fresh(catalog: &ModelCatalog) -> bool {
+    catalog.cached_at.is_some_and(|time| now_secs().checked_sub(time).is_some_and(|age| age < MODEL_CACHE_TTL_SECS))
+}
+
+#[tauri::command]
+pub fn agent_cached_models(store: State<'_, Store>) -> Result<HashMap<String, ModelCatalog>, String> {
+    Ok(cached_catalogs(store.inner())?.into_iter().filter(|(_, catalog)| cache_is_fresh(catalog)).collect())
 }
 
 struct FlightGuard {
@@ -268,6 +299,8 @@ pub async fn list_models_with(
     probe_timeout: Duration,
     path_os: Option<OsString>,
 ) -> Result<ModelCatalog, String> {
+    let stale = cached_catalogs(&store)?.remove(&harness);
+    if !refresh { if let Some(catalog) = stale.as_ref().filter(|c| cache_is_fresh(c)) { return Ok(catalog.clone()); } }
     let generation = catalog_generation(&store, &harness)?;
     let flight_key = format!("{harness}:{generation}");
     let overrides = store.harness_overrides()?;
@@ -275,15 +308,19 @@ pub async fn list_models_with(
     let path_detect = path_val.clone();
     let overrides_detect = overrides.clone();
     let detect_store = store.clone();
-    let detected = tauri::async_runtime::spawn_blocking(move || {
-        let mut entries = CapabilityRegistry::detect(&path_detect, &overrides_detect);
-        entries.extend(detect_custom(&detect_store, &path_detect)?);
-        Ok::<_, String>(entries)
+    let requested = harness.clone();
+    let harness_info = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(adapter) = CapabilityRegistry::get(&requested) { return Ok::<Option<DetectedHarness>, String>(adapter.detect(&path_detect, &overrides_detect)); }
+        let item = detect_store.verified_custom_harnesses()?.into_iter().find(|item| item.id == requested);
+        Ok(item.and_then(|item| {
+            let spec = custom_launch(&item, &path_detect)?;
+            Some(DetectedHarness { capabilities: CapabilityDescriptor { harness_id: item.id, display_name: item.name, executable: item.command, transport: TransportKind::Acp, transport_args: item.args, binary_version: probe_version(&spec.program), models: None, effort_levels: None, features: Features::UNKNOWN, known_limitations: vec!["Capabilities have not been verified".into()] }, executable_path: spec.program, runnable: true, launch_note: None })
+        }))
     }).await.map_err(|e| e.to_string())??;
-    let harness_info = detected.into_iter().find(|d| d.capabilities.harness_id == harness);
 
     let Some(detected_harness) = harness_info else {
-        return Ok(ModelCatalog {
+        if !refresh { if let Some(cached) = stale { return Ok(cached); } }
+        return Ok(ModelCatalog { cached_at: None,
             models: Vec::new(),
             current_model: None,
             effort: None,
@@ -293,7 +330,8 @@ pub async fn list_models_with(
     };
 
     if detected_harness.capabilities.transport != TransportKind::Acp || !detected_harness.runnable {
-        return Ok(ModelCatalog {
+        if !refresh { if let Some(cached) = stale { return Ok(cached); } }
+        return Ok(ModelCatalog { cached_at: None,
             models: Vec::new(),
             current_model: None,
             effort: None,
@@ -303,11 +341,6 @@ pub async fn list_models_with(
     }
 
     let binary_version = detected_harness.capabilities.binary_version.clone();
-    if !refresh {
-        if let Some(cached) = read_cached_model_catalog(&store, &harness, binary_version.as_deref()) {
-            return Ok(cached);
-        }
-    }
 
     let (tx, mut rx, _leader_guard) = {
         let mut flights = FLIGHTS.lock().map_err(|_| "flights lock poisoned")?;
@@ -330,12 +363,18 @@ pub async fn list_models_with(
     }
 
     let spec = match launch_spec(&harness, &path_val, &overrides) { Some(spec) => Some(spec), None => custom_launch_for(&store, &harness, &path_val)? };
-    let probe_res = probe_harness_catalog(&harness, spec, probe_timeout).await;
+    let probe_res = probe_harness_catalog(&harness, spec, probe_timeout).await.map(|mut catalog| {
+        if catalog.status == "ready" || catalog.status == "unadvertised" { catalog.cached_at = Some(now_secs()); }
+        catalog
+    });
+    let probe_res = if !refresh && !matches!(&probe_res, Ok(c) if c.status == "ready" || c.status == "unadvertised") {
+        stale.map(Ok).unwrap_or(probe_res)
+    } else { probe_res };
     drop(_leader_guard);
 
     match &probe_res {
         Ok(catalog) => {
-            cache_probe_if_current(&store, &harness, binary_version.as_deref(), generation, catalog)?;
+            if cache_is_fresh(catalog) { cache_probe_if_current(&store, &harness, binary_version.as_deref(), generation, catalog)?; }
             let _ = tx.send(FlightOutcome::Success(catalog.clone()));
             Ok(catalog.clone())
         }
@@ -350,7 +389,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
     let spec = match spec {
         Some(s) => s,
         None => {
-            return Ok(ModelCatalog {
+            return Ok(ModelCatalog { cached_at: None,
                 models: Vec::new(),
                 current_model: None,
                 effort: None,
@@ -378,7 +417,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
             ).block_task().await {
                 Ok(res) => res,
                 Err(err) => {
-                    *out_ref.lock().unwrap() = Some(ModelCatalog {
+                    *out_ref.lock().unwrap() = Some(ModelCatalog { cached_at: None,
                         models: Vec::new(),
                         current_model: None,
                         effort: None,
@@ -395,7 +434,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
                     let effort = parse_effort_catalog(session.config_options.as_deref());
                     if let Some((models, current_model)) = parse_model_catalog(session.config_options.as_deref()) {
                         if models.is_empty() {
-                            *out_ref.lock().unwrap() = Some(ModelCatalog {
+                            *out_ref.lock().unwrap() = Some(ModelCatalog { cached_at: None,
                                 models: Vec::new(),
                                 current_model: None,
                                 effort: effort.clone(),
@@ -403,7 +442,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
                                 note: None,
                             });
                         } else {
-                            *out_ref.lock().unwrap() = Some(ModelCatalog {
+                            *out_ref.lock().unwrap() = Some(ModelCatalog { cached_at: None,
                                 models,
                                 current_model,
                                 effort: effort.clone(),
@@ -412,7 +451,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
                             });
                         }
                     } else {
-                        *out_ref.lock().unwrap() = Some(ModelCatalog {
+                        *out_ref.lock().unwrap() = Some(ModelCatalog { cached_at: None,
                             models: Vec::new(),
                             current_model: None,
                             effort,
@@ -423,7 +462,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
                 }
                 Err(err) => {
                     if err.code == agent_client_protocol::ErrorCode::AUTH_REQUIRED && !init.auth_methods.is_empty() {
-                        *out_ref.lock().unwrap() = Some(ModelCatalog {
+                        *out_ref.lock().unwrap() = Some(ModelCatalog { cached_at: None,
                             models: Vec::new(),
                             current_model: None,
                             effort: None,
@@ -431,7 +470,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
                             note: Some(err.message.to_string()),
                         });
                     } else {
-                        *out_ref.lock().unwrap() = Some(ModelCatalog {
+                        *out_ref.lock().unwrap() = Some(ModelCatalog { cached_at: None,
                             models: Vec::new(),
                             current_model: None,
                             effort: None,
@@ -445,7 +484,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
         });
 
         let _ = connection.await;
-        let res = outcome_cell.lock().unwrap().take().unwrap_or_else(|| ModelCatalog {
+        let res = outcome_cell.lock().unwrap().take().unwrap_or_else(|| ModelCatalog { cached_at: None,
             models: Vec::new(),
             current_model: None,
             effort: None,
@@ -457,7 +496,7 @@ async fn probe_harness_catalog(harness: &str, spec: Option<LaunchSpec>, timeout:
 
     match tokio::time::timeout(timeout, probe_fut).await {
         Ok(res) => res,
-        Err(_) => Ok(ModelCatalog {
+        Err(_) => Ok(ModelCatalog { cached_at: None,
             models: Vec::new(),
             current_model: None,
             effort: None,
