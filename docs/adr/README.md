@@ -47,3 +47,4 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0041](./0041-github-dynamic-tabs.md) | GitHub dynamic tabs | Accepted |
 | [0042](./0042-settled-run-with-idle-subagent.md) | Settled run with an idle sub-agent | Accepted |
 | [0043](./0043-github-pr-merge.md) | Merge a pull request from its GitHub tab | Accepted |
+| [0045](./0045-agy-acp-harness.md) | Add Google Antigravity (`agy acp`) as a native ACP harness | Proposed |
