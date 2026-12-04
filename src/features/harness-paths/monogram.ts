@@ -1,4 +1,4 @@
-/** @adr ADR-0033.D1 */
+/** @adr ADR-0033.D1 ADR-0045.D1 */
 export function getHarnessMonogram(harnessId: string): string {
   switch (harnessId.toLowerCase()) {
     case "claude":
@@ -9,6 +9,8 @@ export function getHarnessMonogram(harnessId: string): string {
       return "om";
     case "opencode":
       return "Op";
+    case "agy":
+      return "Ag";
     case "pi":
       return "pi";
     default:

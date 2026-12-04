@@ -2,6 +2,7 @@
 // @adr ADR-0021.D1
 // @adr ADR-0022.D1
 // @adr ADR-0030.D3
+// @adr ADR-0045.D1
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, schema::ProtocolVersion};
 use agent_client_protocol::v1::schema::{
     ClientCapabilities, Implementation, InitializeRequest, NewSessionRequest,
@@ -562,6 +563,13 @@ static ADAPTERS: &[DeclaredAdapter] = &[
         id: "opencode",
         name: "OpenCode",
         executable: "opencode",
+        transport: TransportKind::Acp,
+        transport_args: &["acp"],
+    },
+    DeclaredAdapter {
+        id: "agy",
+        name: "Antigravity",
+        executable: "agy",
         transport: TransportKind::Acp,
         transport_args: &["acp"],
     },

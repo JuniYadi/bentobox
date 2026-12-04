@@ -159,9 +159,9 @@ fn settings_list_returns_every_adapter_with_correct_fields() {
     let path_env = std::env::join_paths([&dir.0]).unwrap();
     let entries = settings_list_with(&store, &path_env).unwrap();
 
-    assert_eq!(entries.len(), 5);
+    assert_eq!(entries.len(), 6);
     let ids: Vec<_> = entries.iter().map(|e| e.harness_id.as_str()).collect();
-    assert_eq!(ids, ["claude", "codex", "omp", "pi", "opencode"]);
+    assert_eq!(ids, ["claude", "codex", "omp", "pi", "opencode", "agy"]);
 
     let omp_entry = entries.iter().find(|e| e.harness_id == "omp").unwrap();
     assert!(omp_entry.detected);
@@ -180,6 +180,9 @@ fn settings_list_returns_every_adapter_with_correct_fields() {
 
     let claude_entry = entries.iter().find(|e| e.harness_id == "claude").unwrap();
     assert!(claude_entry.launcher.is_some());
+
+    let agy_entry = entries.iter().find(|e| e.harness_id == "agy").unwrap();
+    assert!(agy_entry.launcher.is_none(), "agy is a native ACP binary with no adapter launcher");
 }
 
 // [ADR-0025.D1] Overrides persist across reopen.
@@ -209,6 +212,37 @@ fn launcher_on_omp_errors() {
     let dummy = dir.script("dummy", "#!/bin/sh\nprintf 'dummy 1.0\\n'\n");
 
     let res = store.harness_path_set("omp", PathKind::Launcher, &dummy);
+    assert!(res.is_err());
+    assert!(res.err().unwrap().contains("has no launcher"));
+}
+
+// [ADR-0045.D1] agy accepts an executable override and rejects a launcher override.
+#[test]
+fn agy_accepts_an_executable_override_and_rejects_a_launcher() {
+    let dir = TestDir::new();
+    let store = test_store(&dir);
+    let path_bin = dir.script("agy", "#!/bin/sh\nprintf 'agy 1.5.23\\n'\n");
+    let custom_bin = dir.script("custom_agy", "#!/bin/sh\nprintf 'agy 1.6.0\\n'\n");
+
+    let path_env = std::env::join_paths([&dir.0]).unwrap();
+    let detected = CapabilityRegistry::detect(&path_env, &store.harness_overrides().unwrap());
+    let agy = detected.iter().find(|entry| entry.capabilities.harness_id == "agy").unwrap();
+    assert_eq!(agy.executable_path, path_bin);
+    assert_eq!(agy.capabilities.binary_version.as_deref(), Some("agy 1.5.23"));
+    assert!(agy.runnable);
+
+    store.harness_path_set("agy", PathKind::Executable, &custom_bin).unwrap();
+    let detected = CapabilityRegistry::detect(&path_env, &store.harness_overrides().unwrap());
+    let agy = detected.iter().find(|entry| entry.capabilities.harness_id == "agy").unwrap();
+    assert_eq!(agy.executable_path, custom_bin);
+    assert_eq!(agy.capabilities.binary_version.as_deref(), Some("agy 1.6.0"));
+
+    store.harness_path_clear("agy", PathKind::Executable).unwrap();
+    let detected = CapabilityRegistry::detect(&path_env, &store.harness_overrides().unwrap());
+    let agy = detected.iter().find(|entry| entry.capabilities.harness_id == "agy").unwrap();
+    assert_eq!(agy.executable_path, path_bin);
+
+    let res = store.harness_path_set("agy", PathKind::Launcher, &custom_bin);
     assert!(res.is_err());
     assert!(res.err().unwrap().contains("has no launcher"));
 }

@@ -17,6 +17,7 @@ test("[ADR-0037.D1] onboarding displays detected harnesses and invokes project a
   await act(async () => root.render(<Onboarding harnesses={harnesses} loading={false} harnessesError={null} onRetryHarnesses={() => {}} adding={false} error={null} onAddProject={() => additions++} onSettings={() => settings++} />));
   expect(container.textContent).toContain("✓ Claude Code ready");
   expect(container.textContent).toContain("⚠ Codex unavailable");
+  expect(container.textContent).toContain("⚠ Antigravity unavailable");
   const buttons = [...container.querySelectorAll("button")];
   await act(async () => { buttons.find((button) => button.textContent === "Add project")!.click(); buttons.find((button) => button.textContent === "Settings")!.click(); });
   expect(additions).toBe(1);

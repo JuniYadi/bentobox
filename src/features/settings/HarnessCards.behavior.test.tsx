@@ -14,7 +14,7 @@ beforeAll(async () => { ({ createRoot } = await import("react-dom/client")); ({ 
 afterEach(() => { ipc.handler = async () => null; });
 afterAll(() => GlobalRegistrator.unregister());
 const field = { effective: "/usr/bin/tool", auto: "/usr/bin/tool", override: null };
-const entries: HarnessSettingsEntry[] = ["claude", "codex", "omp", "opencode", "pi"].map((id) => ({ harnessId: id, displayName: id, transport: id === "pi" ? "native_process" : "acp", detected: id !== "opencode", runnable: id !== "opencode" && id !== "pi", version: "1", launchNote: null, executable: field, launcher: id === "claude" || id === "codex" ? field : null }));
+const entries: HarnessSettingsEntry[] = ["claude", "codex", "omp", "opencode", "pi", "agy"].map((id) => ({ harnessId: id, displayName: id, transport: id === "pi" ? "native_process" : "acp", detected: id !== "opencode", runnable: id !== "opencode" && id !== "pi", version: "1", launchNote: null, executable: field, launcher: id === "claude" || id === "codex" ? field : null }));
 
 test("[ADR-0033.D1] harness card skeletons are shown until inventory loads", async () => {
   const { promise, resolve } = Promise.withResolvers<HarnessSettingsEntry[]>();
@@ -184,5 +184,37 @@ test("[ADR-0033.D1] failed harness detection can be retried", async () => {
   expect(node.textContent).toContain("detection failed");
   await act(async () => { Array.from(node.querySelectorAll("button")).find((button) => button.textContent === "Retry detection")!.click(); });
   expect(node.textContent).toContain("claude"); expect(node.textContent).not.toContain("detection failed");
+  await act(async () => root.unmount()); node.remove();
+});
+
+test("[ADR-0045.D4] an advertised effort becomes a storable default and model default", async () => {
+  const { node, root } = await mount();
+  const writes: unknown[] = [];
+  ipc.handler = async (command, args) => {
+    if (command === "agent_list_models") return { models: [{ id: "gemini-4-neon-low", name: "Gemini 4 Neon Low" }], currentModel: null, status: "ready", note: null, effort: { configId: "thought_level", kind: "select", current: "xhigh", options: [{ id: "low", name: "Low", description: null }, { id: "xhigh", name: "Extra high", description: null }] } };
+    if (command === "settings_set") { writes.push(args); return null; }
+    throw new Error(`Unexpected command ${command}`);
+  };
+  const card = node.querySelector('input[aria-label="Model ID for agy"]')!.closest("fieldset")!;
+  const listModels = Array.from(card.querySelectorAll("button")).find((button) => button.textContent === "List models")!;
+  await act(async () => { listModels.click(); });
+  const select = node.querySelector<HTMLSelectElement>('select[aria-label="Default effort for agy"]')!;
+  expect(Array.from(select.options).map((option) => option.value)).toContain("xhigh");
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "xhigh"); select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(writes).toEqual([{ key: "harness.agy.effort", value: "xhigh" }]);
+  await act(async () => root.unmount()); node.remove();
+});
+
+test("[ADR-0045.D4] a stored per-model effort above high is accepted on load", async () => {
+  ipc.handler = async (command) => {
+    if (command === "settings_get_all") return { "harness.model_efforts": '{"agy":{"gemini-4-neon-low":"xhigh"}}' };
+    if (command === "harness_settings_list") return entries;
+    if (command === "auth_status") return { state: "authenticated" };
+    throw new Error(`Unexpected command ${command}`);
+  };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  expect(node.textContent).toContain("gemini-4-neon-low: xhigh");
+  expect(node.textContent).not.toContain("Invalid model effort preferences");
   await act(async () => root.unmount()); node.remove();
 });

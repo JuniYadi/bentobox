@@ -1,4 +1,5 @@
 // @adr ADR-0004.D1
+// @adr ADR-0045.D3
 use crate::agent::CapabilityRegistry;
 use crate::db::Store;
 use crate::harness_paths::HarnessOverrides;
@@ -193,6 +194,8 @@ fn start_flow(harness_id: &str, logout: bool, path: &OsStr, overrides: &HarnessO
         ("claude", true) => &["auth", "logout"],
         ("codex", false) => &["login"],
         ("codex", true) => return Err("Native logout is not available for this harness".into()),
+        ("agy", false) => &["acp", "--login"],
+        ("agy", true) => return Err("Native logout is not available for this harness".into()),
         _ => return Err("Native authentication flow is not available for this harness".into()),
     };
     let harness = adapter.detect(path, overrides).ok_or("Harness executable is unavailable")?;

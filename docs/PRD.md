@@ -291,7 +291,7 @@ Research: [`docs/research/agy-acp-integration.md`](research/agy-acp-integration.
 | AGY-3 | Choose an executable path for `agy` and reset it to PATH detection | ADR-0045.D1 | harnessPathSet / harnessPathClear (src/features/harness-paths/api.ts) |
 | AGY-4 | Pick an `agy` model and thought level from what the agent advertises | ADR-0045.D1 | agentListModels (src/features/agent/api.ts) |
 | AGY-5 | Answer `agy`'s edit and command permission requests, and select one of its modes | ADR-0045.D2 | runnerRespondPermission, runnerSetMode (src/features/runner/api.ts) |
-| AGY-6 | Sign in through `agy`'s own flow and see that a signed-out agent needs sign-in | ADR-0045.D3 | authLogin (src/features/auth/api.ts); none yet: needs `agy` in StatusBar auth state |
+| AGY-6 | Sign in through `agy`'s own flow and see that a signed-out agent needs sign-in | ADR-0045.D3 | authLogin (src/features/auth/api.ts); model probe readiness in StatusBar (src/components/layout/StatusBar.tsx) |
 | AGY-7 | Configure `agy` enablement, default effort and concurrency with the other harnesses | ADR-0045.D4 | settingsGet/settingsSet (src/features/settings/api.ts) |
 
 ### Chat v2 · Markdown, hidden activity, pinned permission (`chat-v2`)

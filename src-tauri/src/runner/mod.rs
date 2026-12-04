@@ -9,6 +9,8 @@
 // @adr ADR-0037.D6
 // @adr ADR-0030.D2
 // @adr ADR-0012.D7
+// @adr ADR-0045.D2
+// @adr ADR-0045.D4
 mod notify;
 // @adr ADR-0044.D1
 // @adr ADR-0013.D4
@@ -333,7 +335,7 @@ impl Runner {
     async fn reserve_harness(&self, id: &str, mut stop: watch::Receiver<bool>) -> Result<Option<HarnessPermit>, String> {
         loop {
             if *stop.borrow() { return Ok(None); }
-            let limit = if matches!(id, "claude" | "codex" | "omp" | "opencode" | "pi") {
+            let limit = if matches!(id, "claude" | "codex" | "omp" | "opencode" | "pi" | "agy") {
                 self.store.setting_value(&format!("harness.{id}.concurrency"))?.and_then(|value| value.as_str().and_then(|s| s.parse::<usize>().ok())).filter(|n| *n > 0).unwrap_or(MAX_RUNNING)
             } else { MAX_RUNNING };
             let notified = self.harness_slots.changed.notified();

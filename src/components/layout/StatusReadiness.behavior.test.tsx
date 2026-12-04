@@ -194,3 +194,40 @@ test("[ADR-0027.D5] context shows live reported occupancy and rejects unknown ca
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("[ADR-0045.D3] agy readiness comes from its model catalog, never a shell auth probe", async () => {
+  let agyCatalog = "ready";
+  const probed: string[] = [];
+  const harnesses = [
+    { capabilities: { harness_id: "agy", display_name: "Antigravity" }, runnable: true, launch_note: null },
+    { capabilities: { harness_id: "claude", display_name: "Claude Code" }, runnable: true, launch_note: null },
+  ];
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+    invoke: async (command: string, args?: { harnessId?: string; harness?: string }) => {
+      switch (command) {
+        case "list_detected_harnesses": return harnesses;
+        case "agent_list_models": probed.push(String(args?.harness)); return { models: [], currentModel: null, effort: null, status: agyCatalog, note: null };
+        case "auth_status": return { state: args?.harnessId === "claude" ? "authenticated" : "unavailable", auth_method: null };
+        case "get_account_quota": return { remaining: { status: "unavailable", reason: "Not reported" } };
+        case "gh_check_status": return { installed: false, authenticated: false, message: "Unavailable" };
+        default: return null;
+      }
+    },
+  } });
+  const { createRoot } = await import("react-dom/client");
+  const { StatusBar } = await import("./StatusBar");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(<StatusBar />); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(container.textContent).toContain("Antigravity ready");
+  expect(probed).toContain("agy");
+  expect(probed).not.toContain("claude");
+
+  await act(async () => { agyCatalog = "auth_required"; window.dispatchEvent(new Event("bentobox-harnesses-changed")); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(container.textContent).toContain("Antigravity not signed in");
+
+  await act(async () => { agyCatalog = "timeout"; window.dispatchEvent(new Event("bentobox-harnesses-changed")); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(container.textContent).toContain("Antigravity authentication unavailable");
+  await act(async () => root.unmount());
+  container.remove();
+});

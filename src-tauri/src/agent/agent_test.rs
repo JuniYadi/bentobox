@@ -91,7 +91,7 @@ fn launch_specs_require_installed_executables_and_adapter_runtime() {
     // [ADR-0001.D1] Launch specifications reflect available executables.
     use std::os::unix::fs::PermissionsExt;
     let dir = TestDir::new();
-    for name in ["omp", "opencode", "claude", "codex", "pi"] {
+    for name in ["omp", "opencode", "claude", "codex", "pi", "agy"] {
         let file = dir.0.join(name);
         std::fs::write(&file, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -100,6 +100,8 @@ fn launch_specs_require_installed_executables_and_adapter_runtime() {
     let path = dir.0.as_os_str();
     assert_eq!(launch_spec("omp", path, &overrides).unwrap().args, ["acp"]);
     assert_eq!(launch_spec("opencode", path, &overrides).unwrap().args, ["acp"]);
+    assert_eq!(launch_spec("agy", path, &overrides).unwrap().args, ["acp"]);
+    assert_eq!(launch_spec("agy", path, &overrides).unwrap().program, dir.0.join("agy"));
     assert!(launch_spec("pi", path, &overrides).is_none());
     assert!(launch_spec("codex", path, &overrides).is_none());
     let npx = dir.0.join("npx");
@@ -428,4 +430,33 @@ async fn adr0021_probe_harness_scenarios_and_lifecycle() {
     std::fs::write(&scenario_file, "probe_ready").unwrap();
     let res_after_abort = list_models_with(store.clone(), "opencode".into(), true, Duration::from_secs(5), path_os.clone()).await.unwrap();
     assert_eq!(res_after_abort.status, "ready");
+}
+
+// [ADR-0045.D1] [ADR-0045.D3] The agy probe reports its advertised models and thought levels, and AUTH_REQUIRED honestly.
+#[tokio::test]
+async fn adr0045_agy_probe_reports_advertised_catalog_and_auth_required() {
+    use std::os::unix::fs::PermissionsExt;
+    let test_dir = TestDir::new();
+    let agy_path = test_dir.0.join("agy");
+    let py_fake_path = test_dir.0.join("fake_agent.py");
+    std::fs::write(&py_fake_path, crate::runner::tests::FAKE).unwrap();
+    let scenario_file = test_dir.0.join("scenario.txt");
+    std::fs::write(&scenario_file, "probe_agy").unwrap();
+    let script = format!("#!/bin/sh\nSCEN=$(cat \"{}\")\nexec python3 -u \"{}\" \"$SCEN\"\n", scenario_file.display(), py_fake_path.display());
+    std::fs::write(&agy_path, script).unwrap();
+    std::fs::set_permissions(&agy_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path_os = Some(test_dir.0.as_os_str().to_os_string());
+    let store = Store::open(":memory:").unwrap();
+
+    let ready = list_models_with(store.clone(), "agy".into(), false, Duration::from_secs(5), path_os.clone()).await.unwrap();
+    assert_eq!(ready.status, "ready");
+    assert_eq!(ready.current_model.as_deref(), Some("gemini-4-neon-low"));
+    assert_eq!(ready.models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["gemini-4-neon-low", "claude-sonnet-5-5"]);
+    let effort = ready.effort.expect("thought levels advertised");
+    assert_eq!(effort.config_id, "thought_level");
+    assert!(effort.options.iter().any(|option| option.id == "xhigh"));
+
+    std::fs::write(&scenario_file, "probe_auth").unwrap();
+    let signed_out = list_models_with(store, "agy".into(), true, Duration::from_secs(5), path_os).await.unwrap();
+    assert_eq!(signed_out.status, "auth_required");
 }

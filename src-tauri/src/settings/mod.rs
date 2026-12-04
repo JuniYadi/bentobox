@@ -6,6 +6,7 @@
 // @adr ADR-0027.D2
 // @adr ADR-0028.D4
 // @adr ADR-0013.D6
+// @adr ADR-0045.D4
 use crate::db::Store;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
@@ -38,6 +39,7 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "harness.omp.enabled", value_type: SettingType::Boolean },
     SettingDef { key: "harness.opencode.enabled", value_type: SettingType::Boolean },
     SettingDef { key: "harness.pi.enabled", value_type: SettingType::Boolean },
+    SettingDef { key: "harness.agy.enabled", value_type: SettingType::Boolean },
     SettingDef { key: "general.font_size", value_type: SettingType::String },
     SettingDef { key: "general.project_folder", value_type: SettingType::String },
     SettingDef { key: "general.telemetry", value_type: SettingType::Boolean },
@@ -46,6 +48,7 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "harness.omp.effort", value_type: SettingType::String },
     SettingDef { key: "harness.opencode.effort", value_type: SettingType::String },
     SettingDef { key: "harness.pi.effort", value_type: SettingType::String },
+    SettingDef { key: "harness.agy.effort", value_type: SettingType::String },
     SettingDef { key: "routing.auto_approve", value_type: SettingType::Boolean },
     SettingDef { key: "routing.auto_approve_max_tasks", value_type: SettingType::String },
     SettingDef { key: "routing.auto_approve_max_files", value_type: SettingType::String },
@@ -58,6 +61,7 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "harness.omp.concurrency", value_type: SettingType::String },
     SettingDef { key: "harness.opencode.concurrency", value_type: SettingType::String },
     SettingDef { key: "harness.pi.concurrency", value_type: SettingType::String },
+    SettingDef { key: "harness.agy.concurrency", value_type: SettingType::String },
     SettingDef { key: "worktrees.base_directory", value_type: SettingType::String },
     SettingDef { key: "worktrees.max_parallel", value_type: SettingType::String },
     SettingDef { key: "harness.custom", value_type: SettingType::String },
@@ -138,6 +142,32 @@ impl Store {
     }
 
 
+    /// Effort values the last model probe recorded for a harness, read from its cached catalogs.
+    /// An empty list means no probe has been stored, so only the base values can be validated.
+    fn advertised_efforts(&self, harness: &str) -> Vec<String> {
+        let Ok(conn) = self.connection() else { return Vec::new() };
+        let prefix = format!("acp_models_v2:{harness}:");
+        let Ok(mut statement) = conn.prepare("SELECT value FROM capability_cache WHERE substr(key, 1, length(?1)) = ?1") else { return Vec::new() };
+        let Ok(rows) = statement.query_map([&prefix], |row| row.get::<_, String>(0)) else { return Vec::new() };
+        let mut values: Vec<String> = Vec::new();
+        for raw in rows.flatten() {
+            let Ok(catalog) = serde_json::from_str::<crate::agent::ModelCatalog>(&raw) else { continue };
+            if let Some(effort) = catalog.effort {
+                for option in effort.options {
+                    if !values.contains(&option.id) { values.push(option.id); }
+                }
+            }
+        }
+        values
+    }
+
+    /// An effort is storable when the harness advertises it; before any probe only the base values are known.
+    fn effort_allowed(&self, harness: &str, effort: &str) -> bool {
+        if effort == "default" { return true; }
+        let advertised = self.advertised_efforts(harness);
+        if advertised.is_empty() { matches!(effort, "low" | "medium" | "high") } else { advertised.iter().any(|id| id == effort) }
+    }
+
     pub(crate) fn harness_enabled(&self, id: &str) -> Result<bool, String> {
         if id.starts_with("custom-") { return Ok(true); }
         let key = format!("harness.{id}.enabled");
@@ -179,7 +209,10 @@ impl Store {
             "github.default_repository" => value.as_str().is_some_and(|s| s.is_empty() || s.len() <= 160 && s.split_once('/').is_some_and(|(owner, repo)| owner.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) && !repo.is_empty() && !matches!(repo, "." | "..") && owner.bytes().chain(repo.bytes()).all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))),
             "general.font_size" => matches!(value.as_str(), Some("small" | "medium" | "large")),
             "general.project_folder" => value.as_str().is_some_and(|s| !s.contains('\0') && s.len() <= 4096),
-            key if key.starts_with("harness.") && key.ends_with(".effort") => matches!(value.as_str(), Some("default" | "low" | "medium" | "high")),
+            key if key.starts_with("harness.") && key.ends_with(".effort") => {
+                let harness = &key[8..key.len() - 7];
+                value.as_str().is_some_and(|effort| self.effort_allowed(harness, effort))
+            }
             "general.telemetry" => value.as_bool() == Some(false),
             "general.editor" => value.as_str().is_some_and(crate::workspace::valid_editor_setting),
             "routing.auto_approve_max_tasks" | "routing.auto_approve_max_files" => value.as_str().and_then(|s| s.parse::<u32>().ok()).is_some_and(|n| n > 0),
@@ -192,7 +225,7 @@ impl Store {
             "harness.model_efforts" => value.as_str().filter(|s| s.len() <= 131_072).and_then(|s| serde_json::from_str::<serde_json::Map<String, Value>>(s).ok()).is_some_and(|harnesses| {
                 harnesses.len() <= 32 && harnesses.iter().all(|(harness, models)| {
                     !harness.is_empty() && harness.len() <= 128 && !matches!(harness.as_str(), "__proto__" | "constructor" | "prototype") && models.as_object().is_some_and(|models| {
-                        models.len() <= 256 && models.iter().all(|(model, effort)| !model.trim().is_empty() && model.len() <= 256 && !matches!(model.as_str(), "__proto__" | "constructor" | "prototype") && matches!(effort.as_str(), Some("low" | "medium" | "high")))
+                        models.len() <= 256 && models.iter().all(|(model, effort)| !model.trim().is_empty() && model.len() <= 256 && !matches!(model.as_str(), "__proto__" | "constructor" | "prototype") && effort.as_str().is_some_and(|effort| self.effort_allowed(harness, effort)))
                     })
                 })
             }),
