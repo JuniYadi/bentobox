@@ -3,9 +3,12 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act } from "react";
 import type { Root, createRoot as CreateRootType } from "react-dom/client";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
+import type { PlanTask } from "./types";
+import { agentElapsed } from "./AgentRail";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const originalResizeObserver = globalThis.ResizeObserver;
 
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -24,6 +27,7 @@ afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = undefined;
   container?.remove();
+  globalThis.ResizeObserver = originalResizeObserver;
 });
 
 afterAll(async () => {
@@ -372,11 +376,11 @@ test("[ADR-0012.D6] Hand off... is in the composer menu only for review and comp
   }
 });
 
-test("[ADR-0012.D5] multi-task plan cards remain before chat", async () => {
+test("[ADR-0044.D1] multi-task plan cards are anchored in the timeline", async () => {
   await renderTimeline([timelineMain, { ...timelineMain, id: "t2", title: "Second primary" }], [timelineMessage(1, "Plan message")]);
   const text = container.querySelector("#chat")!.textContent!;
-  expect(text.indexOf("Work")).toBeLessThan(text.indexOf("Plan message"));
-  expect(text.indexOf("Second primary")).toBeLessThan(text.indexOf("Plan message"));
+  expect(text.indexOf("Plan message")).toBeLessThan(text.indexOf("Work"));
+  expect(text.indexOf("Work")).toBeLessThan(text.indexOf("Second primary"));
 });
 
 const resultEvent = (id: number, payload: Record<string, unknown>): DbEvent => ({ id, session_id: 1, task_id: null, kind: "subagent_result", payload: { plan_task_id: "sub-one", label: "First delegate", harness: "codex", model: null, outcome: "review", duration_secs: 12, reply: "Found **two** bugs", error: null, ...payload } as DbEvent["payload"], created_at: "2026-11-28" });
@@ -384,17 +388,17 @@ const resultEvent = (id: number, payload: Record<string, unknown>): DbEvent => (
 test("[ADR-0012.D7] sub-agent result renders in event order and opens the sub-agent", async () => {
   const opened: string[] = [];
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  const events = [timelineMessage(1, "Before"), resultEvent(2, {}), timelineMessage(3, "After"), toolEvent(4, { tool_call_id: "a" })];
+  const events = [timelineMessage(1, "Before"), resultEvent(2, {}), timelineMessage(3, "After"), toolEvent(4, { tool_call_id: "a" }), toolEvent(5, { plan_task_id: "sub-one", tool_call_id: "b" }), { ...toolEvent(6, { plan_task_id: "sub-one", tool_call_id: "b" }), kind: "tool_call_update" }];
   await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain, timelineSub] }} events={events} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
   const text = container.querySelector("#chat")!.textContent!;
-  expect(text.indexOf("Before")).toBeLessThan(text.indexOf("Done"));
-  expect(text.indexOf("Done")).toBeLessThan(text.indexOf("After"));
-  const card = container.querySelector('[data-chat-role="subagent-result"]')!;
-  expect(card.textContent).toContain("codex");
-  expect(card.textContent).toContain("12s");
-  expect(card.querySelector("details")!.textContent).toContain("two");
+  expect(text.indexOf("Before")).toBeLessThan(text.indexOf("Sub-agent finished"));
+  expect(text.indexOf("Sub-agent finished")).toBeLessThan(text.indexOf("After"));
+  const card = container.querySelector<HTMLButtonElement>('[data-chat-role="subagent-result"]')!;
+  expect(container.querySelectorAll('[data-chat-role="subagent-result"]')).toHaveLength(1);
+  expect(card.textContent).toContain("First delegate · 12s · 1 tool");
+  expect(text).not.toContain("Found");
   expect(container.querySelector('[data-chat-role="activity"]')!.textContent).not.toContain("subagent_result");
-  await act(async () => { [...card.querySelectorAll("button")].find((b) => b.textContent === "Open agent")!.click(); });
+  await act(async () => { card.click(); });
   expect(opened).toEqual(["sub-one"]);
 });
 
@@ -403,6 +407,132 @@ test("[ADR-0012.D7] sub-agent result is not part of the sub-agent's own timeline
   const events = [resultEvent(2, {})];
   expect(taskEvents(events, timelineSub)).toEqual([]);
   expect(partitionChatTimeline(events, timelineMain)).toEqual({ chatItems: [], activityItems: [] });
+});
+
+test("[ADR-0044.D1] routed prompt stays before its card and synthetic handback is hidden", async () => {
+  for (const primary of [[timelineMain], [timelineMain, { ...timelineMain, id: "t2", title: "Another task" }]]) {
+    const prompt = { ...timelineMessage(3, "Routed request"), payload: { plan_task_id: "sub-one", text: "Routed request" } };
+    const state = { ...timelineMessage(2, ""), kind: "task_state", payload: { plan_task_id: "sub-one" } };
+    const synthetic = { ...timelineMessage(4, "Secret handback"), payload: { plan_task_id: "t1", text: "Secret handback", synthetic: true } };
+    await renderTimeline([...primary, timelineSub], [state, prompt, synthetic, resultEvent(5, {})]);
+    const chat = container.querySelector("#chat")!;
+    const bubbles = [...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent?.includes("Routed request"));
+    expect(bubbles).toHaveLength(1);
+    const card = [...chat.querySelectorAll('[role="button"]')].find((node) => node.textContent?.includes("First delegate"))!;
+    expect(bubbles[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(chat.textContent).not.toContain("Secret handback");
+    expect(chat.textContent).not.toContain("Found");
+    await act(async () => root!.unmount()); root = undefined; container.remove();
+  }
+});
+
+test("[ADR-0044.D1] shared routed text renders one bubble and both anchor cards", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
+  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "Routed request"), routed(2, "sub-one", " Routed request "), routed(3, "sub-two", "Routed request")]);
+  const chat = container.querySelector("#chat")!;
+  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent?.includes("Routed request"))).toHaveLength(1);
+  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
+});
+
+test("[ADR-0044.D1] repeated routed text renders once per send with both cards", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
+  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "run tests"), routed(2, "sub-one", "run tests"), routed(3, "t1", "another request"), routed(4, "sub-two", "run tests")]);
+  const chat = container.querySelector("#chat")!;
+  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent === "run tests")).toHaveLength(2);
+  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
+});
+
+test("[ADR-0044.D1] duplicate routed prompts within a send render one bubble", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
+  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "delegate work"), routed(2, "sub-one", "run tests"), routed(3, "sub-two", " run tests ")]);
+  const chat = container.querySelector("#chat")!;
+  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent === "run tests")).toHaveLength(1);
+  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
+});
+
+test("[ADR-0044.D1] duplicate sub-agent prompts keep the earliest nonempty bubble", async () => {
+  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
+  const blank = { ...timelineSub, id: "sub-blank", title: "Blank delegate" };
+  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
+  await renderTimeline([timelineMain, timelineSub, second, blank], [routed(3, "sub-one", " Shared "), routed(2, "sub-two", "Shared"), routed(4, "sub-blank", "   ")]);
+  const bubbles = [...container.querySelectorAll('[data-chat-role="user"]')];
+  expect(bubbles).toHaveLength(1);
+  expect(bubbles[0].textContent).toBe("Shared");
+});
+
+test("[ADR-0044.D1] elapsed starts at the current non-synthetic turn", async () => {
+  const event = (id: number, kind: string, time: string, synthetic = false): DbEvent => ({ id, session_id: 1, task_id: null, kind, payload: { plan_task_id: "sub-one", synthetic }, created_at: `2026-11-28T00:${time}Z` });
+  const now = Date.parse("2026-11-28T00:05:00Z");
+  const events = [event(1, "tool_call", "00:00"), event(2, "user_message", "01:00"), event(3, "user_message", "04:00"), event(4, "user_message", "04:50", true)];
+  expect(agentElapsed(events, [timelineSub], now)).toBe("1:00");
+  expect(agentElapsed([events[0], events[3]], [timelineSub], now)).toBe("5:00");
+  expect(agentElapsed([events[3]], [timelineSub], now)).toBe("0:00");
+});
+
+
+test("[ADR-0044.D1] rail and composer chip show active agents without moving the composer", async () => {
+  const opened: string[] = [], stopped: string[] = [], batches: string[][] = [];
+  let notifyResize: (width: number) => void = () => {};
+  globalThis.ResizeObserver = class {
+    constructor(callback: ResizeObserverCallback) {
+      notifyResize = (width) => callback([{ contentRect: { width } } as ResizeObserverEntry], this as ResizeObserver);
+    }
+    observe() { notifyResize(1400); }
+    unobserve() {}
+    disconnect() {}
+  };
+  const running = { ...timelineSub, status: "running" as const, model: "model-a" };
+  const queued = { ...timelineSub, id: "sub-queued", title: "Queued agent", status: "queued" as const };
+  const previous = { ...timelineSub, id: "sub-old", title: "Previous agent" };
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const render = async (tasks: PlanTask[]) => act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks }} events={[]} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onStop={(id) => stopped.push(id)} onStopAgents={(ids) => batches.push(ids)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  await render([timelineMain, previous]);
+  const textarea = container.querySelector("textarea")!;
+  const textareaClass = textarea.className, textareaStyle = textarea.getAttribute("style");
+  expect(container.querySelector('form [data-feature="CHAT-RAIL"]')).toBeNull();
+  await render([timelineMain, previous, running, queued]);
+  const chip = container.querySelector<HTMLElement>('form [data-feature="CHAT-RAIL"]')!;
+  expect(chip.textContent).toContain("2 agents running · 0:00");
+  expect(chip.className).toContain("absolute");
+  expect(chip.closest("form")!.className).toContain("relative");
+  expect(container.querySelector("textarea")).toBe(textarea);
+  expect(textarea.className).toBe(textareaClass);
+  expect(textarea.getAttribute("style")).toBe(textareaStyle);
+  const rail = container.querySelector<HTMLElement>('aside[aria-label="Agents"]')!;
+  expect(rail.parentElement).toBe(container.querySelector("#chat")!.parentElement);
+  expect(rail.className).not.toContain("absolute");
+  expect(container.querySelector("#chat > div")!.className).not.toContain("min-[1180px]:pe-[320px]");
+  const composerWrapper = textarea.closest("form")!.parentElement!;
+  expect(composerWrapper.classList.contains("me-[308px]")).toBe(true);
+  expect(rail.textContent!.indexOf("First delegate")).toBeLessThan(rail.textContent!.indexOf("Previous agent"));
+  expect(rail.querySelector("details")!.open).toBe(false);
+  expect(rail.querySelector("summary")!.textContent).toContain("Previous · 1");
+  await act(async () => { [...rail.querySelectorAll("button")].find((button) => button.textContent?.includes("First delegate"))!.click(); });
+  expect(opened).toEqual(["sub-one"]);
+  await act(async () => { [...rail.querySelectorAll("button")].find((button) => button.textContent === "Stop")!.click(); });
+  expect(stopped).toEqual(["sub-one"]);
+  expect(opened).toEqual(["sub-one"]);
+  stopped.length = 0;
+  await act(async () => { chip.querySelector("button")!.click(); });
+  expect(batches).toEqual([["sub-one", "sub-queued"]]);
+  expect(stopped).toEqual([]);
+  await act(async () => { notifyResize(800); });
+  expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
+  expect(composerWrapper.classList.contains("me-[308px]")).toBe(false);
+  await act(async () => { notifyResize(1060); });
+  expect(container.querySelector('aside[aria-label="Agents"]')).not.toBeNull();
+  await act(async () => { notifyResize(1059); });
+  expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
+});
+
+test("[ADR-0044.D1] failed and cancelled results show their outcome without reply text", async () => {
+  await renderTimeline([timelineMain, timelineSub], [resultEvent(1, { outcome: "failed" }), resultEvent(2, { outcome: "cancelled" })]);
+  const rows = [...container.querySelectorAll('[data-chat-role="subagent-result"]')];
+  expect(rows.map((row) => row.textContent)).toEqual(["Sub-agent failed · First delegate · 12s ›", "Sub-agent cancelled · First delegate · 12s ›"]);
+  expect(rows.every((row) => row.className.includes("text-destructive"))).toBe(true);
 });
 
 test("[ADR-0012.D8] tool summary counts by tool, highlights failures and never says Tool action", async () => {

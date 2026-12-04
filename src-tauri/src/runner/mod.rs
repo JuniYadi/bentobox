@@ -10,6 +10,7 @@
 // @adr ADR-0030.D2
 // @adr ADR-0012.D7
 mod notify;
+// @adr ADR-0044.D1
 // @adr ADR-0013.D4
 // @adr ADR-0022.D3
 mod events;
@@ -652,7 +653,7 @@ impl Runner {
                     }
                 }
                 let message_id = uuid::Uuid::new_v4().to_string();
-                control.events.lock().map_err(|_| "event lock poisoned")?.append("queued_message", json!({"text": text, "message_id": message_id}))?;
+                control.events.lock().map_err(|_| "event lock poisoned")?.append("queued_message", json!({"text": text, "message_id": message_id, "synthetic": subagent_result}))?;
                 queue.messages.push_back(QueuedItem { id: message_id, text, subagent_result });
                 control.prompt_notify.notify_one();
                 Ok(())
@@ -666,7 +667,7 @@ impl Runner {
                     let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to record task_state running in review send: {e}")}));
                 }
                 let message_id = uuid::Uuid::new_v4().to_string();
-                if let Err(e) = events.append("queued_message", json!({"text": text, "message_id": message_id})) {
+                if let Err(e) = events.append("queued_message", json!({"text": text, "message_id": message_id, "synthetic": subagent_result})) {
                     let rollback = session::transition_at_revision(&self.store, session_id, task_id, "review", control.revision);
                     let rollback_event = events.append("task_state", json!({"status": "review"}));
                     if let Err(re) = rollback {
@@ -1707,7 +1708,7 @@ impl Runner {
                             if let Some(item) = pending_item.take() {
                                 if let Ok(events) = foreground.events.lock() {
                                     if let Ok(mut turn) = foreground.turn_started.lock() { *turn = Some(std::time::Instant::now()); }
-                                    let _ = events.append("user_message", json!({"text": item.text, "message_id": item.id}));
+                                    let _ = events.append("user_message", json!({"text": item.text, "message_id": item.id, "synthetic": item.subagent_result}));
                                     let _ = events.append("task_state", json!({"status": "running"}));
                                 }
                             }

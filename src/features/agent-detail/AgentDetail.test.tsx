@@ -142,6 +142,15 @@ test("[ADR-0018.D4] partitions conversation, pending permissions and parent acti
   expect(result.activityItems.map((event) => event.id)).toEqual([4, 5, 6, 7, 8]);
 });
 
+test("[ADR-0044.D1] synthetic events neither render nor resolve real queued messages", () => {
+  const make = (id: number, kind: string, synthetic: boolean): DbEvent => ({ id, session_id: 42, task_id: null, kind, payload: { plan_task_id: sampleTask.id, text: "same", synthetic }, created_at: "2026-11-28T14:19:00Z" });
+  const queued = make(1, "queued_message", false);
+  const activity = make(4, "tool_call", false);
+  const result = partitionChatTimeline([queued, make(2, "user_message", true), make(3, "tool_call", true), activity], sampleTask);
+  expect(result.chatItems).toEqual([queued]);
+  expect(result.activityItems).toEqual([activity]);
+});
+
 test("[ADR-0018.D4] sub-agent messages and thoughts are always activity", () => {
   const event = (id: number, kind: string): DbEvent => ({ id, session_id: 42, task_id: null, kind, payload: { plan_task_id: sampleTask.id, parent_tool_call_id: "parent", text: "nested" }, created_at: "2026-11-28T14:19:00Z" });
   const events = [event(1, "agent_message"), event(2, "agent_thought")];
