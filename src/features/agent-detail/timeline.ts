@@ -78,10 +78,11 @@ export function taskEvents(events: DbEvent[], task: PlanTask): DbEvent[] {
 }
 
 /** @adr ADR-0018.D4 */
+/** @adr ADR-0044.D1 */
 export function partitionChatTimeline(events: DbEvent[], task: PlanTask): { chatItems: DbEvent[]; activityItems: DbEvent[] } {
   const chatItems: DbEvent[] = [];
   const activityItems: DbEvent[] = [];
-  const relevant = taskEvents(events, task);
+  const relevant = taskEvents(events, task).filter((event) => !(event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true));
   let lastEventWasAgentMessage = false;
 
   const resolvedMessageIds = new Set<string>();

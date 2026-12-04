@@ -913,6 +913,9 @@ fn runner_send_waits_for_the_current_prompt() {
         runner.respond(session_id, "task", id, "allow").unwrap();
         let events = wait_for(&runner.store, session_id, "agent_message", 2).await;
         let user_msg = events.iter().find(|event| event.kind == "user_message" && event.payload["text"] == "Continue carefully").unwrap();
+        let queued = events.iter().find(|event| event.kind == "queued_message" && event.payload["text"] == "Continue carefully").unwrap();
+        assert_ne!(queued.payload["synthetic"], true); // [ADR-0044.D1]
+        assert_ne!(user_msg.payload["synthetic"], true);
         assert_eq!(user_msg.payload["plan_task_id"], "task");
         assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "Continue carefully"));
         runner.stop(session_id, "task").unwrap();
@@ -4375,6 +4378,33 @@ fn orchestrated(main_status: &str, subs: &[&str]) -> (Runner, i64, Arc<TaskContr
 }
 
 #[test]
+fn subagent_handback_is_synthetic_when_queued_and_delivered() { // [ADR-0044.D1]
+    tauri::async_runtime::block_on(async {
+        let (runner, session, main, subs) = orchestrated("running", &["sub-1"]);
+        let task = runner.plan(session).unwrap().unwrap().tasks.into_iter().find(|task| task.id == "task").unwrap();
+        let stop = main.stop.subscribe();
+        let worker = runner.clone();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let handle = tauri::async_runtime::spawn(async move { worker.execute(session, &task, &cwd, main, stop, launch("steer"), Duration::from_secs(5)).await });
+        let events = wait_for(&runner.store, session, "permission_request", 1).await;
+        let user_messages = events.iter().filter(|event| event.kind == "user_message").count();
+        let id = events.iter().find(|event| event.kind == "permission_request").unwrap().payload["request_id"].as_str().unwrap();
+        runner.report_subagent_result(session, &subs[0].0, &subs[0].1, "review", None).unwrap();
+        let events = runner.store.events(session, 0, 1000).unwrap();
+        let queued = events.iter().find(|event| event.kind == "queued_message" && event.payload["plan_task_id"] == "task").unwrap();
+        assert_eq!(queued.payload["synthetic"], true);
+        let message_id = queued.payload["message_id"].as_str().unwrap().to_owned();
+        runner.respond(session, "task", id, "allow").unwrap();
+        let events = wait_for(&runner.store, session, "user_message", user_messages + 1).await;
+        let delivered = events.iter().find(|event| event.kind == "user_message" && event.payload["message_id"] == message_id).unwrap();
+        assert_eq!(delivered.payload["plan_task_id"], "task");
+        assert_eq!(delivered.payload["synthetic"], true);
+        runner.stop(session, "task").unwrap();
+        handle.await.unwrap().unwrap();
+    });
+}
+
+#[test]
 fn subagent_result_is_recorded_once_per_turn_and_queued_behind_running_main() { // [ADR-0012.D7]
     let (runner, session, main, subs) = orchestrated("running", &["sub-1"]);
     let (sub, control) = &subs[0];
@@ -4418,6 +4448,8 @@ fn subagent_result_starts_a_turn_when_main_is_idle() { // [ADR-0012.D7]
     assert_eq!(queue.messages.len(), 1);
     assert!(queue.messages[0].text.contains("finished: failed in"));
     let events = runner.store.events(session, 0, 1000).unwrap();
+    let queued = events.iter().find(|event| event.kind == "queued_message" && event.payload["plan_task_id"] == "task").unwrap();
+    assert_eq!(queued.payload["synthetic"], true); // [ADR-0044.D1]
     assert_eq!(events.iter().find(|e| e.kind == "subagent_result").unwrap().payload["error"], "max_tokens");
 }
 

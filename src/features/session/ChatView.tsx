@@ -1,12 +1,12 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, MoreHorizontal } from "lucide-react";
 import { Button } from "../../components/ui/button";
-import { Badge } from "../../components/ui/badge";
 import { Textarea } from "../../components/ui/textarea";
 import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
-import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, sendState } from "./composer";
+import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSubAgents, sendState } from "./composer";
+import { AgentRail, agentElapsed } from "./AgentRail";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
 import { revisePlan } from "./api";
@@ -186,6 +186,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
 /** @adr ADR-0031.D1 */
 /** @adr ADR-0037.D3 */
 /** @adr ADR-0040.D2 */
+/** @adr ADR-0044.D1 */
 export function Chat({
   session,
   plan,
@@ -356,25 +357,36 @@ export function Chat({
   const send = showingPlan && !approvedRoute && parsePlanCommand(prompt) === null ? () => void reviseFromComposer() : onSend;
   const tasks = primaryTasks(plan);
   const subAgents = plan?.tasks.filter(isSubAgent) ?? [];
+  const runningAgents = runningSubAgents(plan);
   const cards = tasks.length > 1 ? plan?.tasks ?? [] : subAgents;
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
+  const subPrompts = subAgents.flatMap((sub) => {
+    const first = partitionChatTimeline(events ?? [], sub).chatItems.filter((event) => event.kind === "user_message").sort((a, b) => a.id - b.id)[0];
+    return first ? [{ task: sub, event: first }] : [];
+  });
   const chatItems = [
     ...parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))),
-    ...(tasks[0] ? (events ?? []).filter((event) => event.kind === "subagent_result").map((event) => ({ task: tasks[0], event })) : []),
+    ...subPrompts,
+    ...(tasks[0] ? (events ?? []).filter((event) => event.kind === "subagent_result" && !(event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true)).map((event) => ({ task: tasks[0], event })) : []),
   ].sort((a, b) => a.event.id - b.event.id);
   const timeline = [
     ...chatItems.filter(({ event }) => event.kind !== "permission_request").map((item) => ({ kind: "chat" as const, id: item.event.id, ...item })),
-    ...(tasks.length <= 1 && plan?.tasks_started ? cards.map((item) => ({ kind: "card" as const, id: taskEvents(events ?? [], item).reduce((first, event) => Math.min(first, event.id), Infinity), task: item })) : []),
+    ...(plan?.tasks_started ? cards.map((item) => {
+      const first = taskEvents(events ?? [], item).reduce((id, event) => event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true ? id : Math.min(id, event.id), Infinity);
+      const prompt = subPrompts.find((entry) => entry.task.id === item.id);
+      return { kind: "card" as const, id: prompt ? Math.max(first, prompt.event.id) : first, task: item };
+    }) : []),
   ].sort((a, b) => a.id - b.id || (a.kind === b.kind ? 0 : a.kind === "chat" ? -1 : 1));
   const activityItems = parts.flatMap(({ activityItems: items }) => items).filter((event) => event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought" || event.kind === "permission_resolved").sort((a, b) => a.id - b.id);
   const [activityNow, setActivityNow] = useState(Date.now);
   const hasActiveActivity = activityItems.length > 0 && tasks.some((item) => item.status === "running");
+  const ticking = hasActiveActivity || runningAgents.length > 0;
   useEffect(() => {
-    if (!hasActiveActivity) return;
+    if (!ticking) return;
     setActivityNow(Date.now());
     const timer = window.setInterval(() => setActivityNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [hasActiveActivity]);
+  }, [ticking]);
   const activityByTurn = new Map<number, DbEvent[]>();
   for (const event of activityItems) {
     const preceding = [...chatItems].reverse().find((item) => item.task.id === (event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload.plan_task_id : null) && item.event.kind === "user_message" && item.event.id < event.id);
@@ -499,7 +511,7 @@ export function Chat({
   return <>
     <div className="relative flex min-h-0 flex-1 flex-col">
     <section ref={effectiveScrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
-      <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
+      <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 min-[1180px]:pe-[320px] max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
         {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
         {!errorDismissed && (failure || retryMessage) && (
           <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-2 text-xs" id="error-banner" role="alert">
@@ -517,7 +529,6 @@ export function Chat({
         {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
           {planLoading && !plan && <div role="status" aria-busy="true" aria-label="Loading plan" className="space-y-3 rounded-lg border border-border p-3"><Skeleton className="h-5 w-1/3" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>}
           {showsPlanCard(plan) && plan && <PlanCard key={plan.session_id} plan={plan} busy={busy || revisionBusy} error={revisionError ?? defaultsError ?? undefined} onApprove={onApprove} onDismiss={onDismiss} onPlanChange={(updated) => { if (activeSessionRef.current === updated.session_id) onPlanChange?.(updated); }} onRevisionBusyChange={setRevisionBusy} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} onProbeCatalog={onProbePicker} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
-          {tasks.length > 1 && plan?.tasks_started && cards.map((item) => <SubAgentCard key={item.id} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />)}
           {eventsError && <p role="alert">{eventsError}</p>}
           {eventsTruncated && <p role="status">Showing the first 5,000 events</p>}
           {events === null && !eventsError && <div aria-busy="true" aria-label="Loading chat" className="space-y-4"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div>}
@@ -529,14 +540,18 @@ export function Chat({
             const { task: turnTask, event } = entry;
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
             if (event.kind === "subagent_result") {
-              const outcome = payload.outcome === "review" ? "Done" : payload.outcome === "failed" ? "Failed" : "Cancelled";
-              const reply = typeof payload.reply === "string" ? payload.reply : "";
-              const error = typeof payload.error === "string" ? payload.error : "";
-              return <div key={event.id} data-chat-role="subagent-result" className="rounded-lg border border-border p-3 text-sm">
-                <div className="flex flex-wrap items-center gap-2"><strong>{String(payload.label ?? "Agent")}</strong><Badge variant="outline">{String(payload.harness ?? "")}</Badge><span>{outcome}</span><span className="text-muted-foreground">{typeof payload.duration_secs === "number" ? `${payload.duration_secs}s` : ""}</span></div>
-                <details className="mt-2"><summary className="cursor-pointer text-xs text-muted-foreground">View reply</summary>{reply && <Markdown source={reply} />}{error && <p className="text-destructive">{error}</p>}</details>
-                <Button type="button" variant="ghost" size="sm" className="mt-1 h-7 text-xs" onClick={() => onOpenAgent(String(payload.plan_task_id))}>Open agent</Button>
-              </div>;
+              const sub = subAgents.find((item) => item.id === payload.plan_task_id);
+              const tools = new Set<string>();
+              if (sub) for (const item of taskEvents(events ?? [], sub)) {
+                if (item.kind !== "tool_call" && item.kind !== "tool_call_update") continue;
+                if (item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) && item.payload.synthetic === true) continue;
+                const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload : {};
+                tools.add(typeof data.tool_call_id === "string" && data.tool_call_id ? data.tool_call_id : `event:${item.id}`);
+              }
+              const outcome = payload.outcome === "failed" || payload.outcome === "cancelled" ? payload.outcome : null;
+              return <button key={event.id} type="button" data-chat-role="subagent-result" className={`w-fit rounded-full border border-border px-2 py-1 text-left text-xs ${outcome ? "text-destructive" : "text-muted-foreground"}`} onClick={() => onOpenAgent(String(payload.plan_task_id))}>
+                Sub-agent {outcome ?? "finished"} · {String(payload.label ?? "Agent")}{typeof payload.duration_secs === "number" ? ` · ${payload.duration_secs}s` : ""}{tools.size ? ` · ${tools.size} ${tools.size === 1 ? "tool" : "tools"}` : ""} ›
+              </button>;
             }
             if (event.kind === "user_message" || event.kind === "queued_message") {
               const isPending = event.kind === "queued_message";
@@ -590,6 +605,7 @@ export function Chat({
         </>}
       </div>
     </section>
+    {session && plan && <AgentRail main={tasks} running={runningAgents} previous={subAgents.filter((item) => item.status !== "running" && item.status !== "queued")} events={events ?? []} now={activityNow} onOpenAgent={onOpenAgent} onStop={onStop} />}
     {showJump && (
       <button type="button" className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-input bg-surface px-3 py-1 text-xs whitespace-nowrap shadow-sm" id="jump" data-feature="CHAT2-7" onClick={jumpToLatest}>
         ↓ &nbsp; Jump to latest
@@ -653,7 +669,12 @@ export function Chat({
           </section>
         );
       })}
-      <form onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className="rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring" data-feature="CHAT2-4">
+      <form onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className="relative rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring" data-feature="CHAT2-4">
+        {runningAgents.length > 0 && <div data-feature="CHAT-RAIL" className="absolute -top-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border bg-background px-2.5 py-0.5 text-meta text-muted-foreground whitespace-nowrap">
+          <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning" />
+          <span>{runningAgents.length} {runningAgents.length === 1 ? "agent" : "agents"} running · {agentElapsed(events ?? [], runningAgents, activityNow)}</span>
+          <button type="button" className="underline" onClick={() => runningAgents.forEach((item) => onStop?.(item.id))}>Stop</button>
+        </div>}
         <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
         {currentSendState.reason && (
           <p

@@ -3,6 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act } from "react";
 import type { Root, createRoot as CreateRootType } from "react-dom/client";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
+import type { PlanTask } from "./types";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -372,11 +373,11 @@ test("[ADR-0012.D6] Hand off... is in the composer menu only for review and comp
   }
 });
 
-test("[ADR-0012.D5] multi-task plan cards remain before chat", async () => {
+test("[ADR-0044.D1] multi-task plan cards are anchored in the timeline", async () => {
   await renderTimeline([timelineMain, { ...timelineMain, id: "t2", title: "Second primary" }], [timelineMessage(1, "Plan message")]);
   const text = container.querySelector("#chat")!.textContent!;
-  expect(text.indexOf("Work")).toBeLessThan(text.indexOf("Plan message"));
-  expect(text.indexOf("Second primary")).toBeLessThan(text.indexOf("Plan message"));
+  expect(text.indexOf("Plan message")).toBeLessThan(text.indexOf("Work"));
+  expect(text.indexOf("Work")).toBeLessThan(text.indexOf("Second primary"));
 });
 
 const resultEvent = (id: number, payload: Record<string, unknown>): DbEvent => ({ id, session_id: 1, task_id: null, kind: "subagent_result", payload: { plan_task_id: "sub-one", label: "First delegate", harness: "codex", model: null, outcome: "review", duration_secs: 12, reply: "Found **two** bugs", error: null, ...payload } as DbEvent["payload"], created_at: "2026-11-28" });
@@ -384,17 +385,17 @@ const resultEvent = (id: number, payload: Record<string, unknown>): DbEvent => (
 test("[ADR-0012.D7] sub-agent result renders in event order and opens the sub-agent", async () => {
   const opened: string[] = [];
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  const events = [timelineMessage(1, "Before"), resultEvent(2, {}), timelineMessage(3, "After"), toolEvent(4, { tool_call_id: "a" })];
+  const events = [timelineMessage(1, "Before"), resultEvent(2, {}), timelineMessage(3, "After"), toolEvent(4, { tool_call_id: "a" }), toolEvent(5, { plan_task_id: "sub-one", tool_call_id: "b" }), { ...toolEvent(6, { plan_task_id: "sub-one", tool_call_id: "b" }), kind: "tool_call_update" }];
   await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain, timelineSub] }} events={events} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
   const text = container.querySelector("#chat")!.textContent!;
-  expect(text.indexOf("Before")).toBeLessThan(text.indexOf("Done"));
-  expect(text.indexOf("Done")).toBeLessThan(text.indexOf("After"));
-  const card = container.querySelector('[data-chat-role="subagent-result"]')!;
-  expect(card.textContent).toContain("codex");
-  expect(card.textContent).toContain("12s");
-  expect(card.querySelector("details")!.textContent).toContain("two");
+  expect(text.indexOf("Before")).toBeLessThan(text.indexOf("Sub-agent finished"));
+  expect(text.indexOf("Sub-agent finished")).toBeLessThan(text.indexOf("After"));
+  const card = container.querySelector<HTMLButtonElement>('[data-chat-role="subagent-result"]')!;
+  expect(container.querySelectorAll('[data-chat-role="subagent-result"]')).toHaveLength(1);
+  expect(card.textContent).toContain("First delegate · 12s · 1 tool");
+  expect(text).not.toContain("Found");
   expect(container.querySelector('[data-chat-role="activity"]')!.textContent).not.toContain("subagent_result");
-  await act(async () => { [...card.querySelectorAll("button")].find((b) => b.textContent === "Open agent")!.click(); });
+  await act(async () => { card.click(); });
   expect(opened).toEqual(["sub-one"]);
 });
 
@@ -403,6 +404,66 @@ test("[ADR-0012.D7] sub-agent result is not part of the sub-agent's own timeline
   const events = [resultEvent(2, {})];
   expect(taskEvents(events, timelineSub)).toEqual([]);
   expect(partitionChatTimeline(events, timelineMain)).toEqual({ chatItems: [], activityItems: [] });
+});
+
+test("[ADR-0044.D1] routed prompt stays before its card and synthetic handback is hidden", async () => {
+  for (const primary of [[timelineMain], [timelineMain, { ...timelineMain, id: "t2", title: "Another task" }]]) {
+    const prompt = { ...timelineMessage(3, "Routed request"), payload: { plan_task_id: "sub-one", text: "Routed request" } };
+    const state = { ...timelineMessage(2, ""), kind: "task_state", payload: { plan_task_id: "sub-one" } };
+    const synthetic = { ...timelineMessage(4, "Secret handback"), payload: { plan_task_id: "t1", text: "Secret handback", synthetic: true } };
+    await renderTimeline([...primary, timelineSub], [state, prompt, synthetic, resultEvent(5, {})]);
+    const chat = container.querySelector("#chat")!;
+    const bubbles = [...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent?.includes("Routed request"));
+    expect(bubbles).toHaveLength(1);
+    const card = [...chat.querySelectorAll('[role="button"]')].find((node) => node.textContent?.includes("First delegate"))!;
+    expect(bubbles[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(chat.textContent).not.toContain("Secret handback");
+    expect(chat.textContent).not.toContain("Found");
+    await act(async () => root!.unmount()); root = undefined; container.remove();
+  }
+});
+
+test("[ADR-0044.D1] rail and composer chip show active agents without moving the composer", async () => {
+  const opened: string[] = [], stopped: string[] = [];
+  const running = { ...timelineSub, status: "running" as const, model: "model-a" };
+  const queued = { ...timelineSub, id: "sub-queued", title: "Queued agent", status: "queued" as const };
+  const previous = { ...timelineSub, id: "sub-old", title: "Previous agent" };
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const render = async (tasks: PlanTask[]) => act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks }} events={[]} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onStop={(id) => stopped.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  await render([timelineMain, previous]);
+  const textarea = container.querySelector("textarea")!;
+  const textareaClass = textarea.className, textareaStyle = textarea.getAttribute("style");
+  expect(container.querySelector('form [data-feature="CHAT-RAIL"]')).toBeNull();
+  await render([timelineMain, previous, running, queued]);
+  const chip = container.querySelector<HTMLElement>('form [data-feature="CHAT-RAIL"]')!;
+  expect(chip.textContent).toContain("2 agents running · 0:00");
+  expect(chip.className).toContain("absolute");
+  expect(chip.closest("form")!.className).toContain("relative");
+  expect(container.querySelector("textarea")).toBe(textarea);
+  expect(textarea.className).toBe(textareaClass);
+  expect(textarea.getAttribute("style")).toBe(textareaStyle);
+  const rail = container.querySelector<HTMLElement>('aside[aria-label="Agents"]')!;
+  expect(rail.className).toContain("min-[1180px]:flex");
+  expect(rail.className).toContain("hidden");
+  expect(container.querySelector("#chat > div")!.className).toContain("min-[1180px]:pe-[320px]");
+  expect(rail.textContent!.indexOf("First delegate")).toBeLessThan(rail.textContent!.indexOf("Previous agent"));
+  expect(rail.querySelector("details")!.open).toBe(false);
+  expect(rail.querySelector("summary")!.textContent).toContain("Previous · 1");
+  await act(async () => { [...rail.querySelectorAll("button")].find((button) => button.textContent?.includes("First delegate"))!.click(); });
+  expect(opened).toEqual(["sub-one"]);
+  await act(async () => { [...rail.querySelectorAll("button")].find((button) => button.textContent === "Stop")!.click(); });
+  expect(stopped).toEqual(["sub-one"]);
+  expect(opened).toEqual(["sub-one"]);
+  stopped.length = 0;
+  await act(async () => { chip.querySelector("button")!.click(); });
+  expect(stopped).toEqual(["sub-one", "sub-queued"]);
+});
+
+test("[ADR-0044.D1] failed and cancelled results show their outcome without reply text", async () => {
+  await renderTimeline([timelineMain, timelineSub], [resultEvent(1, { outcome: "failed" }), resultEvent(2, { outcome: "cancelled" })]);
+  const rows = [...container.querySelectorAll('[data-chat-role="subagent-result"]')];
+  expect(rows.map((row) => row.textContent)).toEqual(["Sub-agent failed · First delegate · 12s ›", "Sub-agent cancelled · First delegate · 12s ›"]);
+  expect(rows.every((row) => row.className.includes("text-destructive"))).toBe(true);
 });
 
 test("[ADR-0012.D8] tool summary counts by tool, highlights failures and never says Tool action", async () => {

@@ -57,6 +57,11 @@ export function primaryTasks(plan: Plan | null | undefined): PlanTask[] {
   return plan?.tasks.filter((task) => !isSubAgent(task)) ?? [];
 }
 
+/** @adr ADR-0044.D1 */
+export function runningSubAgents(plan: Plan | null | undefined): PlanTask[] {
+  return plan?.tasks.filter((task) => isSubAgent(task) && (task.status === "running" || task.status === "queued")) ?? [];
+}
+
 /** @adr ADR-0012.D3 */
 export function buildSubAgentPrompt(events: DbEvent[], primaryTaskId: string, text: string): string {
   const messages: string[] = [];
