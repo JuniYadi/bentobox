@@ -25,7 +25,7 @@ import { buildOneTaskPlan, buildSubAgentPrompt, buildSubAgentTask, getComposerHa
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { appendAttachments } from "./features/session/attachments";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
-import { agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
+import { agentCachedModels, agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
 import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
 import type { DbEvent } from "../src-tauri/src/db/api";
 import { dbEvents } from "../src-tauri/src/db/api";
@@ -364,6 +364,13 @@ export default function App() {
     });
     catalogInFlight.current[harnessId] = { generation, promise };
     return promise;
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const generation = catalogGeneration.current;
+    void agentCachedModels().then((catalogs) => { if (!cancelled && generation === catalogGeneration.current) setModelCatalogs((current) => ({ ...catalogs, ...current })); }).catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {

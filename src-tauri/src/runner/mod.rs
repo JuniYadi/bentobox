@@ -1492,7 +1492,7 @@ impl Runner {
                 let (model_config_id, available_models, initial_model) = if let Some(configs) = session_configs.as_deref() {
                     if let Some((cfg_id, models, current)) = find_model_config(configs) {
                         if !models.is_empty() {
-                            let catalog = agent::ModelCatalog {
+                            let catalog = agent::ModelCatalog { cached_at: None,
                                 models: models.clone(),
                                 current_model: current.clone(),
                                 effort: agent::parse_effort_catalog(session_configs.as_deref()),
@@ -1501,7 +1501,7 @@ impl Runner {
                             };
                             let _ = agent::cache_probe_if_current(&capability_store, &harness, harness_version.as_deref(), catalog_generation, &catalog);
                         } else {
-                            let catalog = agent::ModelCatalog {
+                            let catalog = agent::ModelCatalog { cached_at: None,
                                 models: Vec::new(),
                                 current_model: None,
                                 effort: agent::parse_effort_catalog(session_configs.as_deref()),
@@ -1518,7 +1518,7 @@ impl Runner {
 
                         (Some(cfg_id), models, current)
                     } else {
-                        let catalog = agent::ModelCatalog {
+                        let catalog = agent::ModelCatalog { cached_at: None,
                             models: Vec::new(),
                             current_model: None,
                             effort: agent::parse_effort_catalog(session_configs.as_deref()),
@@ -1669,7 +1669,7 @@ impl Runner {
                                 }
                             }
                         }
-                        let prompt_text = format!("Generate a short plain-text title of at most 6 words for the following user request. Do not include quotes, markdown formatting, or preamble:\n\n{title_task_title}");
+                        let prompt_text = format!("Generate a short plain-text title of at most 4 words and 36 characters for the following user request. Do not include quotes, markdown formatting, or preamble:\n\n{title_task_title}");
                         let _ = title_conn.send_request(PromptRequest::new(title_sess.session_id.clone(), vec![ContentBlock::Text(TextContent::new(prompt_text))])).block_task().await;
                         guard.completed = true;
                         drop(guard);
@@ -1884,11 +1884,10 @@ fn clean_title(raw: &str) -> String {
     let trimmed = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`' | '“' | '”' | '«' | '»'));
     let single_line = trimmed.replace(['\r', '\n', '\t'], " ");
     let text = single_line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.chars().count() <= 60 {
-        text
-    } else {
-        text.char_indices().nth(60).map(|(i, _)| text[..i].to_string()).unwrap_or(text)
-    }
+    if text.chars().count() <= 36 { return text; }
+    let end = text.char_indices().nth(36).map(|(i, _)| i).unwrap_or(text.len());
+    let prefix = &text[..end];
+    prefix.rsplit_once(' ').map(|(words, _)| words).filter(|words| !words.is_empty()).unwrap_or(prefix).to_string()
 }
 
 /// @adr ADR-0012.D7

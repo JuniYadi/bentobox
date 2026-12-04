@@ -48,7 +48,7 @@ fn agy_harness_settings_are_registered_and_validated() {
 #[test]
 fn effort_defaults_follow_the_advertised_catalog() {
     let store = Store::open(":memory:").unwrap();
-    let catalog = |efforts: &[&str]| crate::agent::ModelCatalog {
+    let catalog = |efforts: &[&str]| crate::agent::ModelCatalog { cached_at: None,
         models: vec![crate::agent::ModelOption { id: "model".into(), name: "Model".into() }],
         current_model: Some("model".into()),
         effort: Some(crate::agent::EffortCatalog {

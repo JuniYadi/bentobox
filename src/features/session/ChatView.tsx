@@ -1,5 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, Copy, Check, GitFork, MoreHorizontal, Paperclip } from "lucide-react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { isTauri } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { appendAttachments, attachmentFilters, attachmentLabel, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
 import { copyText, forkOrigin } from "./replies";
@@ -246,6 +248,8 @@ export function Chat({
   const { teams, onSelectTeam } = useContext(RoutingContext);
   const chatWrapperRef = useRef<HTMLDivElement>(null);
   const [showRail, setShowRail] = useState(false);
+  const composerRef = useRef<HTMLFormElement>(null);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [forkState, setForkState] = useState<{ busy: string | null; error: string | null }>({ busy: null, error: null });
   const [copyResult, setCopyResult] = useState<{ id: number; ok: boolean } | null>(null);
@@ -464,17 +468,39 @@ export function Chat({
     }
     activityAnchors.set(anchor, event.id);
   }
-  async function attachFiles() {
+  async function attachPaths(paths: string[]) {
     try {
-      const picked = await openFileDialog({ multiple: true, directory: false, filters: attachmentFilters, ...(session?.workspacePath ? { defaultPath: session.workspacePath } : {}) });
-      if (picked === null) return;
-      const paths = Array.isArray(picked) ? picked : [picked];
       const stats: AttachmentStat[] = await attachmentStats(paths);
       const review: AttachmentReview = reviewAttachments(paths, stats, attachments);
       setAttachError(review.rejected.length === 0 ? null : review.rejected.map((item) => `Skipped ${attachmentLabel(item.path)}: ${item.reason}`).join(" · "));
       if (review.accepted.length > 0) onAttach?.(review.accepted);
     } catch (reason) { setAttachError(`Could not attach files: ${String(reason)}`); }
   }
+  async function attachFiles() {
+    try {
+      const picked = await openFileDialog({ multiple: true, directory: false, filters: attachmentFilters, ...(session?.workspacePath ? { defaultPath: session.workspacePath } : {}) });
+      if (picked !== null) await attachPaths(Array.isArray(picked) ? picked : [picked]);
+    } catch (reason) { setAttachError(`Could not attach files: ${String(reason)}`); }
+  }
+  const dropHandler = useRef({ session, attachPaths });
+  dropHandler.current = { session, attachPaths };
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type === "leave") { setDraggingFiles(false); return; }
+      const rect = composerRef.current?.getBoundingClientRect();
+      const position = event.payload.position;
+      const scale = window.devicePixelRatio || 1;
+      const inside = !!rect && position.x / scale >= rect.left && position.x / scale <= rect.right && position.y / scale >= rect.top && position.y / scale <= rect.bottom && !!dropHandler.current.session;
+      if (event.payload.type === "drop") {
+        setDraggingFiles(false);
+        if (inside) void dropHandler.current.attachPaths(event.payload.paths);
+      } else setDraggingFiles(inside);
+    }).then((stop) => { if (disposed) stop(); else unlisten = stop; }).catch(() => {});
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
   async function forkAgent(taskId: string) {
     if (!session || forkState.busy) return;
     setForkState({ busy: taskId, error: null });
@@ -753,12 +779,13 @@ export function Chat({
           </section>
         );
       })}
-      <form onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className="relative rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring" data-feature="CHAT2-4">
+      <form ref={composerRef} onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className={`relative rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring ${draggingFiles ? "ring-2 ring-ring" : ""}`} data-feature="CHAT2-4">
         {runningAgents.length > 0 && <div data-feature="CHAT-RAIL" className="absolute -top-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border bg-background px-2.5 py-0.5 text-meta text-muted-foreground whitespace-nowrap">
           <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning" />
           <span>{runningAgents.length} {runningAgents.length === 1 ? "agent" : "agents"} running · {agentElapsed(events ?? [], runningAgents, activityNow)}</span>
           <button type="button" className="underline" onClick={() => onStopAgents?.(runningAgents.map((item) => item.id))}>Stop</button>
         </div>}
+        {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-b-lg bg-background/90 text-sm">Drop files to attach</div>}
         <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
         {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">
           <GitFork className="size-3 text-muted-foreground" aria-hidden="true" />

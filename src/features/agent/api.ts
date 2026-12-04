@@ -56,6 +56,7 @@ export interface EffortCatalog {
 
 /** @adr ADR-0021.D1 */
 export interface ModelCatalog {
+  cachedAt?: number | null;
   models: ModelOption[];
   currentModel: string | null;
   status: "ready" | "unadvertised" | "auth_required" | "unavailable" | "timeout";
@@ -66,4 +67,9 @@ export interface ModelCatalog {
 /** @adr ADR-0021.D1 */
 export function agentListModels(harness: string, refresh?: boolean): Promise<ModelCatalog> {
   return invoke("agent_list_models", { harness, refresh });
+}
+
+/** @adr ADR-0021.D1 */
+export function agentCachedModels(): Promise<Record<string, ModelCatalog>> {
+  return invoke("agent_cached_models");
 }

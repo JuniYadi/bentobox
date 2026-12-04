@@ -324,7 +324,7 @@ fn effort_catalog_parses_advertised_values() {
 #[test]
 fn adr0021_model_catalog_cache_storage_and_refresh() {
     let store = Store::open(":memory:").unwrap();
-    let catalog = ModelCatalog {
+    let catalog = ModelCatalog { cached_at: None,
         models: vec![ModelOption { id: "m1".into(), name: "Model 1".into() }],
         current_model: Some("m1".into()),
         effort: None,
@@ -337,7 +337,7 @@ fn adr0021_model_catalog_cache_storage_and_refresh() {
     assert_eq!(cached, catalog);
 
     // An error status must never be cached.
-    let err_catalog = ModelCatalog {
+    let err_catalog = ModelCatalog { cached_at: None,
         models: vec![],
         current_model: None,
         effort: None,
@@ -459,4 +459,20 @@ async fn adr0045_agy_probe_reports_advertised_catalog_and_auth_required() {
     std::fs::write(&scenario_file, "probe_auth").unwrap();
     let signed_out = list_models_with(store, "agy".into(), true, Duration::from_secs(5), path_os).await.unwrap();
     assert_eq!(signed_out.status, "auth_required");
+}
+
+#[test]
+// [ADR-0021.D1] Fresh catalogs avoid detection, and explicit refresh bypasses the cache.
+fn cached_models_expire_after_24_hours_and_skip_detection_when_fresh() {
+    let store = Store::open(":memory:").unwrap();
+    let catalog = ModelCatalog { cached_at: Some(now_secs()), models: vec![ModelOption { id: "m".into(), name: "Model".into() }], current_model: None, effort: None, status: "ready".into(), note: None };
+    write_cached_model_catalog(&store, "missing-harness", Some("1"), &catalog);
+    let result = tauri::async_runtime::block_on(list_models_with(store.clone(), "missing-harness".into(), false, Duration::from_millis(10), Some(OsString::new()))).unwrap();
+    assert_eq!(result.models, catalog.models);
+    let mut expired = catalog.clone();
+    expired.cached_at = Some(now_secs() - MODEL_CACHE_TTL_SECS);
+    assert!(!cache_is_fresh(&expired));
+    assert!(cache_is_fresh(&catalog));
+    let forced = tauri::async_runtime::block_on(list_models_with(store, "missing-harness".into(), true, Duration::from_millis(10), Some(OsString::new()))).unwrap();
+    assert_eq!(forced.status, "unavailable");
 }
