@@ -141,3 +141,29 @@ export function sessionSetTeam(sessionId: number, teamId: string | null): Promis
 export function sessionSetHarness(sessionId: number, harness: string | null): Promise<void> {
   return invoke("session_set_harness", { sessionId, harness });
 }
+
+/** Filesystem facts for one picked attachment path. @adr ADR-0048.D1 */
+export interface AttachmentStat {
+  path: string;
+  size: number | null;
+  file: boolean;
+}
+
+/** Size and file kind for each picked path, reported by the backend. @adr ADR-0048.D1 */
+export function attachmentStats(paths: string[]): Promise<AttachmentStat[]> {
+  return invoke("attachment_stats", { paths });
+}
+
+/** @adr ADR-0047.D2 */
+export interface ForkedSession {
+  session_id: number;
+  task_id: string;
+  branch: string;
+  commit: string;
+  uncommitted: boolean;
+}
+
+/** Starts a new session whose first task branches from the tip of the source agent's branch. @adr ADR-0047.D2 */
+export function forkFromBranch(sourceSessionId: number, taskId: string, prompt: string): Promise<ForkedSession> {
+  return invoke("session_fork_from_branch", { sourceSessionId, taskId, prompt });
+}

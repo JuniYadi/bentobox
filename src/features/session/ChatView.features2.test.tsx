@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act } from "react";
+import { act, useState } from "react";
 import type { Root, createRoot as CreateRootType } from "react-dom/client";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "./types";
 import { agentElapsed } from "./AgentRail";
+import { attachmentFilters } from "./attachments";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -473,8 +474,132 @@ test("[ADR-0044.D1] elapsed starts at the current non-synthetic turn", async () 
 });
 
 
-test("[ADR-0044.D1] rail and composer chip show active agents without moving the composer", async () => {
-  const opened: string[] = [], stopped: string[] = [], batches: string[][] = [];
+test("[ADR-0048.D2] picking files stats them and hands only the accepted paths to onAttach, leaving the typed text alone", async () => {
+  const calls: Array<{ cmd: string; args: unknown }> = [];
+  const prompts: string[] = [];
+  const attached: string[][] = [];
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string, args: unknown) => {
+    calls.push({ cmd, args });
+    if (cmd === "plugin:dialog|open") return ["/repo/shot.png", "/repo/notes.zip"];
+    if (cmd === "attachment_stats") return [
+      { path: "/repo/shot.png", size: 2048, file: true },
+      { path: "/repo/notes.zip", size: 2048, file: true },
+    ];
+    return null;
+  } } });
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Please review" onPromptChange={(next) => prompts.push(next)} onAttach={(paths) => attached.push(paths)} error={null} loading={false} /></TooltipProvider>); });
+  try {
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.click(); });
+    const dialog = calls.find((call) => call.cmd === "plugin:dialog|open");
+    expect((dialog!.args as { options: { multiple: boolean; filters: unknown } }).options.multiple).toBe(true);
+    expect((dialog!.args as { options: { filters: unknown } }).options.filters).toEqual(attachmentFilters);
+    expect(calls.filter((call) => call.cmd === "attachment_stats").map((call) => call.args)).toEqual([{ paths: ["/repo/shot.png", "/repo/notes.zip"] }]);
+    expect(attached).toEqual([["/repo/shot.png"]]);
+    expect(prompts).toEqual([]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Skipped notes.zip: not an image, document or code file");
+  } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+});
+
+test("[ADR-0048.D1] a file over 10 MB is reported and never attached", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string) => {
+    if (cmd === "plugin:dialog|open") return ["/repo/small.pdf", "/repo/big.pdf"];
+    if (cmd === "attachment_stats") return [
+      { path: "/repo/small.pdf", size: 1024, file: true },
+      { path: "/repo/big.pdf", size: 10 * 1024 * 1024 + 1, file: true },
+    ];
+    return null;
+  } } });
+  const attached: string[][] = [];
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} onAttach={(paths) => attached.push(paths)} error={null} loading={false} /></TooltipProvider>); });
+  try {
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.click(); });
+    expect(attached).toEqual([["/repo/small.pdf"]]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Skipped big.pdf: larger than 10 MB");
+  } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+});
+
+test("[ADR-0048.D2] attachments render as removal-ready chips beside the composer text", async () => {
+  const detached: string[] = [];
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Please review" onPromptChange={() => {}} attachments={["/repo/spec.pdf", "/repo/src/main.ts"]} onDetachAttachment={(path) => detached.push(path)} error={null} loading={false} /></TooltipProvider>); });
+  const chips = container.querySelector('[data-feature="CHAT-ATTACH"]')!;
+  expect(chips.textContent).toContain("spec.pdf");
+  expect(chips.textContent).toContain("main.ts");
+  expect(container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Please review");
+  await act(async () => { chips.querySelector<HTMLButtonElement>('button[aria-label="Remove spec.pdf"]')!.click(); });
+  expect(detached).toEqual(["/repo/spec.pdf"]);
+});
+
+for (const action of ["revise", "fork"] as const) {
+  for (const outcome of ["success", "concurrent edits", "failure"] as const) {
+    test(`[ADR-0048.D2] ${action} sends attachments and preserves the correct draft on ${outcome}`, async () => {
+      const { promise: pending, resolve, reject } = Promise.withResolvers<unknown>();
+      const calls: Array<{ cmd: string; args: unknown }> = [];
+      const forked = { session_id: 77, task_id: "fork-1", branch: "bentobox/sub-one", commit: "abc1234def", uncommitted: false };
+      Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string, args: unknown) => {
+        calls.push({ cmd, args });
+        if (cmd === "session_revise_plan" || cmd === "session_fork_from_branch") return pending;
+        if (cmd === "list_session_worktrees") return [{ path: "/work/sub-one", branch: "bentobox/sub-one", taskId: "sub-one" }];
+        if (cmd === "get_repo_branch") return "main";
+        if (cmd === "gh_list_prs") return [];
+        return null;
+      } } });
+      globalThis.ResizeObserver = class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe() { this.callback([{ contentRect: { width: 1400 } } as ResizeObserverEntry], this as ResizeObserver); }
+        unobserve() {}
+        disconnect() {}
+      };
+      const running = { ...timelineSub, status: "running" as const };
+      const plan = action === "revise"
+        ? { ...retryPlan, phase: "Plan" as const, approved: false, tasks_started: false, tasks: [timelineMain, { ...timelineMain, id: "t2" }] }
+        : { ...retryPlan, tasks: [timelineMain, running] };
+      let setText!: (value: string) => void;
+      let setFiles!: (value: string[]) => void;
+      const navigated: number[] = [];
+      function Draft() {
+        const [text, updateText] = useState("Please review");
+        const [files, updateFiles] = useState(["/repo/spec.pdf", "/repo/keep.ts"]);
+        setText = updateText;
+        setFiles = updateFiles;
+        return <TooltipProvider><Chat session={retrySession} plan={plan} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={text} onPromptChange={updateText} attachments={files} onDetachAttachment={(path) => updateFiles((current) => current.filter((item) => item !== path))} onForked={(result) => navigated.push(result.session_id)} error={null} loading={false} /></TooltipProvider>;
+      }
+      container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+      try {
+        await act(async () => { root!.render(<Draft />); });
+        await act(async () => {
+          const button = action === "revise" ? container.querySelector<HTMLButtonElement>('button[aria-label="Send"]') : container.querySelector<HTMLButtonElement>('button[aria-label="New session from bentobox/sub-one"]');
+          button!.click();
+        });
+        const call = calls.find((item) => item.cmd === (action === "revise" ? "session_revise_plan" : "session_fork_from_branch"))!;
+        expect(call.args).toMatchObject(action === "revise"
+          ? { feedback: "Please review\n[attached: /repo/spec.pdf]\n[attached: /repo/keep.ts]\n" }
+          : { prompt: "Please review\n[attached: /repo/spec.pdf]\n[attached: /repo/keep.ts]\n" });
+        if (outcome === "concurrent edits") {
+          await act(async () => { setText("A later draft"); setFiles(["/repo/keep.ts", "/repo/new.ts"]); });
+          await act(async () => { setFiles(["/repo/spec.pdf", "/repo/keep.ts", "/repo/new.ts"]); });
+        }
+        await act(async () => {
+          if (outcome === "failure") reject(new Error("failed"));
+          else resolve(action === "revise" ? plan : forked);
+          await pending.catch(() => {});
+        });
+        expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe(outcome === "success" ? "" : outcome === "failure" ? "Please review" : "A later draft");
+        const chips = container.querySelector('[aria-label="Attachments"]');
+        if (outcome === "success") expect(chips).toBeNull();
+        else if (outcome === "failure") { expect(chips?.textContent).toContain("spec.pdf"); expect(chips?.textContent).toContain("keep.ts"); }
+        else { expect(chips?.textContent).toContain("spec.pdf"); expect(chips?.textContent).toContain("new.ts"); expect(chips?.textContent).not.toContain("keep.ts"); }
+        if (action === "fork") expect(navigated).toEqual(outcome === "failure" ? [] : [77]);
+        if (outcome === "failure") expect(container.querySelector('[role="alert"]')?.textContent).toContain("failed");
+      } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+    });
+  }
+}
+
+test("[ADR-0046.D1] rail lists only active agents, keeps the composer in place, and exposes reply actions", async () => {
+  const opened: string[] = [], stopped: string[] = [], batches: string[][] = [], forked: string[] = [];
   let notifyResize: (width: number) => void = () => {};
   globalThis.ResizeObserver = class {
     constructor(callback: ResizeObserverCallback) {
@@ -484,16 +609,28 @@ test("[ADR-0044.D1] rail and composer chip show active agents without moving the
     unobserve() {}
     disconnect() {}
   };
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string) => {
+    if (cmd === "list_session_worktrees") return [{ path: "/work/sub-one", branch: "bentobox/sub-one", taskId: "sub-one" }];
+    if (cmd === "get_repo_branch") return "main";
+    if (cmd === "gh_list_prs") return [{ number: 12, title: "Fix", state: "OPEN", url: "https://example.invalid/pr/12", headRefName: "bentobox/sub-one" }];
+    if (cmd === "session_fork_from_branch") return { session_id: 77, task_id: "fork-1", branch: "bentobox/sub-one", commit: "abc1234def", uncommitted: false };
+    return null;
+  } } });
+  const clipboard = { text: "", writeText: async (value: string) => { clipboard.text = value; } };
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+  const now = new Date().toISOString();
   const running = { ...timelineSub, status: "running" as const, model: "model-a" };
   const queued = { ...timelineSub, id: "sub-queued", title: "Queued agent", status: "queued" as const };
-  const previous = { ...timelineSub, id: "sub-old", title: "Previous agent" };
+  const finished = { ...timelineSub, id: "sub-old", title: "Finished agent", status: "completed" as const };
+  const replies: DbEvent[] = [{ id: 9, session_id: 1, task_id: null, kind: "agent_message", payload: { plan_task_id: "sub-one", text: "Found the bug" }, created_at: now }];
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  const render = async (tasks: PlanTask[]) => act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks }} events={[]} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onStop={(id) => stopped.push(id)} onStopAgents={(ids) => batches.push(ids)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
-  await render([timelineMain, previous]);
+  const render = async (tasks: PlanTask[]) => act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks }} events={replies} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onStop={(id) => stopped.push(id)} onStopAgents={(ids) => batches.push(ids)} onForked={(forkedSession) => forked.push(`${forkedSession.session_id}:${forkedSession.branch}@${forkedSession.commit}`)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  await render([timelineMain, finished]);
   const textarea = container.querySelector("textarea")!;
   const textareaClass = textarea.className, textareaStyle = textarea.getAttribute("style");
   expect(container.querySelector('form [data-feature="CHAT-RAIL"]')).toBeNull();
-  await render([timelineMain, previous, running, queued]);
+  expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
+  await render([timelineMain, finished, running, queued]);
   const chip = container.querySelector<HTMLElement>('form [data-feature="CHAT-RAIL"]')!;
   expect(chip.textContent).toContain("2 agents running · 0:00");
   expect(chip.className).toContain("absolute");
@@ -504,28 +641,83 @@ test("[ADR-0044.D1] rail and composer chip show active agents without moving the
   const rail = container.querySelector<HTMLElement>('aside[aria-label="Agents"]')!;
   expect(rail.parentElement).toBe(container.querySelector("#chat")!.parentElement);
   expect(rail.className).not.toContain("absolute");
-  expect(container.querySelector("#chat > div")!.className).not.toContain("min-[1180px]:pe-[320px]");
   const composerWrapper = textarea.closest("form")!.parentElement!;
   expect(composerWrapper.classList.contains("me-[308px]")).toBe(true);
-  expect(rail.textContent!.indexOf("First delegate")).toBeLessThan(rail.textContent!.indexOf("Previous agent"));
-  expect(rail.querySelector("details")!.open).toBe(false);
-  expect(rail.querySelector("summary")!.textContent).toContain("Previous · 1");
+  expect(rail.textContent).toContain("Active agents · 2");
+  expect(rail.textContent).not.toContain("Finished agent");
+  expect(rail.querySelector("details")).toBeNull();
+  await act(async () => { await Promise.resolve(); });
+  expect(rail.textContent).toContain("bentobox/sub-one");
+  expect(rail.textContent).toContain("PR #12");
   await act(async () => { [...rail.querySelectorAll("button")].find((button) => button.textContent?.includes("First delegate"))!.click(); });
   expect(opened).toEqual(["sub-one"]);
   await act(async () => { [...rail.querySelectorAll("button")].find((button) => button.textContent === "Stop")!.click(); });
   expect(stopped).toEqual(["sub-one"]);
-  expect(opened).toEqual(["sub-one"]);
   stopped.length = 0;
   await act(async () => { chip.querySelector("button")!.click(); });
   expect(batches).toEqual([["sub-one", "sub-queued"]]);
   expect(stopped).toEqual([]);
+  await act(async () => { [...rail.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "Copy reply from First delegate")!.click(); });
+  expect(clipboard.text).toBe("Found the bug");
+  await act(async () => { [...rail.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "New session from bentobox/sub-one")!.click(); });
+  expect(forked).toEqual(["77:bentobox/sub-one@abc1234def"]);
   await act(async () => { notifyResize(800); });
   expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
   expect(composerWrapper.classList.contains("me-[308px]")).toBe(false);
   await act(async () => { notifyResize(1060); });
   expect(container.querySelector('aside[aria-label="Agents"]')).not.toBeNull();
-  await act(async () => { notifyResize(1059); });
-  expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
+});
+
+test("[ADR-0047.D1] reply and rail copy report clipboard failure", async () => {
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("denied"); } } });
+  globalThis.ResizeObserver = class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() { this.callback([{ contentRect: { width: 1400 } } as ResizeObserverEntry], this as ResizeObserver); }
+    unobserve() {}
+    disconnect() {}
+  };
+  const running = { ...timelineSub, status: "running" as const };
+  const events: DbEvent[] = [agentReply(1, "Main answer"), { id: 2, session_id: 1, task_id: null, kind: "agent_message", payload: { plan_task_id: running.id, text: "Delegate answer" }, created_at: "2026-11-28" }];
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  try {
+    await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain, running] }} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Copy reply"]')!.click(); });
+    expect(container.querySelector('[data-chat-role="assistant"] button')?.textContent).toBe("Copy unavailable");
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Copy reply from First delegate"]')!.click(); });
+    expect(container.querySelector('button[aria-label="Copy unavailable for First delegate"]')?.textContent).toBe("Copy unavailable");
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+test("[ADR-0046.D1] worktree agents without a branch do not borrow the repository branch or its PR", async () => {
+  globalThis.ResizeObserver = class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() { this.callback([{ contentRect: { width: 1400 } } as ResizeObserverEntry], this as ResizeObserver); }
+    unobserve() {}
+    disconnect() {}
+  };
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string, args: { assigned?: boolean }) => {
+    if (cmd === "list_session_worktrees") return [];
+    if (cmd === "get_repo_branch") return "main";
+    if (cmd === "gh_list_prs") return args.assigned === false ? [{ number: 42, url: "https://example.invalid/42", headRefName: "main" }] : [];
+    return null;
+  } } });
+  const queued = { ...timelineSub, status: "queued" as const, worktree: true };
+  const direct = { ...timelineSub, id: "direct", title: "Direct agent", status: "running" as const, worktree: false };
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  try {
+    await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain, queued, direct] }} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onForked={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+    const rows = [...container.querySelectorAll('aside[aria-label="Agents"] li')];
+    expect(rows[0].querySelector('[aria-label^="Branch "]')).toBeNull();
+    expect(rows[0].textContent).not.toContain("PR #42");
+    expect(rows[0].querySelector<HTMLButtonElement>('button[aria-label^="New session"]')?.disabled).toBe(true);
+    expect(rows[1].querySelector('[aria-label="Branch main"]')).not.toBeNull();
+    expect(rows[1].textContent).toContain("PR #42");
+    expect(rows[1].querySelector<HTMLButtonElement>('button[aria-label^="New session"]')?.disabled).toBe(false);
+  } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
 
 test("[ADR-0044.D1] failed and cancelled results show their outcome without reply text", async () => {

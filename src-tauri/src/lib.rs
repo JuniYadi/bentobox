@@ -1,5 +1,6 @@
 use tauri::Manager;
 pub mod agent;
+pub mod attachments;
 pub mod db;
 pub mod favorites;
 pub mod harness_paths;
@@ -55,6 +56,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             agent::list_detected_harnesses,
+            attachments::attachment_stats,
             agent::agent_list_models,
             favorites::favorites_list,
             favorites::favorite_add,
@@ -148,6 +150,7 @@ pub fn run() {
             workspace::get_repo_branch,
             runner::runner_retry,
             session::session_plan_goal,
+            session::fork::session_fork_from_branch,
             handoff::dispatch::handoff_preview,
             handoff::dispatch::handoff_dispatch,
             handoff::dispatch::handoff_changed_files
