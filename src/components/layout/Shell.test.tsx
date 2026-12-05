@@ -39,7 +39,7 @@ function button(text: string): HTMLButtonElement {
 describe("[ADR-0016.D2] session composer", () => {
   test("retains the supplied draft and makes unavailable execution explicit", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={null} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Investigate issue #42" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
-    expect(html).toContain("Investigate issue #42");
+    // Draft text lives in the CodeMirror editor (client-only); App.test covers draft retention via promptValue.
     expect(html).toContain("disabled");
     expect(html).toContain("Select an ACP harness to run this goal.");
   });
@@ -87,7 +87,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const onApprove = mock((_revision: number) => {});
     const props = { session, plan, busy: false, onApprove, onOpenAgent: () => {}, onToggleWorktree: () => {}, onCreateSession: () => {}, prompt: "", onPromptChange: () => {}, error: null, loading: false };
     const html = renderToStaticMarkup(<TooltipProvider><Chat {...props} /></TooltipProvider>);
-    expect(html).toContain('placeholder="Reply to revise the plan, or approve above…"');
+    expect(html).toContain('data-placeholder="Reply to revise the plan, or approve above…"');
     expect(html).toContain('data-revision="17"');
     await renderChat(<Chat {...props} />);
     await React.act(async () => button("Run plan").click());
@@ -117,7 +117,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
     expect(html).not.toContain("Run plan");
     expect(html).not.toContain("Reply to revise the plan");
-    expect(html).toContain("Describe the goal");
+    expect(html).toContain('data-placeholder="Describe the goal…"');
   });
 
   test("[ADR-0018.D3] modes and always-allow appear only when advertised", () => {

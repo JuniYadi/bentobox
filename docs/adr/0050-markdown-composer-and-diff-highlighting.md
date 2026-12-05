@@ -3,7 +3,8 @@ adr: ADR-0050
 decisions:
   D1:
     title: Preview the composer's Markdown with the chat renderer
-    state: accepted
+    state: superseded
+    superseded_by: ADR-0054.D1
     paths: ["src/features/session/ChatView.tsx", "src/components/markdown/**"]
     protected: false
     use_cases: []

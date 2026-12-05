@@ -6,6 +6,7 @@ import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "./types";
 import { agentElapsed } from "./AgentRail";
 import { attachmentFilters } from "./attachments";
+import { promptElement, promptValue } from "../../test-utils/prompt";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -35,7 +36,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
-test("[ADR-0050.D1] preview renders the draft and switching back preserves it", async () => {
+test("[ADR-0054.D1] write and preview are one seamless editor that preserves the draft", async () => {
   const draft = "**Hello**\n\n```diff\n-old\n+new\n```";
   container = document.createElement("div");
   document.body.append(container);
@@ -43,14 +44,11 @@ test("[ADR-0050.D1] preview renders the draft and switching back preserves it", 
   await act(async () => {
     root!.render(<TooltipProvider><Chat session={null} plan={null} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={draft} onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
   });
-  const button = (label: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
-  await act(async () => { button("Preview").click(); });
-  const preview = container.querySelector('[aria-label="Markdown preview"]');
-  expect(preview?.querySelector("strong")?.textContent).toBe("Hello");
-  expect(preview?.querySelector(".hljs-addition")?.textContent).toBe("+new");
-  expect(preview?.querySelector(".hljs-deletion")?.textContent).toBe("-old");
-  await act(async () => { button("Write").click(); });
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe(draft);
+  const labels = [...container.querySelectorAll("button")].map((item) => item.textContent);
+  expect(labels).not.toContain("Write");
+  expect(labels).not.toContain("Preview");
+  expect(promptValue(container)).toBe(draft);
+  expect(container.querySelector('[data-feature="PROMPT-EDITOR"] .cm-content')?.textContent).toContain("Hello");
 });
 
 test("[ADR-0034.D4] route chip displays and can be removed with the × action", async () => {
@@ -186,12 +184,12 @@ test("[ADR-0034.D1] Enter sends while Shift+Enter and WebKit IME confirmation do
   let sends = 0;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => root!.render(<TooltipProvider><Chat session={session} plan={null} selectedHarness="omp" prompt="Inspect the files" onSend={() => { sends++; }} onPromptChange={() => {}} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} error={null} loading={false} /></TooltipProvider>));
-  const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  const input = promptElement(container)!;
   for (const options of [{ keyCode: 229, isComposing: false }, { keyCode: 13, isComposing: true }, { keyCode: 13, shiftKey: true }]) {
     const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options });
     await act(async () => { input.dispatchEvent(event); });
     expect(sends).toBe(0);
-    expect(event.defaultPrevented).toBe(false);
+    // defaultPrevented is not asserted: CodeMirror may handle Enter itself (newline) while sending stays suppressed.
   }
   const enter = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
   await act(async () => { input.dispatchEvent(enter); });
@@ -545,7 +543,7 @@ test("[ADR-0048.D2] attachments render as removal-ready chips beside the compose
   const chips = container.querySelector('[data-feature="CHAT-ATTACH"]')!;
   expect(chips.textContent).toContain("spec.pdf");
   expect(chips.textContent).toContain("main.ts");
-  expect(container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Please review");
+  expect(promptValue(container)).toBe("Please review");
   await act(async () => { chips.querySelector<HTMLButtonElement>('button[aria-label="Remove spec.pdf"]')!.click(); });
   expect(detached).toEqual(["/repo/spec.pdf"]);
 });
@@ -604,7 +602,7 @@ for (const action of ["revise", "fork"] as const) {
           else resolve(action === "revise" ? plan : forked);
           await pending.catch(() => {});
         });
-        expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe(outcome === "success" ? "" : outcome === "failure" ? "Please review" : "A later draft");
+        expect(promptValue(container)).toBe(outcome === "success" ? "" : outcome === "failure" ? "Please review" : "A later draft");
         const chips = container.querySelector('[aria-label="Attachments"]');
         if (outcome === "success") expect(chips).toBeNull();
         else if (outcome === "failure") { expect(chips?.textContent).toContain("spec.pdf"); expect(chips?.textContent).toContain("keep.ts"); }
@@ -644,7 +642,7 @@ test("[ADR-0046.D1] rail lists only active agents, keeps the composer in place, 
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   const render = async (tasks: PlanTask[]) => act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks }} events={replies} busy={false} onApprove={() => {}} onOpenAgent={(id) => opened.push(id)} onStop={(id) => stopped.push(id)} onStopAgents={(ids) => batches.push(ids)} onForked={(forkedSession) => forked.push(`${forkedSession.session_id}:${forkedSession.branch}@${forkedSession.commit}`)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
   await render([timelineMain, finished]);
-  const textarea = container.querySelector("textarea")!;
+  const textarea = promptElement(container)!;
   const textareaClass = textarea.className, textareaStyle = textarea.getAttribute("style");
   expect(container.querySelector('form [data-feature="CHAT-RAIL"]')).toBeNull();
   expect(container.querySelector('aside[aria-label="Agents"]')).toBeNull();
@@ -653,7 +651,7 @@ test("[ADR-0046.D1] rail lists only active agents, keeps the composer in place, 
   expect(chip.textContent).toContain("2 agents running · 0:00");
   expect(chip.className).toContain("absolute");
   expect(chip.closest("form")!.className).toContain("relative");
-  expect(container.querySelector("textarea")).toBe(textarea);
+  expect(promptElement(container)).toBe(textarea);
   expect(textarea.className).toBe(textareaClass);
   expect(textarea.getAttribute("style")).toBe(textareaStyle);
   const rail = container.querySelector<HTMLElement>('aside[aria-label="Agents"]')!;
