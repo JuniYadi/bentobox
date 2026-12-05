@@ -36,6 +36,7 @@ export const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<st
 /** @adr ADR-0018.D1 */
 /** @adr ADR-0040.D2 */
 /** @adr ADR-0052.D1 */
+/** @adr ADR-0052.D6 */
 export interface ChatProps {
   session: Session | null;
   draft?: boolean;
@@ -85,6 +86,7 @@ export interface ChatProps {
   onForked?: (forked: ForkedSession) => void;
   attachments?: string[];
   onAttach?: (paths: string[]) => void;
+  onBeginAttach?: () => { review: (paths: string[], stats: AttachmentStat[]) => AttachmentReview; finish: () => void; isCurrent: () => boolean };
   onDetachAttachment?: (path: string) => void;
   shortcutHint?: string;
 }
@@ -202,6 +204,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
 /** @adr ADR-0049.D1 */
 /** @adr ADR-0049.D3 */
 /** @adr ADR-0054.D1 */
+/** @adr ADR-0052.D6 */
 export function Chat({
   session,
   draft: isDraft = false,
@@ -250,6 +253,7 @@ export function Chat({
   onForked,
   attachments = [],
   onAttach,
+  onBeginAttach,
   onDetachAttachment,
   shortcutHint = formatShortcut(defaultShortcuts(isMacPlatform()).shortcuts, isMacPlatform()),
 }: ChatProps) {
@@ -258,7 +262,8 @@ export function Chat({
   const [showRail, setShowRail] = useState(false);
   const composerRef = useRef<HTMLFormElement>(null);
   const [draggingFiles, setDraggingFiles] = useState(false);
-  const [attachError, setAttachError] = useState<string | null>(null);
+  const [attachError, setAttachError] = useState<{ message: string; isCurrent: () => boolean } | null>(null);
+  useEffect(() => { setDraggingFiles(false); }, [session?.id, isDraft, projectId]);
   const [forkState, setForkState] = useState<{ busy: string | null; error: string | null }>({ busy: null, error: null });
   const [copyResult, setCopyResult] = useState<{ id: number; ok: boolean } | null>(null);
   useEffect(() => {
@@ -497,22 +502,36 @@ export function Chat({
     }
     activityAnchors.set(anchor, event.id);
   }
-  async function attachPaths(paths: string[]) {
+  function beginAttach() {
+    return onBeginAttach?.() ?? {
+      review: (paths: string[], stats: AttachmentStat[]) => {
+        const review = reviewAttachments(paths, stats, attachments);
+        if (review.accepted.length > 0) onAttach?.(review.accepted);
+        return review;
+      },
+      finish: () => {},
+      isCurrent: () => true,
+    };
+  }
+  async function attachPaths(paths: string[], operation = beginAttach()) {
     try {
       const stats: AttachmentStat[] = await attachmentStats(paths);
-      const review: AttachmentReview = reviewAttachments(paths, stats, attachments);
-      setAttachError(review.rejected.length === 0 ? null : review.rejected.map((item) => `Skipped ${attachmentLabel(item.path)}: ${item.reason}`).join(" · "));
-      if (review.accepted.length > 0) onAttach?.(review.accepted);
-    } catch (reason) { setAttachError(`Could not attach files: ${String(reason)}`); }
+      const review = operation.review(paths, stats);
+      if (review.rejected.length) setAttachError({ message: review.rejected.map((item) => `Skipped ${attachmentLabel(item.path)}: ${item.reason}`).join(" · "), isCurrent: operation.isCurrent });
+      else if (operation.isCurrent()) setAttachError((current) => current?.isCurrent() ? null : current);
+    } catch (reason) { setAttachError({ message: `Could not attach files: ${String(reason)}`, isCurrent: operation.isCurrent }); }
+    finally { operation.finish(); }
   }
   async function attachFiles() {
+    const operation = beginAttach();
     try {
       const picked = await openFileDialog({ multiple: true, directory: false, filters: attachmentFilters, ...(session?.workspacePath ? { defaultPath: session.workspacePath } : {}) });
-      if (picked !== null) await attachPaths(Array.isArray(picked) ? picked : [picked]);
-    } catch (reason) { setAttachError(`Could not attach files: ${String(reason)}`); }
+      if (picked !== null) await attachPaths(Array.isArray(picked) ? picked : [picked], operation);
+      else operation.finish();
+    } catch (reason) { operation.finish(); setAttachError({ message: `Could not attach files: ${String(reason)}`, isCurrent: operation.isCurrent }); }
   }
-  const dropHandler = useRef({ session, attachPaths });
-  dropHandler.current = { session, attachPaths };
+  const dropHandler = useRef({ enabled: !!session || isDraft, attachPaths });
+  dropHandler.current = { enabled: !!session || isDraft, attachPaths };
   useEffect(() => {
     if (!isTauri()) return;
     let disposed = false;
@@ -522,7 +541,7 @@ export function Chat({
       const rect = composerRef.current?.getBoundingClientRect();
       const position = event.payload.position;
       const scale = window.devicePixelRatio || 1;
-      const inside = !!rect && position.x / scale >= rect.left && position.x / scale <= rect.right && position.y / scale >= rect.top && position.y / scale <= rect.bottom && !!dropHandler.current.session;
+      const inside = !!rect && position.x / scale >= rect.left && position.x / scale <= rect.right && position.y / scale >= rect.top && position.y / scale <= rect.bottom && dropHandler.current.enabled;
       if (event.payload.type === "drop") {
         setDraggingFiles(false);
         if (inside) void dropHandler.current.attachPaths(event.payload.paths);
@@ -906,7 +925,7 @@ export function Chat({
                 });
               }}>Show tool activity</DropdownMenuCheckboxItem>
               {task && plan?.tasks_started && (task.status === "review" || task.status === "completed") && <DropdownMenuItem onClick={() => setHandoffOpen(true)} data-feature="WT-11">Hand off...</DropdownMenuItem>}
-              <DropdownMenuItem disabled={!session} onClick={() => void attachFiles()}>Attach files…</DropdownMenuItem>
+              <DropdownMenuItem disabled={!session && !isDraft} onClick={() => void attachFiles()}>Attach files…</DropdownMenuItem>
               {task && isRunActive && agentCommands.includes("compact") && onCompact && <DropdownMenuItem data-feature="CHAT-COMPACT" onClick={() => onCompact(task.id)}>Compact context</DropdownMenuItem>}
               {teams.length > 0 && <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={!session || !onSelectTeam}>Team</DropdownMenuSubTrigger>
@@ -917,8 +936,8 @@ export function Chat({
               </DropdownMenuSub>}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button type="button" variant="outline" size="icon-sm" aria-label="Attach files" title="Attach files (images, documents, code; 10 MB each)" disabled={!session} onClick={() => void attachFiles()}><Paperclip className="size-4" /></Button>
-          {attachError && <span role="alert" className="text-xs text-destructive">{attachError}</span>}
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Attach files" title="Attach files (images, documents, code; 10 MB each)" disabled={!session && !isDraft} onClick={() => void attachFiles()}><Paperclip className="size-4" /></Button>
+          {attachError?.isCurrent() && <span role="alert" className="text-xs text-destructive">{attachError.message}</span>}
           {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
           {task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" className="ml-auto" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>}
         </div>

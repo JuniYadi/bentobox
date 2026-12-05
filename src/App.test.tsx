@@ -53,13 +53,27 @@ let failHistory = false;
 let forkRefreshGate: PromiseResolvers<void> | null = null;
 let forkRefreshFails = false;
 let forkStarted = false;
+let pickerGate: PromiseResolvers<string[] | null> | null = null;
+let pickedPaths: string[] | null = null;
+let statGates = new Map<string, PromiseResolvers<void>>();
+const callbacks = new Map<number, (event: unknown) => void>();
+const listeners = new Map<string, number[]>();
+let callbackId = 0;
 const originalResizeObserver = globalThis.ResizeObserver;
 Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, writable: true, value: { unregisterListener: () => {} } });
 Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writable: true, value: {
-  transformCallback: () => 1,
+  metadata: { currentWebview: { label: "main" }, currentWindow: { label: "main" } },
+  transformCallback: (callback: (event: unknown) => void) => { const id = ++callbackId; callbacks.set(id, callback); return id; },
   invoke: async (command: string, args?: Record<string, unknown>) => {
     calls.push(command); requests.push({ command, args });
     switch (command) {
+      case "plugin:dialog|open": return pickerGate ? pickerGate.promise : pickedPaths;
+      case "attachment_stats": {
+        const paths = args!.paths as string[];
+        const gate = statGates.get(paths[0]);
+        if (gate) await gate.promise;
+        return paths.map((path) => ({ path, size: 1024, file: true }));
+      }
       case "project_tree": return [{ project, sessions: createdSession ? [...summaries, { id: 3, title: "New session", phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }] : summaries }, ...(includeSecondProject ? [{ project: secondProject, sessions: [] }] : [])];
       case "favorites_list": return favoriteItems;
       case "project_unassigned_sessions": case "harness_settings_list": return [];
@@ -96,7 +110,7 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "gh_get_issue_detail": case "gh_get_detail": return ghIssueDetail;
       case "gh_workspace_status": return ["main", false];
       case "list_worktrees": return [];
-      case "plugin:event|listen": return 1;
+      case "plugin:event|listen": { const name = args!.event as string; listeners.set(name, [...listeners.get(name) ?? [], args!.handler as number]); return args!.handler; }
       default: return null;
     }
   },
@@ -112,6 +126,7 @@ beforeAll(async () => {
 });
 afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); planGate = null; savedPlan = null; savedPlans.clear(); modelGate = null; catalogGate = null; sendGate = null; planGates.clear(); sendGates.clear(); planFetchGates.clear(); layoutSettings.clear(); layoutReadGate = null; ghStatus = { installed: false, authenticated: false, username: null, message: "Unavailable" }; ghIssues = []; ghIssueDetail = null; failSessionSetTeam = true; configuredTeams = []; detectedHarnessesList = null; createSessionGate = null; historyEvents = []; failHistory = false; forkRefreshGate = null; forkRefreshFails = false; forkStarted = false; globalThis.ResizeObserver = originalResizeObserver; });
 afterEach(() => { includeSecondProject = false; favoriteItems = []; });
+afterEach(() => { pickerGate = null; pickedPaths = null; statGates.clear(); callbacks.clear(); listeners.clear(); });
 async function mount() {
   calls = []; requests = []; createdSession = false; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });
@@ -129,6 +144,217 @@ function plannedTasks(count: number): Plan {
   return { session_id: 1, goal: "Build a feature", revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: Array.from({ length: count }, (_, index) => ({ id: `planned-${index}`, title: `Planned task ${index + 1}`, team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const })) };
 }
 function flush(ms = 20) { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); return promise; }
+
+test("[ADR-0052.D6] draft picker retains validated attachments without creating a session and carries them into the session", async () => {
+  pickedPaths = ["/repo/spec.pdf", "/repo/archive.zip"];
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  expect(container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.disabled).toBe(false);
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  expect(container.querySelector('[aria-label="Remove spec.pdf"]')).not.toBeNull();
+  expect(container.textContent).toContain("Skipped archive.zip");
+  expect(calls).not.toContain("session_create");
+  await enterPrompt("Inspect this");
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+  expect(container.querySelector('[aria-label="Remove spec.pdf"]')).not.toBeNull();
+  expect(container.textContent).toContain("Skipped archive.zip");
+});
+
+test("[ADR-0052.D6] validation feedback survives draft creation and stays out of another session", async () => {
+  pickedPaths = ["/repo/bad.zip"];
+  const validation = Promise.withResolvers<void>();
+  statGates.set(pickedPaths[0], validation);
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await enterPrompt("Create this session");
+  await act(async () => { validation.resolve(); await validation.promise; await flush(); });
+  expect(container.textContent).toContain("Skipped bad.zip");
+  await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
+  expect(container.textContent).toContain("Skipped bad.zip");
+  await click(container.querySelector('button[title="Session 2"]'));
+  expect(container.textContent).not.toContain("Skipped bad.zip");
+  await click(container.querySelector('button[title="New session"]'));
+  expect(container.textContent).toContain("Skipped bad.zip");
+});
+
+test("[ADR-0052.D6] sending a materialized draft includes its attachments in the message", async () => {
+  pickedPaths = ["/repo/spec.pdf"];
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await enterPrompt("Inspect the file");
+  await click(sendButton());
+  const tasks = requests.find(({ command }) => command === "session_propose_plan")?.args?.tasks as Plan["tasks"];
+  expect(tasks[0].title).toContain("Inspect the file\n[attached: /repo/spec.pdf]");
+});
+
+test("[ADR-0052.D6] validation can finish while draft creation is pending after navigation", async () => {
+  pickedPaths = ["/repo/early.pdf"];
+  const validation = Promise.withResolvers<void>();
+  statGates.set(pickedPaths[0], validation);
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await enterPrompt("Pending creation");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { validation.resolve(); await validation.promise; await flush(); });
+  expect(container.querySelector('[aria-label="Remove early.pdf"]')).toBeNull();
+  await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
+  await click(container.querySelector('button[title="New session"]'));
+  expect(container.querySelector('[aria-label="Remove early.pdf"]')).not.toBeNull();
+});
+
+test("[ADR-0052.D6] attachments stay with their session when switching to another session", async () => {
+  pickedPaths = ["/repo/session-one.pdf"];
+  await mount();
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  expect(container.querySelector('[aria-label="Remove session-one.pdf"]')).not.toBeNull();
+  await click(container.querySelector('button[title="Session 2"]'));
+  expect(container.querySelector('[aria-label="Remove session-one.pdf"]')).toBeNull();
+  await click(container.querySelector('button[title="Session 1"]'));
+  expect(container.querySelector('[aria-label="Remove session-one.pdf"]')).not.toBeNull();
+});
+
+test("[ADR-0052.D6] pending validation stays with its original existing session", async () => {
+  pickedPaths = ["/repo/session-pending.pdf"];
+  const gate = Promise.withResolvers<void>();
+  statGates.set(pickedPaths[0], gate);
+  await mount();
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { gate.resolve(); await gate.promise; await flush(); });
+  expect(container.querySelector('[aria-label="Remove session-pending.pdf"]')).toBeNull();
+  await click(container.querySelector('button[title="Session 1"]'));
+  expect(container.querySelector('[aria-label="Remove session-pending.pdf"]')).not.toBeNull();
+});
+
+test("[ADR-0052.D6] a rejected background attachment does not show its error in another session", async () => {
+  pickedPaths = ["/repo/archive.zip"];
+  const gate = Promise.withResolvers<void>();
+  statGates.set(pickedPaths[0], gate);
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { gate.resolve(); await gate.promise; await flush(); });
+  expect(container.textContent).not.toContain("Skipped archive.zip");
+  expect(container.querySelector('[aria-label="Remove archive.zip"]')).toBeNull();
+});
+
+test("[ADR-0052.D6] attachment validation feedback does not follow navigation", async () => {
+  pickedPaths = ["/repo/archive.zip"];
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  expect(container.textContent).toContain("Skipped archive.zip");
+  await click(container.querySelector('button[title="Session 2"]'));
+  expect(container.textContent).not.toContain("Skipped archive.zip");
+});
+
+test("[ADR-0052.D6] concurrent validations do not duplicate the same draft attachment", async () => {
+  pickedPaths = ["/repo/duplicate.pdf"];
+  const gate = Promise.withResolvers<void>();
+  statGates.set(pickedPaths[0], gate);
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await act(async () => { gate.resolve(); await gate.promise; await flush(); });
+  expect(container.querySelectorAll('[aria-label="Remove duplicate.pdf"]')).toHaveLength(1);
+  expect(calls).not.toContain("session_create");
+});
+
+test("[ADR-0052.D6] a picker opened before materialization completes in the original session after navigation", async () => {
+  pickerGate = Promise.withResolvers<string[] | null>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await enterPrompt("Create the session");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { pickerGate!.resolve(["/repo/late.pdf"]); await pickerGate!.promise; await flush(); });
+  expect(container.querySelector('[aria-label="Remove late.pdf"]')).toBeNull();
+  await click(container.querySelector('button[title="New session"]'));
+  expect(container.querySelector('[aria-label="Remove late.pdf"]')).not.toBeNull();
+});
+
+test("[ADR-0052.D6] validation completing after a project switch remains with the original draft", async () => {
+  includeSecondProject = true;
+  pickedPaths = ["/repo/project-one.pdf"];
+  const gate = Promise.withResolvers<void>();
+  statGates.set(pickedPaths[0], gate);
+  await mount();
+  const newSessions = () => [...container.querySelectorAll("button")].filter((button) => button.textContent?.trim() === "New session");
+  await click(newSessions()[0]);
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await click(newSessions()[1]);
+  await act(async () => { gate.resolve(); await gate.promise; await flush(); });
+  expect(container.querySelector('[aria-label="Remove project-one.pdf"]')).toBeNull();
+  expect(calls).not.toContain("session_create");
+  await click(newSessions()[0]);
+  expect(container.querySelector('[aria-label="Remove project-one.pdf"]')).not.toBeNull();
+});
+
+test("[ADR-0052.D6] a picker completing after navigation belongs to its original draft", async () => {
+  pickerGate = Promise.withResolvers<string[] | null>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { pickerGate!.resolve(["/repo/draft.pdf"]); await pickerGate!.promise; await flush(); });
+  expect(container.querySelector('[aria-label="Remove draft.pdf"]')).toBeNull();
+  expect(calls).not.toContain("session_create");
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  expect(container.querySelector('[aria-label="Remove draft.pdf"]')).not.toBeNull();
+});
+
+test("[ADR-0052.D6] validation completing after materialization and navigation attaches to the created session", async () => {
+  pickedPaths = ["/repo/pending.pdf"];
+  const gate = Promise.withResolvers<void>();
+  statGates.set(pickedPaths[0], gate);
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await enterPrompt("Materialize");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { gate.resolve(); await gate.promise; await flush(); });
+  expect(container.querySelector('[aria-label="Remove pending.pdf"]')).toBeNull();
+  await click(container.querySelector('button[title="New session"]'));
+  expect(container.querySelector('[aria-label="Remove pending.pdf"]')).not.toBeNull();
+});
+
+test("[ADR-0052.D6] concurrent draft validations respect the shared attachment limit", async () => {
+  const gate = Promise.withResolvers<void>();
+  statGates.set("/repo/slow.pdf", gate);
+  pickedPaths = ["/repo/slow.pdf"];
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  pickedPaths = Array.from({ length: 10 }, (_, index) => `/repo/${index}.pdf`);
+  await click(container.querySelector('button[aria-label="Attach files"]'));
+  await act(async () => { gate.resolve(); await gate.promise; await flush(); });
+  expect(container.querySelectorAll('[aria-label="Attachments"] li')).toHaveLength(10);
+  expect(container.querySelector('[aria-label="Remove slow.pdf"]')).toBeNull();
+  expect(container.textContent).toContain("over the 10-file limit");
+});
+
+test("[ADR-0052.D6] dropped files attach to an unsaved draft without creating a session", async () => {
+  Object.defineProperty(globalThis, "isTauri", { configurable: true, value: true });
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.trim() === "New session"));
+    const form = container.querySelector<HTMLFormElement>('form[data-feature="CHAT2-4"]')!;
+    form.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 200, height: 100 });
+    await act(async () => {
+      for (const id of listeners.get("tauri://drag-drop") ?? []) callbacks.get(id)?.({ payload: { paths: ["/repo/dropped.png"], position: { x: 10, y: 10 } } });
+      await flush();
+    });
+    expect(container.querySelector('[aria-label="Remove dropped.png"]')).not.toBeNull();
+    expect(calls).not.toContain("session_create");
+  } finally { Reflect.deleteProperty(globalThis, "isTauri"); }
+});
 
 test("[ADR-0034.D1] a completed send clears only its originating session after navigation", async () => {
   const gate = Promise.withResolvers<Plan>();

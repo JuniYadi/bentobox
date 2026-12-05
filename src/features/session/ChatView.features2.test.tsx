@@ -489,6 +489,65 @@ test("[ADR-0044.D1] elapsed starts at the current non-synthetic turn", async () 
   expect(agentElapsed([events[3]], [timelineSub], now)).toBe("0:00");
 });
 
+test("[ADR-0052.D6] attachment controls require a session or draft, including the overflow action", async () => {
+  const picked: string[][] = [];
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string) => {
+    if (cmd === "plugin:dialog|open") return ["/repo/spec.pdf"];
+    if (cmd === "attachment_stats") return [{ path: "/repo/spec.pdf", size: 1, file: true }];
+    return null;
+  } } });
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const render = (draft: boolean) => <TooltipProvider><Chat session={null} draft={draft} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} onAttach={(paths) => picked.push(paths)} error={null} loading={false} /></TooltipProvider>;
+  try {
+    await act(async () => { root!.render(render(false)); });
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.disabled).toBe(true);
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes("Attach files"))?.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); root!.render(render(true)); });
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.disabled).toBe(false);
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent?.includes("Attach files"))!;
+    expect(item.getAttribute("aria-disabled")).not.toBe("true");
+    await act(async () => { item.click(); });
+    expect(picked).toEqual([["/repo/spec.pdf"]]);
+  } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+});
+
+test("[ADR-0052.D6] an empty project ignores dropped files until a draft is open", async () => {
+  const callbacks = new Map<number, (event: unknown) => void>();
+  const listeners = new Map<string, number>();
+  const attached: string[][] = [];
+  let nextId = 0;
+  Object.defineProperty(globalThis, "isTauri", { configurable: true, value: true });
+  Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", { configurable: true, value: { unregisterListener: () => {} } });
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+    metadata: { currentWebview: { label: "main" }, currentWindow: { label: "main" } },
+    transformCallback: (callback: (event: unknown) => void) => { const id = ++nextId; callbacks.set(id, callback); return id; },
+    invoke: async (cmd: string, args?: { event?: string; handler?: number; paths?: string[] }) => {
+      if (cmd === "plugin:event|listen") { listeners.set(args!.event!, args!.handler!); return args!.handler; }
+      if (cmd === "attachment_stats") return args!.paths!.map((path) => ({ path, size: 1, file: true }));
+      return null;
+    },
+  } });
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const render = (draft: boolean) => <TooltipProvider><Chat session={null} draft={draft} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} onAttach={(paths) => attached.push(paths)} error={null} loading={false} /></TooltipProvider>;
+  const drop = async () => { await act(async () => { callbacks.get(listeners.get("tauri://drag-drop")!)!({ payload: { paths: ["/repo/file.pdf"], position: { x: 10, y: 10 } } }); }); };
+  try {
+    await act(async () => { root!.render(render(false)); });
+    container.querySelector<HTMLFormElement>('form[data-feature="CHAT2-4"]')!.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 100, height: 100 });
+    await drop();
+    expect(attached).toEqual([]);
+    await act(async () => { root!.render(render(true)); });
+    await drop();
+    expect(attached).toEqual([["/repo/file.pdf"]]);
+  } finally {
+    await act(async () => root?.unmount()); root = undefined;
+    Reflect.deleteProperty(globalThis, "isTauri");
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    Reflect.deleteProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
+  }
+});
+
 
 test("[ADR-0048.D2] picking files stats them and hands only the accepted paths to onAttach, leaving the typed text alone", async () => {
   const calls: Array<{ cmd: string; args: unknown }> = [];

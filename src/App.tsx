@@ -22,7 +22,7 @@ import { Onboarding } from "./features/project/Onboarding";
 import { approvePlan, cancelPlan, createSession, getPlan, listSessions, planGoal, rejectPlan, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, spawnSubAgent, startDirectRun, type ForkedSession } from "./features/session/api";
 import { buildOneTaskPlan, buildSubAgentTask, getComposerHarnessOptions, parsePlanCommand, primaryTasks, resolveSendRoute, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute, type ResolvedSendRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
-import { appendAttachments } from "./features/session/attachments";
+import { appendAttachments, reviewAttachments, type AttachmentStat } from "./features/session/attachments";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
 import { agentCachedModels, agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
 import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
@@ -143,7 +143,7 @@ export default function App() {
   };
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   type DraftSelection = { harness: string; model: ModelTarget; effort: string | null; effortExplicit: boolean };
-  type Draft = { project: Project; flight: Promise<Session | null> | null; selection: DraftSelection | null; error: string | null };
+  type Draft = { project: Project; flight: Promise<Session | null> | null; selection: DraftSelection | null; error: string | null; pendingAttachments: number; sessionId: number | null };
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftRef = useRef(draft);
   const drafts = useRef(new Map<number, Draft>());
@@ -156,7 +156,7 @@ export default function App() {
     const snapshot = composerSnapshot.current;
     if (snapshot.owner === `draft:${current.project.id}`) composers.current.set(snapshot.owner, { prompt: snapshot.prompt, attachments: snapshot.attachments });
     const saved = composers.current.get(`draft:${current.project.id}`);
-    if (!saved?.prompt && !saved?.attachments.length && !current.flight) {
+    if (!saved?.prompt && !saved?.attachments.length && !current.flight && !current.pendingAttachments) {
       drafts.current.delete(current.project.id);
       composers.current.delete(`draft:${current.project.id}`);
     }
@@ -177,7 +177,7 @@ export default function App() {
     if (previous.owner !== composerOwner) {
       if (previous.owner && (!previous.owner.startsWith("draft:") || drafts.current.has(Number(previous.owner.slice(6))))) composers.current.set(previous.owner, { prompt: previous.prompt, attachments: previous.attachments });
       const saved = composerOwner ? composers.current.get(composerOwner) : undefined;
-      const next = saved ?? (previous.owner?.startsWith("session:") && composerOwner?.startsWith("session:") ? { prompt: previous.prompt, attachments: previous.attachments } : { prompt: "", attachments: [] });
+      const next = saved ?? (previous.owner?.startsWith("session:") && composerOwner?.startsWith("session:") ? { prompt: previous.prompt, attachments: [] } : { prompt: "", attachments: [] });
       composerSnapshot.current = { owner: composerOwner, ...next };
       setConversation((current) => ({ ...current, ...next }));
     } else {
@@ -185,6 +185,38 @@ export default function App() {
       if (composerOwner) composers.current.set(composerOwner, { prompt, attachments });
     }
   }, [composerOwner, prompt, attachments]);
+  function beginAttachment() {
+    const originatingDraft = draft;
+    const originalOwner = composerOwner!;
+    if (originatingDraft) originatingDraft.pendingAttachments++;
+    return {
+      isCurrent: () => composerSnapshot.current.owner === (originatingDraft?.sessionId != null ? `session:${originatingDraft.sessionId}` : originalOwner),
+      review(paths: string[], stats: AttachmentStat[]) {
+        const key = originatingDraft?.sessionId != null ? `session:${originatingDraft.sessionId}` : originalOwner;
+        const snapshot = composerSnapshot.current;
+        const current = snapshot.owner === key ? snapshot : composers.current.get(key) ?? { prompt: "", attachments: [] };
+        const review = reviewAttachments(paths, stats, current.attachments);
+        if (review.accepted.length) {
+          const next = { prompt: current.prompt, attachments: [...current.attachments, ...review.accepted] };
+          composers.current.set(key, next);
+          if (snapshot.owner === key) {
+            composerSnapshot.current = { owner: key, ...next };
+            setConversation((state) => ({ ...state, attachments: next.attachments }));
+          }
+        }
+        return review;
+      },
+      finish() {
+        if (!originatingDraft) return;
+        originatingDraft.pendingAttachments--;
+        const saved = composers.current.get(originalOwner);
+        if (!originatingDraft.pendingAttachments && !originatingDraft.flight && !originatingDraft.sessionId && draftRef.current !== originatingDraft && !saved?.prompt && !saved?.attachments.length && drafts.current.get(originatingDraft.project.id) === originatingDraft) {
+          drafts.current.delete(originatingDraft.project.id);
+          composers.current.delete(originalOwner);
+        }
+      },
+    };
+  }
   useLayoutEffect(() => {
     if (draftRef.current && (activeSessionId !== null || view.kind !== "main")) discardDraft();
   }, [activeSessionId, view.kind]);
@@ -717,7 +749,7 @@ export default function App() {
   function createNewSession(project: Project) {
     if (draftRef.current?.project.id === project.id) return;
     discardDraft();
-    const next: Draft = drafts.current.get(project.id) ?? { project, flight: null, selection: null, error: null };
+    const next: Draft = drafts.current.get(project.id) ?? { project, flight: null, selection: null, error: null, pendingAttachments: 0, sessionId: null };
     drafts.current.set(project.id, next);
     draftRef.current = next;
     setDraft(next);
@@ -758,6 +790,7 @@ export default function App() {
         const snapshot = composerSnapshot.current;
         const saved = snapshot.owner === draftOwner ? { prompt: snapshot.prompt, attachments: snapshot.attachments } : composers.current.get(draftOwner);
         if (saved) composers.current.set(`session:${session.id}`, saved);
+        current.sessionId = session.id;
         if (drafts.current.get(current.project.id) === current) drafts.current.delete(current.project.id);
         composers.current.delete(draftOwner);
         setConversation((state) => nextStateAfterCreate(state, session));
@@ -1184,7 +1217,7 @@ export default function App() {
               : <>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} onUpdateClick={updates.available ? updates.openDialog : undefined} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat draft={draft !== null} draftSelection={draftSelection} shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onAttach={(paths) => setConversation((current) => ({ ...current, attachments: [...new Set([...current.attachments, ...paths])] }))} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={handlePickerSelection} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} onCompact={(taskId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSend(sessionId, taskId, "/compact").catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not compact the context: ${String(reason)}`); }); } }} />
+                <Chat draft={draft !== null} draftSelection={draftSelection} shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onBeginAttach={beginAttachment} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={handlePickerSelection} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} onCompact={(taskId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSend(sessionId, taskId, "/compact").catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not compact the context: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>
