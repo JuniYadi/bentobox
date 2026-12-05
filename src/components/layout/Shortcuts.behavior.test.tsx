@@ -36,6 +36,9 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   await act(async () => root.render(<App />));
+  const sidebar = container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+  sidebar.style.setProperty("--sidebar-width", "16rem");
+  sidebar.style.setProperty("--sidebar-width-icon", "3rem");
   expect(container.textContent).toContain("Search sessions Ctrl+Shift+F");
   await act(async () => window.dispatchEvent(new CustomEvent("bentobox-shortcuts", { detail: {} })));
   const prompt = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
@@ -74,12 +77,17 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   input.remove();
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')!.click());
   await act(async () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyN", key: "n", ctrlKey: true, bubbles: true })));
+  expect(created).toBe(0);
+  const draftPrompt = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(draftPrompt, "a"); draftPrompt.dispatchEvent(new Event("input", { bubbles: true })); });
   expect(created).toBe(1);
   await act(async () => window.dispatchEvent(new CustomEvent("bentobox-shortcuts", { detail: { left: "Ctrl+Shift+KeyJ", right: "Alt+KeyR", search: "Ctrl+KeyF", settings: "Ctrl+Period", shortcuts: "Ctrl+Shift+Slash" } })));
   expect(container.querySelector('button[aria-label="Collapse sidebar Ctrl+Shift+J"]')).not.toBeNull();
   expect(container.querySelector('button[aria-label="Toggle right panel Alt+R"]')).not.toBeNull();
   expect(container.textContent).toContain("Search sessions Ctrl+F");
-  expect(container.textContent).toContain("Settings Ctrl+.");
+  const settings = container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!;
+  await act(async () => settings.focus());
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Ctrl+.");
   expect(container.textContent).toContain("Ctrl+Shift+/ shortcuts");
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "?", ctrlKey: true, shiftKey: true, bubbles: true })));
   const dialog = document.querySelector('[role="dialog"]')!;

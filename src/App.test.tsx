@@ -10,6 +10,8 @@ GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const sessions = [1, 2].map((id) => ({ id, title: `Session ${id}`, workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] }));
 const project = { id: 1, name: "Project", rootPath: "/repo", isGit: true, createdAt: "2026-01-01" };
+const secondProject = { ...project, id: 2, name: "Other project", rootPath: "/other" };
+let includeSecondProject = false;
 const summaries = sessions.map((item) => ({ id: item.id, title: item.title, phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }));
 const harness = { runnable: true, executable_path: "/omp", launch_note: null, capabilities: { harness_id: "omp", display_name: "OMP", transport: "acp", transport_args: [], executable: "omp", binary_version: "1", models: null, effort_levels: null, features: {}, known_limitations: [] } };
 type PromiseResolvers<T> = { promise: Promise<T>; resolve: (value: T | PromiseLike<T>) => void; reject: (reason?: unknown) => void };
@@ -38,6 +40,7 @@ let ghStatus = { installed: false, authenticated: false, username: null as strin
 let ghIssues: Array<Record<string, unknown>> = [];
 let detectedHarnessesList: Array<typeof harness> | null = null;
 let catalogGate: PromiseResolvers<unknown> | null = null;
+let favoriteItems: Array<{ id: number; harness: string; model: string | null; effort: string | null; name: string }> = [];
 let createSessionGate: PromiseResolvers<unknown> | null = null;
 let ghIssueDetail: Record<string, unknown> | null = null;
 let configuredTeams: Array<{ id: string; name: string; role: "orchestrator" | "sub_agents"; isDefault: boolean; steps: Array<{ harness: string; model: string | null }> }> = [];
@@ -56,8 +59,9 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
   invoke: async (command: string, args?: Record<string, unknown>) => {
     calls.push(command); requests.push({ command, args });
     switch (command) {
-      case "project_tree": return [{ project, sessions: createdSession ? [...summaries, { id: 3, title: "New session", phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }] : summaries }];
-      case "project_unassigned_sessions": case "favorites_list": case "harness_settings_list": return [];
+      case "project_tree": return [{ project, sessions: createdSession ? [...summaries, { id: 3, title: "New session", phase: null, lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }] : summaries }, ...(includeSecondProject ? [{ project: secondProject, sessions: [] }] : [])];
+      case "favorites_list": return favoriteItems;
+      case "project_unassigned_sessions": case "harness_settings_list": return [];
       case "list_session_worktrees": return forkRefreshGate || forkRefreshFails ? [{ path: "/work/fork-source", branch: "bentobox/fork-source", taskId: "fork-source" }] : [];
       case "get_repo_branch": return "main";
       case "db_events": if (failHistory) throw new Error("history unavailable"); return historyEvents.filter((event) => event.session_id === args?.sessionId && event.id > Number(args?.afterId)).slice(0, Number(args?.limit));
@@ -106,6 +110,7 @@ beforeAll(async () => {
   ({ default: App } = await import("./App"));
 });
 afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); planGate = null; savedPlan = null; savedPlans.clear(); modelGate = null; catalogGate = null; sendGate = null; planGates.clear(); sendGates.clear(); planFetchGates.clear(); layoutSettings.clear(); layoutReadGate = null; ghStatus = { installed: false, authenticated: false, username: null, message: "Unavailable" }; ghIssues = []; ghIssueDetail = null; failSessionSetTeam = true; configuredTeams = []; detectedHarnessesList = null; createSessionGate = null; historyEvents = []; failHistory = false; forkRefreshGate = null; forkRefreshFails = false; forkStarted = false; globalThis.ResizeObserver = originalResizeObserver; });
+afterEach(() => { includeSecondProject = false; favoriteItems = []; });
 async function mount() {
   calls = []; requests = []; createdSession = false; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });
@@ -124,6 +129,326 @@ function plannedTasks(count: number): Plan {
   return { session_id: 1, goal: "Build a feature", revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: Array.from({ length: count }, (_, index) => ({ id: `planned-${index}`, title: `Planned task ${index + 1}`, team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "queued" as const })) };
 }
 function flush(ms = 20) { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); return promise; }
+
+test("[ADR-0034.D1] a completed send clears only its originating session after navigation", async () => {
+  const gate = Promise.withResolvers<Plan>();
+  sendGates.set(1, gate);
+  await mount();
+  await enterPrompt("Send this once");
+  await click(sendButton());
+  await click(container.querySelector('button[title="Session 2"]'));
+  await enterPrompt("Unsent elsewhere");
+  await act(async () => { gate.resolve(plannedTasks(1)); await gate.promise; await flush(); });
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Unsent elsewhere");
+  await click(container.querySelector('button[title="Session 1"]'));
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+});
+
+test("[ADR-0034.D1] completing an earlier send preserves newer composer text", async () => {
+  const gate = Promise.withResolvers<Plan>();
+  sendGates.set(1, gate);
+  await mount();
+  await enterPrompt("Send this once");
+  await click(sendButton());
+  await click(container.querySelector('button[title="Session 2"]'));
+  await click(container.querySelector('button[title="Session 1"]'));
+  await enterPrompt("New unsent text");
+  await act(async () => { gate.resolve(plannedTasks(1)); await gate.promise; await flush(); });
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("New unsent text");
+});
+
+test("[ADR-0034.D1] a completed plan submission clears its cached prompt after navigation", async () => {
+  planGate = Promise.withResolvers<Plan>();
+  await mount();
+  await enterPrompt("/plan Build this");
+  await click(sendButton());
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { planGate!.resolve(plannedTasks(1)); await planGate!.promise; await flush(); });
+  await click(container.querySelector('button[title="Session 1"]'));
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+});
+
+test("[ADR-0052.D1] a model-only draft selection preserves the project's default effort", async () => {
+  projectDefaults = { harness: "omp", model: null, effort: "high", team: null, worktree: false };
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await click(container.querySelector('button[aria-haspopup="dialog"]'));
+    await click([...container.querySelectorAll('[role="option"]')].find((element) => element.textContent?.includes("Model A")));
+    await enterPrompt("a");
+    expect(requests.filter(({ command }) => command === "session_set_effort").map(({ args }) => args?.effort)).toEqual(["high"]);
+  } finally { projectDefaults = null; }
+});
+
+test("[ADR-0052.D1] a favorite can intentionally clear the project default effort", async () => {
+  projectDefaults = { harness: "omp", model: null, effort: "high", team: null, worktree: false };
+  favoriteItems = [{ id: 1, harness: "omp", model: "model-a", effort: null, name: "No effort favorite" }];
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await click(container.querySelector('button[aria-haspopup="dialog"]'));
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Favorites")));
+    await click([...container.querySelectorAll('[role="option"]')].find((row) => row.textContent?.includes("No effort favorite")));
+    await enterPrompt("a");
+    expect(requests.filter(({ command }) => command === "session_set_effort").map(({ args }) => args?.effort)).toEqual(["high", null]);
+  } finally { projectDefaults = null; }
+});
+
+test("[ADR-0052.D1] an explicit draft effort overrides the project default", async () => {
+  projectDefaults = { harness: "omp", model: null, effort: "high", team: null, worktree: false };
+  catalogGate = Promise.withResolvers<unknown>();
+  catalogGate.resolve({ models: [{ id: "model-a", name: "Model A" }], currentModel: null, effort: { configId: "thought", kind: "select", current: "high", options: [{ id: "high", name: "High", description: null }, { id: "low", name: "Low", description: null }] }, status: "ready", note: null });
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await click(container.querySelector('button[aria-haspopup="dialog"]'));
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!;
+    const list = container.querySelector<HTMLElement>('[aria-label="Models"]')!;
+    const row = [...list.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.includes("Model A"))!;
+    dialog.getBoundingClientRect = () => DOMRect.fromRect({ x: 500, y: 50, width: 400, height: 300 });
+    list.getBoundingClientRect = () => DOMRect.fromRect({ x: 600, y: 80, width: 300, height: 200 });
+    row.getBoundingClientRect = () => DOMRect.fromRect({ x: 600, y: 100, width: 300, height: 28 });
+    await act(async () => row.focus());
+    const flyout = document.querySelector<HTMLElement>('[aria-label="Effort"]')!;
+    await click([...flyout.querySelectorAll("button")].find((button) => button.textContent?.includes("Low")));
+    await enterPrompt("a");
+    expect(requests.filter(({ command }) => command === "session_set_effort").map(({ args }) => args?.effort)).toEqual(["high", "low"]);
+  } finally { projectDefaults = null; }
+});
+
+test("[ADR-0052.D1] unsent session text survives opening and leaving a draft", async () => {
+  await mount();
+  await enterPrompt("Existing session text");
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  await click(container.querySelector('button[title="Session 1"]'));
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Existing session text");
+});
+
+test("[ADR-0052.D1] failed draft text survives settings navigation and can be retried", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Preserve this draft");
+  await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("Settings")));
+  await click(container.querySelector('button[aria-label="Close settings"]'));
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Preserve this draft");
+  expect(container.textContent).toContain("Could not create session");
+  createSessionGate = null;
+  await enterPrompt("Preserve this draft!");
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(2);
+});
+
+test("[ADR-0052.D1] failed drafts from different projects retain their own text", async () => {
+  includeSecondProject = true;
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  const newSessions = () => [...container.querySelectorAll("button")].filter((button) => button.textContent?.trim() === "New session");
+  await click(newSessions()[0]);
+  await enterPrompt("Project one text");
+  await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
+  createSessionGate = Promise.withResolvers<unknown>();
+  await click(newSessions()[1]);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  await enterPrompt("Project two text");
+  await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
+  await click(newSessions()[0]);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Project one text");
+  await click(newSessions()[1]);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Project two text");
+});
+
+test("[ADR-0052.D1] creation completed after navigation preserves text in the new session", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Do not lose this");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await enterPrompt("Other session text");
+  await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
+  expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Other session text");
+  await click(container.querySelector('button[title="New session"]'));
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Do not lose this");
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+});
+
+test("[ADR-0052.D1] creation failing after navigation retains the originating draft for retry", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Recover after failure");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
+  expect(container.textContent).not.toContain("Could not create session");
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Recover after failure");
+  expect(container.textContent).toContain("Could not create session");
+  createSessionGate = null;
+  await enterPrompt("Recover after failure!");
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(2);
+});
+
+test("[ADR-0052.D1] reopening an in-flight draft reuses its creation and text", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Resume pending draft");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Resume pending draft");
+  await enterPrompt("Resume pending draft!");
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+  await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Resume pending draft!");
+});
+
+test("[ADR-0052.D1] a picker choice before typing is displayed and applied when the draft is created", async () => {
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await click(container.querySelector('button[aria-haspopup="dialog"]'));
+  await click([...container.querySelectorAll('[role="option"]')].find((element) => element.textContent?.includes("Model A")));
+  expect(container.querySelector('button[aria-haspopup="dialog"]')?.textContent).toContain("Model A");
+  expect(calls).not.toContain("session_create");
+  await enterPrompt("a");
+  expect(requests.find(({ command }) => command === "session_set_model")?.args).toEqual({ sessionId: 3, modelId: "model-a" });
+});
+
+test("[ADR-0052.D1] a picker choice made during creation is applied to the created session", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("a");
+  await click(container.querySelector('button[aria-haspopup="dialog"]'));
+  await click([...container.querySelectorAll('[role="option"]')].find((element) => element.textContent?.includes("Model A")));
+  await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+  expect(requests.find(({ command }) => command === "session_set_model")?.args).toEqual({ sessionId: 3, modelId: "model-a" });
+  expect(container.querySelector('button[aria-haspopup="dialog"]')?.textContent).toContain("Model A");
+});
+
+test("[ADR-0052.D1] opening and reopening a draft creates nothing until the first character", async () => {
+  await mount();
+  const newSession = [...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session"));
+  await click(newSession);
+  await click(newSession);
+  expect(calls).not.toContain("session_create");
+  expect(container.querySelector('button[title="New session"]')).toBeNull();
+  await enterPrompt(" ");
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe(" ");
+});
+
+test("[ADR-0052.D1] input and send share one creation and send the original prompt", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Build this");
+  await click(sendButton());
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+  await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+  expect(requests.find(({ command }) => command === "session_propose_plan")?.args?.sessionId).toBe(3);
+});
+
+test("[ADR-0052.D1] failed creation preserves text and the next edit retries", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Keep this");
+  await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
+  expect(container.textContent).toContain("Could not create session");
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Keep this");
+  createSessionGate = null;
+  await enterPrompt("Keep this!");
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(2);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Keep this!");
+});
+
+test("[ADR-0052.D1] leaving a failed draft does not show its error in another session", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Draft text");
+  await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
+  expect(container.textContent).toContain("Could not create session");
+  await click(container.querySelector('button[title="Session 2"]'));
+  expect(container.textContent).not.toContain("Could not create session");
+});
+
+test("[ADR-0052.D1] send retries a failed creation without losing the prompt", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Retry this prompt");
+  await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
+  createSessionGate = null;
+  await click(sendButton());
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(2);
+  expect(requests.find(({ command }) => command === "session_propose_plan")?.args?.sessionId).toBe(3);
+});
+
+test("[ADR-0052.D1] settings discards an empty draft", async () => {
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("Settings")));
+  await click(container.querySelector('button[aria-label="Close settings"]'));
+  expect(calls).not.toContain("session_create");
+  expect(container.textContent).toContain("No session selected");
+});
+
+test("[ADR-0052.D1] leaving an empty draft does not create or restore it", async () => {
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await click(container.querySelector('button[title="Session 2"]'));
+  expect(calls).not.toContain("session_create");
+  expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
+});
+
+test("[ADR-0052.D1] a late creation cannot navigate away from another session", async () => {
+  createSessionGate = Promise.withResolvers<unknown>();
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await enterPrompt("Create then leave");
+  await click(container.querySelector('button[title="Session 2"]'));
+  await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
+  expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
+});
+
+test("[ADR-0052.D1] palette New session reuses the current unsaved draft", async () => {
+  await mount();
+  await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+  await click(container.querySelector('button[aria-label="Search sessions"]'));
+  const action = [...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent?.includes("New session"));
+  await click(action);
+  expect(calls).not.toContain("session_create");
+  await enterPrompt("a");
+  expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+});
+
+test("[ADR-0052.D1] GitHub Use as prompt sends from an unsaved draft", async () => {
+  ghStatus = { installed: true, authenticated: true, username: "octocat", message: null };
+  ghIssues = [{ number: 42, title: "Draft issue", state: "OPEN", url: "https://github.com/org/repo/issues/42", createdAt: "2026-01-01", author: "alice" }];
+  ghIssueDetail = { number: 42, title: "Draft issue", body: "Issue details", state: "OPEN", author: "alice", labels: [], assignees: [], milestone: null, comments: [], createdAt: "2026-01-01", url: "https://github.com/org/repo/issues/42" };
+  localStorage.setItem("bentobox.rightCollapsed", "false");
+  try {
+    await mount();
+    await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await act(async () => { await flush(); });
+    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await act(async () => { await flush(); });
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Draft issue")));
+    await act(async () => { await flush(); });
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Use as prompt")));
+    expect(calls).not.toContain("session_create");
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toContain("Draft issue");
+    await click(sendButton());
+    expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
+    expect(requests.find(({ command }) => command === "session_propose_plan")?.args?.sessionId).toBe(3);
+  } finally { localStorage.removeItem("bentobox.rightCollapsed"); }
+});
 
 for (const outcome of ["success", "failure", "navigated"] as const) {
   test(`[ADR-0047.D2] fork loads its new chat safely on ${outcome}`, async () => {
@@ -313,7 +638,7 @@ test("[ADR-0028.D1] plan loading follows the selected session and ignores stale 
 test("[ADR-0033.D4] closing settings returns focus to the session composer", async () => {
   await mount();
   for (const close of ["Back to session", "Close settings"]) {
-    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Settings ")));
+    await click(container.querySelector('button[aria-label="Settings"]'));
     const button = close === "Close settings" ? container.querySelector('button[aria-label="Close settings"]') : [...container.querySelectorAll("button")].find((item) => item.textContent === close);
     await click(button);
     expect(document.activeElement).toBe(container.querySelector('textarea[aria-label="Prompt"]'));
@@ -652,6 +977,8 @@ test("[ADR-0030.D4] a new session writes no effort when no default is saved", as
   await mount();
   const button = [...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session"));
   await click(button);
+  expect(calls).not.toContain("session_create");
+  await enterPrompt("a");
   expect(calls).toContain("session_create");
   expect(calls).not.toContain("session_set_effort");
 });
@@ -661,6 +988,7 @@ test("[ADR-0030.D4] a failed default effort still activates the new session and 
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await enterPrompt("a");
     expect(calls).toContain("session_set_effort");
     expect(container.textContent).toContain("Session created, but could not apply the default effort");
     expect(container.textContent).not.toContain("Could not create session");
@@ -673,6 +1001,7 @@ test("[ADR-0030.D4] a failed default team still activates the new session and re
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await enterPrompt("a");
     expect(calls).toContain("session_set_team");
     expect(container.textContent).toContain("Session created, but could not apply the default team");
     expect(container.textContent).not.toContain("Could not create session");
@@ -685,6 +1014,7 @@ test("[ADR-0030.D4] a new session uses the saved effort preference", async () =>
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await enterPrompt("a");
     expect(requests.find(({ command }) => command === "session_set_effort")?.args).toEqual({ sessionId: 3, effort: "high" });
   } finally { storedEffort = null; }
 });
@@ -695,6 +1025,7 @@ test("[ADR-0038.D3] PICK-11 new sessions honor explicit project worktree setting
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await enterPrompt("a");
     expect(requests.find(({ command }) => command === "session_create")?.args?.optInWorktree).toBe(false);
   } finally { projectDefaults = null; globalWorktree = false; }
 });
@@ -704,6 +1035,7 @@ test("[ADR-0038.D3] PICK-11 a project without settings inherits the global workt
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await enterPrompt("a");
     expect(requests.find(({ command }) => command === "session_create")?.args?.optInWorktree).toBe(true);
   } finally { globalWorktree = false; }
 });
@@ -713,6 +1045,7 @@ test("[ADR-0038.D3] PICK-11 a project can enable worktrees when the global defau
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await enterPrompt("a");
     expect(requests.find(({ command }) => command === "session_create")?.args?.optInWorktree).toBe(true);
   } finally { projectDefaults = null; }
 });
@@ -723,6 +1056,7 @@ test("[ADR-0038.D3] all failed default setters are reported without hiding the n
   try {
     await mount();
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
+    await enterPrompt("a");
     expect(requests.find(({ command }) => command === "session_set_effort")?.args?.effort).toBe("low");
     expect(container.textContent).toContain("default effort (Error: effort unsupported)");
     expect(container.textContent).toContain("default team (Error: team unavailable)");
@@ -1052,7 +1386,7 @@ test("[ADR-0036.D3] GitHub session creation aborts before session_create on pref
   }
 });
 
-test("[ADR-0036.D3] GitHub session creation is single-flight and surfaces busy error during concurrent creation", async () => {
+test("[ADR-0052.D1] GitHub session creation shares a draft creation already in flight", async () => {
   createSessionGate = Promise.withResolvers<unknown>();
   failSessionSetTeam = false;
   ghStatus = { installed: true, authenticated: true, username: "octocat", message: null };
@@ -1061,21 +1395,23 @@ test("[ADR-0036.D3] GitHub session creation is single-flight and surfaces busy e
   localStorage.setItem("bentobox.rightCollapsed", "false");
   try {
     await mount();
+    const newSessionBtn = [...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session"));
+    await click(newSessionBtn);
     await act(async () => { await flush(); });
     await click(container.querySelector('button[aria-label="New GitHub tab"]'));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Single flight issue"));
     await click(issueBtn);
     await act(async () => { await flush(); });
-    const newSessionBtn = [...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session"));
-    await click(newSessionBtn);
+    await enterPrompt("Draft text");
     expect(calls.filter((c) => c === "session_create")).toHaveLength(1);
     const startBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Start session from this"));
     await click(startBtn);
     expect(calls.filter((c) => c === "session_create")).toHaveLength(1);
-    expect(container.textContent).toContain("A session is already being created");
+    expect(container.textContent).not.toContain("A session is already being created");
     await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; });
     expect(calls.filter((c) => c === "session_create")).toHaveLength(1);
+    expect(calls).toContain("session_propose_plan");
   } finally {
     localStorage.removeItem("bentobox.rightCollapsed");
   }

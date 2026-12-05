@@ -40,10 +40,8 @@ test("[ADR-0027.D2] collapsed rail shows project status and keeps navigation and
   const active = rail.querySelector<HTMLButtonElement>('button[aria-label="Open project Repo, running"]')!;
   expect(active.getAttribute("aria-current")).toBe("true");
   expect(active.textContent).toBe("R");
-  expect(active.querySelector(".rounded-full")).not.toBeNull();
-  expect(rail.querySelector('button[aria-label="Open project Quiet"] .rounded-full')).toBeNull();
-  await act(async () => rail.querySelector<HTMLButtonElement>('button[aria-label="Manage teams"]')!.click());
-  expect(container.querySelector('section[aria-label="Teams"]')).not.toBeNull();
+  expect(active.parentElement?.querySelector('[aria-label="running"] .rounded-full')).not.toBeNull();
+  expect(rail.querySelector('button[aria-label="Open project Quiet"]')?.parentElement?.querySelector('[role="img"]')).toBeNull();
   await act(async () => rail.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click());
   expect(window.location.hash).toBe("#harnesses");
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')!.click());
@@ -61,18 +59,19 @@ test("[ADR-0027.D2] rail handles empty projects and ignores archived session sta
   // React DOM and Radix must load only after the browser test globals are registered.
   const { createRoot } = await import("react-dom/client");
   const { CollapsedSidebarRail } = await import("./Shell");
+  const { TooltipProvider } = await import("../ui/tooltip");
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   const actions: string[] = [];
-  const props = { projects: [], sessionsByProject: {}, unassignedSessions: [], activeSessionId: null, onOpenProject: () => {}, onSelectSession: () => {}, onSearch: () => actions.push("search"), onTeams: () => actions.push("teams"), onSettings: () => actions.push("settings") };
-  await act(async () => root.render(<CollapsedSidebarRail {...props} />));
-  expect(container.querySelectorAll("button")).toHaveLength(3);
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Manage teams"]')!.click());
-  expect(actions).toEqual(["teams"]);
+  const props = { projects: [], sessionsByProject: {}, unassignedSessions: [], activeSessionId: null, onOpenProject: () => {}, onSelectSession: () => {}, onSearch: () => actions.push("search") };
+  await act(async () => root.render(<TooltipProvider><CollapsedSidebarRail {...props} /></TooltipProvider>));
+  expect(container.querySelectorAll("button")).toHaveLength(1);
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Search sessions"]')!.click());
+  expect(actions).toEqual(["search"]);
   const project = { id: 1, name: "Repo", rootPath: "/repo", isGit: true, createdAt: "" };
   const session = { id: 1, title: "Archived", phase: null, lastActivityAt: "", state: "active" as const, taskStatuses: ["failed"], archived: true };
-  await act(async () => root.render(<CollapsedSidebarRail {...props} projects={[project]} sessionsByProject={{ 1: [session] }} />));
-  expect(container.querySelector('button[aria-label="Open project Repo"] .rounded-full')).toBeNull();
+  await act(async () => root.render(<TooltipProvider><CollapsedSidebarRail {...props} projects={[project]} sessionsByProject={{ 1: [session] }} /></TooltipProvider>));
+  expect(container.querySelector('button[aria-label="Open project Repo"]')?.parentElement?.querySelector('[role="img"]')).toBeNull();
   await act(async () => root.unmount());
   container.remove();
 });
@@ -80,6 +79,7 @@ test("[ADR-0027.D2] collapsed rail renders unassigned sessions with status indic
   // React DOM and Radix must load only after browser test globals are registered.
   const { createRoot } = await import("react-dom/client");
   const { CollapsedSidebarRail } = await import("./Shell");
+  const { TooltipProvider } = await import("../ui/tooltip");
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   const selected: number[] = [];
@@ -100,20 +100,20 @@ test("[ADR-0027.D2] collapsed rail renders unassigned sessions with status indic
     onTeams: () => {},
     onSettings: () => {},
   };
-  await act(async () => root.render(<CollapsedSidebarRail {...props} />));
+  await act(async () => root.render(<TooltipProvider><CollapsedSidebarRail {...props} /></TooltipProvider>));
   const failedBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open unassigned session Failed bugfix, failed"]')!;
   expect(failedBtn).not.toBeNull();
   expect(failedBtn.getAttribute("aria-current")).toBe("true");
-  expect(failedBtn.querySelector(".bg-danger")).not.toBeNull();
+  expect(failedBtn.parentElement?.querySelector('[aria-label="failed"] .bg-danger')).not.toBeNull();
 
   const reviewBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open unassigned session Needs review, needs-approval"]')!;
   expect(reviewBtn).not.toBeNull();
   expect(reviewBtn.getAttribute("aria-current")).toBeNull();
-  expect(reviewBtn.querySelector(".bg-warning")).not.toBeNull();
+  expect(reviewBtn.parentElement?.querySelector('[aria-label="needs-approval"] .bg-warning')).not.toBeNull();
 
   const doneBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open unassigned session Done task, done"]')!;
   expect(doneBtn).not.toBeNull();
-  expect(doneBtn.querySelector(".bg-success")).not.toBeNull();
+  expect(doneBtn.parentElement?.querySelector('[aria-label="done"] .bg-success')).not.toBeNull();
 
   expect(container.querySelector('button[aria-label^="Open unassigned session Archived item"]')).toBeNull();
 

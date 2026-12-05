@@ -25,6 +25,7 @@ export interface ComposerPickerProps {
   live?: boolean;
   onProbe: (id: string, refresh?: boolean) => void;
   onSelect: (harness: string, model: ModelTarget, effort: string | null) => void;
+  onFavoriteSelect?: (harness: string, model: ModelTarget, effort: string | null) => void;
   onEffort: (harness: string, model: ModelTarget, effort: string | null) => void;
   onSettings: () => void;
   openPickerSignal?: number;
@@ -86,7 +87,7 @@ export function ComposerPicker(props: ComposerPickerProps) {
     const liveCatalog = catalog && row.harness === props.selectedHarness && props.liveEffort !== undefined ? { ...catalog, effort: props.liveEffort } : catalog;
     if (row.favorite) {
       const target = favoriteTarget(row.favorite, liveCatalog);
-      props.onSelect(row.harness, target.kind === "agent-default" || target.model === null ? { kind: "agent-default" } : target.model, target.effort);
+      (props.onFavoriteSelect ?? props.onSelect)(row.harness, target.kind === "agent-default" || target.model === null ? { kind: "agent-default" } : target.model, target.effort);
     } else {
       const sameModel = row.harness === props.selectedHarness && row.model === props.model;
       const requestedEffort = sameModel ? props.effort : (row.model && modelEfforts[row.harness]?.[row.model]) || (row.harness === props.selectedHarness ? props.effort : defaultEfforts[row.harness]) || null;

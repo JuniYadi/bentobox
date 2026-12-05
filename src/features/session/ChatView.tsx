@@ -33,8 +33,11 @@ import { defaultShortcuts, formatShortcut, isMacPlatform } from "../../component
 export const RoutingContext = createContext<{ teams: Team[]; catalogs: Record<string, ModelCatalog | "loading" | "error">; error: string | null; ensureCatalog?: (harnessId: string) => void; onSelectTeam?: (id: string | null) => void }>({ teams: [], catalogs: {}, error: null });
 /** @adr ADR-0018.D1 */
 /** @adr ADR-0040.D2 */
+/** @adr ADR-0052.D1 */
 export interface ChatProps {
   session: Session | null;
+  draft?: boolean;
+  draftSelection?: { model: ModelTarget; effort: string | null } | null;
   plan: Plan | null;
   busy: boolean;
   onApprove: (revision: number) => void;
@@ -51,7 +54,7 @@ export interface ChatProps {
   planLoading?: boolean;
   harnesses?: DetectedHarness[];
   selectedHarness?: string | null;
-  onSelectPicker?: (harnessId: string, modelId: ModelTarget, effort: string | null) => void;
+  onSelectPicker?: (harnessId: string, modelId: ModelTarget, effort: string | null, effortExplicit?: boolean) => void;
   onProbePicker?: (harnessId: string, refresh?: boolean) => void;
   onPickerSettings?: () => void;
   openPickerSignal?: number;
@@ -204,6 +207,8 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
 /** @adr ADR-0050.D1 */
 export function Chat({
   session,
+  draft: isDraft = false,
+  draftSelection,
   plan,
   busy,
   onApprove,
@@ -402,7 +407,7 @@ export function Chat({
   const currentSendState = showingPlan && !approvedRoute
     ? { enabled: !!prompt.trim() && !busy && !revisionBusy, reason: null }
     : sendState({ text: prompt, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) || parsePlanCommand(prompt) !== null ? "route" : null), plan });
-  const sendDisabled = busy || planLoading || !currentSendState.enabled || !session;
+  const sendDisabled = busy || planLoading || !currentSendState.enabled || (!session && !isDraft);
   const send = showingPlan && !approvedRoute && parsePlanCommand(prompt) === null ? () => void reviseFromComposer() : onSend;
   const tasks = primaryTasks(plan);
   const subAgents = plan?.tasks.filter(isSubAgent) ?? [];
@@ -580,7 +585,7 @@ export function Chat({
 
   const pickerState = modelPickerState(modelCatalog);
   const isRunActive = Boolean(task && (task.status === "running" || task.status === "review"));
-  const activeModelId = isRunActive && liveModelId !== undefined ? liveModelId : (session?.model ?? null);
+  const activeModelId = isRunActive && liveModelId !== undefined ? liveModelId : (session?.model ?? (typeof draftSelection?.model === "string" ? draftSelection.model : null));
   const availableModels = isRunActive ? liveModels ?? [] : pickerState.models;
   const liveCatalog: ModelCatalog | null = isRunActive && liveModels !== null ? { status: liveModels.length ? "ready" : "unadvertised", note: null, currentModel: liveModelId ?? null, models: liveModels, effort: liveEffort ?? null } : null;
   const selectedPickerCatalog = liveCatalog ?? (modelCatalog && typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog);
@@ -654,7 +659,7 @@ export function Chat({
           </div>
         )}
 
-        {!session ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : <>
+        {!session && !isDraft ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : !session ? null : <>
           {planLoading && !plan && <div role="status" aria-busy="true" aria-label="Loading plan" className="space-y-3 rounded-lg border border-border p-3"><Skeleton className="h-5 w-1/3" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>}
           {showsPlanCard(plan) && plan && <PlanCard key={plan.session_id} plan={plan} busy={busy || revisionBusy} error={revisionError ?? defaultsError ?? undefined} onApprove={onApprove} onDismiss={onDismiss} onPlanChange={(updated) => { if (activeSessionRef.current === updated.session_id) onPlanChange?.(updated); }} onRevisionBusyChange={setRevisionBusy} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} onProbeCatalog={onProbePicker} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
           {eventsError && <p role="alert">{eventsError}</p>}
@@ -855,7 +860,7 @@ export function Chat({
           </p>
         )}
         <div className="flex flex-wrap items-center gap-2 p-2">
-          <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort)} onSettings={() => onPickerSettings?.()} />
+          <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? draftSelection?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onFavoriteSelect={isDraft ? (id, model, effort) => onSelectPicker?.(id, model, effort, true) : undefined} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort, true)} onSettings={() => onPickerSettings?.()} />
           {task && task.status === "running" && modes.length > 1 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

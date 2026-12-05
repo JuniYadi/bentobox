@@ -31,10 +31,11 @@ describe("[ADR-0016.D2] project session tree", () => {
   test("renders status tokens on frame-sized glyphs", () => {
     const items = [session, { ...session, id: 8, phase: null, taskStatuses: ["failed"] }, { ...session, id: 9, phase: null, taskStatuses: ["running"] }, { ...session, id: 10, phase: null }, { ...session, id: 11, state: "closed" as const }];
     const html = renderToStaticMarkup(<TooltipProvider><SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: items }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onCreateSession={() => {}} /></SidebarProvider></TooltipProvider>);
-    expect(html).toContain('aria-label="needs-approval" class="size-2 rounded-full bg-current text-warning"');
-    expect(html).toContain('aria-label="failed" class="size-2 rounded-full bg-current text-danger"');
-    expect(html).toContain('aria-label="running" class="size-2 rounded-full bg-current text-muted-foreground"');
-    expect(html).toContain('aria-label="idle" class="size-2 rounded-full border border-current text-muted-foreground"');
+    for (const label of ["needs-approval", "failed", "running", "idle"]) expect(html).toContain(`aria-label="${label}"`);
+    expect(html).toContain('class="size-2 rounded-full bg-current text-warning"');
+    expect(html).toContain('class="size-2 rounded-full bg-current text-danger"');
+    expect(html).toContain('class="size-2 rounded-full bg-current text-muted-foreground"');
+    expect(html).toContain('class="size-2 rounded-full border border-current text-muted-foreground"');
     expect(html).toContain('aria-label="done"');
     expect(html).toContain("text-success");
   });
@@ -59,8 +60,8 @@ describe("[ADR-0019.D1] native project picker", () => {
 describe("[ADR-0019.D2] non-git project warning", () => {
   test("flags only non-git projects", () => {
     const html = renderToStaticMarkup(<TooltipProvider><SidebarProvider><ProjectTree projects={[{ ...project, isGit: false }]} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onCreateSession={() => {}} /></SidebarProvider></TooltipProvider>);
-    expect(html).toContain('title="Not a git repository: worktree isolation is unavailable"');
+    expect(html).toContain('aria-label="Not a git repository. Worktree isolation is unavailable for this project."');
     const gitHtml = renderToStaticMarkup(<TooltipProvider><SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onCreateSession={() => {}} /></SidebarProvider></TooltipProvider>);
-    expect(gitHtml).not.toContain("Not a git repository: worktree isolation is unavailable");
+    expect(gitHtml).not.toContain("Not a git repository. Worktree isolation is unavailable for this project.");
   });
 });
