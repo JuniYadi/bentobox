@@ -2,6 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 GlobalRegistrator.register({ url: "http://localhost/" });
 import { afterAll, expect, test } from "bun:test";
 import { act } from "react";
+import { promptElement, setPrompt } from "../../test-utils/prompt";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 afterAll(() => GlobalRegistrator.unregister());
@@ -41,7 +42,7 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   sidebar.style.setProperty("--sidebar-width-icon", "3rem");
   expect(container.textContent).toContain("Search sessions Ctrl+Shift+F");
   await act(async () => window.dispatchEvent(new CustomEvent("bentobox-shortcuts", { detail: {} })));
-  const prompt = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  const prompt = promptElement(container)!;
   await act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB", key: "b", metaKey: true, ctrlKey: true, bubbles: true })));
   expect(window.localStorage.getItem("bentobox.leftCollapsed")).toBe("true");
   expect(container.querySelector('button[aria-label="Expand sidebar Ctrl+B"]')).not.toBeNull();
@@ -76,10 +77,9 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   expect(window.localStorage.getItem("bentobox.rightCollapsed")).not.toBe(toggledRight);
   input.remove();
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')!.click());
-  await act(async () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyN", key: "n", ctrlKey: true, bubbles: true })));
+  await act(async () => promptElement(container)!.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyN", key: "n", ctrlKey: true, bubbles: true })));
   expect(created).toBe(0);
-  const draftPrompt = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
-  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(draftPrompt, "a"); draftPrompt.dispatchEvent(new Event("input", { bubbles: true })); });
+  await act(async () => { setPrompt(container, "a"); });
   expect(created).toBe(1);
   await act(async () => window.dispatchEvent(new CustomEvent("bentobox-shortcuts", { detail: { left: "Ctrl+Shift+KeyJ", right: "Alt+KeyR", search: "Ctrl+KeyF", settings: "Ctrl+Period", shortcuts: "Ctrl+Shift+Slash" } })));
   expect(container.querySelector('button[aria-label="Collapse sidebar Ctrl+Shift+J"]')).not.toBeNull();

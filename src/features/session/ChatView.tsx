@@ -6,7 +6,6 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { appendAttachments, attachmentFilters, attachmentLabel, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
 import { copyText, forkOrigin } from "./replies";
 import { Button } from "../../components/ui/button";
-import { Textarea } from "../../components/ui/textarea";
 import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
@@ -27,6 +26,7 @@ import { formatInlineRoute, parseInlineRoute, removeInlineRoute, type InlineRout
 import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
+import { PromptEditor, type PromptEditorHandle } from "../../components/markdown/PromptEditor";
 import { runnerRetry } from "../runner/api";
 import { projectSettingsGet, settingsGet, settingsSet, type ProjectSettings } from "../settings/api";
 import { defaultShortcuts, formatShortcut, isMacPlatform } from "../../components/layout/keyboard";
@@ -91,7 +91,7 @@ export interface ChatProps {
 
 function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { prompt: string; onPromptChange: (value: string) => void; onSend?: () => void; harnesses: DetectedHarness[]; plan: Plan | null }) {
   const routing = useContext(RoutingContext);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<PromptEditorHandle>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const prefix = caret === null ? null : /(?:^|\s)(@\S*)$/.exec(prompt.slice(0, caret));
@@ -106,7 +106,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
     const nextCaret = tokenStart + completion.length;
     onPromptChange(next);
     setCaret(completion.endsWith("/") ? nextCaret : null);
-    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(nextCaret, nextCaret); });
+    requestAnimationFrame(() => { editorRef.current?.focus(); editorRef.current?.setSelection(nextCaret); });
   }
   const candidates = [...prompt.matchAll(/@([^\s/:]+)\/[^\s]+|@team:([^\s]+)/g)];
   const knownHarnesses = harnesses.map((h) => h.capabilities.harness_id);
@@ -148,30 +148,25 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
             ))}
           </div>
         )}
-        <Textarea
-          ref={textareaRef}
-          aria-label="Prompt"
+        <PromptEditor
+          ref={editorRef}
+          ariaLabel="Prompt"
           value={prompt}
-          onChange={(event) => { onPromptChange(event.target.value); setCaret(event.target.selectionStart); setSuggestionIndex(0); }}
-          onSelect={(event) => { setCaret(event.currentTarget.selectionStart); setSuggestionIndex(0); }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-              if (suggestions.length > 0) {
-                event.preventDefault();
-                selectSuggestion(suggestions[suggestionIndex % suggestions.length].value);
-              } else if (onSend) {
-                event.preventDefault();
-                onSend();
-              }
-              return;
-            }
-            if (!suggestions.length) return;
-            if (event.key === "Escape") { event.preventDefault(); setCaret(null); }
-            else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setSuggestionIndex((index) => (index + (event.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length); }
-            else if (event.key === "Tab") { event.preventDefault(); selectSuggestion(suggestions[suggestionIndex % suggestions.length].value); }
-          }}
           placeholder={showsPlanCard(plan) ? PLAN_COMPOSER_PLACEHOLDER : "Describe the goal…"}
-          className="min-h-16 resize-none border-0 shadow-none focus-visible:ring-0"
+          onChange={(value, nextCaret) => { onPromptChange(value); setCaret(nextCaret); setSuggestionIndex(0); }}
+          onCaret={(nextCaret) => { setCaret(nextCaret); setSuggestionIndex(0); }}
+          onKey={(key) => {
+            if (key === "Enter") {
+              if (suggestions.length > 0) { selectSuggestion(suggestions[suggestionIndex % suggestions.length].value); return true; }
+              if (onSend) { onSend(); return true; }
+              return false;
+            }
+            if (!suggestions.length) return false;
+            if (key === "Escape") { setCaret(null); return true; }
+            if (key === "ArrowDown" || key === "ArrowUp") { setSuggestionIndex((index) => (index + (key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length); return true; }
+            if (key === "Tab") { selectSuggestion(suggestions[suggestionIndex % suggestions.length].value); return true; }
+            return false;
+          }}
         />
       </div>
       {routeChips.length > 0 && (
@@ -206,7 +201,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
 /** @adr ADR-0044.D1 */
 /** @adr ADR-0049.D1 */
 /** @adr ADR-0049.D3 */
-/** @adr ADR-0050.D1 */
+/** @adr ADR-0054.D1 */
 export function Chat({
   session,
   draft: isDraft = false,
@@ -263,7 +258,6 @@ export function Chat({
   const [showRail, setShowRail] = useState(false);
   const composerRef = useRef<HTMLFormElement>(null);
   const [draggingFiles, setDraggingFiles] = useState(false);
-  const [previewPrompt, setPreviewPrompt] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [forkState, setForkState] = useState<{ busy: string | null; error: string | null }>({ busy: null, error: null });
   const [copyResult, setCopyResult] = useState<{ id: number; ok: boolean } | null>(null);
@@ -848,13 +842,7 @@ export function Chat({
           <button type="button" className="underline" onClick={() => onStopAgents?.(runningAgents.map((item) => item.id))}>Stop</button>
         </div>}
         {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-b-lg bg-background/90 text-sm">Drop files to attach</div>}
-        <div className="flex gap-3 px-3 pt-2 text-xs">
-          <button type="button" aria-pressed={!previewPrompt} className={!previewPrompt ? "font-semibold text-foreground" : "text-muted-foreground"} onClick={() => setPreviewPrompt(false)}>Write</button>
-          <button type="button" aria-pressed={previewPrompt} className={previewPrompt ? "font-semibold text-foreground" : "text-muted-foreground"} onClick={() => setPreviewPrompt(true)}>Preview</button>
-        </div>
-        {previewPrompt
-          ? <div aria-label="Markdown preview" className="max-h-64 min-h-16 overflow-auto px-3 py-2 text-sm">{prompt.trim() ? <Markdown source={prompt} /> : <span className="text-muted-foreground">Nothing to preview.</span>}</div>
-          : <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />}
+        <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
         {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">
           <GitFork className="size-3 text-muted-foreground" aria-hidden="true" />
           <span className="text-muted-foreground">Based on</span>

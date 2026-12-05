@@ -194,10 +194,10 @@ export default function App() {
   useLayoutEffect(() => {
     if (view.kind === "main" && focusComposerOnReturn.current) {
       focusComposerOnReturn.current = false;
-      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus();
+      document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus();
     } else if (view.kind === "main" && focusWorktreeOnReturn.current) {
       focusWorktreeOnReturn.current = false;
-      (document.querySelector<HTMLButtonElement>("#worktree-button") ?? document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]'))?.focus();
+      (document.querySelector<HTMLButtonElement>("#worktree-button") ?? document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content'))?.focus();
     }
   }, [view.kind]);
   function openPickerSettings() {
@@ -818,7 +818,7 @@ export default function App() {
       await startDirectRun(session.id, tasks);
       try { await reloadProjects(); } catch (reason) { partial.push(`project refresh (${String(reason)})`); }
       if (activeSessionIdRef.current === session.id) setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
-      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus());
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus());
     } catch (reason) {
       if (createdSessionId !== null) void reloadProjects().catch(() => {});
       throw reason;
@@ -1190,7 +1190,7 @@ export default function App() {
           </RoutingContext.Provider>
           {view.kind !== "settings" && view.kind !== "worktree-diff" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           {view.kind === "agent" && <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : null}</div>}</>}
-          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
+          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
         </SidebarProvider>
         <StatusBar selectedSessionId={activeSessionId} />
         <UpdateDialog update={updates.available} open={updates.dialogOpen} installing={updates.installing} progress={updates.progress} error={updates.installError} onInstall={() => void updates.install()} onLater={updates.later} onSkip={updates.skip} />

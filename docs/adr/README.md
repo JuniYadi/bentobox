@@ -55,3 +55,4 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0050](./0050-markdown-composer-and-diff-highlighting.md) | Markdown composer preview and diff highlighting | Accepted |
 | [0052](./0052-sidebar.md) | Sidebar: draft sessions, warning tooltips, and the home for sidebar requests | Accepted |
 | [0053](./0053-chat-live-activity-and-stop.md) | Chat live agent activity and Stop controls | Accepted |
+| [0054](./0054-codemirror-live-preview-composer.md) | CodeMirror live-preview composer | Accepted |

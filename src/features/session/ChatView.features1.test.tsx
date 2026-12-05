@@ -52,7 +52,7 @@ test("[ADR-0034.D2] renders assistant and user text with Markdown formatting", a
 
   expect(container.querySelector("a")?.getAttribute("href")).toBe("https://example.com");
   expect(container.querySelector("pre code")?.textContent).toContain("const x = 42;");
-  expect(container.querySelector("script, img")).toBeNull();
+  expect(container.querySelector("article script, article img")).toBeNull();
 });
 
 test("[ADR-0034.D2] fenced code tokens have theme-aware syntax styles", async () => {

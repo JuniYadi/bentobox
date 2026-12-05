@@ -5,6 +5,7 @@ import type { Root } from "react-dom/client";
 import type AppType from "./App";
 import type { createRoot as CreateRootType } from "react-dom/client";
 import type { Plan } from "./features/session/types";
+import { promptElement, promptValue, setPrompt } from "./test-utils/prompt";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -120,8 +121,7 @@ async function click(element: Element | null | undefined) {
   await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
 async function enterPrompt(value: string) {
-  const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
-  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await act(async () => { setPrompt(container, value); });
 }
 function sendButton() { return container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!; }
 function taskTitles(): string[] { return [...container.querySelectorAll<HTMLInputElement>('input[aria-label="Task title"]')].map((input) => input.value); }
@@ -139,9 +139,9 @@ test("[ADR-0034.D1] a completed send clears only its originating session after n
   await click(container.querySelector('button[title="Session 2"]'));
   await enterPrompt("Unsent elsewhere");
   await act(async () => { gate.resolve(plannedTasks(1)); await gate.promise; await flush(); });
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Unsent elsewhere");
+  expect(promptValue(container)).toBe("Unsent elsewhere");
   await click(container.querySelector('button[title="Session 1"]'));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  expect(promptValue(container)).toBe("");
 });
 
 test("[ADR-0034.D1] completing an earlier send preserves newer composer text", async () => {
@@ -154,7 +154,7 @@ test("[ADR-0034.D1] completing an earlier send preserves newer composer text", a
   await click(container.querySelector('button[title="Session 1"]'));
   await enterPrompt("New unsent text");
   await act(async () => { gate.resolve(plannedTasks(1)); await gate.promise; await flush(); });
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("New unsent text");
+  expect(promptValue(container)).toBe("New unsent text");
 });
 
 test("[ADR-0034.D1] a completed plan submission clears its cached prompt after navigation", async () => {
@@ -165,7 +165,7 @@ test("[ADR-0034.D1] a completed plan submission clears its cached prompt after n
   await click(container.querySelector('button[title="Session 2"]'));
   await act(async () => { planGate!.resolve(plannedTasks(1)); await planGate!.promise; await flush(); });
   await click(container.querySelector('button[title="Session 1"]'));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  expect(promptValue(container)).toBe("");
 });
 
 test("[ADR-0052.D1] a model-only draft selection preserves the project's default effort", async () => {
@@ -220,9 +220,9 @@ test("[ADR-0052.D1] unsent session text survives opening and leaving a draft", a
   await mount();
   await enterPrompt("Existing session text");
   await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  expect(promptValue(container)).toBe("");
   await click(container.querySelector('button[title="Session 1"]'));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Existing session text");
+  expect(promptValue(container)).toBe("Existing session text");
 });
 
 test("[ADR-0052.D1] failed draft text survives settings navigation and can be retried", async () => {
@@ -234,7 +234,7 @@ test("[ADR-0052.D1] failed draft text survives settings navigation and can be re
   await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("Settings")));
   await click(container.querySelector('button[aria-label="Close settings"]'));
   await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Preserve this draft");
+  expect(promptValue(container)).toBe("Preserve this draft");
   expect(container.textContent).toContain("Could not create session");
   createSessionGate = null;
   await enterPrompt("Preserve this draft!");
@@ -251,13 +251,13 @@ test("[ADR-0052.D1] failed drafts from different projects retain their own text"
   await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
   createSessionGate = Promise.withResolvers<unknown>();
   await click(newSessions()[1]);
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  expect(promptValue(container)).toBe("");
   await enterPrompt("Project two text");
   await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
   await click(newSessions()[0]);
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Project one text");
+  expect(promptValue(container)).toBe("Project one text");
   await click(newSessions()[1]);
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Project two text");
+  expect(promptValue(container)).toBe("Project two text");
 });
 
 test("[ADR-0052.D1] creation completed after navigation preserves text in the new session", async () => {
@@ -269,9 +269,9 @@ test("[ADR-0052.D1] creation completed after navigation preserves text in the ne
   await enterPrompt("Other session text");
   await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
   expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Other session text");
+  expect(promptValue(container)).toBe("Other session text");
   await click(container.querySelector('button[title="New session"]'));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Do not lose this");
+  expect(promptValue(container)).toBe("Do not lose this");
   expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
 });
 
@@ -284,7 +284,7 @@ test("[ADR-0052.D1] creation failing after navigation retains the originating dr
   await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
   expect(container.textContent).not.toContain("Could not create session");
   await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Recover after failure");
+  expect(promptValue(container)).toBe("Recover after failure");
   expect(container.textContent).toContain("Could not create session");
   createSessionGate = null;
   await enterPrompt("Recover after failure!");
@@ -298,11 +298,11 @@ test("[ADR-0052.D1] reopening an in-flight draft reuses its creation and text", 
   await enterPrompt("Resume pending draft");
   await click(container.querySelector('button[title="Session 2"]'));
   await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Resume pending draft");
+  expect(promptValue(container)).toBe("Resume pending draft");
   await enterPrompt("Resume pending draft!");
   expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
   await act(async () => { createSessionGate!.resolve(null); await createSessionGate!.promise; await flush(); });
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Resume pending draft!");
+  expect(promptValue(container)).toBe("Resume pending draft!");
 });
 
 test("[ADR-0052.D1] a picker choice before typing is displayed and applied when the draft is created", async () => {
@@ -338,7 +338,7 @@ test("[ADR-0052.D1] opening and reopening a draft creates nothing until the firs
   expect(container.querySelector('button[title="New session"]')).toBeNull();
   await enterPrompt(" ");
   expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe(" ");
+  expect(promptValue(container)).toBe(" ");
 });
 
 test("[ADR-0052.D1] input and send share one creation and send the original prompt", async () => {
@@ -360,11 +360,11 @@ test("[ADR-0052.D1] failed creation preserves text and the next edit retries", a
   await enterPrompt("Keep this");
   await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
   expect(container.textContent).toContain("Could not create session");
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Keep this");
+  expect(promptValue(container)).toBe("Keep this");
   createSessionGate = null;
   await enterPrompt("Keep this!");
   expect(calls.filter((command) => command === "session_create")).toHaveLength(2);
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("Keep this!");
+  expect(promptValue(container)).toBe("Keep this!");
 });
 
 test("[ADR-0052.D1] leaving a failed draft does not show its error in another session", async () => {
@@ -443,7 +443,7 @@ test("[ADR-0052.D1] GitHub Use as prompt sends from an unsaved draft", async () 
     await act(async () => { await flush(); });
     await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Use as prompt")));
     expect(calls).not.toContain("session_create");
-    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toContain("Draft issue");
+    expect(promptValue(container)).toContain("Draft issue");
     await click(sendButton());
     expect(calls.filter((command) => command === "session_create")).toHaveLength(1);
     expect(requests.find(({ command }) => command === "session_propose_plan")?.args?.sessionId).toBe(3);
@@ -473,12 +473,12 @@ for (const outcome of ["success", "failure", "navigated"] as const) {
     if (outcome === "navigated") await click(container.querySelector('button[title="Session 2"]'));
     if (forkRefreshGate) await act(async () => { forkRefreshGate!.resolve(); await forkRefreshGate!.promise; });
     if (outcome === "success") {
-      expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')).not.toBeNull();
+      expect(promptElement(container)).not.toBeNull();
       expect(container.textContent).toContain("Session started from bentobox/fork-source");
       expect(container.querySelector("#chat")?.textContent).toContain("Fork session reply");
     } else if (outcome === "failure") {
       expect(container.textContent).toContain("new session could not be loaded");
-      expect(container.querySelector('textarea[aria-label="Prompt"]')).not.toBeNull();
+      expect(promptElement(container)).not.toBeNull();
     } else {
       expect(container.querySelector("#chat")?.textContent).toContain("Other session reply");
       expect(container.textContent).not.toContain("Session started from bentobox/fork-source");
@@ -488,7 +488,7 @@ for (const outcome of ["success", "failure", "navigated"] as const) {
 
 test("[ADR-0034.D1] shortcut help opens and toggles closed from the composer", async () => {
   await mount();
-  const prompt = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  const prompt = promptElement(container)!;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const toggle = async () => act(async () => {
     prompt.dispatchEvent(new KeyboardEvent("keydown", { code: "Slash", key: "/", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
@@ -641,7 +641,7 @@ test("[ADR-0033.D4] closing settings returns focus to the session composer", asy
     await click(container.querySelector('button[aria-label="Settings"]'));
     const button = close === "Close settings" ? container.querySelector('button[aria-label="Close settings"]') : [...container.querySelectorAll("button")].find((item) => item.textContent === close);
     await click(button);
-    expect(document.activeElement).toBe(container.querySelector('textarea[aria-label="Prompt"]'));
+    expect(document.activeElement).toBe(promptElement(container));
   }
 });
 
@@ -789,7 +789,7 @@ test("[ADR-0040.D2] /plan creates and reloads an orchestrated plan without direc
   await act(async () => { planGate!.resolve(plannedTasks(2)); await planGate!.promise; });
   expect(taskTitles()).toContain("Planned task 1");
   expect(taskTitles()).toContain("Planned task 2");
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("");
+  expect(promptValue(container)).toBe("");
   await click(container.querySelector('button[title="Session 2"]'));
   await click(container.querySelector('button[title="Session 1"]'));
   expect(taskTitles()).toContain("Planned task 2");
@@ -884,7 +884,7 @@ test("[ADR-0028.D1] successful planning preserves edits made while the request i
   await click(sendButton());
   await enterPrompt("Next idea");
   await act(async () => { planGate!.resolve(plannedTasks(2)); await planGate!.promise; });
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("Next idea");
+  expect(promptValue(container)).toBe("Next idea");
   expect(taskTitles()).toContain("Planned task 1");
 });
 
@@ -895,7 +895,7 @@ test("[ADR-0028.D1] planning failure retains the draft and permits retry", async
   await click(sendButton());
   await act(async () => { planGate!.reject(new Error("planning failed")); await planGate!.promise.catch(() => {}); });
   expect(container.textContent).toContain("Could not create plan: Error: planning failed");
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("/plan Build a feature");
+  expect(promptValue(container)).toBe("/plan Build a feature");
   expect(sendButton().disabled).toBe(false);
 });
 
@@ -912,7 +912,7 @@ test("[ADR-0028.D1] planning is single-flight and does not overwrite a new draft
   await enterPrompt("Another session draft");
   await act(async () => { planGate!.resolve(plannedTasks(2)); await planGate!.promise; });
   expect(taskTitles()).not.toContain("Planned task 1");
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("Another session draft");
+  expect(promptValue(container)).toBe("Another session draft");
   await click(container.querySelector('button[title="Session 1"]'));
   expect(taskTitles()).toContain("Planned task 1");
 });
@@ -962,9 +962,9 @@ test("[ADR-0026.D1] picker failure resynchronizes its original session after swi
 test("[ADR-0026.D1] a failed send cannot show an error in a newly selected session", async () => {
   sendGate = Promise.withResolvers<never>();
   await mount();
-  const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]');
+  const input = promptElement(container);
   expect(input).toBeTruthy();
-  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Investigate this"); input!.dispatchEvent(new Event("input", { bubbles: true })); });
+  await act(async () => { setPrompt(container, "Investigate this"); });
   await click(container.querySelector('button[aria-label="Send"]'));
   expect(calls).toContain("session_propose_plan");
   await click(container.querySelector('button[title="Session 2"]'));
@@ -1083,8 +1083,7 @@ test("[ADR-0028.D2] composer submits plan feedback with displayed revision", asy
   revisionPlan = true;
   try {
     await mount();
-    const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Add integration tests"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { setPrompt(container, "Add integration tests"); });
     await click(container.querySelector('button[aria-label="Send"]'));
     expect(requests.find((item) => item.command === "session_revise_plan")?.args).toMatchObject({ sessionId: 1, expectedRevision: 7, feedback: "Add integration tests" });
     expect(calls).not.toContain("session_propose_plan");
@@ -1124,11 +1123,11 @@ test("[ADR-0028.D1] concurrent actions across sessions preserve per-session sing
   expect(sendButton().disabled).toBe(true);
   expect(requests.filter(({ command }) => command === "session_plan_goal")).toHaveLength(2);
   await act(async () => { gate1.resolve(plannedTasks(2)); await gate1.promise; });
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("/plan Session 2 plan");
+  expect(promptValue(container)).toBe("/plan Session 2 plan");
   expect(sendButton().disabled).toBe(true);
   await act(async () => { gate2.resolve({ ...plannedTasks(3), session_id: 2 }); await gate2.promise; });
   expect([...container.querySelectorAll("button")].find((b) => b.textContent === "Run plan")?.disabled).toBe(false);
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("");
+  expect(promptValue(container)).toBe("");
   expect(taskTitles()).toContain("Planned task 3");
   await click(container.querySelector('button[title="Session 1"]'));
   expect([...container.querySelectorAll("button")].find((b) => b.textContent === "Run plan")?.disabled).toBe(false);
@@ -1150,9 +1149,9 @@ test("[ADR-0034.D1] failed send in one session does not leak error or mutate dra
   await click(container.querySelector('button[aria-label="Send"]'));
   await act(async () => { sendGate1.reject(new Error("runner timeout on session 1")); await sendGate1.promise.catch(() => {}); });
   expect(container.textContent).not.toContain("runner timeout on session 1");
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("Investigate issue 2");
+  expect(promptValue(container)).toBe("Investigate issue 2");
   await act(async () => { sendGate2.resolve({ session_id: 2, revision: 1, phase: "Plan", approved: false, estimated_tokens: null, tasks_started: false, tasks: [] }); await sendGate2.promise; });
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("");
+  expect(promptValue(container)).toBe("");
   expect(container.textContent).not.toContain("runner timeout on session 1");
 });
 
@@ -1194,7 +1193,7 @@ test("[ADR-0012.D3] routing during a running main task spawns a sub-agent withou
   expect(calls).not.toContain("runner_send");
   expect(calls).not.toContain("runner_stop");
   expect(calls).not.toContain("session_propose_plan");
-  expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')?.value).toBe("");
+  expect(promptValue(container)).toBe("");
   // [ADR-0049.D2] the frontend no longer reads chat history to spawn a sub-agent; the backend writes the brief.
   failHistory = true;
   await enterPrompt("@codex/model-a Another question");
