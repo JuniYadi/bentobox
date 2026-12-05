@@ -6,6 +6,7 @@ import { listGitHubPullRequests, openGitHubUrl } from "../github/api";
 import { getRepoBranch, listSessionWorktrees } from "../workspace/api";
 import { copyText, lastAgentReply } from "./replies";
 import type { PlanTask } from "./types";
+import { changeTotals, changedFiles, formatLines } from "./changes";
 
 /** @adr ADR-0044.D1 */
 export function agentElapsed(events: DbEvent[], tasks: PlanTask[], now: number): string {
@@ -24,6 +25,21 @@ const BRANCH_REFRESH_MS = 30_000;
 /** An agent is active while it runs or waits to run; everything else leaves the rail. @adr ADR-0046.D1 */
 export function activeAgents(tasks: PlanTask[] | undefined, started: boolean): PlanTask[] {
   return started ? (tasks ?? []).filter((task) => task.status === "running" || task.status === "queued") : [];
+}
+
+/** An agent that left the rail's active list while the chat was open: kept visible until dismissed. @adr ADR-0053.D2 */
+export function recentAgents(tasks: PlanTask[] | undefined, seenActive: ReadonlySet<string>, dismissed: ReadonlySet<string>): PlanTask[] {
+  return (tasks ?? []).filter((task) => seenActive.has(task.id) && !dismissed.has(task.id) && task.status !== "running" && task.status !== "queued");
+}
+
+const RECENT_LABEL: Partial<Record<PlanTask["status"], string>> = { completed: "DONE", cancelled: "STOPPED", failed: "FAILED", review: "REVIEW" };
+const RECENT_FILES = 5;
+
+/** The files an agent changed in its latest turn (events after its last user message). */
+function turnChanges(events: DbEvent[], task: PlanTask) {
+  const own = taskEvents(events, task);
+  const lastUser = own.filter((event) => event.kind === "user_message").reduce((max, event) => Math.max(max, event.id), 0);
+  return changedFiles(own, lastUser);
 }
 
 interface BranchInfo { branches: Record<string, string>; fallback: string | null; prs: Record<string, { number: number; url: string }> }
@@ -55,8 +71,10 @@ export function useAgentBranches(repoPath: string | undefined, sessionId: number
 }
 
 /** The floating list of agents that are running or queued right now; finished and stopped agents are hidden. @adr ADR-0046.D1 */
-export function AgentRail({ active, events, now, repoPath, sessionId, onOpenAgent, onStop, onFork, onCopyReply }: {
+export function AgentRail({ active, events, now, repoPath, sessionId, onOpenAgent, onStop, onFork, onCopyReply, recent = [], onDismiss }: {
   active: PlanTask[];
+  recent?: PlanTask[];
+  onDismiss?: (id: string) => void;
   events: DbEvent[];
   now: number;
   repoPath?: string;
@@ -68,9 +86,19 @@ export function AgentRail({ active, events, now, repoPath, sessionId, onOpenAgen
 }) {
   const { branches, fallback, prs } = useAgentBranches(repoPath, sessionId, active.length > 0);
   const [copyResult, setCopyResult] = useState<{ id: string; ok: boolean } | null>(null);
-  if (active.length === 0) return null;
+  if (active.length === 0 && recent.length === 0) return null;
+  const changesFor = (task: PlanTask) => {
+    const files = turnChanges(events, task);
+    if (files.length === 0) return null;
+    const totals = changeTotals(files);
+    return <div data-feature="CHAT2-14" className="mt-1 pl-4 text-meta text-muted-foreground">
+      <div className="flex justify-between"><span>Changes ({files.length})</span><span>{formatLines(totals.additions, totals.deletions)}</span></div>
+      <ul>{files.slice(0, RECENT_FILES).map((file) => <li key={file.path} className="flex justify-between gap-2 font-mono"><span className="truncate" title={file.path}>{file.path.split("/").pop()}</span><span className="shrink-0">{formatLines(file.additions, file.deletions)}</span></li>)}</ul>
+      {files.length > RECENT_FILES && <div>+{files.length - RECENT_FILES} more</div>}
+    </div>;
+  };
   return <aside aria-label="Agents" data-feature="CHAT-RAIL" className="m-3 ml-0 w-[296px] shrink-0 self-start max-h-[40%] flex flex-col rounded-lg border bg-surface">
-    <div className="border-b px-3 py-2 text-xs font-medium">Active agents · {active.length}</div>
+    <div className="border-b px-3 py-2 text-xs font-medium">{active.length > 0 ? `Active agents · ${active.length}` : `Agents · ${recent.length} recent`}</div>
     <ul className="min-h-0 overflow-y-auto p-1.5">
       {active.map((task) => {
         const branch = branches[task.id] ?? (task.worktree ? null : fallback);
@@ -92,12 +120,29 @@ export function AgentRail({ active, events, now, repoPath, sessionId, onOpenAgen
             {branch && <><span aria-hidden="true">·</span><span className="min-w-0 truncate font-mono" title={branch} aria-label={`Branch ${branch}`}>{branch}</span></>}
             {pr && <a href={pr.url} className="ml-auto shrink-0 underline" onClick={(event) => { event.preventDefault(); void openGitHubUrl(pr.url); }}>PR #{pr.number}</a>}
           </div>
+          {changesFor(task)}
           {(reply || onFork) && <div className="mt-1 flex items-center gap-1 pl-4 text-meta">
             {reply && <button type="button" aria-label={copyResult?.id === task.id && !copyResult.ok ? `Copy unavailable for ${task.title}` : `Copy reply from ${task.title}`} title={copyResult?.id === task.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} className="inline-flex items-center gap-1 rounded border px-1.5 hover:bg-surface" onClick={async () => { const ok = await (onCopyReply ?? copyText)(reply); setCopyResult({ id: task.id, ok }); }}>{copyResult?.id === task.id && copyResult.ok ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}{copyResult?.id === task.id ? (copyResult.ok ? "Copied" : "Copy unavailable") : "Copy"}</button>}
             {onFork && <button type="button" aria-label={`New session from ${branch ?? "this agent"}`} title={branch ? `New session from ${branch}` : "New session from this agent's branch"} disabled={!branch} className="inline-flex items-center gap-1 rounded border px-1.5 hover:bg-surface disabled:opacity-50" onClick={() => onFork(task.id)}><GitFork className="size-3" aria-hidden="true" />New session</button>}
           </div>}
         </li>;
       })}
+      {recent.map((task) => <li key={task.id} data-recent="true" className="rounded-md px-2 py-1.5 hover:bg-surface-elevated">
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${task.status === "completed" ? "bg-success" : task.status === "failed" ? "bg-destructive" : "bg-warning"}`} />
+          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onOpenAgent(task.id)}>
+            <span className="block truncate text-xs font-medium">{task.title}</span>
+            <span className="block truncate text-meta text-muted-foreground">{task.harness}{task.model ? `/${task.model}` : ""}</span>
+          </button>
+          <button type="button" aria-label={`Dismiss ${task.title}`} className="rounded border px-1.5 text-meta" onClick={() => onDismiss?.(task.id)}>×</button>
+        </div>
+        <div className="mt-1 flex items-center gap-1.5 pl-4 text-meta text-muted-foreground">
+          <span className="rounded border px-1 font-mono">{RECENT_LABEL[task.status] ?? task.status.toUpperCase()}</span>
+          <span aria-hidden="true">·</span>
+          <time>{agentElapsed(events, [task], now)}</time>
+        </div>
+        {changesFor(task)}
+      </li>)}
     </ul>
   </aside>;
 }
