@@ -15,6 +15,13 @@ decisions:
     protected: false
     use_cases: ["TREE-2"]
     supersedes: []
+  D6:
+    title: Unsaved session drafts accept picker and dropped attachments without creating a session; attachments survive draft materialization and navigation while validation is pending
+    state: accepted
+    paths: ["src/App.tsx", "src/features/session/ChatView.tsx", "src/features/session/attachments.ts", "src/features/session/api.ts"]
+    protected: false
+    use_cases: ["TREE-3"]
+    supersedes: []
   D4:
     title: The sidebar footer keeps the team list as compact rows under a Teams header, and moves the actions below it as one bar: a labeled Settings button on the left, and Help and Collapse icon buttons on the right
     state: accepted
@@ -68,6 +75,8 @@ Rules:
 - If creation fails, the typed text stays in the composer, an error is shown, and the next keystroke or send retries.
 
 This narrows ADR-0027.D1 `TREE-3`: "initiates a session" becomes "opens a draft that becomes a session on first input".
+
+D6: An unsaved draft accepts attachments through the native file picker and drag-and-drop before any text is entered. The composer retains accepted attachments as draft state without creating a session; picking or dropping files does not count as typing or sending. Reuse ADR-0048.D1 for attachment validation and ADR-0048.D2 for removable chips and composing attachment marker lines only on send. If typing or sending materializes the draft as a session, its attachments remain attached to that same draft/session. If navigation or project switching occurs while attachment validation is pending, the pending operation must not lose the draft's attachments: preserve them with the draft or resulting session rather than dropping them. This decision extends TREE-3; it does not change D1's session-creation triggers.
 
 D2: A warning or status mark in the sidebar (the "not a git repository" triangle today, any later one) must:
 

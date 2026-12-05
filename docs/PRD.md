@@ -164,7 +164,7 @@ Spec: [`docs/design/project-tree-shadcn.md`](design/project-tree-shadcn.md)
 |---|---|---|---|
 | TREE-1 | Browse projects and sessions | ADR-0027.D1, ADR-0052.D3 | project_tree and sessionGlyph (src/features/project/api.ts); runner:event (src/features/runner/api.ts) |
 | TREE-2 | Add a project and understand sidebar status warnings | ADR-0027.D1, ADR-0052.D2, ADR-0052.D3 | addProjectFromPicker and projectAdd (src/features/project/api.ts) |
-| TREE-3 | Open a new session draft; create the session on first input or send | ADR-0027.D1, ADR-0052.D1, ADR-0052.D3 | createSession (src/features/session/api.ts) |
+| TREE-3 | Open a new session draft; accept picker and dropped attachments before typing, preserve them when the draft becomes a session or while validation is pending, and reuse ADR-0048 validation | ADR-0027.D1, ADR-0048.D1, ADR-0048.D2, ADR-0052.D1, ADR-0052.D3, ADR-0052.D6 | createSession (src/features/session/api.ts) |
 | TREE-4 | Search sessions | ADR-0027.D1 | none yet: needs session search and result navigation |
 | TREE-5 | Navigate to team settings and use sidebar footer actions | ADR-0027.D1, ADR-0052.D3, ADR-0052.D4 | teamsList (src/features/teams/api.ts) |
 | TREE-6 | Collapse and resize shell panels | ADR-0027.D2, ADR-0052.D4 | src/components/layout/geometry.ts and src/components/layout/keyboard.ts |
