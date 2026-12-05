@@ -4,6 +4,7 @@ pub mod attachments;
 pub mod db;
 pub mod favorites;
 pub mod harness_paths;
+pub mod harness_update;
 pub mod github;
 pub mod auth;
 pub mod workspace;
@@ -65,6 +66,9 @@ pub fn run() {
             harness_paths::harness_settings_list,
             harness_paths::harness_path_set,
             harness_paths::harness_path_clear,
+            harness_update::harness_check_updates,
+            harness_update::harness_install_options,
+            harness_update::harness_install_run,
             auth::auth_status,
             auth::auth_login,
             auth::auth_logout,
