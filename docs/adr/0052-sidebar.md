@@ -22,6 +22,13 @@ decisions:
     protected: false
     use_cases: ["TREE-5", "TREE-6"]
     supersedes: []
+  D5:
+    title: Session status dots tell running, planning, needs-review, failed, done and idle apart by color, and a running session's dot is animated
+    state: accepted
+    paths: ["src/components/layout/ProjectTree.tsx"]
+    protected: false
+    use_cases: ["TREE-18"]
+    supersedes: []
   D3:
     title: This ADR is the home for sidebar behavior; new sidebar requests amend it instead of adding a new ADR
     state: accepted
@@ -84,6 +91,16 @@ Action bar (one row under the list):
 - Help is no longer a separate footer under a gap.
 
 In the collapsed rail the team list is hidden, Settings becomes icon-only, and the three buttons stack vertically (Settings, Help, Collapse). This narrows ADR-0027.D1 `TREE-5` (the "Manage teams" and Settings text rows become icon buttons).
+
+D5: Each session row's status mark is distinct, so a user can see which chats have an agent working or finished. Before, running and planning were grey and only needs-review (amber) and failed (red) stood out.
+
+- running: green dot, pulsing, with a soft glow ring.
+- planning: primary-color dot.
+- needs-review / needs-approval: amber dot. failed: red dot.
+- done: green check. idle: hollow grey dot.
+- The mark keeps the D2 tooltip and `aria-label` (the state word), so color is never the only signal. Under `prefers-reduced-motion` the pulse is off.
+
+This narrows ADR-0016.D2's glyph colors. Main chat live activity and Stop live in ADR-0053.
 
 D3: The sidebar covers the project tree, project and session rows with their status glyphs, "New session", add project, search entry, team and settings links in the footer, and the collapsed icon rail. A request that changes any of these amends this ADR with a new decision, or a change to an existing one, and adds its use case to `TREE-*`. It does not create another ADR, unless it changes something outside this list. Window geometry and panel resizing stay with ADR-0027.D2, and the status bar with ADR-0051.
 

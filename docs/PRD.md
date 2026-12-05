@@ -179,6 +179,7 @@ Spec: [`docs/design/project-tree-shadcn.md`](design/project-tree-shadcn.md)
 | TREE-15 | Open GitHub item in browser | ADR-0027.D4 | openGitHubUrl (src/features/github/api.ts) |
 | TREE-16 | Act on GitHub inspector item | ADR-0027.D4 | none yet: needs GitHub mutation, issue-to-prompt, agent review and worktree removal actions |
 | TREE-17 | Display harness and account status | ADR-0027.D5 | src/features/agent/api.ts; getSessionUsage and getAccountQuota (src/features/usage/api.ts); checkGitHubStatus (src/features/github/api.ts) |
+| TREE-18 | See which sessions are running, planning, awaiting review, failed or done | ADR-0052.D5 | sessionGlyph (src/features/project/api.ts) |
 
 ### Plan & Approve (variant) (`project-tree-plan-approve`)
 
@@ -311,6 +312,10 @@ Spec: [`docs/design/chat-v2.md`](design/chat-v2.md)
 | CHAT2-9 | Worktree switch and non-git disability tooltip | ADR-0034.D4 | project_list (src/features/project/api.ts) |
 | CHAT2-10 | Mode and harness picker dropdown menus | ADR-0034.D4 | runnerSetMode (src/features/runner/api.ts) |
 | CHAT2-11 | Status bar task-level token and multi-currency cost breakdown | ADR-0034.D6 | getSessionUsage (src/features/usage/api.ts) |
+| CHAT2-12 | Animated live tool-activity line while an agent works | ADR-0053.D1 | onRunnerEvent (src/features/runner/api.ts) |
+| CHAT2-13 | Stop the main agent or a running sub-agent from the chat | ADR-0053.D1 | runnerStop (src/features/agent-detail/AgentDetailView.tsx) |
+| CHAT2-14 | See which files an agent changed, with line counts and diff, in the chat and the agent rail | ADR-0053.D2 | changedFiles (src/features/session/changes.ts) |
+| CHAT2-15 | Keep a stopped or finished agent visible in the rail with its status and changes until dismissed | ADR-0053.D2 | activeAgents (src/features/session/AgentRail.tsx) |
 
 ### Agent progress panel (`agent-progress`)
 

@@ -622,11 +622,13 @@ export function Chat({
     const countLabel = toolCount > 0 ? `Ran ${toolCount} ${toolCount === 1 ? "tool" : "tools"}: ${ranked.slice(0, 3).map(([name, count]) => `${name} x${count}`).join(", ")}${ranked.length > 3 ? `, +${ranked.length - 3} more` : ""}` : `${turnEvents.length} ${turnEvents.length === 1 ? "step" : "steps"}`;
     return (
       <div key={`activity-${userId}`} data-chat-role="activity" className="text-sm"><details open={showActivity || undefined} className="text-xs text-muted-foreground" data-feature="CHAT2-3">
-        <summary className="w-fit cursor-pointer rounded-full border border-border px-2 py-1">
-          {countLabel}{failed > 0 && <span className="text-destructive"> · {failed} failed</span>}{elapsed}
+        <summary className={`flex w-fit cursor-pointer items-center gap-1.5 rounded-full border px-2 py-1 font-mono ${inProgress ? "retro-marquee border-success text-success" : "border-border"}`}>
+          {inProgress && <RetroSpinner />}
+          <span>{countLabel}{failed > 0 && <span className="text-destructive"> · {failed} failed</span>}{elapsed}{inProgress && <span aria-hidden="true" className="retro-blink">_</span>}</span>
+          {inProgress && <button type="button" aria-label="Stop" disabled={stoppingTaskId === turnTask.id} className="ml-1 rounded border border-current px-1.5 text-meta uppercase hover:bg-destructive hover:text-white" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onStop?.(turnTask.id); }}>{stoppingTaskId === turnTask.id ? "Stopping…" : "Stop"}</button>}
         </summary>
-        <ul className="list-disc pt-1.5 pl-5 space-y-1">
-          {[...tools.values()].map((tool) => <li key={`tool-${tool.id}`} className="truncate">{tool.name}{tool.target ? ` ${tool.target}` : ""} · {tool.status === "failed" ? "failed" : tool.status === "completed" ? "ok" : "running"}</li>)}
+        <ul className="space-y-1 pt-1.5 pl-2 font-mono">
+          {[...tools.values()].map((tool) => <li key={`tool-${tool.id}`} className="truncate"><span aria-hidden="true" className={tool.status === "failed" ? "text-destructive" : tool.status === "completed" ? "text-success" : "retro-blink text-warning"}>{tool.status === "failed" ? "[!!] " : tool.status === "completed" ? "[OK] " : "[>>] "}</span>{tool.name}{tool.target ? ` ${tool.target}` : ""} · {tool.status === "failed" ? "failed" : tool.status === "completed" ? "ok" : "running"}</li>)}
           {turnEvents.filter((item) => item.kind !== "tool_call" && item.kind !== "tool_call_update").map((item) => {
             const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
             if (item.kind === "permission_resolved") {
@@ -686,7 +688,7 @@ export function Chat({
             }
             if (entry.kind === "card") {
               const item = entry.task;
-              return <SubAgentCard key={`card-${item.id}`} task={item} events={events} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />;
+              return <SubAgentCard key={`card-${item.id}`} task={item} events={events} onStop={onStop} stopping={stoppingTaskId === item.id} onOpen={() => onOpenAgent(item.id)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmitHandoff={onSubmitHandoff ? (selection) => onSubmitHandoff(item.id, selection) : undefined} />;
             }
             const { task: turnTask, event } = entry;
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
@@ -953,4 +955,17 @@ export function formatTokens(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(count >= 10_000_000 ? 0 : 1)}M`;
   if (count >= 1_000) return `${Math.round(count / 1_000)}k`;
   return String(count);
+}
+
+const retroFrames = ["|", "/", "-", "\\"];
+
+/** @adr ADR-0053.D1 */
+/** Chunky 1990s ASCII spinner shown while an agent is working. */
+function RetroSpinner() {
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setFrame((value) => (value + 1) % retroFrames.length), 120);
+    return () => clearInterval(timer);
+  }, []);
+  return <span aria-hidden="true" className="inline-block w-[1ch] text-center">{retroFrames[frame]}</span>;
 }

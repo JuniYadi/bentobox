@@ -13,6 +13,8 @@ export interface SubAgentCardProps {
   task: PlanTask;
   events?: DbEvent[] | null;
   onOpen: () => void;
+  onStop?: (taskId: string) => void;
+  stopping?: boolean;
   onHandoff?: (task: PlanTask) => void;
   onSubmitHandoff?: (selection: HandoffSelection) => Promise<void>;
   sourceSessionId?: number;
@@ -25,7 +27,8 @@ export interface SubAgentCardProps {
 
 /** @adr ADR-0035.D1 */
 /** @adr ADR-0038.D1 */
-export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff, sourceSessionId, sessions, harnesses, catalogs, onProbe }: SubAgentCardProps) {
+/** @adr ADR-0053.D1 */
+export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff, onSubmitHandoff, sourceSessionId, sessions, harnesses, catalogs, onProbe }: SubAgentCardProps) {
   const [handoffSource, setHandoffSource] = useState<{ sessionId: number | undefined; taskId: string; status: PlanTask["status"] } | null>(null);
   const [, setTick] = useState(0);
   useEffect(() => { setHandoffSource(null); }, [sourceSessionId, task.id, task.status]);
@@ -82,9 +85,11 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
           <span
             className={`size-2 rounded-full ${
               task.status === "running"
-                ? "bg-success"
+                ? "animate-pulse bg-success"
                 : task.status === "failed"
                 ? "bg-danger"
+                : task.status === "cancelled"
+                ? "bg-warning"
                 : task.status === "completed"
                 ? "bg-success"
                 : "bg-muted-foreground"
@@ -111,6 +116,11 @@ export function SubAgentCard({ task, events, onOpen, onHandoff, onSubmitHandoff,
 
       <div className="flex items-center justify-end gap-2 pt-1 text-xs">
         <div className="flex items-center gap-1.5">
+          {task.status === "running" && onStop && (
+            <Button type="button" variant="destructive" size="sm" className="h-7 text-xs" disabled={stopping} onClick={(event) => { event.stopPropagation(); onStop(task.id); }}>
+              {stopping ? "Stopping…" : "Stop"}
+            </Button>
+          )}
           {(task.status === "review" || task.status === "completed") && (
             <Button type="button" variant="outline" size="sm" className="h-7 text-xs" data-feature="WT-11" onClick={(event) => { event.stopPropagation(); setHandoffSource({ sessionId: sourceSessionId, taskId: task.id, status: task.status }); onHandoff?.(task); }}>
               Hand off…
