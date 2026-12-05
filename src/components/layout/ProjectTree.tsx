@@ -38,11 +38,12 @@ export interface ProjectTreeProps {
   onRemoveProject?: (project: Project) => void;
 }
 
+/** @adr ADR-0052.D5 */
 function Glyph({ item }: { item: ProjectSession }) {
   const glyph = sessionGlyph(item);
   if (glyph === "done") return <SidebarStatusMark label={glyph} className="grid size-3.5 shrink-0 place-items-center"><Check aria-hidden="true" className="size-3.5 text-success" /></SidebarStatusMark>;
-  const color = glyph === "needs-approval" ? "text-warning" : glyph === "failed" ? "text-danger" : "text-muted-foreground";
-  return <SidebarStatusMark label={glyph} className="grid size-4 shrink-0 place-items-center"><span aria-hidden="true" className={glyph === "idle" ? `size-2 rounded-full border border-current ${color}` : `size-2 rounded-full bg-current ${color}`} /></SidebarStatusMark>;
+  const color = glyph === "needs-approval" ? "text-warning" : glyph === "failed" ? "text-danger" : glyph === "running" ? "text-success" : glyph === "planning" ? "text-primary" : "text-muted-foreground";
+  return <SidebarStatusMark label={glyph} className="grid size-4 shrink-0 place-items-center"><span aria-hidden="true" className={glyph === "idle" ? `size-2 rounded-full border border-current ${color}` : `size-2 rounded-full bg-current ${color}${glyph === "running" ? " animate-pulse shadow-[0_0_0_3px_color-mix(in_srgb,currentColor_30%,transparent)]" : ""}`} /></SidebarStatusMark>;
 }
 
 function sessionMeta(activity: string) {

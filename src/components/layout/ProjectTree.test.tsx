@@ -34,7 +34,7 @@ describe("[ADR-0016.D2] project session tree", () => {
     for (const label of ["needs-approval", "failed", "running", "idle"]) expect(html).toContain(`aria-label="${label}"`);
     expect(html).toContain('class="size-2 rounded-full bg-current text-warning"');
     expect(html).toContain('class="size-2 rounded-full bg-current text-danger"');
-    expect(html).toContain('class="size-2 rounded-full bg-current text-muted-foreground"');
+    expect(html).toContain('class="size-2 rounded-full bg-current text-success animate-pulse');
     expect(html).toContain('class="size-2 rounded-full border border-current text-muted-foreground"');
     expect(html).toContain('aria-label="done"');
     expect(html).toContain("text-success");
@@ -63,5 +63,16 @@ describe("[ADR-0019.D2] non-git project warning", () => {
     expect(html).toContain('aria-label="Not a git repository. Worktree isolation is unavailable for this project."');
     const gitHtml = renderToStaticMarkup(<TooltipProvider><SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onCreateSession={() => {}} /></SidebarProvider></TooltipProvider>);
     expect(gitHtml).not.toContain("Not a git repository. Worktree isolation is unavailable for this project.");
+  });
+});
+
+describe("[ADR-0052.D5] session status dots", () => {
+  test("running is green and pulsing, planning is primary, and each state keeps its accessible name", () => {
+    const items = [{ ...session, id: 1, phase: null, taskStatuses: ["running"] }, { ...session, id: 2, phase: "Plan", taskStatuses: [] }];
+    const html = renderToStaticMarkup(<TooltipProvider><SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: items }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onCreateSession={() => {}} /></SidebarProvider></TooltipProvider>);
+    expect(html).toContain('aria-label="running"');
+    expect(html).toContain("text-success animate-pulse");
+    expect(html).toContain('aria-label="planning"');
+    expect(html).toContain("bg-current text-primary");
   });
 });

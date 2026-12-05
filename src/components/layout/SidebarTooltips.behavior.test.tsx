@@ -38,7 +38,7 @@ test("[ADR-0052.D2] expanded project warning and session statuses have hover and
   wrapper.style.setProperty("--sidebar-width-icon", "3rem");
   await exerciseMark(container.querySelector<HTMLElement>(`[aria-label="${warning}"]`)!, warning);
   await exerciseMark(container.querySelector<HTMLElement>('[aria-label="running"]')!, "running");
-  for (const [label, color] of [["running", "text-muted-foreground"], ["failed", "text-danger"], ["needs-approval", "text-warning"], ["planning", "text-muted-foreground"], ["idle", "text-muted-foreground"], ["done", "text-success"]]) {
+  for (const [label, color] of [["running", "text-success"], ["failed", "text-danger"], ["needs-approval", "text-warning"], ["planning", "text-primary"], ["idle", "text-muted-foreground"], ["done", "text-success"]]) {
     const mark = container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
     expect(mark.querySelector(`.${color}`)).not.toBeNull();
     expect(mark.tabIndex).toBe(0);

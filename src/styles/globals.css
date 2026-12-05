@@ -72,3 +72,10 @@
 .markdown pre code .hljs-type { color: var(--foreground); font-weight: 700; }
 .markdown pre code .hljs-emphasis { font-style: italic; }
 .markdown pre code .hljs-strong { font-weight: 700; }
+
+/* 1990s-style tool activity animation */
+@keyframes retro-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+.retro-blink { animation: retro-blink 1s steps(1) infinite; }
+@keyframes retro-marquee { 0% { background-position: 0 0; } 100% { background-position: 16px 0; } }
+.retro-marquee { background-image: repeating-linear-gradient(90deg, transparent 0 4px, color-mix(in srgb, var(--color-success) 18%, transparent) 4px 8px); animation: retro-marquee 0.4s steps(4) infinite; }
+@media (prefers-reduced-motion: reduce) { .retro-blink, .retro-marquee { animation: none; } }
