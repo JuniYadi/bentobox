@@ -314,6 +314,7 @@ Spec: [`docs/design/chat-v2.md`](design/chat-v2.md)
 | CHAT2-11 | Status bar task-level token and multi-currency cost breakdown | ADR-0034.D6 | getSessionUsage (src/features/usage/api.ts) |
 | CHAT2-12 | Animated live tool-activity line while an agent works | ADR-0053.D1 | onRunnerEvent (src/features/runner/api.ts) |
 | CHAT2-13 | Stop the main agent or a running sub-agent from the chat | ADR-0053.D1 | runnerStop (src/features/agent-detail/AgentDetailView.tsx) |
+| CHAT2-14 | See the files an agent changed per turn, and keep finished agents as recent cards | ADR-0053.D2 | file_changed events (onRunnerEvent in src/features/runner/api.ts) |
 | CHAT2-14 | See which files an agent changed, with line counts and diff, in the chat and the agent rail | ADR-0053.D2 | changedFiles (src/features/session/changes.ts) |
 | CHAT2-15 | Keep a stopped or finished agent visible in the rail with its status and changes until dismissed | ADR-0053.D2 | activeAgents (src/features/session/AgentRail.tsx) |
 

@@ -11,7 +11,9 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
 import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSubAgents, sendState } from "./composer";
-import { AgentRail, activeAgents, agentElapsed } from "./AgentRail";
+import { AgentRail, activeAgents, agentElapsed, recentAgents } from "./AgentRail";
+import { ChangedFiles } from "./ChangedFiles";
+import { changedFiles } from "./changes";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
 import { revisePlan, forkFromBranch, attachmentStats, type ForkedSession } from "./api";
@@ -413,7 +415,18 @@ export function Chat({
   const subAgents = plan?.tasks.filter(isSubAgent) ?? [];
   const runningAgents = runningSubAgents(plan);
   const railAgents = activeAgents(plan?.tasks, plan?.tasks_started ?? false);
-  const railVisible = showRail && railAgents.length > 0;
+  // ADR-0053.D2: an agent seen active stays in the rail as a recent card until dismissed or restarted.
+  const [seenActive, setSeenActive] = useState<ReadonlySet<string>>(new Set());
+  const [dismissedRecent, setDismissedRecent] = useState<ReadonlySet<string>>(new Set());
+  const activeKey = railAgents.map((item) => item.id).join(",");
+  useEffect(() => {
+    if (!activeKey) return;
+    const ids = activeKey.split(",");
+    setSeenActive((current) => ids.every((id) => current.has(id)) ? current : new Set([...current, ...ids]));
+    setDismissedRecent((current) => ids.some((id) => current.has(id)) ? new Set([...current].filter((id) => !ids.includes(id))) : current);
+  }, [activeKey]);
+  const recentRail = recentAgents(plan?.tasks, seenActive, dismissedRecent);
+  const railVisible = showRail && (railAgents.length > 0 || recentRail.length > 0);
   const forkSource = forkOrigin(events ?? []);
   const cards = tasks.length > 1 ? plan?.tasks ?? [] : subAgents;
   const parts = tasks.map((t) => ({ task: t, ...partitionChatTimeline(events ?? [], t) }));
@@ -620,8 +633,9 @@ export function Chat({
     const end = inProgress ? activityNow : !Number.isNaN(replyTime) ? replyTime : Math.max(...times);
     const elapsed = times.length ? ` · ${Math.max(0, Math.floor((end - Math.min(...times)) / 1000))}s` : "";
     const countLabel = toolCount > 0 ? `Ran ${toolCount} ${toolCount === 1 ? "tool" : "tools"}: ${ranked.slice(0, 3).map(([name, count]) => `${name} x${count}`).join(", ")}${ranked.length > 3 ? `, +${ranked.length - 3} more` : ""}` : `${turnEvents.length} ${turnEvents.length === 1 ? "step" : "steps"}`;
+    const turnChangedFiles = changedFiles(taskEvents(events ?? [], turnTask), userId, nextUserId);
     return (
-      <div key={`activity-${userId}`} data-chat-role="activity" className="text-sm"><details open={showActivity || undefined} className="text-xs text-muted-foreground" data-feature="CHAT2-3">
+      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm"><details open={showActivity || undefined} className="text-xs text-muted-foreground" data-feature="CHAT2-3">
         <summary className={`flex w-fit cursor-pointer items-center gap-1.5 rounded-full border px-2 py-1 font-mono ${inProgress ? "retro-marquee border-success text-success" : "border-border"}`}>
           {inProgress && <RetroSpinner />}
           <span>{countLabel}{failed > 0 && <span className="text-destructive"> · {failed} failed</span>}{elapsed}{inProgress && <span aria-hidden="true" className="retro-blink">_</span>}</span>
@@ -638,7 +652,7 @@ export function Chat({
             return <li key={item.id} className="truncate">{typeof data.text === "string" ? data.text : item.kind === "agent_thought" ? "Thinking" : item.kind}</li>;
           })}
         </ul>
-      </details></div>
+      </details><ChangedFiles files={turnChangedFiles} /></div>
     );
   };
 
@@ -762,7 +776,7 @@ export function Chat({
         </>}
       </div>
     </section>
-    {railVisible && session && <AgentRail active={railAgents} events={events ?? []} now={activityNow} repoPath={session.workspacePath} sessionId={session.id} onOpenAgent={onOpenAgent} onStop={onStop} onFork={onForked ? (taskId) => void forkAgent(taskId) : undefined} />}
+    {railVisible && session && <AgentRail active={railAgents} recent={recentRail} onDismiss={(id) => setDismissedRecent((current) => new Set([...current, id]))} events={events ?? []} now={activityNow} repoPath={session.workspacePath} sessionId={session.id} onOpenAgent={onOpenAgent} onStop={onStop} onFork={onForked ? (taskId) => void forkAgent(taskId) : undefined} />}
     </div>
     {showJump && (
       <button type="button" className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-input bg-surface px-3 py-1 text-xs whitespace-nowrap shadow-sm" id="jump" data-feature="CHAT2-7" onClick={jumpToLatest}>

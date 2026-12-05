@@ -15,6 +15,13 @@ decisions:
     protected: false
     use_cases: ["CHAT2-14", "CHAT2-15"]
     supersedes: []
+  D2:
+    title: Chat lists the files an agent changed at the end of each turn, and the agent rail keeps finished agents as recent cards until dismissed
+    state: accepted
+    paths: ["src/features/session/changes.ts", "src/features/session/ChangedFiles.tsx", "src/features/session/AgentRail.tsx", "src/features/session/ChatView.tsx"]
+    protected: false
+    use_cases: ["CHAT2-14"]
+    supersedes: []
 ---
 
 # ADR-0053: Live agent activity and stop controls in chat
@@ -53,6 +60,17 @@ Recent agents (use case `CHAT2-15`):
 - When an agent leaves `running`/`queued` while the chat is open, its rail card stays with a status chip (`DONE`, `STOPPED`, `FAILED`), its elapsed time and its changed files. This refines ADR-0046.D1, which hid such agents.
 - A recent card has a dismiss control and is cleared when the agent starts again or a new turn begins. Recent cards have no Stop button.
 
+D2: Users cannot see what an agent changed, and a stopped or finished agent disappears from the rail at once, so its result is easy to miss.
+
+Changed files (use case `CHAT2-14`):
+- When a turn ends, the chat shows "Changed N files +X −Y" under the activity summary. It is built from that turn's `file_changed` events, summed per path, newest change first.
+- Each file expands to a numbered diff. If the backend could not count lines for a file, the total is shown as unknown instead of a wrong number, and a missing diff is labelled unavailable.
+
+Recent agents:
+- An agent that was seen active while the chat was open stays in the agent rail as a recent card after it stops, labelled DONE, STOPPED, FAILED or REVIEW, with up to five of its changed files.
+- A recent card stays until the user dismisses it or the agent starts again. It is not restored after a restart.
+- The status label is text, so color is never the only signal.
+
 ## Consequences
 
-Users can see that an agent is working and stop it from the place where they are looking. Tests assert that the in-progress pill has an accessible Stop button wired to `onStop`, that the sub-agent card shows Stop only while running, and that the cancelled dot is not grey. The animation is CSS plus one small interval timer that exists only while a turn is running.
+Users can see that an agent is working, stop it from the place where they are looking, and see what it changed once it finishes. Tests assert that the in-progress pill has an accessible Stop button wired to `onStop`, that the sub-agent card shows Stop only while running, and that the cancelled dot is not grey. The animation is CSS plus one small interval timer that exists only while a turn is running.
