@@ -162,12 +162,12 @@ Spec: [`docs/design/project-tree-shadcn.md`](design/project-tree-shadcn.md)
 
 | ID | Use case | Decision | Data source |
 |---|---|---|---|
-| TREE-1 | Browse projects and sessions | ADR-0027.D1 | project_tree and sessionGlyph (src/features/project/api.ts); runner:event (src/features/runner/api.ts) |
-| TREE-2 | Add a project | ADR-0027.D1 | addProjectFromPicker and projectAdd (src/features/project/api.ts) |
-| TREE-3 | Create a session | ADR-0027.D1 | createSession (src/features/session/api.ts) |
+| TREE-1 | Browse projects and sessions | ADR-0027.D1, ADR-0052.D3 | project_tree and sessionGlyph (src/features/project/api.ts); runner:event (src/features/runner/api.ts) |
+| TREE-2 | Add a project and understand sidebar status warnings | ADR-0027.D1, ADR-0052.D2, ADR-0052.D3 | addProjectFromPicker and projectAdd (src/features/project/api.ts) |
+| TREE-3 | Open a new session draft; create the session on first input or send | ADR-0027.D1, ADR-0052.D1, ADR-0052.D3 | createSession (src/features/session/api.ts) |
 | TREE-4 | Search sessions | ADR-0027.D1 | none yet: needs session search and result navigation |
-| TREE-5 | Navigate to team settings | ADR-0027.D1 | teamsList (src/features/teams/api.ts) |
-| TREE-6 | Collapse and resize shell panels | ADR-0027.D2 | src/components/layout/geometry.ts and src/components/layout/keyboard.ts |
+| TREE-5 | Navigate to team settings and use sidebar footer actions | ADR-0027.D1, ADR-0052.D3, ADR-0052.D4 | teamsList (src/features/teams/api.ts) |
+| TREE-6 | Collapse and resize shell panels | ADR-0027.D2, ADR-0052.D4 | src/components/layout/geometry.ts and src/components/layout/keyboard.ts |
 | TREE-7 | Restore responsive shell geometry | ADR-0027.D2 | src/components/layout/geometry.ts; settings API (src/features/settings/api.ts) |
 | TREE-8 | Read chat and agent activity | ADR-0027.D3 | runner:event (src/features/runner/api.ts); src-tauri/src/runner/events.rs |
 | TREE-9 | Respond to agent permission requests | ADR-0027.D3 | runnerRespondPermission (src/features/runner/api.ts); none yet: needs a permission-request diff view |

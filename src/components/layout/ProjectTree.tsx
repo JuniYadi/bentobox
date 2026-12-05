@@ -2,10 +2,19 @@ import { Check, ChevronDown, ChevronRight, Plus, TriangleAlert } from "lucide-re
 import { SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { sessionGlyph, type Project, type ProjectSession } from "../../features/project/api";
 import { Skeleton } from "../ui/skeleton";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ContextMenu } from "radix-ui";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+
+/** @adr ADR-0052.D2 */
+export const nonGitWarning = "Not a git repository. Worktree isolation is unavailable for this project.";
+
+/** @adr ADR-0052.D2 */
+export function SidebarStatusMark({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return <Tooltip><TooltipTrigger asChild><span role="img" tabIndex={0} aria-label={label} className={className}>{children}</span></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
+}
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0019.D1 */
@@ -31,9 +40,9 @@ export interface ProjectTreeProps {
 
 function Glyph({ item }: { item: ProjectSession }) {
   const glyph = sessionGlyph(item);
-  if (glyph === "done") return <span className="grid size-3.5 shrink-0 place-items-center"><Check aria-label={glyph} className="size-3.5 text-success" /></span>;
+  if (glyph === "done") return <SidebarStatusMark label={glyph} className="grid size-3.5 shrink-0 place-items-center"><Check aria-hidden="true" className="size-3.5 text-success" /></SidebarStatusMark>;
   const color = glyph === "needs-approval" ? "text-warning" : glyph === "failed" ? "text-danger" : "text-muted-foreground";
-  return <span className="grid size-4 shrink-0 place-items-center"><span aria-label={glyph} className={glyph === "idle" ? `size-2 rounded-full border border-current ${color}` : `size-2 rounded-full bg-current ${color}`} /></span>;
+  return <SidebarStatusMark label={glyph} className="grid size-4 shrink-0 place-items-center"><span aria-hidden="true" className={glyph === "idle" ? `size-2 rounded-full border border-current ${color}` : `size-2 rounded-full bg-current ${color}`} /></SidebarStatusMark>;
 }
 
 function sessionMeta(activity: string) {
@@ -50,13 +59,14 @@ function SessionRow({ item, active, onSelect, onRename, onArchive, onDelete }: {
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState(item.title);
   if (renaming) return <Input autoFocus aria-label={`Rename ${item.title}`} value={title} onChange={(event) => setTitle(event.target.value)} onBlur={() => setRenaming(false)} onKeyDown={(event) => { if (event.key === "Escape") setRenaming(false); if (event.key === "Enter" && title.trim()) { onRename?.(item.id, title.trim()); setRenaming(false); } }} />;
-  return <ContextMenu.Root><ContextMenu.Trigger asChild><SidebarMenuButton className="h-7" isActive={active} onClick={() => onSelect(item.id)} title={item.title}><Glyph item={item} /><span className="min-w-0 flex-1 truncate">{item.title}</span>{item.archived && <span className="shrink-0">Archived</span>}<span className="ml-auto shrink-0 !overflow-visible text-xs text-muted-foreground">{sessionMeta(item.lastActivityAt)}</span></SidebarMenuButton></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-40 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => { setTitle(item.title); setRenaming(true); }}>Rename</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onArchive?.(item.id, !item.archived)}>{item.archived ? "Unarchive" : "Archive"}</ContextMenu.Item><ContextMenu.Item disabled={item.taskStatuses.some((status) => status === "running" || status === "review")} className="cursor-pointer rounded px-2 py-1 text-sm text-destructive outline-none focus:bg-accent data-[disabled]:opacity-50" onSelect={() => onDelete?.(item)}>Delete…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>;
+  return <ContextMenu.Root><ContextMenu.Trigger asChild><div className={`flex h-7 items-center rounded-md pl-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : ""}`} onClick={() => onSelect(item.id)}><Glyph item={item} /><SidebarMenuButton className="h-7 min-w-0 flex-1" isActive={active} title={item.title}><span className="min-w-0 flex-1 truncate">{item.title}</span>{item.archived && <span className="shrink-0">Archived</span>}<span className="ml-auto shrink-0 !overflow-visible text-xs text-muted-foreground">{sessionMeta(item.lastActivityAt)}</span></SidebarMenuButton></div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-40 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => { setTitle(item.title); setRenaming(true); }}>Rename</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onArchive?.(item.id, !item.archived)}>{item.archived ? "Unarchive" : "Archive"}</ContextMenu.Item><ContextMenu.Item disabled={item.taskStatuses.some((status) => status === "running" || status === "review")} className="cursor-pointer rounded px-2 py-1 text-sm text-destructive outline-none focus:bg-accent data-[disabled]:opacity-50" onSelect={() => onDelete?.(item)}>Delete…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>;
 }
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0019.D1 */
 /** @adr ADR-0019.D2 */
 /** @adr ADR-0027.D1 */
+/** @adr ADR-0052.D2 */
 export function ProjectTree(props: ProjectTreeProps) {
   return <SidebarGroup>
     <SidebarGroupLabel>Projects</SidebarGroupLabel>
@@ -77,7 +87,7 @@ function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = 
         const isOpen = expanded[project.id] ?? true;
         return <SidebarMenu key={project.id}>
           <SidebarMenuItem>
-            <ContextMenu.Root><ContextMenu.Trigger asChild><SidebarMenuButton data-project-id={project.id} onClick={() => onToggleProject(project.id, !isOpen)} aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span>{project.name}</span>{project.branch && <span className="ml-auto truncate text-xs text-muted-foreground">{project.branch}</span>}{!isOpen && sessions.length > 0 && <span className="text-xs text-muted-foreground" aria-label={`${sessions.length} sessions`}>{sessions.length}</span>}{!project.isGit && <span title="Not a git repository: worktree isolation is unavailable" aria-label="Not a git repository: worktree isolation is unavailable"><TriangleAlert className="text-warning" /></span>}</SidebarMenuButton></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
+            <ContextMenu.Root><ContextMenu.Trigger asChild><div className="flex items-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" onClick={() => onToggleProject(project.id, !isOpen)}><SidebarMenuButton data-project-id={project.id} className="min-w-0 flex-1" aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span>{project.name}</span>{project.branch && <span className="ml-auto truncate text-xs text-muted-foreground">{project.branch}</span>}{!isOpen && sessions.length > 0 && <span className="text-xs text-muted-foreground" aria-label={`${sessions.length} sessions`}>{sessions.length}</span>}</SidebarMenuButton>{!project.isGit && <SidebarStatusMark label={nonGitWarning} className="grid size-7 shrink-0 place-items-center"><TriangleAlert aria-hidden="true" className="size-4 text-warning" /></SidebarStatusMark>}</div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
             {isOpen && <ul className="my-0.5 mb-1.5 ml-[17px] border-l border-border pl-2">
               {sessions.map((item) => <SidebarMenuItem key={item.id}><SessionRow item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onDelete={onDeleteSession} /></SidebarMenuItem>)}
               <SidebarMenuItem><SidebarMenuButton disabled={creatingSession} className="h-7" onClick={() => onCreateSession(project)}><Plus /><span>New session</span></SidebarMenuButton></SidebarMenuItem>

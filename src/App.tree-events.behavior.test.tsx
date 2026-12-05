@@ -57,6 +57,17 @@ async function notify(sessionId: number, kind: string) {
 }
 async function settle(ms = 320) { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); await act(async () => { await promise; }); }
 
+test("[ADR-0052.D1] notification navigation discards an empty draft without creating a session", async () => {
+  await mount();
+  const newSession = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("New session"));
+  await act(async () => { newSession!.click(); });
+  await act(async () => {
+    for (const id of listeners.get("navigate_session") ?? []) callbacks.get(id)?.({ payload: 2 });
+  });
+  expect(calls).not.toContain("session_create");
+  expect(container.querySelector('button[title="Session 2"]')?.getAttribute("data-active")).toBe("true");
+});
+
 test("[ADR-0027.D1] background task, permission and plan notices refresh authoritative tree glyphs", async () => {
   await mount();
   for (const [kind, phase, statuses, glyph] of [
@@ -68,7 +79,7 @@ test("[ADR-0027.D1] background task, permission and plan notices refresh authori
     summaries[1] = { ...summaries[1], phase, taskStatuses: [...statuses] };
     await act(async () => { await notify(2, kind); });
     await settle();
-    expect(container.querySelector(`button[title="Session 2"] [aria-label="${glyph}"]`)).not.toBeNull();
+    expect(container.querySelector('button[title="Session 2"]')?.closest('li')?.querySelector(`[aria-label="${glyph}"]`)).not.toBeNull();
   }
 });
 
@@ -91,7 +102,7 @@ test("[ADR-0027.D1] a later state notice is not lost behind an in-flight refresh
   summaries[1] = { ...summaries[1], phase: "Review", taskStatuses: [] };
   await act(async () => { await notify(2, "permission_request"); gate.resolve(); });
   await settle();
-  expect(container.querySelector('button[title="Session 2"] [aria-label="needs-approval"]')).not.toBeNull();
+  expect(container.querySelector('button[title="Session 2"]')?.closest('li')?.querySelector('[aria-label="needs-approval"]')).not.toBeNull();
 });
 
 test("[ADR-0027.D1] transient event query failure requeues the batch alongside newer background activity", async () => {
@@ -103,7 +114,7 @@ test("[ADR-0027.D1] transient event query failure requeues the batch alongside n
   summaries[1] = { ...summaries[1], phase: "Review", taskStatuses: [] };
   await act(async () => { await notify(2, "permission_request"); });
   await settle(650);
-  expect(container.querySelector('button[title="Session 2"] [aria-label="needs-approval"]')).not.toBeNull();
+  expect(container.querySelector('button[title="Session 2"]')?.closest('li')?.querySelector('[aria-label="needs-approval"]')).not.toBeNull();
 });
 
 test("[ADR-0027.D1] transient tree reload failure retries without another notice", async () => {
@@ -114,7 +125,7 @@ test("[ADR-0027.D1] transient tree reload failure retries without another notice
   await act(async () => { await notify(2, "task_state"); });
   await settle(950);
   expect(calls.filter((command) => command === "project_tree")).toHaveLength(2);
-  expect(container.querySelector('button[title="Session 2"] [aria-label="running"]')).not.toBeNull();
+  expect(container.querySelector('button[title="Session 2"]')?.closest('li')?.querySelector('[aria-label="running"]')).not.toBeNull();
 });
 
 test("[ADR-0027.D1] persistent failures stop retrying until another background notice", async () => {
@@ -130,7 +141,7 @@ test("[ADR-0027.D1] persistent failures stop retrying until another background n
   summaries[1] = { ...summaries[1], phase: "Build", taskStatuses: ["running"] };
   await act(async () => { await notify(2, "agent_message"); });
   await settle();
-  expect(container.querySelector('button[title="Session 2"] [aria-label="running"]')).not.toBeNull();
+  expect(container.querySelector('button[title="Session 2"]')?.closest('li')?.querySelector('[aria-label="running"]')).not.toBeNull();
 });
 
 test("[ADR-0027.D1] active polling handles its own events while background notices coalesce", async () => {
@@ -143,8 +154,8 @@ test("[ADR-0027.D1] active polling handles its own events while background notic
   await settle(700);
   expect(eventCalls.filter((call) => call.sessionId === 1)).toHaveLength(1);
   expect(eventCalls.filter((call) => call.sessionId === 2)).toHaveLength(1);
-  expect(container.querySelector('button[title="Session 1"] [aria-label="running"]')).not.toBeNull();
-  expect(container.querySelector('button[title="Session 2"] [aria-label="needs-approval"]')).not.toBeNull();
+  expect(container.querySelector('button[title="Session 1"]')?.closest('li')?.querySelector('[aria-label="running"]')).not.toBeNull();
+  expect(container.querySelector('button[title="Session 2"]')?.closest('li')?.querySelector('[aria-label="needs-approval"]')).not.toBeNull();
 });
 
 test("[ADR-0027.D1] an old active poll cannot refresh after selecting another session", async () => {

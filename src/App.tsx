@@ -4,9 +4,8 @@ import { sessionArchive, sessionDelete, sessionRename } from "./features/session
 import { projectRemove } from "./features/project/api";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronRight, GitBranch, PanelRight, Search, Settings2 } from "lucide-react";
+import { ChevronRight, GitBranch, PanelRight, Search } from "lucide-react";
 import { Skeleton } from "./components/ui/skeleton";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Button } from "./components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
@@ -15,7 +14,7 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarProvider 
 import { geometry, regionWidthCss, regionWidths, storedFraction } from "./components/layout/geometry";
 import { defaultShortcuts, formatShortcut, isMacPlatform, resizedFraction, shortcut, type ShortcutBindings } from "./components/layout/keyboard";
 import { ProjectTree } from "./components/layout/ProjectTree";
-import { CollapsedSidebarRail } from "./components/layout/Shell";
+import { CollapsedSidebarRail, SidebarActions } from "./components/layout/Shell";
 import { RightPanel } from "./components/layout/RightPanel";
 import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
@@ -136,14 +135,59 @@ export default function App() {
   const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
   const [stopCandidate, setStopCandidate] = useState<{ sessionId: number; taskIds: string[] } | null>(null);
   const stoppingRef = useRef(false);
-  const setPrompt = (value: string) => { setConversation((current) => ({ ...current, prompt: value })); setRouteError(null); };
+  const setPrompt = (value: string) => {
+    composerSnapshot.current.prompt = value;
+    setConversation((current) => ({ ...current, prompt: value }));
+    setRouteError(null);
+    if (draftRef.current && (value.length > 0 || prompt.length > 0)) void ensureDraftSession().catch(() => {});
+  };
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
+  type DraftSelection = { harness: string; model: ModelTarget; effort: string | null; effortExplicit: boolean };
+  type Draft = { project: Project; flight: Promise<Session | null> | null; selection: DraftSelection | null; error: string | null };
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const draftRef = useRef(draft);
+  const drafts = useRef(new Map<number, Draft>());
+  const composers = useRef(new Map<string, { prompt: string; attachments: string[] }>());
+  const composerSnapshot = useRef<{ owner: string | null; prompt: string; attachments: string[] }>({ owner: null, prompt: "", attachments: [] });
+  const [draftSelection, setDraftSelection] = useState<DraftSelection | null>(null);
+  function discardDraft() {
+    const current = draftRef.current;
+    if (!current) return;
+    const snapshot = composerSnapshot.current;
+    if (snapshot.owner === `draft:${current.project.id}`) composers.current.set(snapshot.owner, { prompt: snapshot.prompt, attachments: snapshot.attachments });
+    const saved = composers.current.get(`draft:${current.project.id}`);
+    if (!saved?.prompt && !saved?.attachments.length && !current.flight) {
+      drafts.current.delete(current.project.id);
+      composers.current.delete(`draft:${current.project.id}`);
+    }
+    draftRef.current = null;
+    setDraft(null);
+    setDraftSelection(null);
+    setError(null);
+  }
   const activeSessionIdRef = useRef(activeSessionId);
   const forkLoadGeneration = useRef(0);
   if (activeSessionIdRef.current !== activeSessionId) forkLoadGeneration.current++;
   activeSessionIdRef.current = activeSessionId;
   const requestTreeRefresh = useRef<() => void>(() => {});
   const [view, setView] = useState<{ kind: "main" } | { kind: "settings" } | { kind: "agent"; taskId: string } | { kind: "worktree-diff"; sessionId: number; repoPath: string; taskId: string; baseBranch: string }>({ kind: "main" });
+  const composerOwner = draft ? `draft:${draft.project.id}` : activeSessionId !== null ? `session:${activeSessionId}` : null;
+  useLayoutEffect(() => {
+    const previous = composerSnapshot.current;
+    if (previous.owner !== composerOwner) {
+      if (previous.owner && (!previous.owner.startsWith("draft:") || drafts.current.has(Number(previous.owner.slice(6))))) composers.current.set(previous.owner, { prompt: previous.prompt, attachments: previous.attachments });
+      const saved = composerOwner ? composers.current.get(composerOwner) : undefined;
+      const next = saved ?? (previous.owner?.startsWith("session:") && composerOwner?.startsWith("session:") ? { prompt: previous.prompt, attachments: previous.attachments } : { prompt: "", attachments: [] });
+      composerSnapshot.current = { owner: composerOwner, ...next };
+      setConversation((current) => ({ ...current, ...next }));
+    } else {
+      composerSnapshot.current = { owner: composerOwner, prompt, attachments };
+      if (composerOwner) composers.current.set(composerOwner, { prompt, attachments });
+    }
+  }, [composerOwner, prompt, attachments]);
+  useLayoutEffect(() => {
+    if (draftRef.current && (activeSessionId !== null || view.kind !== "main")) discardDraft();
+  }, [activeSessionId, view.kind]);
   const [reopenPickerOnReturn, setReopenPickerOnReturn] = useState(false);
   const focusComposerOnReturn = useRef(false);
   const focusWorktreeOnReturn = useRef(false);
@@ -274,10 +318,10 @@ export default function App() {
     return () => { active = false; window.removeEventListener("bentobox-font-size", changed); };
   }, []);
   const activeSessionProjectId = projects.find((project) => (tree[project.id] ?? []).some((item) => item.id === activeSessionId))?.id ?? null;
-  const activeProject = projects.find((project) => project.id === activeSessionProjectId);
+  const activeProject = draft?.project ?? projects.find((project) => project.id === activeSessionProjectId);
   const chatScrollRef = useRef<HTMLElement>(null);
   const activePlan = plan?.session_id === activeSessionId ? plan : null;
-  const promptDisabled = !activeSession || !sendState({ text: "prompt", harness: selectedHarness ?? (activeSession.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan: activePlan }).enabled || primaryTasks(activePlan).some((task) => task.status === "running");
+  const promptDisabled = (!activeSession && !draft) || !sendState({ text: "prompt", harness: selectedHarness ?? (activeSession?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan: activePlan }).enabled || primaryTasks(activePlan).some((task) => task.status === "running");
   const activeTask = view.kind === "agent" ? activePlan?.tasks.find((task) => task.id === view.taskId) : undefined;
   const effectiveRightCollapsed = view.kind === "agent" ? agentRightCollapsed : rightCollapsed;
   const widths = regionWidths(windowWidth, { leftFraction, rightFraction, leftCollapsed, rightCollapsed: effectiveRightCollapsed });
@@ -316,7 +360,7 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
-    void listen<number>("navigate_session", (event) => { setActiveSessionId(event.payload); setView({ kind: "main" }); }).then((cleanup) => { if (active) unlisten = cleanup; else cleanup(); }).catch((reason) => { console.error("Could not listen for notification navigation", reason); });
+    void listen<number>("navigate_session", (event) => { discardDraft(); setActiveSessionId(event.payload); setView({ kind: "main" }); }).then((cleanup) => { if (active) unlisten = cleanup; else cleanup(); }).catch((reason) => { console.error("Could not listen for notification navigation", reason); });
     return () => { active = false; unlisten?.(); };
   }, []);
 
@@ -337,9 +381,9 @@ export default function App() {
   }, [harnessesAttempt]);
   useEffect(() => { window.dispatchEvent(new Event("bentobox-harnesses-changed")); }, [detectedHarnesses]);
   useEffect(() => {
-    if (activeSessionId === null) { setSelectedHarness(null); return; }
-    setSelectedHarness(activeSession?.harness ?? detectedHarnesses.find((h) => h.capabilities.transport.toLowerCase() === "acp" && h.runnable)?.capabilities.harness_id ?? null);
-  }, [activeSessionId, activeSession?.harness, detectedHarnesses]);
+    if (activeSessionId === null && !draft) { setSelectedHarness(null); return; }
+    setSelectedHarness(activeSession?.harness ?? draftSelection?.harness ?? detectedHarnesses.find((h) => h.capabilities.transport.toLowerCase() === "acp" && h.runnable)?.capabilities.harness_id ?? null);
+  }, [activeSessionId, activeSession?.harness, detectedHarnesses, draft, draftSelection]);
   useEffect(() => {
     if (view.kind !== "main") return;
     let cancelled = false;
@@ -601,7 +645,7 @@ export default function App() {
       else if (action === "left") { event.stopImmediatePropagation(); const next = !leftCollapsed; setLeftCollapsed(next); localStorage.setItem(storage.leftCollapsed, String(next)); }
       else if (action === "settings") openSettings();
       else if (action === "shortcuts") setShortcutsOpen((open) => !open);
-      else { const project = projects.find((item) => item.id === activeSessionProjectId) ?? projects[0]; if (project) void createNewSession(project); }
+      else { const project = activeProject ?? projects[0]; if (project) createNewSession(project); }
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
@@ -670,33 +714,77 @@ export default function App() {
       } catch (reason) { partial.push(`default harness (${String(reason)})`); }
     }
   }
-  async function createNewSession(project: Project) {
-    if (creatingSessionRef.current) return;
-    creatingSessionRef.current = true;
-    setCreatingSession(true);
-    let createdSessionId: number | null = null;
-    try {
-      const { defaults, globalWorktree, globalEffort, currentTeams, partial } = await resolveProjectAndGlobalDefaults(project);
-      const defaultEffort = defaults?.effort ?? globalEffort;
-      const defaultTeam = defaults?.team ?? currentTeams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? null;
-      const created = await createSession("New session", project.id, project.isGit && (defaults?.worktree ?? globalWorktree), project.rootPath);
-      createdSessionId = created.id;
-      const session: Session = { ...created, subAgents: [] };
-      setReopenPickerOnReturn(false); setOpenPickerSignal(0);
-      setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); activeSessionIdRef.current = session.id; setView({ kind: "main" });
-      await applySessionDefaults(session, defaults, defaultEffort, defaultTeam, partial);
-      try { await reloadProjects(); } catch (reason) { partial.push(`project refresh (${String(reason)})`); }
-      setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
-    } catch (reason) {
-      setError(`${createdSessionId === null ? "Could not create session" : "Session created, but could not apply all defaults"}: ${String(reason)}`);
-      if (createdSessionId !== null) void reloadProjects().catch(() => {});
-    } finally { creatingSessionRef.current = false; setCreatingSession(false); }
+  function createNewSession(project: Project) {
+    if (draftRef.current?.project.id === project.id) return;
+    discardDraft();
+    const next: Draft = drafts.current.get(project.id) ?? { project, flight: null, selection: null, error: null };
+    drafts.current.set(project.id, next);
+    draftRef.current = next;
+    setDraft(next);
+    setDraftSelection(next.selection);
+    setError(next.error);
+    setReopenPickerOnReturn(false); setOpenPickerSignal(0);
+    setActiveSessionId(null); activeSessionIdRef.current = null;
+    setExpanded((current) => ({ ...current, [project.id]: true }));
+    setView({ kind: "main" });
+  }
+  function ensureDraftSession(title = "New session"): Promise<Session | null> {
+    const current = draftRef.current;
+    if (!current) return Promise.resolve(null);
+    if (current.flight) return current.flight;
+    const flight = (async () => {
+      try {
+        const { project } = current;
+        const { defaults, globalWorktree, globalEffort, currentTeams, partial } = await resolveProjectAndGlobalDefaults(project);
+        const defaultEffort = defaults?.effort ?? globalEffort;
+        const defaultTeam = defaults?.team ?? currentTeams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? null;
+        const created = await createSession(title, project.id, project.isGit && (defaults?.worktree ?? globalWorktree), project.rootPath);
+        const session: Session = { ...created, subAgents: [] };
+        await applySessionDefaults(session, defaults, defaultEffort, defaultTeam, partial);
+        let appliedSelection: typeof current.selection = null;
+        while (current.selection !== appliedSelection) {
+          const selection: NonNullable<typeof current.selection> = current.selection!;
+          try {
+            await sessionSetHarness(session.id, selection.harness);
+            await sessionSetModel(session.id, typeof selection.model === "object" && selection.model !== null ? null : selection.model);
+            if (selection.effortExplicit) await sessionSetEffort(session.id, selection.effort);
+            session.harness = selection.harness;
+            session.model = typeof selection.model === "object" && selection.model !== null ? null : selection.model;
+            if (selection.effortExplicit) session.effort = selection.effort;
+          } catch (reason) { partial.push(`picker selection (${String(reason)})`); }
+          appliedSelection = selection;
+        }
+        const draftOwner = `draft:${current.project.id}`;
+        const snapshot = composerSnapshot.current;
+        const saved = snapshot.owner === draftOwner ? { prompt: snapshot.prompt, attachments: snapshot.attachments } : composers.current.get(draftOwner);
+        if (saved) composers.current.set(`session:${session.id}`, saved);
+        if (drafts.current.get(current.project.id) === current) drafts.current.delete(current.project.id);
+        composers.current.delete(draftOwner);
+        setConversation((state) => nextStateAfterCreate(state, session));
+        if (draftRef.current === current) {
+          draftRef.current = null; setDraft(null); setDraftSelection(null);
+          activeSessionIdRef.current = session.id; setActiveSessionId(session.id);
+          setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
+        }
+        void reloadProjects().catch(() => {});
+        return draftRef.current === null && activeSessionIdRef.current === session.id ? session : null;
+      } catch (reason) {
+        current.error = `Could not create session: ${String(reason)}`;
+        if (draftRef.current === current) setError(current.error);
+        throw reason;
+      } finally {
+        current.flight = null;
+      }
+    })();
+    current.flight = flight;
+    return flight;
   }
   async function createSessionWithPrompt(project: Project, title: string, promptText: string) {
     if (creatingSessionRef.current) throw new Error("A session is already being created. Please wait for it to finish.");
     creatingSessionRef.current = true;
     setCreatingSession(true);
     let createdSessionId: number | null = null;
+    const pendingDraft = draftRef.current?.project.id === project.id ? draftRef.current.flight : null;
     try {
       const { defaults, globalWorktree, globalEffort, currentTeams, partial } = await resolveProjectAndGlobalDefaults(project);
       const defaultEffort = defaults?.effort ?? globalEffort;
@@ -715,12 +803,16 @@ export default function App() {
       if (!decision.harness) throw new Error("No runnable harness is available.");
       const state = sendState({ text: promptText, harness: decision.harness, plan: null });
       if (!state.enabled) throw new Error(state.reason ?? "Cannot start session");
-      const created = await createSession(title, project.id, project.isGit && (defaults?.worktree ?? globalWorktree), project.rootPath);
-      createdSessionId = created.id;
-      const session: Session = { ...created, subAgents: [] };
-      setReopenPickerOnReturn(false); setOpenPickerSignal(0);
-      setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); activeSessionIdRef.current = session.id; setView({ kind: "main" });
-      await applySessionDefaults(session, defaults, defaultEffort, defaultTeam, partial);
+      const useDraft = Boolean(pendingDraft || draftRef.current?.project.id === project.id);
+      const draftSession = pendingDraft ? await pendingDraft : useDraft ? await ensureDraftSession(title) : null;
+      if (useDraft && !draftSession) throw new Error("The draft is no longer active.");
+      const session: Session = draftSession ?? { ...await createSession(title, project.id, project.isGit && (defaults?.worktree ?? globalWorktree), project.rootPath), subAgents: [] };
+      createdSessionId = session.id;
+      if (!draftSession) {
+        setReopenPickerOnReturn(false); setOpenPickerSignal(0);
+        setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); activeSessionIdRef.current = session.id; setView({ kind: "main" });
+        await applySessionDefaults(session, defaults, defaultEffort, defaultTeam, partial);
+      }
       const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       const tasks = buildOneTaskPlan(promptText, decision.harness, project.isGit && session.optInWorktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, effort: session.effort });
       await startDirectRun(session.id, tasks);
@@ -856,8 +948,16 @@ export default function App() {
       setPermissionsInFlight(new Set(permissionRequests.current));
     }
   }
-  async function handlePickerSelection(harnessId: string, modelId: ModelTarget, effort: string | null) {
-    if (!activeSession) return;
+  async function handlePickerSelection(harnessId: string, modelId: ModelTarget, effort: string | null, effortExplicit = false) {
+    if (!activeSession) {
+      if (draftRef.current) {
+        const selection = { harness: harnessId, model: modelId, effort, effortExplicit: effortExplicit || effort !== null || (draftRef.current.selection?.effortExplicit ?? false) };
+        draftRef.current.selection = selection;
+        setDraftSelection(selection);
+        setSelectedHarness(harnessId);
+      }
+      return;
+    }
     try {
       const primary = primaryTasks(activePlan);
       const task = primary.length === 1 ? primary[0] : null;
@@ -931,10 +1031,25 @@ export default function App() {
       if (activeSessionIdRef.current === sourceSessionId && forkLoadGeneration.current === generation) setNotice(`Session started from ${forked.branch}, but the new session could not be loaded: ${String(reason)}`);
     }
   }
+  function clearSentComposer(sessionId: number, text: string, sentAttachments: string[]) {
+    const owner = `session:${sessionId}`;
+    const saved = composers.current.get(owner);
+    if (saved?.prompt === text && saved.attachments === sentAttachments) composers.current.set(owner, { prompt: "", attachments: [] });
+    const snapshot = composerSnapshot.current;
+    if (snapshot.owner === owner && snapshot.prompt === text && snapshot.attachments === sentAttachments) {
+      composerSnapshot.current = { owner, prompt: "", attachments: [] };
+      setConversation((current) => ({ ...current, ...(current.prompt === text && current.attachments === sentAttachments ? { prompt: "", attachments: [] } : {}) }));
+    }
+  }
   async function handleSend() {
-    if (!activeSession || !prompt.trim() || sendingRef.current.has(activeSession.id)) return;
+    if (!prompt.trim()) return;
+    let activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
+    if (!activeSession) {
+      try { activeSession = await ensureDraftSession(); } catch { return; }
+    }
+    if (!activeSession || sendingRef.current.has(activeSession.id)) return;
     const planGoalText = parsePlanCommand(prompt);
-    if (planGoalText !== null) { await handlePlanGoal(planGoalText); return; }
+    if (planGoalText !== null) { await handlePlanGoal(planGoalText, activeSession); return; }
     const parsed = parseInlineRoute(prompt, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
     if (parsed.error) { setRouteError(parsed.error); return; }
     if (!parsed.promptText.trim()) { setRouteError("Describe a goal for the agent."); return; }
@@ -956,7 +1071,7 @@ export default function App() {
       const resolved: { route: InlineRoute | null; decision: ResolvedSendRoute }[] = [];
       const fetchedCatalogs: Partial<Record<string, ModelCatalog | "error">> = {};
       for (const route of routeList) {
-        const decision = resolveSendRoute({ route, selectedHarness, sessionTeam: activeSession.team, sessionModel: activeSession.model, teams, runnableHarnesses, unavailableAction });
+        const decision = resolveSendRoute({ route, selectedHarness: activeSession.harness ?? selectedHarness ?? detectedHarnesses.find((item) => item.capabilities.transport.toLowerCase() === "acp" && item.runnable)?.capabilities.harness_id ?? null, sessionTeam: activeSession.team, sessionModel: activeSession.model, teams, runnableHarnesses, unavailableAction });
         if (decision.error !== null) { setRouteError(labelled(route, decision.error)); return; }
         if (route?.kind === "harness" && decision.pinned) {
           let catalog: ModelCatalog | "loading" | "error" | undefined = fetchedCatalogs[route.harness] ?? modelCatalogs[route.harness];
@@ -994,7 +1109,8 @@ export default function App() {
         if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
         void reloadProjects().catch(() => {});
       }
-      if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) { setConversation((current) => ({ ...current, ...(current.prompt === prompt && current.attachments === attachments ? { prompt: "", attachments: [] } : {}) })); setError(null); setRouteError(null); }
+      clearSentComposer(activeSession.id, prompt, attachments);
+      if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) { setError(null); setRouteError(null); }
     } catch (reason) {
       if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) {
         setError(`Could not send message: ${String(reason)}`);
@@ -1002,7 +1118,7 @@ export default function App() {
       }
     } finally { setSessionSubmitting(activeSession.id, false); }
   }
-  async function handlePlanGoal(goal: string) {
+  async function handlePlanGoal(goal: string, activeSession = sessions.find((session) => session.id === activeSessionId) ?? null) {
     if (!activeSession || sendingRef.current.has(activeSession.id)) return;
     if (activePlan && ["Plan", "Approve", "Build", "Review"].includes(activePlan.phase) && !settledDirectRun(activePlan)) { setRouteError(`Plan in progress (${activePlan.phase}). Complete or cancel it before starting a new goal.`); return; }
     if (!goal) { setRouteError("Describe a goal for the agent."); return; }
@@ -1018,11 +1134,11 @@ export default function App() {
     }
     try {
       const created = await planGoal(sessionId, appendAttachments(parsed.promptText.trim(), attachments));
+      clearSentComposer(sessionId, sentPrompt, attachments);
       if (activeSessionIdRef.current === sessionId) {
         planGeneration.current++;
         setPlanLoadingSessionId(null);
         setPlan(created);
-        setConversation((current) => ({ ...current, ...(current.prompt === sentPrompt ? { prompt: "", attachments: [] } : {}) }));
         setError(null);
         setRouteError(null);
       }
@@ -1054,9 +1170,8 @@ export default function App() {
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
             <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <div className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</div> : <><div className="flex h-8 items-center gap-2 px-1"><span className="grid size-6 place-items-center rounded bg-primary text-primary-foreground">▦</span><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions {hint("search")}</Button></>}</SidebarHeader>
-            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onSearch={() => setPaletteOpen(true)} onTeams={openTeamSettings} onSettings={openHarnessSettings} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => setExpanded((value) => ({ ...value, [id]: open }))} onSelectSession={(id) => { setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => void createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
-            <SidebarFooter className="border-t p-2">{!leftCollapsed && <><div className="px-2 text-xs text-muted-foreground">Teams</div>{teams.map((team) => <Button key={team.id} variant="ghost" className="justify-start" onClick={openTeamSettings}>{team.name}</Button>)}<Button variant="ghost" className="justify-start" onClick={openTeamSettings}>Manage teams</Button><Button variant="ghost" className="justify-start" onClick={openHarnessSettings}><Settings2 /><span>Settings {hint("settings")}</span></Button></>}<Tooltip><TooltipTrigger asChild><Button variant="ghost" className="justify-start" aria-label={`${leftCollapsed ? "Expand" : "Collapse"} sidebar ${hint("left")}`} onClick={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }}><PanelRight />{!leftCollapsed && <span>Collapse {hint("left")}</span>}</Button></TooltipTrigger><TooltipContent>{leftCollapsed ? "Expand" : "Collapse"} sidebar {hint("left")}</TooltipContent></Tooltip></SidebarFooter>
-            {!leftCollapsed && <SidebarFooter className="px-2"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="justify-start">Help</Button></DropdownMenuTrigger><DropdownMenuContent side="top"><DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>Keyboard shortcuts</DropdownMenuItem></DropdownMenuContent></DropdownMenu></SidebarFooter>}
+            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (draftRef.current && draftRef.current.project.id !== id) discardDraft(); if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onSearch={() => setPaletteOpen(true)} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => { if (open && draftRef.current && draftRef.current.project.id !== id) discardDraft(); setExpanded((value) => ({ ...value, [id]: open })); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
+            <SidebarFooter className="border-t p-2"><SidebarActions collapsed={leftCollapsed} teams={teams} settingsShortcut={hint("settings")} sidebarShortcut={hint("left")} helpShortcut={hint("shortcuts")} onTeams={openTeamSettings} onSettings={openHarnessSettings} onHelp={() => setShortcutsOpen(true)} onToggleSidebar={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }} /></SidebarFooter>
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="w-1 shrink-0 cursor-col-resize hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, ensureCatalog: (id) => { void fetchCatalog(id); }, onSelectTeam: (id) => void handleSelectTeam(id) }}>
@@ -1069,7 +1184,7 @@ export default function App() {
               : <>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} onUpdateClick={updates.available ? updates.openDialog : undefined} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onAttach={(paths) => setConversation((current) => ({ ...current, attachments: [...new Set([...current.attachments, ...paths])] }))} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={(id, model, effort) => void handlePickerSelection(id, model, effort)} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} onCompact={(taskId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSend(sessionId, taskId, "/compact").catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not compact the context: ${String(reason)}`); }); } }} />
+                <Chat draft={draft !== null} draftSelection={draftSelection} shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onAttach={(paths) => setConversation((current) => ({ ...current, attachments: [...new Set([...current.attachments, ...paths])] }))} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={handlePickerSelection} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} onCompact={(taskId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSend(sessionId, taskId, "/compact").catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not compact the context: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>
@@ -1083,7 +1198,7 @@ export default function App() {
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{stopCandidate && stopCandidate.taskIds.length > 1 ? `Stop ${stopCandidate.taskIds.length} agents?` : "Stop this agent?"}</AlertDialogTitle><AlertDialogDescription>{stopCandidate && stopCandidate.taskIds.length > 1 ? "The current runs will stop. Completed work remains saved." : "The current run will stop. Completed work remains saved."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={stoppingTaskId !== null}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={stoppingTaskId !== null} onClick={() => void confirmStopChatTask()}>{stopCandidate && stopCandidate.taskIds.length > 1 ? "Stop agents" : "Stop agent"}</Button></AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
         <AlertDialog open={removeCandidate !== null} onOpenChange={(open) => { if (!open && !removing) setRemoveCandidate(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{removeCandidate?.kind === "session" ? `Delete session '${removeCandidate.item.title}'?` : `Remove project '${removeCandidate?.item.name}'?`}</AlertDialogTitle><AlertDialogDescription>{removeCandidate?.kind === "session" ? "This permanently deletes the session and its events." : "The project will be removed from BentoBox. Files on disk will not be deleted."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={removing} onClick={() => void confirmRemove()}>{removeCandidate?.kind === "session" ? "Delete" : "Remove"}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
-        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} actions={[{ label: "Add project", run: () => void addProject() }, ...(projects.length ? [{ label: "New session", run: () => { const project = activeProject ?? projects[0]; if (project) void createNewSession(project); } }] : []), { label: "Open settings", run: openHarnessSettings }, { label: "Keyboard shortcuts", run: () => setShortcutsOpen(true) }]} onSelect={(result) => { if (result.projectId !== null) { setExpanded((value) => ({ ...value, [result.projectId!]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); } if (result.sessionId !== null) setActiveSessionId(result.sessionId); setView({ kind: "main" }); }} />
+        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} actions={[{ label: "Add project", run: () => void addProject() }, ...(projects.length ? [{ label: "New session", run: () => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); } }] : []), { label: "Open settings", run: openHarnessSettings }, { label: "Keyboard shortcuts", run: () => setShortcutsOpen(true) }]} onSelect={(result) => { discardDraft(); if (result.projectId !== null) { setExpanded((value) => ({ ...value, [result.projectId!]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); } if (result.sessionId !== null) setActiveSessionId(result.sessionId); setView({ kind: "main" }); }} />
         <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" /><Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg"><Dialog.Title className="text-lg font-semibold">Keyboard shortcuts</Dialog.Title><Dialog.Description className="sr-only">BentoBox keyboard shortcuts</Dialog.Description><ul className="my-4 space-y-2 text-sm">{shortcutRows.map(([label, key]) => <li key={label} className="flex justify-between"><span>{label}</span><kbd>{key}</kbd></li>)}<li className="flex justify-between"><span>Send message</span><kbd>Enter</kbd></li><li className="flex justify-between"><span>New line</span><kbd>Shift+Enter</kbd></li></ul><Dialog.Close asChild><Button variant="outline" aria-label="Close shortcuts">Close</Button></Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root>
       </div>
     </TooltipProvider>
