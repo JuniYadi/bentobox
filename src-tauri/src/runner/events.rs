@@ -55,6 +55,25 @@ pub(crate) struct EventWriter {
     output_count: std::cell::Cell<u64>,
 }
 
+const TARGET_LIMIT: usize = 2048;
+const RAW_INPUT_TARGET_KEYS: [&str; 7] = ["command", "file_path", "path", "pattern", "url", "query", "description"];
+
+/// What a tool call acts on: its first location, else the main field of its raw input (a Bash command, a file, a pattern), else a title that says more than the tool name.
+/// @adr ADR-0057.D1
+fn tool_target(fields: &Value) -> Option<String> {
+    let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned);
+    let from_location = text(fields.get("locations").and_then(Value::as_array).and_then(|items| items.first()).and_then(|item| item.get("path")));
+    let from_input = || fields.get("rawInput").and_then(|input| RAW_INPUT_TARGET_KEYS.iter().find_map(|key| text(input.get(*key))));
+    let from_title = || text(fields.get("title")).filter(|title| fields.get("tool").and_then(Value::as_str) != Some(title.as_str()));
+    let mut target = from_location.or_else(from_input).or_else(from_title)?;
+    if target.len() > TARGET_LIMIT {
+        let mut end = TARGET_LIMIT;
+        while !target.is_char_boundary(end) { end -= 1; }
+        target.truncate(end);
+    }
+    Some(target)
+}
+
 impl EventWriter {
     /// @adr ADR-0017.D3
     pub(crate) fn new(store: Store, session_id: i64, task_id: String, emit: Emit) -> Self {
@@ -279,8 +298,7 @@ impl EventWriter {
         let mut payload = json!({"tool_call_id": id, "tool": fields.get("tool"), "kind": fields.get("kind"), "status": fields.get("status")});
         if let Some(started) = fields.get("started_at_ms") { payload["started_at_ms"] = started.clone(); }
         if let Some(finished) = fields.get("finished_at_ms") { payload["finished_at_ms"] = finished.clone(); }
-        let target = fields.get("locations").and_then(Value::as_array).and_then(|v| v.first()).and_then(|v| v.get("path"));
-        if let Some(target) = target { payload["target"] = target.clone(); }
+        if let Some(target) = tool_target(fields) { payload["target"] = json!(target); }
         let output = fields.get("rawOutput").filter(|output| !output.is_null()).map(|output| match output {
             Value::String(text) => text.clone(),
             other => other.to_string(),

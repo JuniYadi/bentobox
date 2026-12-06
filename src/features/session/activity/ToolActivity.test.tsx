@@ -106,3 +106,15 @@ test("[ADR-0057.D1] each tool row expands to show the command and truncated outp
   await act(async () => { container.querySelector<HTMLButtonElement>("[data-activity-more]")!.click(); });
   expect(container.querySelector("[data-activity-output]")!.textContent).toBe(long);
 });
+
+test("[ADR-0057.D1] a Bash row shows its command, and a later update without a target keeps it", () => {
+  const at = "2026-12-06T00:00:00Z";
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "b1", tool: "Bash", kind: "execute", status: "in_progress", target: "cargo test --lib" }, created_at: at },
+    { id: 2, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "b1", tool: "Bash", kind: "execute", status: "failed" }, created_at: at },
+  ];
+  const { rows } = summarizeTurn(events);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].label).toBe("Bash cargo test --lib");
+  expect(rows[0].status).toBe("error");
+});
