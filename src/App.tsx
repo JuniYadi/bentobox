@@ -759,6 +759,17 @@ export default function App() {
     setActiveSessionId(null); activeSessionIdRef.current = null;
     setExpanded((current) => ({ ...current, [project.id]: true }));
     setView({ kind: "main" });
+    // Show the project's default harness, model and effort in the picker before the session exists.
+    if (!next.selection) {
+      void resolveProjectAndGlobalDefaults(project).then(({ defaults, globalEffort }) => {
+        if (next.selection || draftRef.current !== next || !defaults || !(defaults.harness || defaults.model || defaults.effort)) return;
+        const harness = defaults.harness ?? detectedHarnesses.find((h) => h.capabilities.transport.toLowerCase() === "acp" && h.runnable)?.capabilities.harness_id;
+        if (!harness) return;
+        const selection = { harness, model: defaults.model ?? null, effort: defaults.effort ?? globalEffort, effortExplicit: false };
+        next.selection = selection;
+        setDraftSelection(selection);
+      }).catch(() => {});
+    }
   }
   function ensureDraftSession(title = "New session"): Promise<Session | null> {
     const current = draftRef.current;
