@@ -1397,3 +1397,89 @@ fn adoption_refuses_redirected_gitdir_without_hiding_other_candidates() { // [AD
     assert!(candidates.iter().any(|candidate| candidate.task_id == "healthy_candidate" && candidate.blocked.is_none()));
     fs::write(first_git, saved).unwrap();
 }
+
+#[test]
+fn list_dir_lists_one_level_folders_first_and_hides_git() { // [ADR-0060.D1]
+    let repo = Repo::new();
+    fs::create_dir_all(repo.0.join("src/deep")).unwrap();
+    fs::write(repo.0.join("src/deep/inner.txt"), "x").unwrap();
+    fs::write(repo.0.join("Zed.md"), "z").unwrap();
+    fs::write(repo.0.join("alpha.md"), "a").unwrap();
+    let listing = files::list_dir_at(&repo.0, "", false).unwrap();
+    let names: Vec<_> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["src", "alpha.md", "tracked.txt", "Zed.md"]);
+    assert!(!names.contains(&".git"));
+    assert_eq!(listing.entries[0].kind, "dir");
+    let nested = files::list_dir_at(&repo.0, "src", false).unwrap();
+    assert_eq!(nested.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["deep"]);
+}
+
+#[test]
+fn list_dir_marks_ignored_and_hides_them_unless_requested() { // [ADR-0060.D1]
+    let repo = Repo::new();
+    fs::write(repo.0.join(".gitignore"), "node_modules/\n*.log\n").unwrap();
+    fs::create_dir(repo.0.join("node_modules")).unwrap();
+    fs::write(repo.0.join("debug.log"), "x").unwrap();
+    let hidden = files::list_dir_at(&repo.0, "", false).unwrap();
+    assert!(hidden.entries.iter().all(|e| e.name != "node_modules" && e.name != "debug.log"));
+    let shown = files::list_dir_at(&repo.0, "", true).unwrap();
+    assert!(shown.entries.iter().any(|e| e.name == "node_modules" && e.ignored));
+    assert!(shown.entries.iter().any(|e| e.name == "debug.log" && e.ignored));
+    assert!(shown.entries.iter().any(|e| e.name == "tracked.txt" && !e.ignored));
+}
+
+#[test]
+fn list_dir_works_outside_a_git_repository() { // [ADR-0060.D1]
+    let dir = std::env::temp_dir().join(format!("bentobox-files-nogit-{}-{}", std::process::id(), NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a.txt"), "a").unwrap();
+    let listing = files::list_dir_at(&dir, "", false).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn list_dir_caps_entries_and_reports_the_remainder() { // [ADR-0060.D3]
+    let repo = Repo::new();
+    let big = repo.0.join("big");
+    fs::create_dir(&big).unwrap();
+    for i in 0..5_003 { fs::write(big.join(format!("f{i:05}")), "").unwrap(); }
+    let listing = files::list_dir_at(&repo.0, "big", false).unwrap();
+    assert_eq!(listing.entries.len(), 5_000);
+    assert_eq!(listing.hidden_count, 3);
+}
+
+#[test]
+fn file_access_rejects_parent_absolute_and_symlink_escapes() { // [ADR-0060.D3]
+    let repo = Repo::new();
+    let outside = repo.0.parent().unwrap().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "secret").unwrap();
+    assert!(files::list_dir_at(&repo.0, "..", false).is_err());
+    assert!(files::list_dir_at(&repo.0, "src/../..", false).is_err());
+    assert!(files::list_dir_at(&repo.0, outside.to_str().unwrap(), false).is_err());
+    assert!(files::read_preview_at(&repo.0, "../outside/secret.txt").is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, repo.0.join("escape")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), repo.0.join("secret-link")).unwrap();
+        assert!(files::list_dir_at(&repo.0, "escape", false).is_err());
+        assert!(files::read_preview_at(&repo.0, "secret-link").is_err());
+        let listing = files::list_dir_at(&repo.0, "", false).unwrap();
+        assert!(listing.entries.iter().any(|e| e.name == "escape" && e.kind == "link"));
+    }
+}
+
+#[test]
+fn preview_returns_text_truncates_and_flags_binary() { // [ADR-0060.D1]
+    let repo = Repo::new();
+    let preview = files::read_preview_at(&repo.0, "tracked.txt").unwrap();
+    assert_eq!((preview.content.as_str(), preview.binary, preview.truncated), ("clean\n", false, false));
+    fs::write(repo.0.join("big.txt"), "é".repeat(200_000)).unwrap();
+    let big = files::read_preview_at(&repo.0, "big.txt").unwrap();
+    assert!(big.truncated && big.size == 400_000 && big.content.len() <= 256 * 1024 && !big.content.contains('\u{fffd}'));
+    fs::write(repo.0.join("bin.dat"), [0u8, 1, 2, 3]).unwrap();
+    let bin = files::read_preview_at(&repo.0, "bin.dat").unwrap();
+    assert!(bin.binary && bin.content.is_empty() && bin.size == 4);
+    assert!(files::read_preview_at(&repo.0, "").is_err());
+}

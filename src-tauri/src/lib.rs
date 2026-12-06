@@ -151,6 +151,8 @@ pub fn run() {
             settings::project_settings_get,
             settings::project_settings_set,
             workspace::worktree_diff_command,
+            workspace::list_dir,
+            workspace::read_file_preview,
             workspace::merge_worktree_command,
             workspace::discard_worktree_with_backup,
             workspace::get_repo_branch,
