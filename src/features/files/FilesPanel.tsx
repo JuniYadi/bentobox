@@ -40,7 +40,6 @@ function PreviewCode({ content, name }: { content: string; name: string }) {
  * Folders load when opened; nothing walks the whole repository.
  *
  * @adr ADR-0060.D1
- * @adr ADR-0060.D3
  */
 export function FilesPanel({ projectPath, sessionId = null, active = true, onUseAsPrompt, promptDisabled }: FilesPanelProps) {
   const [root, setRoot] = React.useState<string | null>(projectPath ?? null);
