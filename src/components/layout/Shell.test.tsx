@@ -385,7 +385,7 @@ test("[ADR-0018.D4] the chat renders no bordered agent message box and no worksp
   // Agent message renders borderless (no border class on assistant message element)
   expect(html).toContain("Agent response");
   expect(html).toContain('data-chat-role="assistant"');
-  const assistantMatch = html.match(/<div[^>]*data-chat-role="assistant"[^>]*class="([^"]*)"/);
+  const assistantMatch = html.match(/<div[^>]*data-chat-role="assistant"[^>]*class="([^"]*)"/) ?? html.match(/<div[^>]*class="([^"]*)"[^>]*data-chat-role="assistant"/);
   expect(assistantMatch).not.toBeNull();
   expect(assistantMatch![1]).not.toMatch(/\bborder\b/);
 });

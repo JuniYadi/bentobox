@@ -28,6 +28,11 @@ import { formatInlineRoute, parseInlineRoute, removeInlineRoute, type InlineRout
 import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
+import { Message, MessageContent } from "../../components/ui/message";
+import { Bubble, BubbleContent } from "../../components/ui/bubble";
+import { Marker, MarkerContent } from "../../components/ui/marker";
+import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "../../components/ui/message-scroller";
+import { AnswerAnchor } from "./AnswerAnchor";
 import { PromptEditor, type PromptEditorHandle } from "../../components/markdown/PromptEditor";
 import { runnerRetry } from "../runner/api";
 import { projectSettingsGet, settingsGet, settingsSet, type ProjectSettings } from "../settings/api";
@@ -330,19 +335,12 @@ export function Chat({
   useEffect(() => {
     setEditedTasks(plan?.tasks ?? []);
   }, [plan?.session_id, plan?.revision]);
-  const internalScrollRef = useRef<HTMLElement>(null);
+  /** @adr ADR-0058.D1 */
   const effectiveScrollRef = (element: HTMLElement | null) => {
-    internalScrollRef.current = element;
     if (typeof scrollRef === "function") scrollRef(element);
     else if (scrollRef) scrollRef.current = element;
   };
-  const [showJump, setShowJump] = useState(false);
-  const nearBottom = useRef(true);
-  useEffect(() => { nearBottom.current = true; }, [session?.id]);
-  useEffect(() => {
-    const element = internalScrollRef.current;
-    if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
-  }, [events, session?.id]);
+  const answerIds: number[] = [];
   const [errorDismissed, setErrorDismissed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [retryMessage, setRetryMessage] = useState<string | null>(null);
@@ -363,20 +361,6 @@ export function Chat({
     setRetryMessage(null);
   }, [session?.id, failureId]);
 
-  const handleScroll = (event: React.UIEvent<HTMLElement>) => {
-    const target = event.currentTarget;
-    const fromBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
-    nearBottom.current = fromBottom <= 24;
-    setShowJump(fromBottom > 24);
-  };
-  const jumpToLatest = () => {
-    const el = internalScrollRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-      nearBottom.current = true;
-      setShowJump(false);
-    }
-  };
   const triggerRetry = () => {
     if (!session || !failure || retrying) return;
     const generation = retryGeneration.current;
@@ -630,6 +614,7 @@ export function Chat({
     const inProgress = turnTask.status === "running" && !reply && nextUserId === Infinity;
     const end = inProgress ? activityNow : !Number.isNaN(replyTime) ? replyTime : Math.max(...times);
     const elapsedSeconds = times.length ? Math.max(0, Math.floor((end - Math.min(...times)) / 1000)) : null;
+    if (!inProgress && reply) answerIds.push(reply.id);
     const turnChangedFiles = changedFiles(taskEvents(events ?? [], turnTask), userId, nextUserId);
     return (
       <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm"><ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} /><ChangedFiles files={turnChangedFiles} /></div>
@@ -639,8 +624,10 @@ export function Chat({
   return <>
     <div ref={chatWrapperRef} className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 flex-1">
-    <section ref={effectiveScrollRef} onScroll={handleScroll} className="min-h-0 min-w-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
-      <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
+    <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+    <MessageScroller className="min-w-0 flex-1">
+    <MessageScrollerViewport ref={effectiveScrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
+      <MessageScrollerContent className="mx-auto w-full gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
         {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
         {!errorDismissed && (failure || retryMessage) && (
           <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-2 text-xs" id="error-banner" role="alert">
@@ -665,12 +652,12 @@ export function Chat({
             {earlierMessages.map((event) => {
               const text = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text : "";
               return event.kind === "user_message"
-                ? <div key={event.id} data-chat-role="user" className="self-end max-w-[80%] rounded-lg bg-surface-elevated px-3 py-2 text-sm text-foreground"><Markdown source={text} /></div>
-                : <div key={event.id} data-chat-role="assistant" className="text-sm text-foreground"><Markdown source={text} /></div>;
+                ? <Message key={event.id} align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent><Markdown source={text} /></BubbleContent></Bubble></MessageContent></Message>
+                : <Message key={event.id} data-chat-role="assistant" className="text-foreground"><MessageContent><Markdown source={text} /></MessageContent></Message>;
             })}
-            {timeline.length > 0 && <div role="separator" className="flex items-center gap-2 text-meta text-muted-foreground"><span className="h-px flex-1 bg-border" />Continued in a new run<span className="h-px flex-1 bg-border" /></div>}
+            {timeline.length > 0 && <Marker variant="separator" role="separator" className="text-meta"><MarkerContent>Continued in a new run</MarkerContent></Marker>}
           </div>}
-          {timeline.map((entry) => {
+          {timeline.map((entry) => { const node = (() => {
             if (entry.kind === "compaction") {
               const { compaction } = entry;
               const label = compaction.status === "completed" ? "Context compacted" : compaction.status === "failed" ? "Context compaction failed" : compaction.status === "cancelled" ? "Context compaction cancelled" : "Compacting context…";
@@ -688,7 +675,7 @@ export function Chat({
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
             if (event.kind === "subagent_event") {
               // ADR-0012.D9: lifecycle notices the main agent also received (queued too long, silent).
-              return <div key={event.id} data-chat-role="subagent-event" className="text-meta text-muted-foreground">{typeof payload.text === "string" ? payload.text : "Sub-agent update"}</div>;
+              return <Marker key={event.id} data-chat-role="subagent-event" className="text-meta"><MarkerContent>{typeof payload.text === "string" ? payload.text : "Sub-agent update"}</MarkerContent></Marker>;
             }
             if (event.kind === "subagent_result") {
               const sub = subAgents.find((item) => item.id === payload.plan_task_id);
@@ -709,10 +696,14 @@ export function Chat({
               const routed = splitRoutingNote(typeof payload.text === "string" ? payload.text : "");
               return (
                 <Fragment key={event.id}>
-                  <div data-chat-role="user" data-pending={isPending ? "true" : undefined} className={`self-end max-w-[80%] rounded-lg px-3 py-2 text-sm text-foreground ${isPending ? "bg-surface-elevated/70 opacity-80" : "bg-surface-elevated"}`}>
-                    <Markdown source={routed.text} />
-                    {routed.targets.length > 0 && <div className="mt-1 text-meta text-muted-foreground">Routed to {routed.targets.join(", ")}</div>}
-                  </div>
+                  <Message align="end"><MessageContent>
+                    <Bubble variant="secondary" align="end" data-chat-role="user" data-pending={isPending ? "true" : undefined} className={isPending ? "*:data-[slot=bubble-content]:bg-surface-elevated/70 opacity-80" : "*:data-[slot=bubble-content]:bg-surface-elevated"}>
+                      <BubbleContent>
+                        <Markdown source={routed.text} />
+                        {routed.targets.length > 0 && <div className="mt-1 text-meta text-muted-foreground">Routed to {routed.targets.join(", ")}</div>}
+                      </BubbleContent>
+                    </Bubble>
+                  </MessageContent></Message>
                   {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
                 </Fragment>
               );
@@ -721,12 +712,12 @@ export function Chat({
               const text = typeof payload.text === "string" ? payload.text : "";
               return (
                 <Fragment key={event.id}>
-                  <div data-chat-role="assistant" className="group text-sm text-foreground">
+                  <Message data-chat-role="assistant" className="group text-foreground"><MessageContent>
                     <Markdown source={text} />
                     {text.trim() && <div className={`mt-1 flex items-center gap-1 text-meta text-muted-foreground transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${copyResult?.id === event.id && !copyResult.ok ? "opacity-100" : "opacity-0"}`}>
                       <button type="button" aria-label={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} title={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} className="inline-flex items-center gap-1 rounded border px-1.5 hover:bg-surface-elevated" onClick={async () => { const ok = await copyText(text); setCopyResult({ id: event.id, ok }); }}>{copyResult?.id === event.id && copyResult.ok ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}{copyResult?.id === event.id ? (copyResult.ok ? "Copied" : "Copy unavailable") : "Copy"}</button>
                     </div>}
-                  </div>
+                  </MessageContent></Message>
                   {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
                 </Fragment>
               );
@@ -735,6 +726,10 @@ export function Chat({
               return <div key={event.id} role="alert" className="text-sm text-destructive"><p>Message not delivered:</p><Markdown source={typeof payload.text === "string" ? payload.text : ""} /></div>;
             }
             return null;
+          })();
+            if (!node) return null;
+            const itemKey = entry.kind === "compaction" ? `compaction-${entry.compaction.id}` : entry.kind === "card" ? `card-${entry.task.id}` : String(entry.event.id);
+            return <MessageScrollerItem key={itemKey} messageId={entry.kind === "chat" ? `msg-${itemKey}` : itemKey} className="flex flex-col gap-5">{node}</MessageScrollerItem>;
           })}
           {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
@@ -760,15 +755,14 @@ export function Chat({
           {task && handoffOpen && (task.status === "review" || task.status === "completed") && <HandoffModal task={task} isOpen onClose={() => setHandoffOpen(false)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmit={onSubmitHandoff ? (selection) => onSubmitHandoff(task.id, selection) : undefined} />}
 
         </>}
-      </div>
-    </section>
+        <AnswerAnchor answerId={answerIds.length ? Math.max(...answerIds) : null} resetKey={session?.id ?? null} />
+      </MessageScrollerContent>
+    </MessageScrollerViewport>
+    <MessageScrollerButton id="jump" data-feature="CHAT2-7" variant="outline" size="sm" className="bottom-3 rounded-full px-3 text-xs"><span aria-hidden="true">↓</span> Jump to latest</MessageScrollerButton>
+    </MessageScroller>
+    </MessageScrollerProvider>
     {railVisible && session && <AgentRail active={railAgents} recent={recentRail} onDismiss={(id) => setDismissedRecent((current) => new Set([...current, id]))} events={events ?? []} now={activityNow} repoPath={session.workspacePath} sessionId={session.id} onOpenAgent={onOpenAgent} onStop={onStop} onFork={onForked ? (taskId) => void forkAgent(taskId) : undefined} />}
     </div>
-    {showJump && (
-      <button type="button" className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-input bg-surface px-3 py-1 text-xs whitespace-nowrap shadow-sm" id="jump" data-feature="CHAT2-7" onClick={jumpToLatest}>
-        ↓ &nbsp; Jump to latest
-      </button>
-    )}
     </div>
     <div className={`mx-auto w-full px-6 pb-5 max-w-(--chat-max-width) ${railVisible ? "me-[308px]" : ""}`} style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
       {permissions.map(({ task: itemTask, event }) => {
