@@ -33,6 +33,8 @@ import { Bubble, BubbleContent } from "../../components/ui/bubble";
 import { Marker, MarkerContent } from "../../components/ui/marker";
 import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "../../components/ui/message-scroller";
 import { AnswerAnchor } from "./AnswerAnchor";
+import { PromptShell } from "../../components/composer/PromptShell";
+import { AttachmentChips } from "../../components/composer/AttachmentChips";
 import { PromptEditor, type PromptEditorHandle } from "../../components/markdown/PromptEditor";
 import { runnerRetry } from "../runner/api";
 import { projectSettingsGet, settingsGet, settingsSet, type ProjectSettings } from "../settings/api";
@@ -821,26 +823,23 @@ export function Chat({
           </section>
         );
       })}
-      <form ref={composerRef} onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className={`relative rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring ${draggingFiles ? "ring-2 ring-ring" : ""}`} data-feature="CHAT2-4">
+      <form ref={composerRef} onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className="relative" data-feature="CHAT2-4">
         {runningAgents.length > 0 && <div data-feature="CHAT-RAIL" className="absolute -top-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border bg-background px-2.5 py-0.5 text-meta text-muted-foreground whitespace-nowrap">
           <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning" />
           <span>{runningAgents.length} {runningAgents.length === 1 ? "agent" : "agents"} running · {agentElapsed(events ?? [], runningAgents, activityNow)}</span>
           <button type="button" className="underline" onClick={() => onStopAgents?.(runningAgents.map((item) => item.id))}>Stop</button>
         </div>}
-        {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-b-lg bg-background/90 text-sm">Drop files to attach</div>}
-        <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
+        {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-background/90 text-sm">Drop files to attach</div>}
+        <PromptShell className={draggingFiles ? "ring-2 ring-ring" : undefined}
+          editor={<RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />}
+          attachments={attachments.length > 0 ? <AttachmentChips paths={attachments} onRemove={onDetachAttachment} /> : undefined}
+          notices={<>
         {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">
           <GitFork className="size-3 text-muted-foreground" aria-hidden="true" />
           <span className="text-muted-foreground">Based on</span>
           <span className="rounded border border-border px-1.5 py-0.5 font-mono text-meta">{forkSource.branch} @ {forkSource.commit.slice(0, 7)}</span>
         </div>}
         {forkState.error && <p role="alert" className="px-3 pb-1 text-xs text-destructive">{forkState.error}</p>}
-        {attachments.length > 0 && <ul className="flex flex-wrap items-center gap-1.5 px-3 pb-1" data-feature="CHAT-ATTACH" aria-label="Attachments">
-          {attachments.map((path) => <li key={path} className="flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-meta font-mono" title={path}>
-            <span className="max-w-48 truncate">{attachmentLabel(path)}</span>
-            <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={`Remove ${attachmentLabel(path)}`} onClick={() => onDetachAttachment?.(path)}>×</button>
-          </li>)}
-        </ul>}
         {currentSendState.reason && (
           <p
             id="send-disabled-reason"
@@ -849,7 +848,8 @@ export function Chat({
             {currentSendState.reason}
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-2 p-2">
+          </>}
+          toolbar={<>
           <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? draftSelection?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onFavoriteSelect={isDraft ? (id, model, effort) => onSelectPicker?.(id, model, effort, true) : undefined} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort, true)} onSettings={() => onPickerSettings?.()} />
           {task && task.status === "running" && modes.length > 1 && (
             <DropdownMenu>
@@ -906,8 +906,9 @@ export function Chat({
           <Button type="button" variant="outline" size="icon-sm" aria-label="Attach files" title="Attach files (images, documents, code; 10 MB each)" disabled={!session && !isDraft} onClick={() => void attachFiles()}><Paperclip className="size-4" /></Button>
           {attachError?.isCurrent() && <span role="alert" className="text-xs text-destructive">{attachError.message}</span>}
           {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
-          {task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" className="ml-auto" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>}
-        </div>
+          </>}
+          submit={task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined}><ArrowUp className="size-4" /></Button>}
+        />
       </form>
       <div className="pt-1 text-meta text-muted-foreground text-xs">
         Enter to send · Shift+Enter newline · {shortcutHint} shortcuts

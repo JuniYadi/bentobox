@@ -614,13 +614,16 @@ test("[ADR-0048.D1] a file over 10 MB is reported and never attached", async () 
   } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
 
-test("[ADR-0048.D2] attachments render as removal-ready chips beside the composer text", async () => {
+test("[ADR-0048.D2][ADR-0058.D2] attachments render as removal-ready chips in the PromptShell beside the composer text", async () => {
   const detached: string[] = [];
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Please review" onPromptChange={() => {}} attachments={["/repo/spec.pdf", "/repo/src/main.ts"]} onDetachAttachment={(path) => detached.push(path)} error={null} loading={false} /></TooltipProvider>); });
   const chips = container.querySelector('[data-feature="CHAT-ATTACH"]')!;
   expect(chips.textContent).toContain("spec.pdf");
   expect(chips.textContent).toContain("main.ts");
+  expect(chips.closest('[data-slot="prompt-input-attachments"]')!.closest("form")).not.toBeNull();
+  expect(promptElement(container)!.closest('[data-slot="prompt-input-editor"]')).not.toBeNull();
+  expect(container.querySelector('form [data-slot="prompt-input-toolbar"] [aria-label="Attach files"]')).not.toBeNull();
   expect(promptValue(container)).toBe("Please review");
   await act(async () => { chips.querySelector<HTMLButtonElement>('button[aria-label="Remove spec.pdf"]')!.click(); });
   expect(detached).toEqual(["/repo/spec.pdf"]);
