@@ -273,7 +273,7 @@ fn transition_checked(store: &Store, session_id: i64, task_id: &str, next: &str,
         let index = plan.tasks.iter().position(|task| task.id == task_id).ok_or_else(|| "unknown task".to_string())?;
         let current = plan.tasks[index].status.as_str();
         // @adr ADR-0018.D2
-        let valid = matches!((current, next), ("queued", "running") | ("running", "review") | ("review", "running") | ("review", "completed") | ("running", "failed") | ("review", "failed") | ("failed", "queued") | ("queued", "cancelled") | ("running", "cancelled") | ("review", "cancelled"));
+        let valid = matches!((current, next), ("queued", "running") | ("running", "review") | ("review", "running") | ("review", "completed") | ("running", "failed") | ("review", "failed") | ("failed", "queued") | ("review", "queued") | ("queued", "cancelled") | ("running", "cancelled") | ("review", "cancelled"));
         if !valid || !plan.approved || !matches!(plan.phase.as_str(), "Approve" | "Build" | "Review") { return Err("invalid task transition".into()); }
         if next == "running" {
             if !matches!(plan.phase.as_str(), "Approve" | "Build") && !(current == "review" && plan.phase == "Review") { return Err("plan approval required before a task can run".into()); }

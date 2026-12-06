@@ -7,6 +7,10 @@ import {
   buildSubAgentTask,
   isSubAgent,
   primaryTasks,
+  orchestrationReady,
+  queuedOnlyPlan,
+  routingNote,
+  splitRoutingNote,
   settledDirectRun,
   getComposerHarnessOptions,
   getModelDisplayName,
@@ -482,4 +486,28 @@ test("[ADR-0040.D2] a failed main task with an idle sub-agent leaves the compose
   const liveMain: Plan = { ...stuck, tasks: [{ ...primary, status: "review" }, { ...sub, status: "review" }] };
   expect(settledDirectRun(liveMain)).toBe(false);
   expect(settledDirectRun({ ...stuck, tasks: [{ ...primary, status: "queued" }, { ...sub, status: "review" }] })).toBe(false);
+});
+
+test("[ADR-0056.D3] a plan with only queued tasks does not block the composer", () => {
+  const task = { id: "t", title: "t", team: "", harness: "codex", model: null, effort: null, worktree: false, files: [], dependencies: [], estimated_tokens: null, pinned: false, status: "queued" } as unknown as Plan["tasks"][number];
+  const plan = { session_id: 1, revision: 1, phase: "Approve", approved: true, estimated_tokens: null, tasks_started: false, tasks: [task] } as unknown as Plan;
+  expect(queuedOnlyPlan(plan)).toBe(true);
+  expect(sendState({ text: "hello", harness: "codex", plan }).enabled).toBe(true);
+  expect(queuedOnlyPlan({ ...plan, tasks: [{ ...task, status: "running" }] })).toBe(false);
+});
+
+test("[ADR-0012.D9] the routing note names every target and is split off the chat bubble", () => {
+  const routes = [{ kind: "harness", harness: "codex", model: "gpt-6", effort: "high" }, { kind: "team", name: "cheap" }] as never;
+  const note = routingNote(routes);
+  expect(note).toContain("`codex/gpt-6:high`");
+  expect(note).toContain("`team:cheap`");
+  expect(splitRoutingNote(`review this${note}`)).toEqual({ text: "review this", targets: ["codex/gpt-6:high", "team:cheap"] });
+  expect(splitRoutingNote("plain")).toEqual({ text: "plain", targets: [] });
+});
+
+test("[ADR-0012.D9] orchestration is ready only after the agent recorded it", () => {
+  const event = (id: number, kind: string, task: string) => ({ id, session_id: 1, task_id: null, kind, payload: { plan_task_id: task }, created_at: "" });
+  expect(orchestrationReady([event(1, "orchestration_ready", "main")], "main")).toBe(true);
+  expect(orchestrationReady([event(1, "orchestration_ready", "main"), event(2, "orchestration_unavailable", "main")], "main")).toBe(false);
+  expect(orchestrationReady([event(1, "orchestration_ready", "other")], "main")).toBe(false);
 });

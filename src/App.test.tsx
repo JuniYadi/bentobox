@@ -1390,7 +1390,9 @@ test("[ADR-0020.D1] direct chat sends unchanged non-routing text and rejects emp
   await enterPrompt("  @omp/model-a\n  Hello @file  \n");
   await click(container.querySelector('button[aria-label="Send"]'));
   const tasks = requests.find(({ command }) => command === "session_propose_plan")?.args?.tasks as Plan["tasks"];
-  expect(tasks[0].title).toBe("  \n  Hello @file  \n");
+  // [ADR-0012.D9] a routed message starts the main run on the session harness and carries the routing note.
+  expect(tasks[0].title.startsWith("  \n  Hello @file  \n")).toBe(true);
+  expect(tasks[0].title).toContain("`omp/model-a`");
 });
 
 test("[ADR-0020.D1] follow-up chat sends whitespace unchanged to the runner", async () => {

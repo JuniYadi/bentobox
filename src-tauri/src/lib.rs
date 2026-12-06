@@ -121,6 +121,7 @@ pub fn run() {
             runner::runner_stop,
             runner::runner_respond_permission,
             runner::runner_send,
+            runner::runner_allow_subagent_targets,
             runner::runner_set_mode,
             runner::runner_set_model,
             runner::runner_set_effort,

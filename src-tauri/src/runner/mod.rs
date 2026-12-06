@@ -22,6 +22,8 @@ mod notify;
 mod events;
 // @adr ADR-0028.D3
 mod orchestrator;
+// @adr ADR-0012.D9
+mod orchestration;
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, LineDirection, schema::ProtocolVersion};
 use agent_client_protocol::v1::{
@@ -29,7 +31,7 @@ use agent_client_protocol::v1::{
     schema::{
         CancelNotification, ClientCapabilities, ClientSessionCapabilities, CloseSessionRequest,
         CompactionCapabilities, ContentBlock, Implementation, InitializeRequest,
-        NewSessionRequest, PermissionOptionId, PermissionOptionKind, PromptRequest,
+        McpServer, McpServerHttp, NewSessionRequest, PermissionOptionId, PermissionOptionKind, PromptRequest,
         RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
         SelectedPermissionOutcome, SessionConfigId, SessionConfigKind, SessionConfigOption,
         SessionConfigOptionCategory, SessionConfigOptionValue, SessionConfigSelectOption,
@@ -233,6 +235,8 @@ struct Registry {
     sessions: HashSet<i64>,
     /// Sessions with an orchestrator call in flight; at most one per session.
     orchestrating: HashMap<i64, Arc<tokio::sync::Notify>>,
+    /// Idle agents stopped to free a slot for queued work; they stay in `review` and resume on the next message (ADR-0056.D2).
+    evicted: HashSet<TaskKey>,
     shutting_down: bool,
 }
 
@@ -270,6 +274,8 @@ pub struct Runner {
     launch: Arc<dyn Fn(&str) -> Option<agent::LaunchSpec> + Send + Sync>,
     handshake_timeout: Duration,
     orchestrate_timeout: Duration,
+    /// Tools the main agent uses to start and watch sub-agents (ADR-0012.D9).
+    orchestration: Arc<orchestration::Orchestration>,
 }
 
 #[derive(Clone, Serialize)]
@@ -347,7 +353,7 @@ impl Runner {
             emit,
             title_emit,
             app: None,
-            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), team_status: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), shutting_down: false })),
+            registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), team_status: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), evicted: HashSet::new(), shutting_down: false })),
             worktree_gate: Arc::new(Mutex::new(())),
             result_gate: Arc::new(Mutex::new(())),
             harness_slots: Arc::new(HarnessSlots::default()),
@@ -362,6 +368,7 @@ impl Runner {
             },
             handshake_timeout: HANDSHAKE_TIMEOUT,
             orchestrate_timeout: orchestrator::ORCHESTRATE_TIMEOUT,
+            orchestration: Arc::new(orchestration::Orchestration::default()),
         }
     }
 
@@ -450,7 +457,10 @@ impl Runner {
         let result = (|| -> Result<Vec<String>, String> {
         let mut started = Vec::new();
         for task in plan.tasks.iter().filter(|task| task.status == "queued") {
-            if registry.running.len() >= MAX_RUNNING { break; }
+            if registry.running.len() >= MAX_RUNNING {
+                self.evict_idle(&mut registry, session_id, &plan);
+                break;
+            }
             if registry.running.keys().any(|(id, running_task)| *id == session_id && *running_task == task.id) { continue; }
             if task.dependencies.iter().any(|id| !plan.tasks.iter().any(|item| item.id == *id && item.status == "completed")) { continue; }
             session::transition_at_revision(&self.store, session_id, &task.id, "running", plan.revision)?;
@@ -488,6 +498,28 @@ impl Runner {
         drop(_worktree_gate);
         for event_id in registered_notices { (self.emit)(session_id, event_id); }
         result
+    }
+
+    /// Stops the longest-idle agent parked in `review`, sub-agents before main agents, so a queued task can start.
+    /// Its task stays in `review` and resumes from the session transcript on the next message.
+    /// @adr ADR-0056.D2
+    fn evict_idle(&self, registry: &mut Registry, session_id: i64, current: &Plan) {
+        let mut idle: Vec<(bool, std::time::Instant, TaskKey, Arc<TaskControl>)> = Vec::new();
+        for (key, control) in registry.running.iter() {
+            if registry.evicted.contains(key) || *control.stop.borrow() { continue; }
+            let plan = if key.0 == session_id { Some(current.clone()) } else { self.plan(key.0).ok().flatten() };
+            let Some(task) = plan.and_then(|plan| plan.tasks.into_iter().find(|task| task.id == key.1)) else { continue; };
+            if task.status != "review" { continue; }
+            let since = control.turn_started.lock().ok().and_then(|turn| *turn).unwrap_or_else(std::time::Instant::now);
+            idle.push((!session::is_sub_agent(&task), since, key.clone(), control.clone()));
+        }
+        idle.sort_by_key(|(is_main, since, _, _)| (*is_main, *since));
+        let Some((_, _, key, control)) = idle.into_iter().next() else { return; };
+        registry.evicted.insert(key);
+        control.preserve_worktree.store(true, Ordering::Relaxed);
+        control.keep_worktree.store(true, Ordering::Relaxed);
+        if let Ok(events) = control.events.lock() { let _ = events.append("task_state", json!({"status": "review", "reason": "evicted_idle"})); }
+        let _ = Self::stop_control(&control);
     }
 
     fn control(&self, session_id: i64, task_id: &str) -> Result<Arc<TaskControl>, String> {
@@ -535,8 +567,20 @@ impl Runner {
     }
 
 
+    /// @adr ADR-0056.D1
     fn stop(&self, session_id: i64, task_id: &str) -> Result<(), String> {
-        let control = self.control(session_id, task_id)?;
+        let control = match self.control(session_id, task_id) {
+            Ok(control) => control,
+            // A task still waiting in `queued` has no process; stopping it cancels it so it cannot stay stuck.
+            Err(error) => {
+                let queued = self.plan(session_id)?.is_some_and(|plan| plan.tasks.iter().any(|task| task.id == task_id && task.status == "queued"));
+                if !queued { return Err(error); }
+                session::transition(&self.store, session_id, task_id, "cancelled")?;
+                let event_id = self.store.append_event(session_id, None, "task_state", json!({"plan_task_id": task_id, "status": "cancelled"}))?;
+                (self.emit)(session_id, event_id);
+                return Ok(());
+            }
+        };
         // A task-level Stop preserves the worktree for later inspection (ADR-0035.D4).
         control.preserve_worktree.store(true, Ordering::Relaxed);
         control.keep_worktree.store(true, Ordering::Relaxed);
@@ -690,7 +734,15 @@ impl Runner {
 
     /// @adr ADR-0012.D7
     fn send_message(&self, session_id: i64, task_id: &str, text: String, subagent_result: bool) -> Result<(), String> {
-        let control = self.control(session_id, task_id)?;
+        let control = match self.control(session_id, task_id) {
+            Ok(control) => control,
+            Err(error) => {
+                // An agent evicted while idle keeps status `review` with no process; the message resumes it (ADR-0056.D2).
+                let idle = self.plan(session_id)?.is_some_and(|plan| plan.tasks.iter().any(|task| task.id == task_id && task.status == "review"));
+                if !idle { return Err(error); }
+                return self.resume_evicted(session_id, task_id, text, subagent_result);
+            }
+        };
         if *control.stop.borrow() { return Err("task is stopping".into()); }
         let plan = self.plan(session_id)?.ok_or("plan does not exist")?;
         let task = plan.tasks.iter().find(|t| t.id == task_id).ok_or("unknown task")?;
@@ -741,6 +793,19 @@ impl Runner {
             status => Err(format!("task is in state {status}, expected running or review")),
         }
     }
+    /// Queues an idle task whose process was evicted; the new process continues from the session transcript.
+    /// @adr ADR-0056.D2
+    fn resume_evicted(&self, session_id: i64, task_id: &str, text: String, subagent_result: bool) -> Result<(), String> {
+        if self.registry.lock().map_err(|_| "runner lock poisoned")?.evicted.contains(&(session_id, task_id.to_owned())) { return Err("task is stopping".into()); }
+        session::transition(&self.store, session_id, task_id, "queued")?;
+        let state = self.store.append_event(session_id, None, "task_state", json!({"plan_task_id": task_id, "status": "queued", "reason": "resumed"}))?;
+        let message = self.store.append_event(session_id, None, "user_message", json!({"plan_task_id": task_id, "text": text, "synthetic": subagent_result}))?;
+        let retry = self.store.append_event(session_id, None, "retry", json!({"plan_task_id": task_id, "text": text, "user_message_event_id": message, "resume": true}))?;
+        for id in [state, message, retry] { (self.emit)(session_id, id); }
+        self.start(session_id)?;
+        Ok(())
+    }
+
     /// @adr ADR-0012.D7
     fn report_subagent_result(&self, session_id: i64, task: &PlanTask, control: &TaskControl, outcome: &str, error: Option<&str>) -> Result<(), String> {
         if !session::is_sub_agent(task) { return Ok(()); }
@@ -1037,8 +1102,9 @@ impl Runner {
                 let _ = permission.answer.send(RequestPermissionOutcome::Cancelled);
             }
         }
-        let (status, reason) = if *control.stop.borrow() { ("cancelled", None) } else { match result { Ok(pair) => pair, Err(reason) => ("failed", Some(reason)) } };
-        if session::transition_at_revision(&self.store, session_id, &task.id, status, control.revision).is_ok() {
+        let evicted = self.registry.lock().map(|registry| registry.evicted.contains(&(session_id, task.id.clone()))).unwrap_or(false);
+        let (status, reason) = if evicted { ("review", None) } else if *control.stop.borrow() { ("cancelled", None) } else { match result { Ok(pair) => pair, Err(reason) => ("failed", Some(reason)) } };
+        if !evicted && session::transition_at_revision(&self.store, session_id, &task.id, status, control.revision).is_ok() {
             if let Ok(mut events) = control.events.lock() {
                 let _ = events.flush();
                 let mut payload = json!({"status": status});
@@ -1046,11 +1112,12 @@ impl Runner {
                 let _ = events.append("task_state", payload);
             }
         }
-        if let Err(error) = self.report_subagent_result(session_id, &task, &control, status, reason.as_deref()) {
+        if evicted { /* idle, not finished: no result to report */ } else if let Err(error) = self.report_subagent_result(session_id, &task, &control, status, reason.as_deref()) {
             if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to report sub-agent result: {error}")})); }
         }
         let sessions = if let Ok(mut registry) = self.registry.lock() {
             registry.running.remove(&(session_id, task.id.clone()));
+            registry.evicted.remove(&(session_id, task.id.clone()));
             registry.sessions.iter().copied().collect::<Vec<_>>()
         } else { Vec::new() };
         if *control.stop.borrow() && !control.keep_worktree.load(Ordering::Relaxed) {
@@ -1188,6 +1255,7 @@ impl Runner {
         let mut after = 0;
         let mut first_user_message = None;
         let mut retry: Option<(String, bool)> = None;
+        let mut resume = false;
         loop {
             let page = self.store.events(session_id, after, 500)?;
             if page.is_empty() { break; }
@@ -1200,15 +1268,17 @@ impl Runner {
                     "retry" => {
                         let initial = event.payload.get("user_message_event_id").and_then(|v| v.as_i64()).is_some_and(|id| Some(id) == first_user_message);
                         retry = event.payload.get("text").and_then(|v| v.as_str()).map(|text| (text.to_owned(), initial));
+                        resume = event.payload.get("resume").and_then(|v| v.as_bool()).unwrap_or(false);
                     }
-                    "user_message" => { first_user_message.get_or_insert(event.id); retry = None; }
+                    "user_message" => { first_user_message.get_or_insert(event.id); retry = None; resume = false; }
                     _ => {}
                 }
             }
             if count < 500 { break; }
         }
         let follow_up_text = retry.as_ref().filter(|(_, initial)| !initial).map(|(text, _)| text.clone());
-        let fresh_turn = follow_up_text.is_none();
+        // A resumed (evicted) agent has a new process, so it needs the transcript like a fresh turn (ADR-0056.D2).
+        let fresh_turn = follow_up_text.is_none() || resume;
         let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.iter().filter(|task| !session::is_sub_agent(task)).count() == 1 && task.files.is_empty()).unwrap_or(false);
         let mut prompt = if let Some(text) = follow_up_text { text } else if let Some(envelope) = task.prompt.clone() { envelope } else if is_single_task_chat {
             task.title.clone()
@@ -1235,9 +1305,7 @@ impl Runner {
             prompt = session::transcript::continuation_prompt(&transcript.render(), &prompt);
         }
         let concise = self.store.session_concise(session_id).unwrap_or(false);
-        if concise {
-            prompt = apply_concise_instruction(&prompt);
-        }
+        prompt = apply_instructions(&prompt, concise);
         let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
         if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
         let record_handoff = first_attempt && retry.is_none();
@@ -1405,6 +1473,10 @@ impl Runner {
         let result_runner = self.clone();
         let result_task = task.clone();
         let capability_store = self.store.clone();
+        // ADR-0012.D9: the main agent gets the orchestration tools; sub-agents never do.
+        let orchestration_url = if is_sub { None } else { self.orchestration.url_for(self, session_id).await.ok() };
+        let orchestration_runner = self.clone();
+        let orchestration_events = control.events.clone();
         let harness = task.harness.clone();
         let task_id_clone = task.id.clone();
         let task_title_clone = task.title.clone();
@@ -1493,7 +1565,15 @@ impl Runner {
                 let handshake = async {
                     let init = connection.send_request(InitializeRequest::new(ProtocolVersion::V1).client_info(Implementation::new("bentobox", "0.1.0")).client_capabilities(ClientCapabilities::default().terminal(false).session(ClientSessionCapabilities::default().compaction(CompactionCapabilities::new())))).block_task().await?;
                     let _ = capability_store.set_capability(&format!("acp:{harness}"), &serde_json::to_value(&init.agent_capabilities).unwrap_or_default());
-                    let session = connection.send_request(NewSessionRequest::new(cwd.clone())).block_task().await;
+                    let mut new_session = NewSessionRequest::new(cwd.clone());
+                    let mcp_url = orchestration_url.clone().filter(|_| init.agent_capabilities.mcp_capabilities.http);
+                    if let Some(url) = &mcp_url { new_session = new_session.mcp_servers(vec![McpServer::Http(McpServerHttp::new("bentobox", url.clone()))]); }
+                    if orchestration_url.is_some() {
+                        if let Ok(events) = orchestration_events.lock() { let _ = events.append(if mcp_url.is_some() { "orchestration_ready" } else { "orchestration_unavailable" }, json!({})); }
+                        let started = orchestration_runner.orchestration.settle_pending(&orchestration_runner, session_id, mcp_url.is_some());
+                        if !started.is_empty() { if let Ok(events) = orchestration_events.lock() { let _ = events.append("agent_log", json!({"level": "warn", "text": format!("{harness} cannot take orchestration tools, so BentoBox started {} directly.", started.join(", "))})); } }
+                    }
+                    let session = connection.send_request(new_session).block_task().await;
                     if session.as_ref().err().is_some_and(|error| error.code == agent_client_protocol::ErrorCode::AUTH_REQUIRED) && !init.auth_methods.is_empty() { *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("failed", Some("authentication_required".into())); }
                     session
                 };
@@ -1744,7 +1824,7 @@ impl Runner {
                             let _ = events.append("handoff", json!({"handoff": handoff}));
                         }
                     }
-                    prompt = if concise { apply_concise_instruction(&brief) } else { brief };
+                    prompt = apply_instructions(&brief, concise);
                 }
                 let mut next_prompt = prompt;
                 let mut pending_item: Option<QueuedItem> = None;
@@ -1759,10 +1839,8 @@ impl Runner {
                             let outgoing = if is_first_prompt {
                                 is_first_prompt = false;
                                 next_prompt.clone()
-                            } else if capability_store.session_concise(session_id).unwrap_or(false) {
-                                apply_concise_instruction(&next_prompt)
                             } else {
-                                next_prompt.clone()
+                                apply_instructions(&next_prompt, capability_store.session_concise(session_id).unwrap_or(false))
                             };
                             let request = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(outgoing))])).block_task();
                             if let Some(item) = pending_item.take() {
@@ -1906,6 +1984,10 @@ pub async fn updater_check_beta(webview: tauri::Webview) -> Result<Option<serde_
 /// @adr ADR-0018.D3
 #[tauri::command]
 pub fn runner_respond_permission(runner: State<'_, Runner>, session_id: i64, task_id: String, request_id: String, decision: String) -> Result<(), String> { runner.respond(session_id, &task_id, &request_id, &decision) }
+/// Records the targets the user named in a routed message so the main agent may start them (ADR-0012.D9).
+/// @adr ADR-0012.D9
+#[tauri::command]
+pub fn runner_allow_subagent_targets(runner: State<'_, Runner>, session_id: i64, targets: Vec<String>, request: Option<String>) -> Result<(), String> { runner.orchestration.allow_targets(session_id, &targets, request) }
 /// @adr ADR-0018.D2
 #[tauri::command]
 pub fn runner_send(runner: State<'_, Runner>, session_id: i64, task_id: String, text: String) -> Result<(), String> { runner.send(session_id, &task_id, text) }
@@ -1954,9 +2036,14 @@ const SUBAGENT_INSTRUCTION: &str = "Summarize the sub-agent's inspection or work
 /// @adr ADR-0020.D2
 const CONCISE_INSTRUCTION: &str = "Keep replies short and direct. Do not describe the repository or your tools unless asked.";
 
-/// @adr ADR-0020.D2
-fn apply_concise_instruction(prompt: &str) -> String {
-    format!("{CONCISE_INSTRUCTION}\n\n{prompt}")
+/// Some harness models default to another language (for example Chinese) when nothing says otherwise.
+/// @adr ADR-0020.D3
+const LANGUAGE_INSTRUCTION: &str = "Reply in the same language as the user's latest message unless asked otherwise.";
+
+/// The language line always comes first; the concise line follows it when the session asks for short replies.
+/// @adr ADR-0020.D3
+fn apply_instructions(prompt: &str, concise: bool) -> String {
+    if concise { format!("{LANGUAGE_INSTRUCTION}\n{CONCISE_INSTRUCTION}\n\n{prompt}") } else { format!("{LANGUAGE_INSTRUCTION}\n\n{prompt}") }
 }
 
 fn find_mode_config(configs: &[SessionConfigOption]) -> Option<(SessionConfigId, Vec<SessionMode>, String)> {

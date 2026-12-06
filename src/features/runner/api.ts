@@ -56,6 +56,10 @@ export function runnerRespondPermission(sessionId: number, taskId: string, reque
 export function runnerSend(sessionId: number, taskId: string, text: string): Promise<void> {
   return invoke("runner_send", { sessionId, taskId, text });
 }
+/** Records the targets named in a routed message so the main agent may start them. @adr ADR-0012.D9 */
+export function runnerAllowSubagentTargets(sessionId: number, targets: string[], request: string | null): Promise<void> {
+  return invoke("runner_allow_subagent_targets", { sessionId, targets, request });
+}
 /** @adr ADR-0027.D3 */
 export function runnerRetry(sessionId: number, taskId: string): Promise<void> {
   return invoke("runner_retry", { sessionId, taskId });
