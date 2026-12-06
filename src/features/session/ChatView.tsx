@@ -768,7 +768,9 @@ export function Chat({
     {railVisible && session && <AgentRail active={railAgents} recent={recentRail} onDismiss={(id) => setDismissedRecent((current) => new Set([...current, id]))} events={events ?? []} now={activityNow} repoPath={session.workspacePath} sessionId={session.id} onOpenAgent={onOpenAgent} onStop={onStop} onFork={onForked ? (taskId) => void forkAgent(taskId) : undefined} />}
     </div>
     </div>
-    <div className={`mx-auto w-full px-6 pb-5 max-w-(--chat-max-width) ${railVisible ? "me-[308px]" : ""}`} style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
+    {/* @adr ADR-0061.D4 */}
+    <div data-chat-role="composer-row" className={railVisible ? "pe-[308px]" : undefined}>
+    <div className="mx-auto w-full px-6 pb-5 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
       {permissions.map(({ task: itemTask, event }) => {
         const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
         const requestId = String(payload.request_id ?? event.id);
@@ -914,6 +916,7 @@ export function Chat({
       <div className="pt-1 text-meta text-muted-foreground text-xs">
         Enter to send · Shift+Enter newline · {shortcutHint} shortcuts
       </div>
+    </div>
     </div>
   </>;
 }
