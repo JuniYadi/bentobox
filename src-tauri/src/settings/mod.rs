@@ -66,6 +66,7 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "worktrees.max_parallel", value_type: SettingType::String },
     SettingDef { key: "harness.custom", value_type: SettingType::String },
     SettingDef { key: "harness.model_efforts", value_type: SettingType::String },
+    SettingDef { key: "harness.update_check", value_type: SettingType::Boolean },
 ];
 
 fn validate<'a>(registry: &'a [SettingDef], key: &str, value: Option<&Value>) -> Result<&'a SettingDef, String> {

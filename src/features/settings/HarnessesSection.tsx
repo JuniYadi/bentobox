@@ -14,6 +14,8 @@ import {
   type PathField,
 } from "../harness-paths/api";
 import { getHarnessMonogram } from "../harness-paths/monogram";
+import { harnessCheckUpdates, type HarnessUpdateInfo } from "../harness-update/api";
+import { HarnessUpdateControls } from "../harness-update/HarnessUpdateControls";
 import { settingsGetAll, settingsSet } from "./api";
 import { parseModelEfforts, type ModelEffortOverrides } from "./model-efforts";
 
@@ -301,6 +303,8 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsLoadError, setSettingsLoadError] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [updateCheck, setUpdateCheck] = useState(false);
+  const [updates, setUpdates] = useState<Record<string, HarnessUpdateInfo>>({});
 
   useEffect(() => {
     setSettingsLoadError(false); setSavingEnabled("loading"); setError(null);
@@ -309,6 +313,10 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
       if (active) setEfforts(Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith("harness.") && key.endsWith(".effort") && typeof value === "string").map(([key, value]) => [key.slice(8, -7), value as string])));
       if (active) setConcurrency(Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith("harness.") && key.endsWith(".concurrency") && typeof value === "string").map(([key, value]) => [key.slice(8, -12), value as string])));
       if (active) { setModelEfforts(parseModelEfforts(values["harness.model_efforts"])); setSavingEnabled(null); setSettingsError(null); }
+      // ADR-0055.D3: the lookup only runs when the user opted in.
+      const checking = values["harness.update_check"] === true;
+      if (active) setUpdateCheck(checking);
+      if (checking) void loadUpdates(false, () => active);
     }).catch((cause) => { if (active) { setSettingsError(String(cause)); setSettingsLoadError(true); } });
     let active = true;
     harnessSettingsList()
@@ -343,6 +351,22 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
     };
   }, [retry]);
 
+  /** @adr ADR-0055.D3 */
+  async function loadUpdates(force: boolean, current: () => boolean = () => true) {
+    try {
+      const list = await harnessCheckUpdates(force);
+      if (current()) setUpdates(Object.fromEntries(list.map((item) => [item.harnessId, item])));
+    } catch { /* ADR-0055.D3: a failed check is silent */ }
+  }
+  async function changeUpdateCheck(value: boolean) {
+    setSavingEnabled("update-check");
+    try {
+      await settingsSet("harness.update_check", value);
+      setUpdateCheck(value); setSettingsError(null);
+      if (value) await loadUpdates(false); else setUpdates({});
+    } catch (cause) { setSettingsError(String(cause)); }
+    finally { setSavingEnabled(null); }
+  }
   async function changeEnabled(id: string, value: boolean) {
     setSavingEnabled(id);
     try {
@@ -412,6 +436,7 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
       setAuthMap((previous) => ({ ...previous, [id]: auth }));
       setSettingsError(null);
       onHarnessesChanged?.();
+      if (updateCheck) await loadUpdates(true);
     }
     catch (cause) { setSettingsError(String(cause)); }
     finally { setSavingEnabled(null); }
@@ -509,6 +534,11 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
       {settingsError && <p role="alert" className="text-sm text-destructive">{settingsError}</p>}
       {settingsLoadError && <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry loading harness settings</Button>}
 
+      <label className="mb-3 flex items-center gap-2 text-sm">
+        <input type="checkbox" aria-label="Check for harness updates" checked={updateCheck} disabled={savingEnabled !== null} onChange={(event) => void changeUpdateCheck(event.target.checked)} />
+        Check for harness updates <span className="text-xs text-muted-foreground">(contacts the npm registry; off by default)</span>
+      </label>
+
       <div className="space-y-3">
         {entries.map((entry) => {
           const status = getHarnessStatus(entry);
@@ -544,9 +574,11 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
                     />
                     <span>{status.label}</span>
                   </div>
+                  {updates[entry.harnessId]?.updateAvailable && <span className="text-xs text-warning">Update v{updates[entry.harnessId].latest}</span>}
                 </header>
 
                 <div className="grid gap-3 px-4 py-3">
+                  <HarnessUpdateControls harnessId={entry.harnessId} displayName={entry.displayName} detected={entry.detected} info={updates[entry.harnessId]} onLaunched={() => void recheckAuth(entry.harnessId)} />
                   <fieldset disabled={!entry.detected || !entry.runnable} title={!entry.detected || !entry.runnable ? "Harness is unavailable" : undefined}>
                   <label className="text-xs">Default effort <select aria-label={`Default effort for ${entry.displayName}`} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} value={efforts[entry.harnessId] ?? "default"} onChange={(event) => void changeEffort(entry.harnessId, event.target.value)} className="rounded border bg-background px-2 py-1"><option value="default">Agent default</option>{effortOptions(entry.harnessId).map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</select></label>
                   <details className="text-xs"><summary className="cursor-pointer">Per-model effort defaults</summary><div className="mt-2 flex flex-wrap items-center gap-2"><input aria-label={`Model ID for ${entry.displayName}`} placeholder="Model ID" value={modelDrafts[entry.harnessId] ?? ""} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onChange={(event) => setModelDrafts((previous) => ({ ...previous, [entry.harnessId]: event.target.value }))} className="rounded border bg-background px-2 py-1" /><select aria-label={`Model effort for ${entry.displayName}`} value={modelChoices[entry.harnessId] ?? "medium"} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onChange={(event) => setModelChoices((previous) => ({ ...previous, [entry.harnessId]: event.target.value }))} className="rounded border bg-background px-2 py-1">{effortOptions(entry.harnessId).map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</select><Button type="button" variant="outline" size="sm" disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onClick={() => void changeModelEffort(entry.harnessId, modelDrafts[entry.harnessId] ?? "", modelChoices[entry.harnessId] ?? "medium")}>Save model default</Button></div>{Object.entries(modelEfforts[entry.harnessId] ?? {}).map(([model, effort]) => <div key={model} className="mt-1 flex items-center gap-2"><span>{model}: {effort}</span><button type="button" disabled={savingEnabled !== null} onClick={() => void changeModelEffort(entry.harnessId, model, null)} aria-label={`Remove effort default for ${model}`}>Remove</button></div>)}</details>

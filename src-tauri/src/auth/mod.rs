@@ -158,7 +158,7 @@ fn launch_terminal(command: &mut Command) -> Result<(), String> {
     }
 }
 
-fn open_terminal(executable: &Path, args: &[&str]) -> Result<(), String> {
+pub(crate) fn open_terminal(executable: &Path, args: &[&str]) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = Command::new("osascript");
