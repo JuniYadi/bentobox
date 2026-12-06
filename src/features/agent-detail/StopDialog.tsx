@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Button } from "../../components/ui/button";
+import { Confirmation, ConfirmationActions, ConfirmationDescription, ConfirmationError, ConfirmationTitle } from "../../components/agents/confirmation";
 import { useModalTrap } from "./useModalTrap";
 
 /** @adr ADR-0035.D4 */
@@ -14,6 +15,7 @@ export interface StopDialogProps {
  * Confirmation shown before any agent is stopped. Confirm is single-flight.
  *
  * @adr ADR-0035.D4
+ * @adr ADR-0059.D2
  */
 export function StopDialog({ onConfirm, onClose }: StopDialogProps) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -50,28 +52,21 @@ export function StopDialog({ onConfirm, onClose }: StopDialogProps) {
       tabIndex={-1}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
     >
-      <div className="w-full max-w-sm rounded-lg border border-border bg-card p-5 text-card-foreground shadow-lg">
-        <h2 id="stop-title" className="mb-2 text-sm font-medium">
-          Stop this agent?
-        </h2>
-        <p className="mb-4 text-xs text-muted-foreground">
+      <Confirmation>
+        <ConfirmationTitle id="stop-title">Stop this agent?</ConfirmationTitle>
+        <ConfirmationDescription>
           Stopping interrupts the current work. Changes already made in the worktree will remain.
-        </p>
-        {error && (
-          <p role="alert" className="mb-3 flex items-center gap-1.5 text-xs text-foreground">
-            <span className="size-2 shrink-0 rounded-full bg-danger" />
-            <span>{error}</span>
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
+        </ConfirmationDescription>
+        {error && <ConfirmationError>{error}</ConfirmationError>}
+        <ConfirmationActions>
           <Button type="button" variant="outline" size="sm" disabled={inProgress} onClick={onClose}>
             Cancel
           </Button>
           <Button type="button" variant="destructive" size="sm" disabled={inProgress} onClick={() => void confirm()}>
             {inProgress ? "Stopping…" : "Stop agent"}
           </Button>
-        </div>
-      </div>
+        </ConfirmationActions>
+      </Confirmation>
     </div>
   );
 }

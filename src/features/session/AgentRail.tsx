@@ -1,6 +1,7 @@
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import { taskEvents } from "../agent-detail/timeline";
 import { useEffect, useState } from "react";
+import { TraceIcon } from "../../components/ui/trace";
 import { Check, Copy, GitFork } from "lucide-react";
 import { listGitHubPullRequests, openGitHubUrl } from "../github/api";
 import { getRepoBranch, listSessionWorktrees } from "../workspace/api";
@@ -70,7 +71,7 @@ export function useAgentBranches(repoPath: string | undefined, sessionId: number
   return info;
 }
 
-/** The floating list of agents that are running or queued right now; finished and stopped agents are hidden. @adr ADR-0046.D1 */
+/** The floating list of agents that are running or queued right now; finished and stopped agents are hidden. @adr ADR-0046.D1 @adr ADR-0059.D1 */
 export function AgentRail({ active, events, now, repoPath, sessionId, onOpenAgent, onStop, onFork, onCopyReply, recent = [], onDismiss }: {
   active: PlanTask[];
   recent?: PlanTask[];
@@ -104,9 +105,9 @@ export function AgentRail({ active, events, now, repoPath, sessionId, onOpenAgen
         const branch = branches[task.id] ?? (task.worktree ? null : fallback);
         const pr = branch ? prs[branch] : undefined;
         const reply = lastAgentReply(events, task);
-        return <li key={task.id} className="rounded-md px-2 py-1.5 hover:bg-surface-elevated">
+        return <li key={task.id} data-slot="subagent" className="rounded-md px-2 py-1.5 hover:bg-surface-elevated">
           <div className="flex items-center gap-2">
-            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${task.status === "running" ? "animate-pulse bg-warning" : "bg-muted-foreground"}`} />
+            <TraceIcon><span aria-hidden="true" className={`size-2 rounded-full ${task.status === "running" ? "animate-pulse bg-warning" : "bg-muted-foreground"}`} /></TraceIcon>
             <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onOpenAgent(task.id)}>
               <span className="block truncate text-xs font-medium">{task.title}</span>
               <span className="block truncate text-meta text-muted-foreground">{task.harness}{task.model ? `/${task.model}` : ""}</span>
@@ -127,9 +128,9 @@ export function AgentRail({ active, events, now, repoPath, sessionId, onOpenAgen
           </div>}
         </li>;
       })}
-      {recent.map((task) => <li key={task.id} data-recent="true" className="rounded-md px-2 py-1.5 hover:bg-surface-elevated">
+      {recent.map((task) => <li key={task.id} data-recent="true" data-slot="subagent" className="rounded-md px-2 py-1.5 hover:bg-surface-elevated">
         <div className="flex items-center gap-2">
-          <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${task.status === "completed" ? "bg-success" : task.status === "failed" ? "bg-destructive" : "bg-warning"}`} />
+          <TraceIcon><span aria-hidden="true" className={`size-2 rounded-full ${task.status === "completed" ? "bg-success" : task.status === "failed" ? "bg-destructive" : "bg-warning"}`} /></TraceIcon>
           <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onOpenAgent(task.id)}>
             <span className="block truncate text-xs font-medium">{task.title}</span>
             <span className="block truncate text-meta text-muted-foreground">{task.harness}{task.model ? `/${task.model}` : ""}</span>

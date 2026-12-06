@@ -1,21 +1,28 @@
+import { DiffBlock } from "../../components/agents/diff-block";
 import { numberDiff } from "../agent-detail/diff";
 import { changeTotals, formatLines, type ChangedFile } from "./changes";
 
-/** End-of-turn list of changed files; each file expands to its numbered diff. @adr ADR-0053.D2 */
+/**
+ * End-of-turn list of changed files in a File Tree style: one 28px row per path with +A −D, each expanding to its numbered diff.
+ * @adr ADR-0053.D2
+ * @adr ADR-0059.D2
+ */
 export function ChangedFiles({ files }: { files: ChangedFile[] }) {
   if (files.length === 0) return null;
   const totals = changeTotals(files);
   return <details data-feature="CHAT2-14" data-chat-role="changes" className="w-fit max-w-full rounded-md border border-border font-mono text-xs text-muted-foreground">
-    <summary className="cursor-pointer px-2 py-1">
+    <summary className="flex min-h-7 cursor-pointer items-center px-2">
       Changed {files.length} {files.length === 1 ? "file" : "files"}{formatLines(totals.additions, totals.deletions) && <span className="ml-2 text-foreground">{formatLines(totals.additions, totals.deletions)}</span>}
     </summary>
-    <ul className="space-y-1 border-t border-border px-2 py-1.5">
+    <ul aria-label="Changed files" className="border-t border-border px-1 py-1">
       {files.map((file) => <li key={file.path}>
         <details>
-          <summary className="flex cursor-pointer gap-2"><span className="min-w-0 flex-1 truncate" title={file.path}>{file.path}</span><span className="shrink-0">{formatLines(file.additions, file.deletions)}</span></summary>
+          <summary className="flex min-h-7 cursor-pointer items-center gap-2 rounded px-1 hover:bg-surface-elevated"><span className="min-w-0 flex-1 truncate" title={file.path}>{file.path}</span><span className="shrink-0">{formatLines(file.additions, file.deletions)}</span></summary>
           {file.diffUnavailable && !file.diff
-            ? <p className="italic">Diff unavailable</p>
-            : <pre className="mt-1 max-h-64 overflow-auto whitespace-pre text-meta">{file.diff ? numberDiff(file.diff) : "No diff content"}</pre>}
+            ? <p className="px-1 italic">Diff unavailable</p>
+            : file.diff
+              ? <DiffBlock diff={file.diff} display={numberDiff(file.diff)} className="my-1 max-h-64" />
+              : <p className="px-1">No diff content</p>}
         </details>
       </li>)}
     </ul>

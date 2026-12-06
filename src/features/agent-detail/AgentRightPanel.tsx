@@ -6,6 +6,7 @@ import { getSessionUsage } from "../usage/api";
 import { runnerStop } from "../runner/api";
 import { openWorktreeInEditor, worktreeEditorAvailable, type EditorBlock, type EditorStatus } from "../workspace/api";
 import { Button } from "../../components/ui/button";
+import { DiffBlock } from "../../components/agents/diff-block";
 import { numberDiff } from "./diff";
 import { buildTimeline, progressElapsed, taskEvents } from "./timeline";
 import { StopDialog } from "./StopDialog";
@@ -497,9 +498,7 @@ export function AgentRightPanel({
                   {openFiles[file.path] === true && (
                     <div className="mb-2 rounded-md border border-border bg-background p-2">
                       {file.diffUnavailable && <div className="text-muted-foreground italic">Diff unavailable</div>}
-                      {(file.diff || !file.diffUnavailable) && <pre className="overflow-x-auto whitespace-pre font-mono text-meta">
-                        {file.diff ? numberDiff(file.diff) : "No diff content"}
-                      </pre>}
+                      {(file.diff || !file.diffUnavailable) && (file.diff ? <DiffBlock diff={file.diff} display={numberDiff(file.diff)} className="max-h-64" /> : <p className="font-mono text-meta text-muted-foreground">No diff content</p>)}
                     </div>
                   )}
                 </details>

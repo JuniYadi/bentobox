@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "../session/types";
-import { Card } from "../../components/ui/card";
-import { Badge } from "../../components/ui/badge";
+import { Subagent, SubagentActions, SubagentHeader } from "../../components/agents/subagent";
 import { Button } from "../../components/ui/button";
 import { progressElapsed, taskEvents } from "./timeline";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
@@ -28,6 +27,7 @@ export interface SubAgentCardProps {
 /** @adr ADR-0035.D1 */
 /** @adr ADR-0038.D1 */
 /** @adr ADR-0053.D1 */
+/** @adr ADR-0059.D1 */
 export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff, onSubmitHandoff, sourceSessionId, sessions, harnesses, catalogs, onProbe }: SubAgentCardProps) {
   const [handoffSource, setHandoffSource] = useState<{ sessionId: number | undefined; taskId: string; status: PlanTask["status"] } | null>(null);
   const [, setTick] = useState(0);
@@ -72,33 +72,8 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
   }
 
   return (
-    <Card role="button" tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }} className="flex cursor-pointer flex-col gap-2 p-3 text-sm">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium">{task.title}</span>
-          <Badge variant="outline" className="text-xs">
-            {task.team}
-          </Badge>
-          <span className="text-xs text-muted-foreground">{task.harness}</span>
-        </div>
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span
-            className={`size-2 rounded-full ${
-              task.status === "running"
-                ? "animate-pulse bg-success"
-                : task.status === "failed"
-                ? "bg-danger"
-                : task.status === "cancelled"
-                ? "bg-warning"
-                : task.status === "completed"
-                ? "bg-success"
-                : "bg-muted-foreground"
-            }`}
-          />
-          <span className="capitalize">{task.status}</span>
-          {elapsed && <time className="ml-1 font-mono text-muted-foreground">{elapsed}</time>}
-        </div>
-      </div>
+    <Subagent role="button" tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }} className="cursor-pointer">
+      <SubagentHeader title={task.title} team={task.team} harness={task.harness} status={task.status} elapsed={elapsed} />
 
       {planProgress && (
         <div className="space-y-1 text-xs text-muted-foreground">
@@ -114,7 +89,7 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
         </div>
       )}
 
-      <div className="flex items-center justify-end gap-2 pt-1 text-xs">
+      <SubagentActions>
         <div className="flex items-center gap-1.5">
           {task.status === "running" && onStop && (
             <Button type="button" variant="destructive" size="sm" className="h-7 text-xs" disabled={stopping} onClick={(event) => { event.stopPropagation(); onStop(task.id); }}>
@@ -130,7 +105,7 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
             Open agent
           </Button>
         </div>
-      </div>
+      </SubagentActions>
       {handoffSource && handoffSource.sessionId === sourceSessionId && handoffSource.taskId === task.id && handoffSource.status === task.status && <HandoffModal
         task={task}
         isOpen
@@ -142,6 +117,6 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
         onProbe={onProbe}
         onSubmit={onSubmitHandoff}
       />}
-    </Card>
+    </Subagent>
   );
 }
