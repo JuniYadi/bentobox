@@ -4,7 +4,7 @@ decisions:
   D1:
     title: Tool activity renders with shadcn Trace and Tool, shows only the last few actions while running, and collapses to a summary when the turn ends
     state: accepted
-    paths: ["src/features/session/ChatView.tsx", "src/components/ui/trace.tsx", "src/features/session/activity/tools.ts", "src/features/session/activity/ToolActivity.tsx", "src/styles/globals.css"]
+    paths: ["src-tauri/src/runner/events.rs", "src/features/session/ChatView.tsx", "src/components/ui/trace.tsx", "src/features/session/activity/tools.ts", "src/features/session/activity/ToolActivity.tsx", "src/styles/globals.css"]
     protected: false
     use_cases: []
     supersedes: ["ADR-0053.D1"]

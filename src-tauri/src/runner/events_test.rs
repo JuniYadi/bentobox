@@ -525,3 +525,41 @@ fn records_compactions_and_advertised_commands() {
     assert_eq!(events[4].payload["commands"], json!(["compact", "review"]));
     assert!(events.iter().all(|e| e.payload["plan_task_id"] == "task"));
 }
+
+#[test]
+fn tool_events_carry_a_target_from_raw_input_title_or_location() { // [ADR-0057.D1]
+    use agent_client_protocol::v1::schema::{ToolCall, ToolCallId, ToolCallLocation, ToolCallUpdate, ToolCallUpdateFields};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task".into(), Arc::new(|_, _| {}));
+    // A Bash call has no locations: its command is in rawInput.
+    let mut bash = ToolCall::new(ToolCallId::new("bash"), "Bash");
+    bash.name = Some("Bash".into());
+    bash.raw_input = Some(json!({"command": "cargo test --lib", "description": "Run tests"}));
+    writer.update(SessionUpdate::ToolCall(bash)).unwrap();
+    // A read has a location, which wins over rawInput.
+    let mut read = ToolCall::new(ToolCallId::new("read"), "Read");
+    read.locations = vec![ToolCallLocation::new("src/lib.rs")];
+    read.raw_input = Some(json!({"file_path": "ignored.rs"}));
+    writer.update(SessionUpdate::ToolCall(read)).unwrap();
+    // No location or input: a title that differs from the tool name is used; one equal to it is not.
+    let mut titled = ToolCall::new(ToolCallId::new("titled"), "Run the tests");
+    titled.name = Some("Task".into());
+    writer.update(SessionUpdate::ToolCall(titled)).unwrap();
+    writer.update(SessionUpdate::ToolCall(ToolCall::new(ToolCallId::new("bare"), "Glob"))).unwrap();
+    // An over-long command is cut at 2 KiB on a character boundary.
+    let mut long = ToolCall::new(ToolCallId::new("long"), "Bash");
+    long.raw_input = Some(json!({"command": "é".repeat(2000)}));
+    writer.update(SessionUpdate::ToolCall(long)).unwrap();
+    // An update without new data keeps the earlier target in the event it writes.
+    writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("bash"), ToolCallUpdateFields::default()))).unwrap();
+    let events = store.events(session_id, 0, 100).unwrap();
+    let target = |id: &str| events.iter().filter(|event| event.payload["tool_call_id"] == id).last().unwrap().payload.get("target").cloned();
+    assert_eq!(target("bash"), Some(json!("cargo test --lib")));
+    assert_eq!(target("read"), Some(json!("src/lib.rs")));
+    assert_eq!(target("titled"), Some(json!("Run the tests")));
+    assert_eq!(target("bare"), None);
+    let long_target = target("long").unwrap();
+    assert!(long_target.as_str().unwrap().len() <= 2048);
+    assert!(long_target.as_str().unwrap().starts_with("éé"));
+}
