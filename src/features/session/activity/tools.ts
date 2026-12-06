@@ -10,6 +10,10 @@ export interface ActivityRow {
   status: "running" | "error" | "done";
   label: string;
   detail: string;
+  /** Full command/target (tool rows only). */
+  target?: string;
+  /** Tool output when the event carries it. */
+  output?: string;
 }
 
 /** @adr ADR-0057.D1 */
@@ -31,7 +35,7 @@ export function firstLine(text: string): string {
 
 /** @adr ADR-0057.D1 */
 export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
-  const tools = new Map<string, { id: number; name: string; target: string; status: string }>();
+  const tools = new Map<string, { id: number; name: string; target: string; status: string; output: string }>();
   for (const item of turnEvents) {
     if (item.kind !== "tool_call" && item.kind !== "tool_call_update") continue;
     const data = record(item.payload);
@@ -42,6 +46,7 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
       name: typeof data.tool === "string" && data.tool ? data.tool : previous?.name ?? item.kind,
       target: typeof data.target === "string" ? data.target : previous?.target ?? "",
       status: typeof data.status === "string" ? data.status : previous?.status ?? "in_progress",
+      output: typeof data.output === "string" ? data.output : previous?.output ?? "",
     });
   }
   const rows: ActivityRow[] = [];
@@ -52,7 +57,7 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
     const status = tool.status === "failed" ? "error" : tool.status === "completed" ? "done" : "running";
     if (status === "error") failed += 1;
     const target = firstLine(tool.target);
-    rows.push({ key: `tool-${key}`, id: tool.id, kind: "tool", status, label: target ? `${tool.name} ${target}` : tool.name, detail: status === "error" ? "failed" : status === "running" ? "running" : "ok" });
+    rows.push({ key: `tool-${key}`, id: tool.id, kind: "tool", status, label: target ? `${tool.name} ${target}` : tool.name, detail: status === "error" ? "failed" : status === "running" ? "running" : "ok", target: tool.target, output: tool.output });
   }
   for (const item of turnEvents) {
     if (item.kind === "tool_call" || item.kind === "tool_call_update") continue;
@@ -82,4 +87,11 @@ export function windowRows(rows: ActivityRow[], limit = VISIBLE_RUNNING_ROWS): {
 /** @adr ADR-0057.D1 */
 export function failuresFirst(rows: ActivityRow[]): ActivityRow[] {
   return [...rows.filter((row) => row.status === "error"), ...rows.filter((row) => row.status !== "error")];
+}
+
+export const OUTPUT_PREVIEW_CHARS = 600;
+
+/** @adr ADR-0057.D1 */
+export function truncateOutput(text: string, limit = OUTPUT_PREVIEW_CHARS): { shown: string; truncated: boolean } {
+  return text.length > limit ? { shown: text.slice(0, limit), truncated: true } : { shown: text, truncated: false };
 }

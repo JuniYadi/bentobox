@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AlertCircleIcon, CheckIcon, Loader2Icon } from "lucide-react";
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
-import { failuresFirst, windowRows, type ActivityRow } from "./tools";
+import { failuresFirst, truncateOutput, windowRows, type ActivityRow } from "./tools";
 
 /** @adr ADR-0057.D1 */
 export interface ToolActivityProps {
@@ -17,7 +17,7 @@ export interface ToolActivityProps {
 }
 
 /** @adr ADR-0057.D1 */
-export function ActivityRowLine({ row }: { row: ActivityRow }) {
+function RowHead({ row }: { row: ActivityRow }) {
   return (
     <TraceLine status={row.status === "done" ? undefined : row.status} data-activity-row={row.status}>
       <TraceIcon>
@@ -26,6 +26,32 @@ export function ActivityRowLine({ row }: { row: ActivityRow }) {
       <TraceTitle>{row.label}</TraceTitle>
       {row.detail && row.kind === "tool" && row.status !== "done" && <TraceDescription>{` · ${row.detail}`}</TraceDescription>}
     </TraceLine>
+  );
+}
+
+/** @adr ADR-0057.D1 */
+function RowDetail({ row }: { row: ActivityRow }) {
+  const [full, setFull] = useState(false);
+  const output = row.output ? truncateOutput(row.output) : null;
+  return (
+    <div data-activity-detail className="space-y-1 font-mono text-meta">
+      {row.target && <pre className="whitespace-pre-wrap break-all">{row.target}</pre>}
+      {output && <pre data-activity-output className="max-h-48 overflow-auto whitespace-pre-wrap break-all opacity-80">{full ? row.output : output.shown}{!full && output.truncated ? "…" : ""}</pre>}
+      {output?.truncated && <button type="button" data-activity-more className="underline hover:text-foreground" onClick={() => setFull(!full)}>{full ? "Show less" : "Show more"}</button>}
+    </div>
+  );
+}
+
+/** @adr ADR-0057.D1 */
+export function ActivityRowLine({ row, expandable = false }: { row: ActivityRow; expandable?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const hasDetail = expandable && row.kind === "tool" && Boolean(row.output || (row.target && row.target.trim() !== row.label.slice(row.label.indexOf(" ") + 1)) || (row.target && row.target.includes("\n")));
+  if (!hasDetail) return <RowHead row={row} />;
+  return (
+    <TraceCollapsible open={open} onOpenChange={setOpen} data-activity-expandable>
+      <TraceCollapsibleTrigger><RowHead row={row} /></TraceCollapsibleTrigger>
+      {open && <TraceCollapsibleContent><RowDetail row={row} /></TraceCollapsibleContent>}
+    </TraceCollapsible>
   );
 }
 
@@ -67,7 +93,7 @@ export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, 
       )}
       <TraceCollapsibleContent forceMount>
         <Trace data-activity-list className="max-h-[60vh] gap-1 overflow-auto">
-          {failuresFirst(rows).map((row) => <ActivityRowLine key={row.key} row={row} />)}
+          {failuresFirst(rows).map((row) => <ActivityRowLine key={row.key} row={row} expandable />)}
         </Trace>
       </TraceCollapsibleContent>
     </TraceCollapsible>

@@ -92,3 +92,17 @@ test("[ADR-0057.D2] plan task status maps to pending, running, done and failed w
   expect(lines.map((line) => line.getAttribute("data-task-state"))).toEqual(["pending", "running", "done", "failed"]);
   expect(lines.map((line) => line.getAttribute("data-status"))).toEqual([null, "running", null, "error"]);
 });
+
+test("[ADR-0057.D1] each tool row expands to show the command and truncated output with a show-more toggle", async () => {
+  const long = "x".repeat(2000);
+  const events = [{ ...tool(1, "completed", "ls -la\nsecond line"), payload: { tool_call_id: "c1", tool: "bash", target: "ls -la\nsecond line", status: "completed", output: long } }, tool(2, "completed", "pwd")];
+  await mount(events, { inProgress: false, defaultOpen: true });
+  const expandable = container.querySelectorAll("[data-activity-expandable]");
+  expect(expandable).toHaveLength(1);
+  expect(container.querySelector("[data-activity-detail]")).toBeNull();
+  await act(async () => { expandable[0].querySelector<HTMLButtonElement>("button")!.click(); });
+  expect(container.querySelector("[data-activity-detail]")!.textContent).toContain("second line");
+  expect(container.querySelector("[data-activity-output]")!.textContent!.length).toBeLessThan(700);
+  await act(async () => { container.querySelector<HTMLButtonElement>("[data-activity-more]")!.click(); });
+  expect(container.querySelector("[data-activity-output]")!.textContent).toBe(long);
+});
