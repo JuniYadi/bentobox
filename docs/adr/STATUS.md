@@ -183,3 +183,6 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0061.D2 | Tabs show live signals (changed-file count, a writing indicator, PR check state) and link to each other | accepted, no code yet | - | - | - |
 | ADR-0061.D3 | The panel is resizable, expandable to full width, keyboard-addressable, and its tab order, visibility and width persist per project | accepted, no code yet | - | - | - |
 | ADR-0061.D4 | The floating agent rail never shifts the composer; the composer and the messages stay in one centered column and the rail overlays or collapses when space is short | accepted, code and test present | - | `src/features/session/ChatView.tsx` | `src/features/session/ChatView.features2.test.tsx` |
+| ADR-0062.D1 | A file opened in the Files tab can be switched to edit mode, edited in CodeMirror and saved with an explicit Save, so small fixes do not need an external editor | proposed | - | - | - |
+| ADR-0062.D2 | Saving writes only an existing regular UTF-8 text file inside the validated root, atomically, and refuses to overwrite a file that changed on disk since it was loaded | proposed | - | - | - |
+| ADR-0062.D3 | Editing is blocked while the session's agent is running, and unsaved edits are never discarded silently | proposed | - | - | - |
