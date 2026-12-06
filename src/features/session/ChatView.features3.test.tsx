@@ -66,7 +66,7 @@ test("[ADR-0034.D1] the composer shortcut hint shows the platform modifier", asy
   } finally { Reflect.deleteProperty(navigator, "platform"); }
 });
 
-test("[ADR-0034.D6] status bar exposes usage popover with currency grouping", async () => {
+test("[ADR-0063.D1] status bar exposes usage popover with currency grouping", async () => {
   const fakeUsage = {
     session_id: 1,
     total: { input_tokens: 9240, output_tokens: 3160, costs: { USD: 0.08, EUR: 0.07 } },
@@ -102,11 +102,12 @@ test("[ADR-0034.D6] status bar exposes usage popover with currency grouping", as
 
   expect(container.textContent).toContain("12,400 tokens");
   expect(container.textContent).toContain("USD 0.08");
-  expect(container.textContent).toContain("Per-Task Breakdown");
-  expect(container.textContent).toContain("plan-1");
+  expect(container.textContent).toContain("Session");
+  expect(container.textContent).not.toContain("Per-Task Breakdown");
+  expect(container.textContent).not.toContain("plan-1");
 });
 
-test("[ADR-0034.D6] unreported tokens show Unavailable and sub-cent costs never render as 0.00", async () => {
+test("[ADR-0063.D1] unreported tokens show Unavailable and sub-cent costs never render as 0.00", async () => {
   const fakeUsage = {
     session_id: 1,
     total: { input_tokens: 0, output_tokens: 0, tokens_reported: false, costs: { USD: 0.004 } },

@@ -311,7 +311,7 @@ Spec: [`docs/design/chat-v2.md`](design/chat-v2.md)
 | CHAT2-8 | Top-level recoverable error banner and retry action | ADR-0034.D1 | none yet: needs session error recovery endpoint |
 | CHAT2-9 | Worktree switch and non-git disability tooltip | ADR-0034.D4 | project_list (src/features/project/api.ts) |
 | CHAT2-10 | Mode and harness picker dropdown menus | ADR-0034.D4 | runnerSetMode (src/features/runner/api.ts) |
-| CHAT2-11 | Status bar task-level token and multi-currency cost breakdown | ADR-0034.D6 | getSessionUsage (src/features/usage/api.ts) |
+| CHAT2-11 | Status bar session-level token and multi-currency cost totals | ADR-0063.D1 | getSessionUsage (src/features/usage/api.ts) |
 | CHAT2-12 | Animated live tool-activity line while an agent works | ADR-0053.D1 | onRunnerEvent (src/features/runner/api.ts) |
 | CHAT2-13 | Stop the main agent or a running sub-agent from the chat | ADR-0053.D1 | runnerStop (src/features/agent-detail/AgentDetailView.tsx) |
 | CHAT2-14 | See which files an agent changed, with line counts and diff, in the chat and the agent rail | ADR-0053.D2 | changedFiles (src/features/session/changes.ts) |
