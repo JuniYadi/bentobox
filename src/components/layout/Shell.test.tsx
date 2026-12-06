@@ -163,7 +163,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
     expect(html).toContain("Question");
     expect(html).toContain("Answer");
-    expect(html).toContain("Ran 1 tool");
+    expect(html).toMatch(/Working · \d+s · 1 tool/);
     expect(html).not.toContain("tool_call");
     expect(html).not.toContain("Permission required");
     expect(html).not.toContain("Open agent");

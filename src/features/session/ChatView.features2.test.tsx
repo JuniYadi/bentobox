@@ -4,7 +4,6 @@ import { act, useState } from "react";
 import type { Root, createRoot as CreateRootType } from "react-dom/client";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "./types";
-import { agentElapsed } from "./AgentRail";
 import { attachmentFilters } from "./attachments";
 import { promptElement, promptValue } from "../../test-utils/prompt";
 
@@ -17,12 +16,15 @@ let container: HTMLDivElement;
 let createRoot: typeof CreateRootType;
 let Chat: typeof import("./ChatView").Chat;
 let RoutingContext: typeof import("./ChatView").RoutingContext;
+// Loaded after GlobalRegistrator.register(): Radix captures `document` at import time, so a static import breaks menus.
+let agentElapsed: typeof import("./AgentRail").agentElapsed;
 let TooltipProvider: typeof import("../../components/ui/tooltip").TooltipProvider;
 
 beforeAll(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ TooltipProvider } = await import("../../components/ui/tooltip"));
   ({ Chat, RoutingContext } = await import("./ChatView"));
+  ({ agentElapsed } = await import("./AgentRail"));
 });
 
 afterEach(async () => {
