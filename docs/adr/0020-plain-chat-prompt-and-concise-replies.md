@@ -13,6 +13,12 @@ decisions:
     paths: ["src-tauri/src/runner/**", "src-tauri/src/session/**", "src-tauri/src/db/**", "src-tauri/src/lib.rs", "src/features/session/**", "src/features/runner/**", "src/App.tsx"]
     protected: false
     use_cases: []
+  D3:
+    title: Every prompt starts with a one-line instruction to reply in the user's language
+    state: accepted
+    paths: ["src-tauri/src/runner/**", "src-tauri/src/session/**"]
+    protected: false
+    use_cases: []
 ---
 
 # ADR-0020: Plain Chat Prompt and Concise Replies
@@ -28,6 +34,8 @@ D1: **Plain single-task chat prompt.** A single-task chat message is sent to the
 This supersedes ADR-0017.D1's prompt construction only for single-task chat messages: its sentence about the prompt being built as goal/files/worktree does not apply to those messages. Multi-task plans and tasks that carry files continue to use the wrapper.
 
 D2: **Per-session concise replies.** A session has a concise-replies setting, default off. When enabled, the runner prepends this fixed instruction line on its own line before the user text: `Keep replies short and direct. Do not describe the repository or your tools unless asked.`
+
+D3: **Prepend one fixed line to every prompt sent to an agent: "Reply in the same language as the user's latest message unless asked otherwise."** It goes before the concise instruction when both apply, and before the transcript continuation (ADR-0049) and sub-agent briefs (ADR-0049.D2). This refines D1: the user's text still reaches the agent unchanged and unwrapped, but it is no longer the only content of the prompt. Reported from use (2026-12-05): a message in Indonesian got a reply in Chinese from one harness. The app sends no Chinese text (checked: no CJK in `src` or `src-tauri/src`) and gave the model no language hint, so the model chose its own default. The line is a mitigation, not a guarantee; it cannot be proven against every model. Tests that assert the exact prompt (for example `adr0020_single_task_chat_message_reaches_agent_unchanged`, `fresh_session_run_keeps_the_bare_prompt`) change to expect the new first line, and a new test proves the line is present on first turns, follow-ups, retries and briefs and absent from title-generation prompts.
 
 ## Considered Options
 

@@ -49,6 +49,12 @@ decisions:
     paths: ["src/features/session/**", "src/features/agent-detail/**"]
     protected: false
     use_cases: []
+  D9:
+    title: A routed message goes to the main agent as a normal message; the main agent starts, watches and steers the sub-agents
+    state: accepted
+    paths: ["src/features/session/**", "src/features/routing/**", "src/App.tsx", "src-tauri/src/runner/**", "src-tauri/src/session/**", "src-tauri/src/orchestration/**", "src/features/runner/**", "src-tauri/src/lib.rs"]
+    protected: false
+    use_cases: []
 ---
 
 # ADR-0012: Inline Harness Routing Syntax
@@ -76,6 +82,17 @@ D6: **While the main agent is running, the bottom of the timeline shows a live i
 D7: **The main agent is the orchestrator: when a sub-agent finishes its turn (task reaches "review", or "failed"/"cancelled"), its result is handed back to the main agent, which summarizes the sub-agent's work for the user.** The result is the sub-agent's complete final reply, with no length cap, together with its label, harness, model, outcome and duration. The message to the main agent ends with an instruction to summarize the sub-agent's inspection or work, say what it found or changed, and compare results when several sub-agents ran. It is delivered exactly once per sub-agent turn, as a recorded `subagent_result` event on the main task and as a message queued to the main agent. If the main agent is running, the message is queued behind its current turn; if it is idle, it starts a new turn. If several sub-agents finish together, their results are delivered in one combined message, in the order they finished. The chat timeline shows one result entry per finished sub-agent: label, harness, outcome, duration, a collapsible preview of the reply, and an "Open agent" link. A sub-agent that fails or is cancelled is reported the same way with its error.
 
 D8: **Tool activity is a summary.** The block reads "Ran N tools: bash x30, read x20, grep x14" (counts by tool name, most used first) and highlights the number of failed tools. Expanding it lists each tool as its name, its target and its outcome (ok, failed, running); the list never shows a generic "Tool action". **Sub-agent navigation:** the whole sub-agent card opens the agent when clicked (buttons inside it keep their own action). In the agent view, the breadcrumb segments for project and session are links; the session link returns to the chat.
+
+D9: **A routed message is sent to the main agent like any other message. The main agent, not the UI, starts the sub-agents and supervises them.** This supersedes D3's and D4's "the routed message spawns the sub-agent directly with the request text" and keeps their syntax, validation, duplicate collapsing and "no main task" rules. Reported from use (2026-12-06): the text of `@codex/gpt-6-luna ...` went straight to the sub-agent, so the main agent could not steer it, notice that it was queued or failed to start, or review its work.
+- **Delivery.** After validation (D4: availability, model, effort), the message is sent to the main agent as the user's text with the route tokens removed, followed by a short, fixed **routing note** that names each requested target (`harness/model[:effort]` or `team:name`) and says the user asked for it to do the work. If there is no main task, the first route no longer becomes the main run; the main run uses the session's own harness, and every route is a sub-agent target. If the main agent is running, the message queues behind its turn as today.
+- **Tools.** The main agent gets a BentoBox **orchestration tool set** for the session: `spawn_subagent(target, request)`, `list_subagents()`, `subagent_status(id)`, `read_subagent(id)` (events and latest reply), `steer_subagent(id, text)`, `stop_subagent(id)`. It is exposed to the agent as an MCP server on a localhost port with a per-session token, passed in ACP `session/new` `mcpServers`. The tools only act on sub-agents of that session, are not file-write or shell tools, and so keep the orchestrator read-only (ADR-0010.D1). `spawn_subagent` takes the same validated target as D4 and creates the same `sub-` task as D3, so cards, the handoff brief (ADR-0049.D2), results (D7) and Stop (ADR-0053.D1) are unchanged.
+- **Watching.** D7 delivers a result when a sub-agent finishes. D9 adds delivery of lifecycle events to the main agent as synthetic messages: **started**, **queued for more than 30 s** (with the reason from ADR-0056.D3), **failed to start** (handshake timeout, not runnable, authentication required), **stopped**, and **no output for 120 s**. The main agent can then steer, stop, respawn on another target, or tell the user. These events are recorded as `subagent_event` and shown in the timeline as a one-line status on the sub-agent's card.
+- **Fallback.** If the session's main harness does not accept MCP servers, or the orchestration server cannot start, the app falls back to D3/D4 (direct spawn) and shows a one-line notice. This must be checked per harness; see Unverified.
+- **No auto-retry loop.** The main agent may respawn at most twice per sub-agent request, and each spawn needs a target the user named or the session team's fallback chain (ADR-0011.D1). It never picks an unnamed harness.
+
+### Unverified for D9
+
+Whether each ACP harness (Claude Code, Codex, OpenCode, pi, Oh My Pi, Antigravity) honors `mcpServers` in `session/new` and shows tool results the model can act on. To be checked with a real run per harness before D9 is accepted; the result goes in this ADR.
 
 ## Considered Options
 - **Slash commands (`/route codex …`)**: clashes with agent-native slash commands passed through to harnesses.

@@ -73,7 +73,10 @@ export function AgentDetailView({
     : "project";
   const sessionTitle = session.title || `Session #${session.id}`;
   const agentLabel = `${task.harness || task.team} · ${task.title}`;
-  const canStop = task.status === "running" || task.status === "review";
+  // ADR-0056.D3: a queued task says why it is waiting and can always be stopped.
+  const queuedReason = "Waiting for a free slot or the harness limit. Stop cancels it.";
+  const canSteer = task.status === "running" || task.status === "review";
+  const canStop = canSteer || task.status === "queued";
 
   async function handleRespondPermission(requestId: string, decision: "allow" | "deny" | "allow_always") {
     if (pendingPermissions.current.has(requestId)) return;
@@ -92,7 +95,7 @@ export function AgentDetailView({
 
   async function handleSteer() {
     const text = steerText.trim();
-    if (!text || steeringPending.current || !canStop) return;
+    if (!text || steeringPending.current || !canSteer) return;
     steeringPending.current = true;
     setSteering(true);
     setActionError(null);
@@ -163,6 +166,7 @@ export function AgentDetailView({
             <span className="capitalize">{task.status}</span>
             {timer && <span className="font-mono text-muted-foreground">({timer})</span>}
           </span>
+          {task.status === "queued" && <span className="text-xs text-muted-foreground">{queuedReason}</span>}
 
           <div className="ml-auto flex items-center gap-2">
             <span className="text-xs text-muted-foreground">
@@ -569,8 +573,8 @@ export function AgentDetailView({
         )}
       </div>
       <form className="border-t border-border p-3" onSubmit={(event) => { event.preventDefault(); void handleSteer(); }}>
-        <textarea aria-label="Steer this agent" placeholder="Steer this agent…" value={steerText} onChange={(event) => setSteerText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void handleSteer(); } }} disabled={!canStop || steering} className="w-full resize-y rounded border border-input bg-background p-2 text-xs" />
-        <Button type="submit" size="sm" disabled={!canStop || steering || !steerText.trim()}>{steering ? "Sending…" : "Send"}</Button>
+        <textarea aria-label="Steer this agent" placeholder="Steer this agent…" value={steerText} onChange={(event) => setSteerText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void handleSteer(); } }} disabled={!canSteer || steering} className="w-full resize-y rounded border border-input bg-background p-2 text-xs" />
+        <Button type="submit" size="sm" disabled={!canSteer || steering || !steerText.trim()}>{steering ? "Sending…" : "Send"}</Button>
       </form>
       {stopOpen && (
         <StopDialog

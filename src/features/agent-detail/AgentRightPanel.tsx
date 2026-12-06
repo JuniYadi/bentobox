@@ -96,7 +96,7 @@ export function AgentRightPanel({
   const rawTriggerRef = useRef<HTMLButtonElement | null>(null);
   const stopTriggerRef = useRef<HTMLButtonElement | null>(null);
   const rawModalRef = useRef<HTMLDivElement | null>(null);
-  const stoppable = task.status === "running" || task.status === "review";
+  const stoppable = task.status === "running" || task.status === "review" || task.status === "queued";
   const stopIdentity = useRef({ taskId: task.id, stoppable });
   if (stopIdentity.current.taskId !== task.id || stopIdentity.current.stoppable !== stoppable) {
     stopIdentity.current = { taskId: task.id, stoppable };

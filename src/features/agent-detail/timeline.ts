@@ -24,7 +24,7 @@ export interface TimelineItem {
 /** @adr ADR-0017.D2 */
 export const disabledAgentControls = {
   Pause: "ACP protocol does not support pausing agent execution.",
-  Stop: "Stop is only available while the task is running or in review.",
+  Stop: "Stop is only available while the task is queued, running or in review.",
   "Take over": "Take over is a separate workflow (ADR-0010) and is not available yet.",
   Allow: "Permission response is only available for pending requests offering allow.",
   Deny: "Permission response is only available for pending requests offering deny.",

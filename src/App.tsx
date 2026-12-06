@@ -20,12 +20,12 @@ import { StatusBar } from "./components/layout/StatusBar";
 import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
 import { Onboarding } from "./features/project/Onboarding";
 import { approvePlan, cancelPlan, createSession, getPlan, listSessions, planGoal, rejectPlan, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, spawnSubAgent, startDirectRun, type ForkedSession } from "./features/session/api";
-import { buildOneTaskPlan, buildSubAgentTask, getComposerHarnessOptions, parsePlanCommand, primaryTasks, resolveSendRoute, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute, type ResolvedSendRoute } from "./features/session/composer";
+import { buildOneTaskPlan, buildSubAgentTask, getComposerHarnessOptions, parsePlanCommand, orchestrationReady, primaryTasks, queuedOnlyPlan, resolveSendRoute, routeTarget, routingNote, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute, type ResolvedSendRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { appendAttachments, reviewAttachments, type AttachmentStat } from "./features/session/attachments";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
 import { agentCachedModels, agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
-import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
+import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerAllowSubagentTargets, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
 import type { DbEvent } from "../src-tauri/src/db/api";
 import { dbEvents } from "../src-tauri/src/db/api";
 import { SettingsView } from "./features/settings/SettingsView";
@@ -1087,11 +1087,17 @@ export default function App() {
     if (parsed.error) { setRouteError(parsed.error); return; }
     if (!parsed.promptText.trim()) { setRouteError("Describe a goal for the agent."); return; }
     const messageText = appendAttachments(parsed.promptText, attachments);
-    const primary = primaryTasks(activePlan);
-    const task = primary.length === 1 ? primary[0] : null;
+    let sendPlan = activePlan;
     const generation = planGeneration.current;
     setSessionSubmitting(activeSession.id, true);
     try {
+      // ADR-0056.D3: a plan stuck with only queued tasks is cancelled so the new message can start.
+      if (queuedOnlyPlan(sendPlan)) {
+        await Promise.allSettled(sendPlan!.tasks.filter((item) => item.status === "queued").map((item) => runnerStop(activeSession.id, item.id)));
+        sendPlan = await getPlan(activeSession.id);
+      }
+      const primary = primaryTasks(sendPlan);
+      const task = primary.length === 1 ? primary[0] : null;
       const runnableHarnesses = getComposerHarnessOptions(detectedHarnesses).filter((item) => item.runnable).map((item) => item.harnessId);
       const labelled = (route: InlineRoute | null, message: string) => route && parsed.routes.length > 1 ? `${formatInlineRoute(route)}: ${message}` : message;
       let unavailableAction: "ask" | "fallback" = "ask";
@@ -1120,12 +1126,17 @@ export default function App() {
         }
         resolved.push({ route, decision });
       }
-      const spawning = Boolean(parsed.routes.length > 0 && task && activePlan?.approved && (activePlan.phase === "Approve" || activePlan.phase === "Build" || activePlan.phase === "Review"));
-      const state = sendState({ text: messageText, harness: resolved[0].decision.harness, plan: activePlan });
+      const spawning = Boolean(parsed.routes.length > 0 && task && sendPlan?.approved && (sendPlan.phase === "Approve" || sendPlan.phase === "Build" || sendPlan.phase === "Review"));
+      const state = sendState({ text: messageText, harness: resolved[0].decision.harness, plan: sendPlan });
       if (!spawning && !state.enabled) { setRouteError(state.reason); return; }
       const worktree = activeProject?.isGit !== false && activeSession.optInWorktree;
       const subAgentTask = ({ route, decision }: (typeof resolved)[number], index: number) => buildSubAgentTask(messageText, decision.harness, worktree, `${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 8)}`, decision.model, route?.kind === "harness" && decision.pinned ? route.effort : undefined);
-      if (spawning && task) {
+      if (spawning && task && orchestrationReady(eventsRef.current, task.id)) {
+        // ADR-0012.D9: the main agent gets the message as usual and starts, watches and steers the sub-agents itself.
+        await runnerAllowSubagentTargets(activeSession.id, parsed.routes.map(routeTarget), null);
+        await runnerSend(activeSession.id, task.id, `${messageText}${routingNote(parsed.routes)}`);
+      } else if (spawning && task) {
+        // Fallback (ADR-0012.D9): the main agent cannot take the orchestration tools, so the app starts the sub-agents directly.
         // ADR-0049.D2: the backend writes each sub-agent's brief from the session transcript.
         let updated: Plan | null = null;
         for (const [index, entry] of resolved.entries()) updated = await spawnSubAgent(activeSession.id, subAgentTask(entry, index));
@@ -1134,10 +1145,14 @@ export default function App() {
         await runnerSend(activeSession.id, task.id, messageText);
       } else {
         const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        const [{ route, decision }, ...rest] = resolved;
-        const tasks = buildOneTaskPlan(messageText, decision.harness, worktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(route?.kind === "harness" && decision.pinned ? { effort: route.effort } : {}) });
+        // ADR-0012.D9: with routes, the main run uses the session's own harness and every route is a sub-agent target the main agent starts.
+        const routed = parsed.routes.length > 0;
+        const mainEntry = routed ? { route: null, decision: resolveSendRoute({ route: null, selectedHarness: activeSession.harness ?? selectedHarness ?? detectedHarnesses.find((item) => item.capabilities.transport.toLowerCase() === "acp" && item.runnable)?.capabilities.harness_id ?? null, sessionTeam: activeSession.team, sessionModel: activeSession.model, teams, runnableHarnesses, unavailableAction }) } : resolved[0];
+        if (mainEntry.decision.error !== null) { setRouteError(mainEntry.decision.error); return; }
+        const { route, decision } = mainEntry as { route: InlineRoute | null; decision: ResolvedSendRoute };
+        if (routed) await runnerAllowSubagentTargets(activeSession.id, parsed.routes.map(routeTarget), messageText);
+        const tasks = buildOneTaskPlan(routed ? `${messageText}${routingNote(parsed.routes)}` : messageText, decision.harness, worktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(route?.kind === "harness" && decision.pinned ? { effort: route.effort } : {}) });
         await startDirectRun(activeSession.id, tasks);
-        for (const [index, entry] of rest.entries()) await spawnSubAgent(activeSession.id, subAgentTask(entry, index + 1));
         const updated = await getPlan(activeSession.id);
         if (activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
         void reloadProjects().catch(() => {});

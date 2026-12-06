@@ -1,5 +1,6 @@
 import type { DetectedHarness, ModelCatalog, ModelOption } from "../agent/api";
 import type { InlineRoute } from "../routing/parser";
+import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { Team } from "../teams/api";
 import type { Plan, PlanTask } from "./types";
 
@@ -126,13 +127,21 @@ export function settledDirectRun(plan: Plan | null | undefined): boolean {
   return (plan?.phase === "Review" || plan?.phase === "Build") && task !== null && ended(task.status) && plan.tasks.every((item) => isSubAgent(item) ? ended(item.status) || item.status === "review" : ended(item.status));
 }
 
+/** An approved plan whose only unfinished tasks are still waiting in "queued": nothing runs, so it must not trap the user.
+ * @adr ADR-0056.D3 */
+export function queuedOnlyPlan(plan: Plan | null | undefined): boolean {
+  if (!plan?.approved || !(plan.phase === "Approve" || plan.phase === "Build")) return false;
+  const live = plan.tasks.filter((task) => task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled");
+  return live.length > 0 && live.every((task) => task.status === "queued");
+}
+
 /** @adr ADR-0018.D1 */
 export function sendState({ text, harness, plan }: SendStateInput): SendStateResult {
   const inProgressPhases: Plan["phase"][] = ["Plan", "Approve", "Build", "Review"];
   const tasks = primaryTasks(plan);
   const task = tasks.length === 1 ? tasks[0] : null;
   const routedSubAgent = !!task && !!plan?.approved && (plan.phase === "Approve" || plan.phase === "Build" || plan.phase === "Review") && /(?:^|[\s(])@(?:team:[^\s]+|[^\s/]+\/[^\s]+)/.test(text);
-  if (plan && inProgressPhases.includes(plan.phase) && !settledDirectRun(plan) && !routedSubAgent && !(task && (task.status === "running" || task.status === "review"))) {
+  if (plan && inProgressPhases.includes(plan.phase) && !settledDirectRun(plan) && !queuedOnlyPlan(plan) && !routedSubAgent && !(task && (task.status === "running" || task.status === "review"))) {
     return { enabled: false, reason: `Plan in progress (${plan.phase}). Complete or cancel it before starting a new goal.` };
   }
   if (!harness) {
@@ -258,4 +267,40 @@ export async function toggleSessionConcise<S extends { id: number; conciseReplie
     });
     return false;
   }
+}
+
+/** The target text the main agent passes to spawn_subagent: `harness/model[:effort]` or `team:name`.
+ * @adr ADR-0012.D9 */
+export function routeTarget(route: InlineRoute): string {
+  return route.kind === "team" ? `team:${route.name}` : `${route.harness}/${route.model}${route.effort ? `:${route.effort}` : ""}`;
+}
+
+/** The fixed note added after the user's text so the main agent starts the sub-agents itself.
+ * @adr ADR-0012.D9 */
+export function routingNote(routes: InlineRoute[]): string {
+  const targets = routes.map((route) => `\`${routeTarget(route)}\``).join(", ");
+  return `\n\n[BentoBox routing note] The user asked for this work to be done by: ${targets}. Start one sub-agent per target with the spawn_subagent tool, giving it the request above. Follow it with subagent_status and read_subagent, steer or stop it if it is stuck or off track, and then summarize the result for the user.`;
+}
+
+/** True once the task's agent was started with the orchestration tools (its latest session recorded `orchestration_ready`).
+ * @adr ADR-0012.D9 */
+export function orchestrationReady(events: DbEvent[] | null | undefined, taskId: string): boolean {
+  let ready = false;
+  for (const event of events ?? []) {
+    if ((event.payload as { plan_task_id?: unknown } | null)?.plan_task_id !== taskId) continue;
+    if (event.kind === "orchestration_ready") ready = true;
+    else if (event.kind === "orchestration_unavailable") ready = false;
+  }
+  return ready;
+}
+
+/** Splits the routing note off a recorded user message so the chat shows what the user typed plus the named targets.
+ * @adr ADR-0012.D9 */
+export function splitRoutingNote(text: string): { text: string; targets: string[] } {
+  const marker = "\n\n[BentoBox routing note] The user asked for this work to be done by: ";
+  const index = text.indexOf(marker);
+  if (index < 0) return { text, targets: [] };
+  const rest = text.slice(index + marker.length);
+  const targets = [...(rest.split(". Start one sub-agent")[0] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+  return { text: text.slice(0, index), targets };
 }

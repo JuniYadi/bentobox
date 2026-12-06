@@ -1029,7 +1029,7 @@ fn runner_send_waits_for_the_current_prompt() {
         assert_ne!(queued.payload["synthetic"], true); // [ADR-0044.D1]
         assert_ne!(user_msg.payload["synthetic"], true);
         assert_eq!(user_msg.payload["plan_task_id"], "task");
-        assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "Continue carefully"));
+        assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"].as_str().is_some_and(|text| text.ends_with("Continue carefully"))));
         runner.stop(session_id, "task").unwrap();
         assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
     });
@@ -1053,7 +1053,7 @@ fn stop_after_prompt_publication_keeps_message_delivered() { // [ADR-0026.D1]
         let message_id = queued.iter().find(|event| event.kind == "queued_message" && event.payload["text"] == "published prompt").unwrap().payload["message_id"].as_str().unwrap().to_owned();
         runner.respond(session_id, "task", request_id, "allow").unwrap();
         let events = wait_for(&runner.store, session_id, "agent_message", 2).await;
-        assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"] == "published prompt"));
+        assert!(events.iter().any(|event| event.kind == "agent_message" && event.payload["text"].as_str().is_some_and(|text| text.ends_with("published prompt"))));
         runner.stop(session_id, "task").unwrap();
         tokio::time::timeout(Duration::from_secs(5), handle).await.unwrap().unwrap();
         let events = runner.store.events(session_id, 0, 100).unwrap();
@@ -1555,7 +1555,7 @@ fn worktree_cwd_and_prompt_are_the_agent_received_values() {
         assert_eq!(received["cwd"], handoff.payload["handoff"]["worktree_path"]);
         assert!(std::path::Path::new(received["cwd"].as_str().unwrap()).is_absolute());
         let prompt = received["prompt"].as_str().unwrap();
-        assert!(prompt.starts_with("Goal: Do the task\n"));
+        assert!(prompt.starts_with(&format!("{LANGUAGE_INSTRUCTION}\n\nGoal: Do the task\n")));
         assert!(prompt.contains("Files:\n- src/lib.rs"));
         assert!(prompt.contains("Worktree:"));
         assert!(events.iter().all(|event| event.kind != "usage"));
@@ -2562,7 +2562,7 @@ fn multi_turn_second_message_reuses_same_acp_session() {
         let parsed2: serde_json::Value = serde_json::from_str(msgs[1].payload["text"].as_str().unwrap()).unwrap();
         assert_eq!(parsed2["turn"], 2);
         assert_eq!(parsed2["channel"], session_id_str);
-        assert_eq!(parsed2["prompt"], "Follow up message");
+        assert_eq!(parsed2["prompt"], format!("{LANGUAGE_INSTRUCTION}\n\nFollow up message"));
 
         runner.shutdown();
     });
@@ -2769,8 +2769,8 @@ fn recover_marks_orphaned_review_tasks_interrupted() {
 }
 
 #[test]
-fn review_tasks_count_against_max_running_and_stop_cancels_them() {
-    // [ADR-0026.D1] Live review tasks occupy concurrency slots until stopped.
+fn idle_review_agent_is_evicted_for_queued_task_and_resumes_on_message() {
+    // [ADR-0056.D2] Idle review agents do not block queued work; the longest-idle one is stopped, stays in review, and resumes.
     tauri::async_runtime::block_on(async {
         let (mut runner, session_id, _, _, template) = setup();
         runner.registry.lock().unwrap().running.clear();
@@ -2784,23 +2784,28 @@ fn review_tasks_count_against_max_running_and_stop_cancels_them() {
         session::propose(&runner.store, session_id, tasks).unwrap();
         session::approve(&runner.store, session_id, 1).unwrap();
         assert_eq!(runner.start(session_id).unwrap(), ["t-0", "t-1", "t-2"]);
-
-        // Wait for all 3 running tasks to enter review
         tokio::time::timeout(Duration::from_secs(5), async { loop {
             let plan = runner.plan(session_id).unwrap().unwrap();
             if plan.tasks[0..3].iter().all(|t| t.status == "review") { break; }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }}).await.unwrap();
 
-        assert!(runner.start(session_id).unwrap().is_empty());
-
-        // Stop must work on an idle review task
-        runner.stop(session_id, "t-0").unwrap();
-        tokio::time::timeout(Duration::from_secs(2), async { loop {
+        // The queued task triggers eviction of the longest-idle agent instead of waiting forever.
+        runner.start(session_id).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { loop {
             let plan = runner.plan(session_id).unwrap().unwrap();
-            if plan.tasks[0].status == "cancelled" { break; }
+            if plan.tasks[3].status != "queued" { break; }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }}).await.unwrap();
+        let plan = runner.plan(session_id).unwrap().unwrap();
+        assert_eq!(plan.tasks[0].status, "review", "an evicted agent stays in review, not cancelled");
+        assert!(!runner.registry.lock().unwrap().running.contains_key(&(session_id, "t-0".to_string())));
+
+        // A message to the evicted agent resumes it.
+        runner.send(session_id, "t-0", "continue".into()).unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        assert!(events.iter().any(|e| e.kind == "user_message" && e.payload["text"] == "continue" && e.payload["plan_task_id"] == "t-0"));
+        assert_ne!(runner.plan(session_id).unwrap().unwrap().tasks[0].status, "cancelled");
 
         runner.shutdown();
     });
@@ -2836,7 +2841,7 @@ fn adr0020_single_task_chat_message_reaches_agent_unchanged() {
         let events = wait_for(&runner.store, session_id, "agent_message", 1).await;
         let received_text = events.iter().find(|e| e.kind == "agent_message").unwrap().payload["text"].as_str().unwrap();
         let parsed: serde_json::Value = serde_json::from_str(received_text).unwrap();
-        assert_eq!(parsed["prompt"], prompt_raw);
+        assert_eq!(parsed["prompt"], format!("{LANGUAGE_INSTRUCTION}\n\n{prompt_raw}"));
         runner.stop(session_id, "task").unwrap();
         assert_eq!(handle.await.unwrap().unwrap(), ("cancelled", None));
     });
@@ -2862,7 +2867,7 @@ fn adr0020_chat_whitespace_survives_initial_and_concise_follow_up() {
         let events = runner.store.events(session_id, 0, 1000).unwrap();
         let first = events.iter().find(|e| e.kind == "agent_message").unwrap().payload["text"].as_str().unwrap();
         let first: serde_json::Value = serde_json::from_str(first).unwrap();
-        assert_eq!(first["prompt"], initial);
+        assert_eq!(first["prompt"], format!("{LANGUAGE_INSTRUCTION}\n\n{initial}"));
 
         runner.store.set_session_concise(session_id, true).unwrap();
         let follow_up = "\tFollow-up\n  keep indentation  \n";
@@ -2875,7 +2880,7 @@ fn adr0020_chat_whitespace_survives_initial_and_concise_follow_up() {
         let events = runner.store.events(session_id, 0, 1000).unwrap();
         let second = events.iter().filter(|e| e.kind == "agent_message").nth(1).unwrap().payload["text"].as_str().unwrap();
         let second: serde_json::Value = serde_json::from_str(second).unwrap();
-        assert_eq!(second["prompt"], format!("Keep replies short and direct. Do not describe the repository or your tools unless asked.\n\n{follow_up}"));
+        assert_eq!(second["prompt"], format!("{LANGUAGE_INSTRUCTION}\nKeep replies short and direct. Do not describe the repository or your tools unless asked.\n\n{follow_up}"));
         runner.shutdown();
     });
 }
@@ -2899,7 +2904,7 @@ fn adr0020_multi_task_and_task_with_files_keep_wrapper() {
             let received = events.iter().find(|e| e.kind == "agent_message").unwrap().payload["text"].as_str().unwrap();
             let parsed: serde_json::Value = serde_json::from_str(received).unwrap();
             let prompt = parsed["prompt"].as_str().unwrap();
-            assert!(prompt.starts_with(&format!("Goal: {}\n", task1.title)));
+            assert!(prompt.starts_with(&format!("{LANGUAGE_INSTRUCTION}\n\nGoal: {}\n", task1.title)));
             let expected_cwd = std::path::Path::new(&cwd).canonicalize().unwrap();
             assert!(prompt.contains(&format!("Worktree: {}", expected_cwd.display())));
             runner.stop(session_id, "task").unwrap();
@@ -2920,7 +2925,7 @@ fn adr0020_multi_task_and_task_with_files_keep_wrapper() {
             let received = events.iter().find(|e| e.kind == "agent_message").unwrap().payload["text"].as_str().unwrap();
             let parsed: serde_json::Value = serde_json::from_str(received).unwrap();
             let prompt = parsed["prompt"].as_str().unwrap();
-            assert!(prompt.starts_with(&format!("Goal: {}\n", task.title)));
+            assert!(prompt.starts_with(&format!("{LANGUAGE_INSTRUCTION}\n\nGoal: {}\n", task.title)));
             assert!(prompt.contains("Files:\n- README.md"));
             let expected_cwd = std::path::Path::new(&cwd).canonicalize().unwrap();
             assert!(prompt.contains(&format!("Worktree: {}", expected_cwd.display())));
@@ -2967,7 +2972,7 @@ fn adr0020_concise_replies_prepends_instruction_and_toggling_applies_dynamically
         let parsed1: serde_json::Value = serde_json::from_str(agent_msg1).unwrap();
         let prompt1 = parsed1["prompt"].as_str().unwrap();
         // [ADR-0020.D2] agent receives instruction line plus blank line plus text on first prompt
-        assert_eq!(prompt1, "Keep replies short and direct. Do not describe the repository or your tools unless asked.\n\nFirst question");
+        assert_eq!(prompt1, format!("{LANGUAGE_INSTRUCTION}\nKeep replies short and direct. Do not describe the repository or your tools unless asked.\n\nFirst question"));
 
         // Send follow-up while concise is still on
         runner.send(session_id, "task", "Second question".into()).unwrap();
@@ -2990,7 +2995,7 @@ fn adr0020_concise_replies_prepends_instruction_and_toggling_applies_dynamically
         let parsed2: serde_json::Value = serde_json::from_str(agent_msgs[1].payload["text"].as_str().unwrap()).unwrap();
         let prompt2 = parsed2["prompt"].as_str().unwrap();
         // [ADR-0020.D2] follow up prompt also receives instruction line
-        assert_eq!(prompt2, "Keep replies short and direct. Do not describe the repository or your tools unless asked.\n\nSecond question");
+        assert_eq!(prompt2, format!("{LANGUAGE_INSTRUCTION}\nKeep replies short and direct. Do not describe the repository or your tools unless asked.\n\nSecond question"));
 
         // Now toggle concise replies OFF dynamically mid-session
         runner.store.set_session_concise(session_id, false).unwrap();
@@ -3017,7 +3022,7 @@ fn adr0020_concise_replies_prepends_instruction_and_toggling_applies_dynamically
         let parsed3: serde_json::Value = serde_json::from_str(agent_msgs[2].payload["text"].as_str().unwrap()).unwrap();
         let prompt3 = parsed3["prompt"].as_str().unwrap();
         // [ADR-0020.D2] toggling off stops it
-        assert_eq!(prompt3, "Third question");
+        assert_eq!(prompt3, format!("{LANGUAGE_INSTRUCTION}\n\nThird question"));
 
         runner.shutdown();
     });
@@ -3763,7 +3768,7 @@ fn runner_retry_replays_failed_turn_and_logs_retry_event() {
         assert_eq!(events.iter().filter(|e| e.kind == "handoff").count(), 1);
         let response = events.iter().rev().find(|e| e.kind == "agent_message").unwrap();
         let observed: serde_json::Value = serde_json::from_str(response.payload["text"].as_str().unwrap()).unwrap();
-        assert_eq!(observed["prompt"], "Failed attempt prompt");
+        assert_eq!(observed["prompt"], format!("{LANGUAGE_INSTRUCTION}\n\nFailed attempt prompt"));
     });
 }
 
@@ -3796,7 +3801,7 @@ fn retried_first_turn_keeps_wrapper_and_single_handoff() {
         let response = events.iter().find(|e| e.kind == "agent_message").unwrap();
         let observed: serde_json::Value = serde_json::from_str(response.payload["text"].as_str().unwrap()).unwrap();
         let prompt = observed["prompt"].as_str().unwrap();
-        assert!(prompt.starts_with("Goal: Do the task\n"), "retry kept the Goal wrapper: {prompt}");
+        assert!(prompt.starts_with(&format!("{LANGUAGE_INSTRUCTION}\n\nGoal: Do the task\n")), "retry kept the Goal wrapper: {prompt}");
         assert!(prompt.contains("\nFiles:\n- src/a.rs\n"), "retry kept the file list: {prompt}");
         assert!(prompt.contains("\nWorktree: "), "retry kept the worktree line: {prompt}");
     });
@@ -4010,7 +4015,7 @@ fn dispatched_handoff_starts_with_its_prompt_and_base_branch() {
         assert!(task.prompt.as_deref().is_some_and(|prompt| prompt.starts_with("Goal:\nContinue the source work")));
         let events = wait_for(&store, target, "agent_message", 1).await;
         let received: serde_json::Value = serde_json::from_str(events.iter().find(|event| event.kind == "agent_message").unwrap().payload["text"].as_str().unwrap()).unwrap();
-        assert_eq!(received["prompt"].as_str(), task.prompt.as_deref());
+        assert_eq!(received["prompt"].as_str().and_then(|prompt| prompt.strip_prefix(&format!("{LANGUAGE_INSTRUCTION}\n\n"))), task.prompt.as_deref());
         let cwd = PathBuf::from(received["cwd"].as_str().unwrap());
         assert_eq!(std::fs::read_to_string(cwd.join("lib.txt")).unwrap(), "source work\n", "the receiving worktree starts from the source branch");
         // The dispatched task must have recorded start_commit matching the source tip
@@ -4633,7 +4638,9 @@ fn history_task(id: &str, prompt: Option<&str>) -> PlanTask {
 fn first_prompt(events: &[crate::db::Event], task: &str) -> String {
     let reply = events.iter().find(|e| e.kind == "agent_message" && e.payload["plan_task_id"] == task).expect("agent reply");
     let echoed: serde_json::Value = serde_json::from_str(reply.payload["text"].as_str().unwrap()).unwrap();
-    echoed["prompt"].as_str().unwrap().to_owned()
+    let prompt = echoed["prompt"].as_str().unwrap();
+    // [ADR-0020.D3] every prompt starts with the language line; tests about what follows it ignore the line.
+    prompt.strip_prefix(&format!("{LANGUAGE_INSTRUCTION}\n\n")).unwrap_or(prompt).to_owned()
 }
 
 #[test]
@@ -4683,4 +4690,90 @@ fn sub_agent_starts_from_a_brief_and_records_it() {
     assert_eq!(handoff.payload["handoff"]["brief_fallback"], false);
     // The side session's reply feeds the brief only; the log holds just the sub-agent's own turn.
     assert_eq!(events.iter().filter(|e| e.kind == "agent_message" && e.payload["plan_task_id"] == "sub-1").count(), 1);
+}
+
+#[test]
+fn stopping_a_queued_task_cancels_it() {
+    // [ADR-0056.D1] A task stuck in queued has no process, so Stop cancels it instead of failing.
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, _, _, template) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        let mut task = template.clone();
+        task.id = "t-queued".into();
+        session::propose(&runner.store, session_id, vec![task]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        let plan = runner.plan(session_id).unwrap().unwrap();
+        assert_eq!(plan.tasks[0].status, "queued");
+        runner.stop(session_id, "t-queued").unwrap();
+        assert_eq!(runner.plan(session_id).unwrap().unwrap().tasks[0].status, "cancelled");
+    });
+}
+
+// [ADR-0012.D9] The main agent starts sub-agents through the orchestration tools, only on targets the user named.
+#[test]
+fn orchestration_tools_spawn_only_named_targets_and_report_status() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, _, _, template) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        let mut main = template.clone();
+        main.id = "main".into();
+        session::propose(&runner.store, session_id, vec![main]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        let orchestration = runner.orchestration.clone();
+        let call = |name: &str, arguments: serde_json::Value| {
+            let runner = runner.clone();
+            let orchestration = orchestration.clone();
+            let message = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+            async move { orchestration.handle(&runner, session_id, &message).await.unwrap()["result"].clone() }
+        };
+        let init = orchestration.handle(&runner, session_id, &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})).await.unwrap();
+        assert_eq!(init["result"]["serverInfo"]["name"], "bentobox");
+        assert!(orchestration.handle(&runner, session_id, &serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await.is_none());
+
+        let refused = call("spawn_subagent", serde_json::json!({"target": "fake/m", "request": "check it"})).await;
+        assert_eq!(refused["isError"], true, "a target the user did not name is refused");
+
+        orchestration.allow_targets(session_id, &["fake/m:high".to_string()], None).unwrap();
+        let spawned = call("spawn_subagent", serde_json::json!({"target": "fake/m:high", "request": "check it"})).await;
+        assert_eq!(spawned["isError"], false, "{spawned}");
+        let id = serde_json::from_str::<serde_json::Value>(spawned["content"][0]["text"].as_str().unwrap()).unwrap()["id"].as_str().unwrap().to_owned();
+        let task = runner.plan(session_id).unwrap().unwrap().tasks.into_iter().find(|task| task.id == id).unwrap();
+        assert!(session::is_sub_agent(&task));
+        assert_eq!((task.harness.as_str(), task.model.as_deref(), task.effort.as_deref(), task.pinned), ("fake", Some("m"), Some("high"), true));
+
+        let listed = call("list_subagents", serde_json::json!({})).await;
+        assert!(listed["content"][0]["text"].as_str().unwrap().contains(&id));
+        let status = call("subagent_status", serde_json::json!({"id": id})).await;
+        assert_eq!(status["isError"], false);
+        let unknown = call("stop_subagent", serde_json::json!({"id": "main"})).await;
+        assert_eq!(unknown["isError"], true, "only sub-agents of the session can be controlled");
+        runner.shutdown();
+    });
+}
+
+// [ADR-0012.D9] The orchestration server answers MCP over HTTP on localhost, and only for a valid session token.
+#[test]
+fn orchestration_server_speaks_mcp_over_http_with_a_session_token() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, _, _, _) = setup();
+        let url = runner.orchestration.url_for(&runner, session_id).await.unwrap();
+        let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let post = |path: String, body: String| {
+            let host = host.to_owned();
+            async move {
+                let mut stream = tokio::net::TcpStream::connect(&host).await.unwrap();
+                let request = format!("POST /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+                stream.write_all(request.as_bytes()).await.unwrap();
+                let mut response = String::new();
+                stream.read_to_string(&mut response).await.unwrap();
+                response
+            }
+        };
+        let listed = post(path.to_owned(), r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#.into()).await;
+        assert!(listed.starts_with("HTTP/1.1 200"), "{listed}");
+        assert!(listed.contains("spawn_subagent") && listed.contains("stop_subagent"));
+        let wrong = post("mcp/not-a-token".into(), r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#.into()).await;
+        assert!(wrong.starts_with("HTTP/1.1 404"), "{wrong}");
+    });
 }

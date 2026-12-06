@@ -9,7 +9,7 @@ import { Button } from "../../components/ui/button";
 import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
-import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSubAgents, sendState } from "./composer";
+import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSubAgents, sendState, splitRoutingNote } from "./composer";
 import { AgentRail, activeAgents, agentElapsed, recentAgents } from "./AgentRail";
 import { ChangedFiles } from "./ChangedFiles";
 import { changedFiles } from "./changes";
@@ -460,7 +460,7 @@ export function Chat({
   const chatItems = [
     ...parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))),
     ...subPrompts,
-    ...(tasks[0] ? (events ?? []).filter((event) => event.kind === "subagent_result" && !(event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true)).map((event) => ({ task: tasks[0], event })) : []),
+    ...(tasks[0] ? (events ?? []).filter((event) => (event.kind === "subagent_result" || event.kind === "subagent_event") && !(event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true)).map((event) => ({ task: tasks[0], event })) : []),
   ].sort((a, b) => a.event.id - b.event.id);
   const timeline = [
     ...chatItems.filter(({ event }) => event.kind !== "permission_request").map((item) => ({ kind: "chat" as const, id: item.event.id, ...item })),
@@ -719,6 +719,10 @@ export function Chat({
             }
             const { task: turnTask, event } = entry;
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
+            if (event.kind === "subagent_event") {
+              // ADR-0012.D9: lifecycle notices the main agent also received (queued too long, silent).
+              return <div key={event.id} data-chat-role="subagent-event" className="text-meta text-muted-foreground">{typeof payload.text === "string" ? payload.text : "Sub-agent update"}</div>;
+            }
             if (event.kind === "subagent_result") {
               const sub = subAgents.find((item) => item.id === payload.plan_task_id);
               const tools = new Set<string>();
@@ -735,10 +739,12 @@ export function Chat({
             }
             if (event.kind === "user_message" || event.kind === "queued_message") {
               const isPending = event.kind === "queued_message";
+              const routed = splitRoutingNote(typeof payload.text === "string" ? payload.text : "");
               return (
                 <Fragment key={event.id}>
                   <div data-chat-role="user" data-pending={isPending ? "true" : undefined} className={`self-end max-w-[80%] rounded-lg px-3 py-2 text-sm text-foreground ${isPending ? "bg-surface-elevated/70 opacity-80" : "bg-surface-elevated"}`}>
-                    <Markdown source={typeof payload.text === "string" ? payload.text : ""} />
+                    <Markdown source={routed.text} />
+                    {routed.targets.length > 0 && <div className="mt-1 text-meta text-muted-foreground">Routed to {routed.targets.join(", ")}</div>}
                   </div>
                   {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
                 </Fragment>
