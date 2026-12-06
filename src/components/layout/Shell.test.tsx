@@ -163,7 +163,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
     expect(html).toContain("Question");
     expect(html).toContain("Answer");
-    expect(html).toContain("Ran 1 tool");
+    expect(html).toMatch(/Working · \d+s · 1 tool/);
     expect(html).not.toContain("tool_call");
     expect(html).not.toContain("Permission required");
     expect(html).not.toContain("Open agent");
@@ -385,7 +385,7 @@ test("[ADR-0018.D4] the chat renders no bordered agent message box and no worksp
   // Agent message renders borderless (no border class on assistant message element)
   expect(html).toContain("Agent response");
   expect(html).toContain('data-chat-role="assistant"');
-  const assistantMatch = html.match(/<div[^>]*data-chat-role="assistant"[^>]*class="([^"]*)"/);
+  const assistantMatch = html.match(/<div[^>]*data-chat-role="assistant"[^>]*class="([^"]*)"/) ?? html.match(/<div[^>]*class="([^"]*)"[^>]*data-chat-role="assistant"/);
   expect(assistantMatch).not.toBeNull();
   expect(assistantMatch![1]).not.toMatch(/\bborder\b/);
 });

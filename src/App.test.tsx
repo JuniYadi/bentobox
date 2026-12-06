@@ -335,7 +335,7 @@ test("[ADR-0052.D6] concurrent draft validations respect the shared attachment l
   pickedPaths = Array.from({ length: 10 }, (_, index) => `/repo/${index}.pdf`);
   await click(container.querySelector('button[aria-label="Attach files"]'));
   await act(async () => { gate.resolve(); await gate.promise; await flush(); });
-  expect(container.querySelectorAll('[aria-label="Attachments"] li')).toHaveLength(10);
+  expect(container.querySelectorAll('[aria-label="Attachments"] [role="listitem"]')).toHaveLength(10);
   expect(container.querySelector('[aria-label="Remove slow.pdf"]')).toBeNull();
   expect(container.textContent).toContain("over the 10-file limit");
 });

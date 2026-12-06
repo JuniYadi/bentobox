@@ -12,6 +12,8 @@ import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
 import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSubAgents, sendState, splitRoutingNote } from "./composer";
 import { AgentRail, activeAgents, agentElapsed, recentAgents } from "./AgentRail";
 import { ChangedFiles } from "./ChangedFiles";
+import { ToolActivity } from "./activity/ToolActivity";
+import { summarizeTurn } from "./activity/tools";
 import { changedFiles } from "./changes";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
@@ -26,6 +28,15 @@ import { formatInlineRoute, parseInlineRoute, removeInlineRoute, type InlineRout
 import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
+import { Message, MessageContent } from "../../components/ui/message";
+import { Bubble, BubbleContent } from "../../components/ui/bubble";
+import { Marker, MarkerContent } from "../../components/ui/marker";
+import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "../../components/ui/message-scroller";
+import { AnswerAnchor } from "./AnswerAnchor";
+import { Confirmation, ConfirmationActions, ConfirmationDescription, ConfirmationHeader, ConfirmationNote, ConfirmationState, ConfirmationTitle } from "../../components/chat/confirmation";
+import { ContextUsage } from "../../components/chat/context";
+import { PromptShell } from "../../components/composer/PromptShell";
+import { AttachmentChips } from "../../components/composer/AttachmentChips";
 import { PromptEditor, type PromptEditorHandle } from "../../components/markdown/PromptEditor";
 import { runnerRetry } from "../runner/api";
 import { projectSettingsGet, settingsGet, settingsSet, type ProjectSettings } from "../settings/api";
@@ -328,19 +339,12 @@ export function Chat({
   useEffect(() => {
     setEditedTasks(plan?.tasks ?? []);
   }, [plan?.session_id, plan?.revision]);
-  const internalScrollRef = useRef<HTMLElement>(null);
+  /** @adr ADR-0058.D1 */
   const effectiveScrollRef = (element: HTMLElement | null) => {
-    internalScrollRef.current = element;
     if (typeof scrollRef === "function") scrollRef(element);
     else if (scrollRef) scrollRef.current = element;
   };
-  const [showJump, setShowJump] = useState(false);
-  const nearBottom = useRef(true);
-  useEffect(() => { nearBottom.current = true; }, [session?.id]);
-  useEffect(() => {
-    const element = internalScrollRef.current;
-    if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
-  }, [events, session?.id]);
+  const answerIds: number[] = [];
   const [errorDismissed, setErrorDismissed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [retryMessage, setRetryMessage] = useState<string | null>(null);
@@ -361,20 +365,6 @@ export function Chat({
     setRetryMessage(null);
   }, [session?.id, failureId]);
 
-  const handleScroll = (event: React.UIEvent<HTMLElement>) => {
-    const target = event.currentTarget;
-    const fromBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
-    nearBottom.current = fromBottom <= 24;
-    setShowJump(fromBottom > 24);
-  };
-  const jumpToLatest = () => {
-    const el = internalScrollRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-      nearBottom.current = true;
-      setShowJump(false);
-    }
-  };
   const triggerRetry = () => {
     if (!session || !failure || retrying) return;
     const generation = retryGeneration.current;
@@ -618,24 +608,7 @@ export function Chat({
 
   const renderActivity = (userId: number, turnTask: PlanTask) => {
     const turnEvents = activityByTurn.get(userId)!;
-    const tools = new Map<string, { id: number; name: string; target: string; status: string }>();
-    for (const item of turnEvents) {
-      if (item.kind !== "tool_call" && item.kind !== "tool_call_update") continue;
-      const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
-      const key = typeof data.tool_call_id === "string" && data.tool_call_id ? data.tool_call_id : `event:${item.id}`;
-      const previous = tools.get(key);
-      tools.set(key, {
-        id: previous?.id ?? item.id,
-        name: typeof data.tool === "string" && data.tool ? data.tool : previous?.name ?? item.kind,
-        target: typeof data.target === "string" ? data.target : previous?.target ?? "",
-        status: typeof data.status === "string" ? data.status : previous?.status ?? "in_progress",
-      });
-    }
-    const toolCount = tools.size;
-    const counts = new Map<string, number>();
-    for (const tool of tools.values()) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
-    const ranked = [...counts].sort((a, b) => b[1] - a[1]);
-    const failed = [...tools.values()].filter((tool) => tool.status === "failed").length;
+    const activity = summarizeTurn(turnEvents);
     const times = turnEvents.map((item) => Date.parse(item.created_at)).filter((time) => !Number.isNaN(time));
     const lastActivityId = turnEvents[turnEvents.length - 1].id;
     const following = chatItems.filter((item) => item.task.id === turnTask.id && item.event.id > userId);
@@ -644,36 +617,21 @@ export function Chat({
     const replyTime = reply ? Date.parse(reply.created_at) : NaN;
     const inProgress = turnTask.status === "running" && !reply && nextUserId === Infinity;
     const end = inProgress ? activityNow : !Number.isNaN(replyTime) ? replyTime : Math.max(...times);
-    const elapsed = times.length ? ` · ${Math.max(0, Math.floor((end - Math.min(...times)) / 1000))}s` : "";
-    const countLabel = toolCount > 0 ? `Ran ${toolCount} ${toolCount === 1 ? "tool" : "tools"}: ${ranked.slice(0, 3).map(([name, count]) => `${name} x${count}`).join(", ")}${ranked.length > 3 ? `, +${ranked.length - 3} more` : ""}` : `${turnEvents.length} ${turnEvents.length === 1 ? "step" : "steps"}`;
+    const elapsedSeconds = times.length ? Math.max(0, Math.floor((end - Math.min(...times)) / 1000)) : null;
+    if (!inProgress && reply) answerIds.push(reply.id);
     const turnChangedFiles = changedFiles(taskEvents(events ?? [], turnTask), userId, nextUserId);
     return (
-      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm"><details open={showActivity || undefined} className="text-xs text-muted-foreground" data-feature="CHAT2-3">
-        <summary className={`flex w-fit cursor-pointer items-center gap-1.5 rounded-full border px-2 py-1 font-mono ${inProgress ? "retro-marquee border-success text-success" : "border-border"}`}>
-          {inProgress && <RetroSpinner />}
-          <span>{countLabel}{failed > 0 && <span className="text-destructive"> · {failed} failed</span>}{elapsed}{inProgress && <span aria-hidden="true" className="retro-blink">_</span>}</span>
-          {inProgress && <button type="button" aria-label="Stop" disabled={stoppingTaskId === turnTask.id} className="ml-1 rounded border border-current px-1.5 text-meta uppercase hover:bg-destructive hover:text-white" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onStop?.(turnTask.id); }}>{stoppingTaskId === turnTask.id ? "Stopping…" : "Stop"}</button>}
-        </summary>
-        <ul className="space-y-1 pt-1.5 pl-2 font-mono">
-          {[...tools.values()].map((tool) => <li key={`tool-${tool.id}`} className="truncate"><span aria-hidden="true" className={tool.status === "failed" ? "text-destructive" : tool.status === "completed" ? "text-success" : "retro-blink text-warning"}>{tool.status === "failed" ? "[!!] " : tool.status === "completed" ? "[OK] " : "[>>] "}</span>{tool.name}{tool.target ? ` ${tool.target}` : ""} · {tool.status === "failed" ? "failed" : tool.status === "completed" ? "ok" : "running"}</li>)}
-          {turnEvents.filter((item) => item.kind !== "tool_call" && item.kind !== "tool_call_update").map((item) => {
-            const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
-            if (item.kind === "permission_resolved") {
-              const decision = data.decision === "allow" ? "allowed" : data.decision === "deny" ? "denied" : data.decision === "allow_always" ? "always allowed" : data.decision === "cancelled" ? "cancelled" : "resolved";
-              return <li key={item.id}>Permission {decision}{typeof data.request_id === "string" ? ` (request ${data.request_id})` : ""}</li>;
-            }
-            return <li key={item.id} className="truncate">{typeof data.text === "string" ? data.text : item.kind === "agent_thought" ? "Thinking" : item.kind}</li>;
-          })}
-        </ul>
-      </details><ChangedFiles files={turnChangedFiles} /></div>
+      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm"><ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} /><ChangedFiles files={turnChangedFiles} /></div>
     );
   };
 
   return <>
     <div ref={chatWrapperRef} className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 flex-1">
-    <section ref={effectiveScrollRef} onScroll={handleScroll} className="min-h-0 min-w-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
-      <div className="mx-auto flex w-full flex-col gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
+    <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+    <MessageScroller className="min-w-0 flex-1">
+    <MessageScrollerViewport ref={effectiveScrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
+      <MessageScrollerContent className="mx-auto w-full gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
         {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
         {!errorDismissed && (failure || retryMessage) && (
           <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-2 text-xs" id="error-banner" role="alert">
@@ -698,12 +656,12 @@ export function Chat({
             {earlierMessages.map((event) => {
               const text = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text : "";
               return event.kind === "user_message"
-                ? <div key={event.id} data-chat-role="user" className="self-end max-w-[80%] rounded-lg bg-surface-elevated px-3 py-2 text-sm text-foreground"><Markdown source={text} /></div>
-                : <div key={event.id} data-chat-role="assistant" className="text-sm text-foreground"><Markdown source={text} /></div>;
+                ? <Message key={event.id} align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent><Markdown source={text} /></BubbleContent></Bubble></MessageContent></Message>
+                : <Message key={event.id} data-chat-role="assistant" className="text-foreground"><MessageContent><Markdown source={text} /></MessageContent></Message>;
             })}
-            {timeline.length > 0 && <div role="separator" className="flex items-center gap-2 text-meta text-muted-foreground"><span className="h-px flex-1 bg-border" />Continued in a new run<span className="h-px flex-1 bg-border" /></div>}
+            {timeline.length > 0 && <Marker variant="separator" role="separator" className="text-meta"><MarkerContent>Continued in a new run</MarkerContent></Marker>}
           </div>}
-          {timeline.map((entry) => {
+          {timeline.map((entry) => { const node = (() => {
             if (entry.kind === "compaction") {
               const { compaction } = entry;
               const label = compaction.status === "completed" ? "Context compacted" : compaction.status === "failed" ? "Context compaction failed" : compaction.status === "cancelled" ? "Context compaction cancelled" : "Compacting context…";
@@ -721,7 +679,7 @@ export function Chat({
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
             if (event.kind === "subagent_event") {
               // ADR-0012.D9: lifecycle notices the main agent also received (queued too long, silent).
-              return <div key={event.id} data-chat-role="subagent-event" className="text-meta text-muted-foreground">{typeof payload.text === "string" ? payload.text : "Sub-agent update"}</div>;
+              return <Marker key={event.id} data-chat-role="subagent-event" className="text-meta"><MarkerContent>{typeof payload.text === "string" ? payload.text : "Sub-agent update"}</MarkerContent></Marker>;
             }
             if (event.kind === "subagent_result") {
               const sub = subAgents.find((item) => item.id === payload.plan_task_id);
@@ -742,10 +700,14 @@ export function Chat({
               const routed = splitRoutingNote(typeof payload.text === "string" ? payload.text : "");
               return (
                 <Fragment key={event.id}>
-                  <div data-chat-role="user" data-pending={isPending ? "true" : undefined} className={`self-end max-w-[80%] rounded-lg px-3 py-2 text-sm text-foreground ${isPending ? "bg-surface-elevated/70 opacity-80" : "bg-surface-elevated"}`}>
-                    <Markdown source={routed.text} />
-                    {routed.targets.length > 0 && <div className="mt-1 text-meta text-muted-foreground">Routed to {routed.targets.join(", ")}</div>}
-                  </div>
+                  <Message align="end"><MessageContent>
+                    <Bubble variant="secondary" align="end" data-chat-role="user" data-pending={isPending ? "true" : undefined} className={isPending ? "*:data-[slot=bubble-content]:bg-surface-elevated/70 opacity-80" : "*:data-[slot=bubble-content]:bg-surface-elevated"}>
+                      <BubbleContent>
+                        <Markdown source={routed.text} />
+                        {routed.targets.length > 0 && <div className="mt-1 text-meta text-muted-foreground">Routed to {routed.targets.join(", ")}</div>}
+                      </BubbleContent>
+                    </Bubble>
+                  </MessageContent></Message>
                   {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
                 </Fragment>
               );
@@ -754,12 +716,12 @@ export function Chat({
               const text = typeof payload.text === "string" ? payload.text : "";
               return (
                 <Fragment key={event.id}>
-                  <div data-chat-role="assistant" className="group text-sm text-foreground">
+                  <Message data-chat-role="assistant" className="group text-foreground"><MessageContent>
                     <Markdown source={text} />
                     {text.trim() && <div className={`mt-1 flex items-center gap-1 text-meta text-muted-foreground transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${copyResult?.id === event.id && !copyResult.ok ? "opacity-100" : "opacity-0"}`}>
                       <button type="button" aria-label={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} title={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} className="inline-flex items-center gap-1 rounded border px-1.5 hover:bg-surface-elevated" onClick={async () => { const ok = await copyText(text); setCopyResult({ id: event.id, ok }); }}>{copyResult?.id === event.id && copyResult.ok ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}{copyResult?.id === event.id ? (copyResult.ok ? "Copied" : "Copy unavailable") : "Copy"}</button>
                     </div>}
-                  </div>
+                  </MessageContent></Message>
                   {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
                 </Fragment>
               );
@@ -768,6 +730,10 @@ export function Chat({
               return <div key={event.id} role="alert" className="text-sm text-destructive"><p>Message not delivered:</p><Markdown source={typeof payload.text === "string" ? payload.text : ""} /></div>;
             }
             return null;
+          })();
+            if (!node) return null;
+            const itemKey = entry.kind === "compaction" ? `compaction-${entry.compaction.id}` : entry.kind === "card" ? `card-${entry.task.id}` : String(entry.event.id);
+            return <MessageScrollerItem key={itemKey} messageId={entry.kind === "chat" ? `msg-${itemKey}` : itemKey} className="flex flex-col gap-5">{node}</MessageScrollerItem>;
           })}
           {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
@@ -793,15 +759,14 @@ export function Chat({
           {task && handoffOpen && (task.status === "review" || task.status === "completed") && <HandoffModal task={task} isOpen onClose={() => setHandoffOpen(false)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmit={onSubmitHandoff ? (selection) => onSubmitHandoff(task.id, selection) : undefined} />}
 
         </>}
-      </div>
-    </section>
+        <AnswerAnchor answerId={answerIds.length ? Math.max(...answerIds) : null} resetKey={session?.id ?? null} />
+      </MessageScrollerContent>
+    </MessageScrollerViewport>
+    <MessageScrollerButton id="jump" data-feature="CHAT2-7" variant="outline" size="sm" className="bottom-3 rounded-full px-3 text-xs"><span aria-hidden="true">↓</span> Jump to latest</MessageScrollerButton>
+    </MessageScroller>
+    </MessageScrollerProvider>
     {railVisible && session && <AgentRail active={railAgents} recent={recentRail} onDismiss={(id) => setDismissedRecent((current) => new Set([...current, id]))} events={events ?? []} now={activityNow} repoPath={session.workspacePath} sessionId={session.id} onOpenAgent={onOpenAgent} onStop={onStop} onFork={onForked ? (taskId) => void forkAgent(taskId) : undefined} />}
     </div>
-    {showJump && (
-      <button type="button" className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-input bg-surface px-3 py-1 text-xs whitespace-nowrap shadow-sm" id="jump" data-feature="CHAT2-7" onClick={jumpToLatest}>
-        ↓ &nbsp; Jump to latest
-      </button>
-    )}
     </div>
     <div className={`mx-auto w-full px-6 pb-5 max-w-(--chat-max-width) ${railVisible ? "me-[308px]" : ""}`} style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
       {permissions.map(({ task: itemTask, event }) => {
@@ -816,20 +781,19 @@ export function Chat({
         const escapePathControls = (text: string) => text.replace(/[\\\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
         const escapedDiffControls = diffs.some((diff) => diff.pathEscaped || escapePathControls(diff.path) !== diff.path || escapeDiffControls(diff.diff) !== diff.diff);
         return (
-          <section key={event.id} aria-label="Pending permission" className="rounded-t-lg border border-border bg-surface px-2.5 py-2" data-feature="CHAT2-6">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="size-2 shrink-0 rounded-full bg-warning" />
-              <strong>Permission required</strong>
-              <span className="text-muted-foreground">{[payload.operation, payload.target].filter((v): v is string => typeof v === "string").map(escapePathControls).join(" ") || "Operation requested"}</span>
+          <Confirmation key={event.id} aria-label="Pending permission" data-feature="CHAT2-6">
+            <ConfirmationHeader>
+              <ConfirmationTitle>Permission required</ConfirmationTitle>
+              <ConfirmationDescription>{[payload.operation, payload.target].filter((v): v is string => typeof v === "string").map(escapePathControls).join(" ") || "Operation requested"}</ConfirmationDescription>
               <span className="flex-1" />
               <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onOpenAgent(itemTask.id)}>
                 Open agent
               </Button>
-            </div>
-            {payload.proposed_diffs_truncated === true && <p className="mt-1.5 text-xs text-warning">Preview incomplete: some proposed changes were omitted due to size limits.</p>}
-            {diffs.some((diff) => diff.lineEndingsIncomplete) && <p className="mt-1.5 text-xs text-warning">Preview incomplete: line endings or the final newline are not represented exactly.</p>}
-            {escapedDiffControls && <p className="mt-1.5 text-xs text-warning">Special characters in the preview are shown using escapes.</p>}
-            {diffs.length > 0 && <p className="mt-1.5 text-xs text-warning">{diffs.some((diff) => diff.path.includes("[REDACTED]") || diff.diff.includes("[REDACTED]")) ? "Preview contains redacted content and cannot be fully reviewed here." : "Preview content may be redacted and cannot necessarily be fully reviewed here."} Inspect the original proposed changes before allowing.</p>}
+            </ConfirmationHeader>
+            {payload.proposed_diffs_truncated === true && <ConfirmationNote>Preview incomplete: some proposed changes were omitted due to size limits.</ConfirmationNote>}
+            {diffs.some((diff) => diff.lineEndingsIncomplete) && <ConfirmationNote>Preview incomplete: line endings or the final newline are not represented exactly.</ConfirmationNote>}
+            {escapedDiffControls && <ConfirmationNote>Special characters in the preview are shown using escapes.</ConfirmationNote>}
+            {diffs.length > 0 && <ConfirmationNote>{diffs.some((diff) => diff.path.includes("[REDACTED]") || diff.diff.includes("[REDACTED]")) ? "Preview contains redacted content and cannot be fully reviewed here." : "Preview content may be redacted and cannot necessarily be fully reviewed here."} Inspect the original proposed changes before allowing.</ConfirmationNote>}
             {hasDiff ? (
               <details className="mt-1.5 text-xs">
                 <summary className="cursor-pointer">View diff</summary>
@@ -840,8 +804,8 @@ export function Chat({
                   </div>
                 ))}
               </details>
-            ) : <p className="mt-1.5 text-xs text-muted-foreground">{diffs.length ? "Proposed diff unavailable: size limit exceeded." : payload.proposed_diffs_truncated === true ? "No proposed diff could be displayed." : payload.proposed_diffs_unavailable === true ? "Proposed diff unavailable: the permission request did not include content." : "No proposed diff provided by the agent."}</p>}
-            <div className="mt-1.5 flex items-center gap-1.5" id="permission-actions">
+            ) : <ConfirmationNote tone="muted">{diffs.length ? "Proposed diff unavailable: size limit exceeded." : payload.proposed_diffs_truncated === true ? "No proposed diff could be displayed." : payload.proposed_diffs_unavailable === true ? "Proposed diff unavailable: the permission request did not include content." : "No proposed diff provided by the agent."}</ConfirmationNote>}
+            <ConfirmationActions id="permission-actions">
               <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={locked || payload.can_deny === false} onClick={() => onPermission?.(itemTask.id, requestId, "deny")}>
                 Deny
               </Button>
@@ -853,33 +817,30 @@ export function Chat({
                   Always allow
                 </Button>
               )}
-              <span id="permission-state" className="ml-auto text-meta text-muted-foreground" aria-live="polite">
+              <ConfirmationState id="permission-state" aria-live="polite">
                 {locked ? "Answering…" : "Waiting for your response"}
-              </span>
-            </div>
-          </section>
+              </ConfirmationState>
+            </ConfirmationActions>
+          </Confirmation>
         );
       })}
-      <form ref={composerRef} onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className={`relative rounded-b-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring ${draggingFiles ? "ring-2 ring-ring" : ""}`} data-feature="CHAT2-4">
+      <form ref={composerRef} onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className="relative" data-feature="CHAT2-4">
         {runningAgents.length > 0 && <div data-feature="CHAT-RAIL" className="absolute -top-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border bg-background px-2.5 py-0.5 text-meta text-muted-foreground whitespace-nowrap">
           <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning" />
           <span>{runningAgents.length} {runningAgents.length === 1 ? "agent" : "agents"} running · {agentElapsed(events ?? [], runningAgents, activityNow)}</span>
           <button type="button" className="underline" onClick={() => onStopAgents?.(runningAgents.map((item) => item.id))}>Stop</button>
         </div>}
-        {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-b-lg bg-background/90 text-sm">Drop files to attach</div>}
-        <RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />
+        {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-background/90 text-sm">Drop files to attach</div>}
+        <PromptShell className={draggingFiles ? "ring-2 ring-ring" : undefined}
+          editor={<RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />}
+          attachments={attachments.length > 0 ? <AttachmentChips paths={attachments} onRemove={onDetachAttachment} /> : undefined}
+          notices={<>
         {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">
           <GitFork className="size-3 text-muted-foreground" aria-hidden="true" />
           <span className="text-muted-foreground">Based on</span>
           <span className="rounded border border-border px-1.5 py-0.5 font-mono text-meta">{forkSource.branch} @ {forkSource.commit.slice(0, 7)}</span>
         </div>}
         {forkState.error && <p role="alert" className="px-3 pb-1 text-xs text-destructive">{forkState.error}</p>}
-        {attachments.length > 0 && <ul className="flex flex-wrap items-center gap-1.5 px-3 pb-1" data-feature="CHAT-ATTACH" aria-label="Attachments">
-          {attachments.map((path) => <li key={path} className="flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-meta font-mono" title={path}>
-            <span className="max-w-48 truncate">{attachmentLabel(path)}</span>
-            <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={`Remove ${attachmentLabel(path)}`} onClick={() => onDetachAttachment?.(path)}>×</button>
-          </li>)}
-        </ul>}
         {currentSendState.reason && (
           <p
             id="send-disabled-reason"
@@ -888,7 +849,8 @@ export function Chat({
             {currentSendState.reason}
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-2 p-2">
+          </>}
+          toolbar={<>
           <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? draftSelection?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onFavoriteSelect={isDraft ? (id, model, effort) => onSelectPicker?.(id, model, effort, true) : undefined} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort, true)} onSettings={() => onPickerSettings?.()} />
           {task && task.status === "running" && modes.length > 1 && (
             <DropdownMenu>
@@ -912,7 +874,7 @@ export function Chat({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {isRunActive && contextUsage && contextUsage.size > 0 && <span data-feature="CHAT-CONTEXT" className="text-meta text-muted-foreground" title="Context window usage reported by the agent">Context {formatTokens(contextUsage.used)} / {formatTokens(contextUsage.size)}</span>}
+          {isRunActive && contextUsage && contextUsage.size > 0 && <ContextUsage data-feature="CHAT-CONTEXT" used={contextUsage.used} size={contextUsage.size} format={formatTokens} />}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon-sm" aria-label="More options"><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="start">
@@ -945,8 +907,9 @@ export function Chat({
           <Button type="button" variant="outline" size="icon-sm" aria-label="Attach files" title="Attach files (images, documents, code; 10 MB each)" disabled={!session && !isDraft} onClick={() => void attachFiles()}><Paperclip className="size-4" /></Button>
           {attachError?.isCurrent() && <span role="alert" className="text-xs text-destructive">{attachError.message}</span>}
           {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
-          {task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" className="ml-auto" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined} className="ml-auto"><ArrowUp className="size-4" /></Button>}
-        </div>
+          </>}
+          submit={task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined}><ArrowUp className="size-4" /></Button>}
+        />
       </form>
       <div className="pt-1 text-meta text-muted-foreground text-xs">
         Enter to send · Shift+Enter newline · {shortcutHint} shortcuts
@@ -982,17 +945,4 @@ export function formatTokens(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(count >= 10_000_000 ? 0 : 1)}M`;
   if (count >= 1_000) return `${Math.round(count / 1_000)}k`;
   return String(count);
-}
-
-const retroFrames = ["|", "/", "-", "\\"];
-
-/** @adr ADR-0053.D1 */
-/** Chunky 1990s ASCII spinner shown while an agent is working. */
-function RetroSpinner() {
-  const [frame, setFrame] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setFrame((value) => (value + 1) % retroFrames.length), 120);
-    return () => clearInterval(timer);
-  }, []);
-  return <span aria-hidden="true" className="inline-block w-[1ch] text-center">{retroFrames[frame]}</span>;
 }

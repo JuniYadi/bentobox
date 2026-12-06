@@ -4,7 +4,6 @@ import { act, useState } from "react";
 import type { Root, createRoot as CreateRootType } from "react-dom/client";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "./types";
-import { agentElapsed } from "./AgentRail";
 import { attachmentFilters } from "./attachments";
 import { promptElement, promptValue } from "../../test-utils/prompt";
 
@@ -17,12 +16,15 @@ let container: HTMLDivElement;
 let createRoot: typeof CreateRootType;
 let Chat: typeof import("./ChatView").Chat;
 let RoutingContext: typeof import("./ChatView").RoutingContext;
+// Loaded after GlobalRegistrator.register(): Radix captures `document` at import time, so a static import breaks menus.
+let agentElapsed: typeof import("./AgentRail").agentElapsed;
 let TooltipProvider: typeof import("../../components/ui/tooltip").TooltipProvider;
 
 beforeAll(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ TooltipProvider } = await import("../../components/ui/tooltip"));
   ({ Chat, RoutingContext } = await import("./ChatView"));
+  ({ agentElapsed } = await import("./AgentRail"));
 });
 
 afterEach(async () => {
@@ -146,22 +148,41 @@ test("[ADR-0034.D1] dismissible error banner and retry action appear on failure"
   expect(container.querySelector("#error-banner")).toBeNull();
 });
 
-test("[ADR-0034.D1] streaming preserves a reader above the 24px threshold", async () => {
-  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
-  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  const render = (events: DbEvent[]) => <TooltipProvider><Chat session={session} plan={null} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>;
-  await act(async () => root!.render(render([])));
-  const scroll = container.querySelector<HTMLElement>("#chat")!;
-  Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 1000 });
-  Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 200 });
-  scroll.scrollTop = 775;
-  await act(async () => { scroll.dispatchEvent(new Event("scroll")); });
-  expect(container.querySelector("#jump")).not.toBeNull();
-  await act(async () => root!.render(render([{ id: 1, session_id: 1, task_id: null, kind: "agent_message", payload: {}, created_at: "2026-11-30" }])));
-  expect(scroll.scrollTop).toBe(775);
-  scroll.scrollTop = 776;
-  await act(async () => { scroll.dispatchEvent(new Event("scroll")); });
-  expect(container.querySelector("#jump")).toBeNull();
+/** Lay the scroller out in a fake geometry: viewport 200px tall, one 300px row per item. */
+function mockScrollerLayout() {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 0, width: 0, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const viewport = this.closest<HTMLElement>("#chat") ?? (this.id === "chat" ? this : null);
+    if (this.id === "chat") return rect(0, 200);
+    if (this.dataset.messageId && viewport) {
+      const index = [...this.parentElement!.children].indexOf(this);
+      return rect(index * 300 - viewport.scrollTop, 300);
+    }
+    return original.call(this);
+  };
+  return () => { HTMLElement.prototype.getBoundingClientRect = original; };
+}
+const frame = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+
+test("[ADR-0034.D1][ADR-0058.D1] streaming does not move a reader who scrolled up, and Jump to latest reflects it", async () => {
+  const restore = mockScrollerLayout();
+  try {
+    const many = (count: number) => Array.from({ length: count }, (_, i) => i % 2 === 0 ? timelineMessage(i + 1, `question ${i}`) : agentReply(i + 1, `reply ${i}`));
+    await renderTurn([timelineMain], many(10), true);
+    const scroll = container.querySelector<HTMLElement>("#chat")!;
+    Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 1000 });
+    await act(async () => { scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -50, bubbles: true })); scroll.scrollTop = 300; scroll.dispatchEvent(new Event("scroll")); });
+    await frame();
+    expect(container.querySelector("#jump")!.getAttribute("data-active")).toBe("true");
+    await renderTurn([timelineMain], many(11), false);
+    await frame();
+    expect(scroll.scrollTop).toBe(300);
+    await act(async () => { scroll.scrollTop = 3100; scroll.dispatchEvent(new Event("scroll")); });
+    await frame();
+    expect(container.querySelector("#jump")!.getAttribute("data-active")).toBe("false");
+  } finally { restore(); }
 });
 
 test("[ADR-0034.D1] a dismissed failure does not hide another session's failure", async () => {
@@ -346,8 +367,8 @@ test("[ADR-0012.D6] activity follows the agent reply and updates live", async ()
   await renderTimeline([timelineMain], [message, toolEvent(2)]);
   const user = container.querySelector('[data-chat-role="user"]')!;
   const activity = container.querySelector('[data-chat-role="activity"]')!;
-  expect(user.querySelector('details[data-feature="CHAT2-3"]')).toBeNull();
-  expect(user.nextElementSibling).toBe(activity);
+  expect(user.querySelector('[data-feature="CHAT2-3"]')).toBeNull();
+  expect(user.closest('[data-slot="message"]')!.nextElementSibling).toBe(activity);
   expect(activity.textContent).toContain("Ran 1 tool: read x1");
   await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain] }} events={[message, toolEvent(2), toolEvent(3), agentReply(4, "All done")]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
   const reply = container.querySelector('[data-chat-role="assistant"]')!;
@@ -595,13 +616,16 @@ test("[ADR-0048.D1] a file over 10 MB is reported and never attached", async () 
   } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
 
-test("[ADR-0048.D2] attachments render as removal-ready chips beside the composer text", async () => {
+test("[ADR-0048.D2][ADR-0058.D2] attachments render as removal-ready chips in the PromptShell beside the composer text", async () => {
   const detached: string[] = [];
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Please review" onPromptChange={() => {}} attachments={["/repo/spec.pdf", "/repo/src/main.ts"]} onDetachAttachment={(path) => detached.push(path)} error={null} loading={false} /></TooltipProvider>); });
   const chips = container.querySelector('[data-feature="CHAT-ATTACH"]')!;
   expect(chips.textContent).toContain("spec.pdf");
   expect(chips.textContent).toContain("main.ts");
+  expect(chips.closest('[data-slot="prompt-input-attachments"]')!.closest("form")).not.toBeNull();
+  expect(promptElement(container)!.closest('[data-slot="prompt-input-editor"]')).not.toBeNull();
+  expect(container.querySelector('form [data-slot="prompt-input-toolbar"] [aria-label="Attach files"]')).not.toBeNull();
   expect(promptValue(container)).toBe("Please review");
   await act(async () => { chips.querySelector<HTMLButtonElement>('button[aria-label="Remove spec.pdf"]')!.click(); });
   expect(detached).toEqual(["/repo/spec.pdf"]);
@@ -714,7 +738,7 @@ test("[ADR-0046.D1] rail lists only active agents, keeps the composer in place, 
   expect(textarea.className).toBe(textareaClass);
   expect(textarea.getAttribute("style")).toBe(textareaStyle);
   const rail = container.querySelector<HTMLElement>('aside[aria-label="Agents"]')!;
-  expect(rail.parentElement).toBe(container.querySelector("#chat")!.parentElement);
+  expect(rail.parentElement).toBe(container.querySelector("#chat")!.closest('[data-slot="message-scroller"]')!.parentElement);
   expect(rail.className).not.toContain("absolute");
   const composerWrapper = textarea.closest("form")!.parentElement!;
   expect(composerWrapper.classList.contains("me-[308px]")).toBe(true);
@@ -802,19 +826,19 @@ test("[ADR-0044.D1] failed and cancelled results show their outcome without repl
   expect(rows.every((row) => row.className.includes("text-destructive"))).toBe(true);
 });
 
-test("[ADR-0012.D8] tool summary counts by tool, highlights failures and never says Tool action", async () => {
+test("[ADR-0012.D8][ADR-0057.D1] tool summary counts by tool, highlights failures and never says Tool action", async () => {
   await renderMain("completed", [timelineMessage(1, "Go"),
     toolEvent(2, { tool_call_id: "a", tool: "bash", target: "ls", status: "in_progress" }), toolEvent(3, { tool_call_id: "a", tool: "bash", target: "ls", status: "failed" }),
     toolEvent(4, { tool_call_id: "b", tool: "bash", status: "completed" }), toolEvent(5, { tool_call_id: "c", tool: "read", status: "completed" }),
     toolEvent(6, { tool_call_id: "d", tool: "grep", status: "completed" }), toolEvent(7, { tool_call_id: "e", tool: "edit", status: "completed" }),
     { id: 8, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: "t1", status: "completed" }, created_at: "2026-11-28" }, agentReply(9, "ok")]);
   const activity = container.querySelector('[data-chat-role="activity"]')!;
-  const summary = activity.querySelector("summary")!;
+  const summary = activity.querySelector("[data-activity-summary]")!;
   expect(summary.textContent).toContain("Ran 6 tools: bash x2, ");
   expect(summary.textContent).toContain("more");
   expect(summary.textContent).toContain("1 failed");
   expect(summary.querySelector(".text-destructive")!.textContent).toContain("1 failed");
-  expect(activity.textContent).toContain("bash ls · failed");
+  expect(activity.querySelector("[data-activity-failed]")!.textContent).toContain("bash ls · failed");
   expect(activity.textContent).not.toContain("Tool action");
 });
 
@@ -866,3 +890,67 @@ test("[ADR-0049.D3] context usage and Compact appear only for a live run whose a
   await act(async () => { item!.click(); });
   expect(compacted).toEqual(["t1"]);
 });
+
+const runningMain: PlanTask = { ...timelineMain, status: "running" };
+async function renderTurn(tasks: PlanTask[], events: DbEvent[], first: boolean) {
+  const plan = { ...retryPlan, tasks };
+  const node = <TooltipProvider><Chat session={retrySession} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>;
+  if (first) { container = document.createElement("div"); document.body.append(container); root = createRoot(container); }
+  await act(async () => root!.render(node));
+}
+
+test("[ADR-0058.D1] when a turn finishes the viewport anchors at the start of the final answer", async () => {
+  const restore = mockScrollerLayout();
+  try {
+    const prompt = timelineMessage(1, "Run tools");
+    await renderTurn([runningMain], [prompt, toolEvent(2, { status: "in_progress" })], true);
+    const scroll = container.querySelector<HTMLElement>("#chat")!;
+    const calls: number[] = [];
+    scroll.scrollTo = ((options: ScrollToOptions) => { calls.push(options.top ?? -1); }) as typeof scroll.scrollTo;
+    await frame();
+    calls.length = 0;
+    await renderTurn([timelineMain], [prompt, toolEvent(2, { status: "completed" }), agentReply(4, "All done")], false);
+    await frame();
+    // The answer is the second item (index 1) at 300px; it must be the scroll target.
+    expect(calls).toContain(300);
+  } finally { restore(); }
+});
+
+test("[ADR-0058.D1] a reader who scrolled up is not moved to the answer when the turn finishes", async () => {
+  const restore = mockScrollerLayout();
+  try {
+    const prompt = timelineMessage(1, "Run tools");
+    const earlier = Array.from({ length: 6 }, (_, i) => i % 2 === 0 ? agentReply(i + 2, `old ${i}`) : timelineMessage(i + 2, `ask ${i}`));
+    await renderTurn([runningMain], [prompt, ...earlier, toolEvent(8, { status: "in_progress" })], true);
+    const scroll = container.querySelector<HTMLElement>("#chat")!;
+    const calls: number[] = [];
+    scroll.scrollTo = ((options: ScrollToOptions) => { calls.push(options.top ?? -1); }) as typeof scroll.scrollTo;
+    await frame();
+    calls.length = 0;
+    await renderTurn([timelineMain], [prompt, toolEvent(2, { status: "completed" }), agentReply(4, "All done")], false);
+    await frame();
+    // The answer is the second item (index 1) at 300px; it must be the scroll target.
+    expect(calls).toContain(300);
+  } finally { restore(); }
+});
+
+test("[ADR-0058.D1] a reader who scrolled up is not moved to the answer when the turn finishes", async () => {
+  const restore = mockScrollerLayout();
+  try {
+    const prompt = timelineMessage(1, "Run tools");
+    const earlier = Array.from({ length: 6 }, (_, i) => agentReply(10 + i, `old ${i}`));
+    await renderTurn([runningMain], [prompt, ...earlier.map((e) => ({ ...e, id: e.id - 8 + 1 })), toolEvent(20, { status: "in_progress" })].map((e, i) => ({ ...e, id: i + 1 })), true);
+    const scroll = container.querySelector<HTMLElement>("#chat")!;
+    Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 200 });
+    const calls: number[] = [];
+    scroll.scrollTo = ((options: ScrollToOptions) => { calls.push(options.top ?? -1); }) as typeof scroll.scrollTo;
+    await act(async () => { scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -50, bubbles: true })); scroll.scrollTop = 0; scroll.dispatchEvent(new Event("scroll")); });
+    await frame();
+    calls.length = 0;
+    const events = [prompt, ...earlier.map((e, i) => ({ ...e, id: i + 2 })), toolEvent(8, { status: "completed" }), agentReply(9, "All done")];
+    await renderTurn([timelineMain], events, false);
+    await frame();
+    expect(calls).toEqual([]);
+  } finally { restore(); }
+});
+

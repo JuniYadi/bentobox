@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DiffBlock } from "@/components/agents/diff-block";
 import { getWorktreeDiff, type WorktreeDiffSummary } from "./api";
 
 /** @adr ADR-0038.D2 */
@@ -33,7 +34,7 @@ export function WorktreeDiffView({ repoPath, sessionId, taskId, baseBranch, onBa
       </header>
       {!visible ? <p role="status" className="p-4 text-sm">Loading worktree diff…</p>
         : visible.error ? <p role="alert" className="p-4 text-sm text-destructive">Could not load worktree diff: {visible.error}</p>
-        : visible.diff?.diff ? <pre tabIndex={0} aria-label="Worktree diff contents" className="flex-1 overflow-auto whitespace-pre-wrap p-4 font-mono text-xs">{visible.diff.diff}</pre>
+        : visible.diff?.diff ? <div className="min-h-0 flex-1 overflow-auto p-4"><DiffBlock diff={visible.diff.diff} aria-label="Worktree diff contents" /></div>
         : visible.diff?.incomplete ? <p role="alert" className="p-4 text-sm">Worktree diff is incomplete.</p>
         : <p className="p-4 text-sm">No unmerged changes.</p>}
     </section>

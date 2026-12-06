@@ -58,3 +58,6 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0054](./0054-codemirror-live-preview-composer.md) | CodeMirror live-preview composer | Accepted |
 | [0055](./0055-harness-update-check-and-install.md) | Harness update check and terminal-based install | Accepted |
 | [0056](./0056-queued-tasks-stop-and-idle-agent-eviction.md) | Queued tasks, Stop, and idle-agent eviction | Accepted |
+| [0057](./0057-ai-elements-activity.md) | AI Elements, phase 1: activity (Trace, Tool, Shimmer, Plan, Task) | Accepted |
+| [0058](./0058-ai-elements-conversation.md) | AI Elements, phase 2: conversation (Message, Marker, Prompt Input, Model Selector) | Accepted |
+| [0059](./0059-ai-elements-agents.md) | AI Elements, phase 3: agents (Subagent, Queue, Confirmation, File Tree, Terminal) | Accepted |

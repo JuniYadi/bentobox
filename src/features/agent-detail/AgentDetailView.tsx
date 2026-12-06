@@ -1,5 +1,7 @@
+import { DiffBlock } from "../../components/agents/diff-block";
+import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "../../components/ui/trace";
 import { useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, GitBranch } from "lucide-react";
+import { ArrowLeft, Brain, ChevronRight, GitBranch } from "lucide-react";
 import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
 import type { Plan, PlanTask, Session } from "../session/types";
 import { Badge } from "../../components/ui/badge";
@@ -405,7 +407,7 @@ export function AgentDetailView({
               return (
                 <details key={item.event.id} className="rounded border border-border p-3 text-xs">
                   <summary className="cursor-pointer font-mono">{path}</summary>
-                  {diff ? <pre className="mt-2 overflow-x-auto">{diff.split("\n").map((line, index) => <span key={index} className={`block ${line.startsWith("+") && !line.startsWith("+++") ? "bg-success/10" : line.startsWith("-") && !line.startsWith("---") ? "bg-danger/10" : ""}`}>{line || " "}</span>)}</pre> : <p className="mt-2 text-muted-foreground">No diff content</p>}
+                  {diff ? <DiffBlock diff={diff} className="mt-2" /> : <p className="mt-2 text-muted-foreground">No diff content</p>}
                 </details>
               );
             }
@@ -555,14 +557,14 @@ export function AgentDetailView({
               const text = typeof payload.text === "string" ? payload.text : "";
               return (
                 <div key={item.event.id} className="flex flex-col gap-1 text-xs">
-                  <details className="rounded-md border border-border/50 bg-muted/20 p-2 text-muted-foreground">
-                    <summary className="cursor-pointer select-none font-medium text-xs text-muted-foreground hover:text-foreground">
-                      Thought
-                    </summary>
-                    <pre className="mt-1.5 whitespace-pre-wrap text-xs text-muted-foreground">
-                      {text}
-                    </pre>
-                  </details>
+                  <TraceCollapsible>
+                    <TraceCollapsibleTrigger>
+                      <TraceLine><TraceIcon><Brain /></TraceIcon><TraceTitle>Thought</TraceTitle></TraceLine>
+                    </TraceCollapsibleTrigger>
+                    <TraceCollapsibleContent forceMount>
+                      <pre className="whitespace-pre-wrap font-sans text-xs">{text}</pre>
+                    </TraceCollapsibleContent>
+                  </TraceCollapsible>
                 </div>
               );
             }
