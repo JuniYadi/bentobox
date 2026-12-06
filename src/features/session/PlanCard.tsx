@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import type { Plan, PlanTask } from "./types";
 import { revisePlan } from "./api";
+import { TaskStatus } from "./activity/TaskStatus";
 import { primaryTasks, validateHarnessRoute } from "./composer";
 import type { DetectedHarness, ModelCatalog } from "../agent/api";
 import type { Team } from "../teams/api";
@@ -256,12 +257,10 @@ export function PlanCard({
             return (
               <div
                 key={task.id || index}
-                className="grid grid-cols-[20px_1fr_auto] items-center gap-x-2 gap-y-1.5 border-t border-border px-3 py-2.5"
+                className="grid grid-cols-[40px_1fr_auto] items-center gap-x-2 gap-y-1.5 border-t border-border px-3 py-2.5"
                 data-allow="Task number and remove action retain their fixed columns"
               >
-                <span className="text-xs font-medium text-muted-foreground">
-                  {taskNumber}
-                </span>
+                <TaskStatus status={task.status} number={taskNumber} />
 
                 <Input
                   type="text"

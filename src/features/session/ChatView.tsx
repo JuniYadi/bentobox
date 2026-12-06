@@ -12,6 +12,8 @@ import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
 import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSubAgents, sendState, splitRoutingNote } from "./composer";
 import { AgentRail, activeAgents, agentElapsed, recentAgents } from "./AgentRail";
 import { ChangedFiles } from "./ChangedFiles";
+import { ToolActivity } from "./activity/ToolActivity";
+import { summarizeTurn } from "./activity/tools";
 import { changedFiles } from "./changes";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
@@ -618,24 +620,7 @@ export function Chat({
 
   const renderActivity = (userId: number, turnTask: PlanTask) => {
     const turnEvents = activityByTurn.get(userId)!;
-    const tools = new Map<string, { id: number; name: string; target: string; status: string }>();
-    for (const item of turnEvents) {
-      if (item.kind !== "tool_call" && item.kind !== "tool_call_update") continue;
-      const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
-      const key = typeof data.tool_call_id === "string" && data.tool_call_id ? data.tool_call_id : `event:${item.id}`;
-      const previous = tools.get(key);
-      tools.set(key, {
-        id: previous?.id ?? item.id,
-        name: typeof data.tool === "string" && data.tool ? data.tool : previous?.name ?? item.kind,
-        target: typeof data.target === "string" ? data.target : previous?.target ?? "",
-        status: typeof data.status === "string" ? data.status : previous?.status ?? "in_progress",
-      });
-    }
-    const toolCount = tools.size;
-    const counts = new Map<string, number>();
-    for (const tool of tools.values()) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
-    const ranked = [...counts].sort((a, b) => b[1] - a[1]);
-    const failed = [...tools.values()].filter((tool) => tool.status === "failed").length;
+    const activity = summarizeTurn(turnEvents);
     const times = turnEvents.map((item) => Date.parse(item.created_at)).filter((time) => !Number.isNaN(time));
     const lastActivityId = turnEvents[turnEvents.length - 1].id;
     const following = chatItems.filter((item) => item.task.id === turnTask.id && item.event.id > userId);
@@ -644,28 +629,10 @@ export function Chat({
     const replyTime = reply ? Date.parse(reply.created_at) : NaN;
     const inProgress = turnTask.status === "running" && !reply && nextUserId === Infinity;
     const end = inProgress ? activityNow : !Number.isNaN(replyTime) ? replyTime : Math.max(...times);
-    const elapsed = times.length ? ` · ${Math.max(0, Math.floor((end - Math.min(...times)) / 1000))}s` : "";
-    const countLabel = toolCount > 0 ? `Ran ${toolCount} ${toolCount === 1 ? "tool" : "tools"}: ${ranked.slice(0, 3).map(([name, count]) => `${name} x${count}`).join(", ")}${ranked.length > 3 ? `, +${ranked.length - 3} more` : ""}` : `${turnEvents.length} ${turnEvents.length === 1 ? "step" : "steps"}`;
+    const elapsedSeconds = times.length ? Math.max(0, Math.floor((end - Math.min(...times)) / 1000)) : null;
     const turnChangedFiles = changedFiles(taskEvents(events ?? [], turnTask), userId, nextUserId);
     return (
-      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm"><details open={showActivity || undefined} className="text-xs text-muted-foreground" data-feature="CHAT2-3">
-        <summary className={`flex w-fit cursor-pointer items-center gap-1.5 rounded-full border px-2 py-1 font-mono ${inProgress ? "retro-marquee border-success text-success" : "border-border"}`}>
-          {inProgress && <RetroSpinner />}
-          <span>{countLabel}{failed > 0 && <span className="text-destructive"> · {failed} failed</span>}{elapsed}{inProgress && <span aria-hidden="true" className="retro-blink">_</span>}</span>
-          {inProgress && <button type="button" aria-label="Stop" disabled={stoppingTaskId === turnTask.id} className="ml-1 rounded border border-current px-1.5 text-meta uppercase hover:bg-destructive hover:text-white" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onStop?.(turnTask.id); }}>{stoppingTaskId === turnTask.id ? "Stopping…" : "Stop"}</button>}
-        </summary>
-        <ul className="space-y-1 pt-1.5 pl-2 font-mono">
-          {[...tools.values()].map((tool) => <li key={`tool-${tool.id}`} className="truncate"><span aria-hidden="true" className={tool.status === "failed" ? "text-destructive" : tool.status === "completed" ? "text-success" : "retro-blink text-warning"}>{tool.status === "failed" ? "[!!] " : tool.status === "completed" ? "[OK] " : "[>>] "}</span>{tool.name}{tool.target ? ` ${tool.target}` : ""} · {tool.status === "failed" ? "failed" : tool.status === "completed" ? "ok" : "running"}</li>)}
-          {turnEvents.filter((item) => item.kind !== "tool_call" && item.kind !== "tool_call_update").map((item) => {
-            const data = item.payload && typeof item.payload === "object" && !Array.isArray(item.payload) ? item.payload as Record<string, JsonValue> : {};
-            if (item.kind === "permission_resolved") {
-              const decision = data.decision === "allow" ? "allowed" : data.decision === "deny" ? "denied" : data.decision === "allow_always" ? "always allowed" : data.decision === "cancelled" ? "cancelled" : "resolved";
-              return <li key={item.id}>Permission {decision}{typeof data.request_id === "string" ? ` (request ${data.request_id})` : ""}</li>;
-            }
-            return <li key={item.id} className="truncate">{typeof data.text === "string" ? data.text : item.kind === "agent_thought" ? "Thinking" : item.kind}</li>;
-          })}
-        </ul>
-      </details><ChangedFiles files={turnChangedFiles} /></div>
+      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm"><ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} /><ChangedFiles files={turnChangedFiles} /></div>
     );
   };
 
@@ -982,17 +949,4 @@ export function formatTokens(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(count >= 10_000_000 ? 0 : 1)}M`;
   if (count >= 1_000) return `${Math.round(count / 1_000)}k`;
   return String(count);
-}
-
-const retroFrames = ["|", "/", "-", "\\"];
-
-/** @adr ADR-0053.D1 */
-/** Chunky 1990s ASCII spinner shown while an agent is working. */
-function RetroSpinner() {
-  const [frame, setFrame] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setFrame((value) => (value + 1) % retroFrames.length), 120);
-    return () => clearInterval(timer);
-  }, []);
-  return <span aria-hidden="true" className="inline-block w-[1ch] text-center">{retroFrames[frame]}</span>;
 }

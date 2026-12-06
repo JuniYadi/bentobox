@@ -1,0 +1,94 @@
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act } from "react";
+import type { Root, createRoot as CreateRootType } from "react-dom/client";
+import type { DbEvent } from "../../../../src-tauri/src/db/api";
+
+GlobalRegistrator.register({ url: "http://localhost/" });
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+let root: Root | undefined;
+let container: HTMLDivElement;
+let createRoot: typeof CreateRootType;
+let ToolActivity: typeof import("./ToolActivity").ToolActivity;
+let summarizeTurn: typeof import("./tools").summarizeTurn;
+let TaskStatus: typeof import("./TaskStatus").TaskStatus;
+
+beforeAll(async () => {
+  ({ createRoot } = await import("react-dom/client"));
+  ({ ToolActivity } = await import("./ToolActivity"));
+  ({ summarizeTurn } = await import("./tools"));
+  ({ TaskStatus } = await import("./TaskStatus"));
+});
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount());
+  root = undefined;
+  container?.remove();
+});
+afterAll(async () => { await GlobalRegistrator.unregister(); });
+
+const tool = (id: number, status: string, target = `cmd ${id}\nsecond line`): DbEvent => ({ id, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: `c${id}`, tool: "bash", target, status }, created_at: "2026-12-06" });
+
+async function mount(events: DbEvent[], props: { inProgress: boolean; onStop?: () => void; stopping?: boolean; defaultOpen?: boolean }) {
+  const activity = summarizeTurn(events);
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<ToolActivity {...activity} elapsedSeconds={83} {...props} />); });
+}
+
+const many = (count: number, last = "in_progress") => Array.from({ length: count }, (_, i) => tool(i + 1, i === count - 1 ? last : "completed"));
+
+test("[ADR-0057.D1] while running at most 4 rows render with an earlier-actions count and a status line", async () => {
+  await mount(many(10), { inProgress: true });
+  expect(container.querySelectorAll("[data-activity-row]")).toHaveLength(4);
+  expect(container.querySelector("[data-activity-earlier]")!.textContent).toBe("6 earlier actions");
+  expect(container.querySelector("[data-activity-summary]")!.textContent).toBe("Working · 83s · 10 tools");
+  expect(container.querySelector('[data-activity-row="running"]')).not.toBeNull();
+  expect(container.textContent).toContain("bash cmd 10");
+  expect(container.textContent).not.toContain("second line");
+});
+
+test("[ADR-0057.D1] Stop calls onStop and is disabled with Stopping label while stopping", async () => {
+  let stops = 0;
+  await mount(many(2), { inProgress: true, onStop: () => { stops += 1; } });
+  await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click(); });
+  expect(stops).toBe(1);
+  await act(async () => root!.unmount());
+  container.remove();
+  await mount(many(2), { inProgress: true, onStop: () => {}, stopping: true });
+  const button = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!;
+  expect(button.disabled).toBe(true);
+  expect(button.textContent).toBe("Stopping…");
+});
+
+test("[ADR-0057.D1] finished turn collapses to a summary with the failure count and a visible failed row", async () => {
+  const events = [tool(1, "completed"), tool(2, "failed", "rm nope"), tool(3, "completed")];
+  await mount(events, { inProgress: false });
+  const summary = container.querySelector("[data-activity-summary]")!;
+  expect(summary.textContent).toContain("Ran 3 tools: bash x3");
+  expect(summary.textContent).toContain("1 failed");
+  expect(container.querySelector('[data-feature="CHAT2-3"]')!.getAttribute("data-state")).toBe("closed");
+  const failed = container.querySelector("[data-activity-failed]")!;
+  expect(failed.textContent).toContain("bash rm nope");
+  expect(failed.querySelector('[data-activity-row="error"]')).not.toBeNull();
+});
+
+test("[ADR-0057.D1] expanded list is height-capped, scrolls and lists failures first", async () => {
+  const events = [tool(1, "completed"), tool(2, "completed"), tool(3, "failed", "boom")];
+  await mount(events, { inProgress: false, defaultOpen: true });
+  expect(container.querySelector('[data-feature="CHAT2-3"]')!.getAttribute("data-state")).toBe("open");
+  const list = container.querySelector("[data-activity-list]")!;
+  expect(list.className).toContain("max-h-[60vh]");
+  expect(list.className).toContain("overflow-auto");
+  const rows = [...list.querySelectorAll("[data-activity-row]")];
+  expect(rows).toHaveLength(3);
+  expect(rows[0].getAttribute("data-activity-row")).toBe("error");
+  expect(container.querySelector("[data-activity-failed]")).toBeNull();
+});
+
+test("[ADR-0057.D2] plan task status maps to pending, running, done and failed with only running emphasized", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<>{(["queued", "running", "completed", "failed"] as const).map((status, i) => <TaskStatus key={status} status={status} number={i + 1} />)}</>); });
+  const lines = [...container.querySelectorAll("[data-task-state]")];
+  expect(lines.map((line) => line.getAttribute("data-task-state"))).toEqual(["pending", "running", "done", "failed"]);
+  expect(lines.map((line) => line.getAttribute("data-status"))).toEqual([null, "running", null, "error"]);
+});

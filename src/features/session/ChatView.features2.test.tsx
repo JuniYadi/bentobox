@@ -346,7 +346,7 @@ test("[ADR-0012.D6] activity follows the agent reply and updates live", async ()
   await renderTimeline([timelineMain], [message, toolEvent(2)]);
   const user = container.querySelector('[data-chat-role="user"]')!;
   const activity = container.querySelector('[data-chat-role="activity"]')!;
-  expect(user.querySelector('details[data-feature="CHAT2-3"]')).toBeNull();
+  expect(user.querySelector('[data-feature="CHAT2-3"]')).toBeNull();
   expect(user.nextElementSibling).toBe(activity);
   expect(activity.textContent).toContain("Ran 1 tool: read x1");
   await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain] }} events={[message, toolEvent(2), toolEvent(3), agentReply(4, "All done")]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
@@ -802,19 +802,19 @@ test("[ADR-0044.D1] failed and cancelled results show their outcome without repl
   expect(rows.every((row) => row.className.includes("text-destructive"))).toBe(true);
 });
 
-test("[ADR-0012.D8] tool summary counts by tool, highlights failures and never says Tool action", async () => {
+test("[ADR-0012.D8][ADR-0057.D1] tool summary counts by tool, highlights failures and never says Tool action", async () => {
   await renderMain("completed", [timelineMessage(1, "Go"),
     toolEvent(2, { tool_call_id: "a", tool: "bash", target: "ls", status: "in_progress" }), toolEvent(3, { tool_call_id: "a", tool: "bash", target: "ls", status: "failed" }),
     toolEvent(4, { tool_call_id: "b", tool: "bash", status: "completed" }), toolEvent(5, { tool_call_id: "c", tool: "read", status: "completed" }),
     toolEvent(6, { tool_call_id: "d", tool: "grep", status: "completed" }), toolEvent(7, { tool_call_id: "e", tool: "edit", status: "completed" }),
     { id: 8, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: "t1", status: "completed" }, created_at: "2026-11-28" }, agentReply(9, "ok")]);
   const activity = container.querySelector('[data-chat-role="activity"]')!;
-  const summary = activity.querySelector("summary")!;
+  const summary = activity.querySelector("[data-activity-summary]")!;
   expect(summary.textContent).toContain("Ran 6 tools: bash x2, ");
   expect(summary.textContent).toContain("more");
   expect(summary.textContent).toContain("1 failed");
   expect(summary.querySelector(".text-destructive")!.textContent).toContain("1 failed");
-  expect(activity.textContent).toContain("bash ls · failed");
+  expect(activity.querySelector("[data-activity-failed]")!.textContent).toContain("bash ls · failed");
   expect(activity.textContent).not.toContain("Tool action");
 });
 

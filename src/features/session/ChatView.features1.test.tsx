@@ -89,7 +89,7 @@ test("[ADR-0034.D2] code copy reports an unavailable clipboard", async () => {
   }
 });
 
-test("[ADR-0034.D3] active turn activity updates its elapsed time", async () => {
+test("[ADR-0034.D3][ADR-0057.D1] active turn activity updates its elapsed time", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
   const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
@@ -108,10 +108,10 @@ test("[ADR-0034.D3] active turn activity updates its elapsed time", async () => 
   try {
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
     await act(async () => { root!.render(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
-    expect(container.querySelector("summary")?.textContent).toContain("5s");
+    expect(container.querySelector("[data-activity-summary]")?.textContent).toContain("5s");
     now += 2000;
     await act(async () => tick());
-    expect(container.querySelector("summary")?.textContent).toContain("7s");
+    expect(container.querySelector("[data-activity-summary]")?.textContent).toContain("7s");
   } finally {
     Date.now = originalNow;
     window.setInterval = originalInterval;
@@ -147,7 +147,8 @@ test("[ADR-0034.D3] raw event kinds are not exposed in quiet activity", async ()
     const text = container.textContent ?? "";
     expect(text).not.toContain("tool_call");
     expect(text).not.toContain("agent_thought");
-    expect(text).toContain("Ran 1 tool: read x1 · 0s");
+    expect(text).toContain("Working · 0s · 1 tool");
+    expect(text).toContain("read src/App.tsx");
   } finally {
     Date.now = originalNow;
   }
@@ -168,16 +169,16 @@ test("[ADR-0031.D2] resolved permissions appear in quiet turn activity with the 
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
 
-  const activity = container.querySelector<HTMLDetailsElement>('details[data-feature="CHAT2-3"]');
+  const activity = container.querySelector<HTMLElement>('[data-feature="CHAT2-3"]');
   expect(activity).not.toBeNull();
-  expect(activity!.open).toBe(false);
+  expect(activity!.getAttribute("data-state")).toBe("closed");
   expect(activity!.textContent).toContain("Permission denied (request r1)");
   expect(activity!.textContent).toContain("Permission cancelled (request r2)");
   expect(activity!.textContent).toContain("Permission always allowed (request r3)");
   expect(activity!.textContent).toContain("Permission allowed (request r4)");
   expect(container.querySelector('[aria-label="Pending permission"]')).toBeNull();
   expect(container.textContent).not.toContain("permission_resolved");
-  expect(container.querySelectorAll('details[data-feature="CHAT2-3"]')).toHaveLength(1);
+  expect(container.querySelectorAll('[data-feature="CHAT2-3"]')).toHaveLength(1);
 });
 
 test("[ADR-0034.D5] in-flight permissions disable all decision buttons", async () => {
