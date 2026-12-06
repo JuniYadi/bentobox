@@ -44,6 +44,7 @@ export function QuotaIndicators({ states }: { states: QuotaState[] }) {
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0027.D5 */
+/** @adr ADR-0063.D1 */
 /** @adr ADR-0045.D3 */
 export function StatusBar({ selectedSessionId }: StatusBarProps) {
   const [harnesses, setHarnesses] = useState<HarnessState[]>([]);
@@ -126,10 +127,8 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
     })}
     <span className="flex-1" />
     {selectedSessionId != null && !usageLoading && usage?.session_id === selectedSessionId && (usage.reported_events > 0 || usage.context != null) ? (() => {
-      const tasksByPlan = usage.tasksByPlanId ?? usage.tasks_by_plan_id;
-      const unreported = (totals: object) => (totals as { tokens_reported?: boolean }).tokens_reported === false;
       const money = (amount: number) => amount > 0 && amount < 0.01 ? "<0.01" : amount.toFixed(2);
-      const tokensUnavailable = unreported(usage.total);
+      const tokensUnavailable = (usage.total as { tokens_reported?: boolean }).tokens_reported === false;
       const tokenSummary = tokensUnavailable ? "Tokens unavailable" : `${(usage.total.input_tokens + usage.total.output_tokens).toLocaleString()} tokens`;
       const costs = Object.entries(usage.total.costs ?? {});
       const costSummary = costs.length > 0 ? ` · ${costs.map(([curr, val]) => `${curr} ${money(val)}`).join(", ")}` : "";
@@ -140,10 +139,10 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
       return (
         <details className="relative shrink-0" data-feature="CHAT2-11">
           <summary className="cursor-pointer select-none">
-            {tokenSummary}{costSummary} · {contextSummary} ⌃
+            Session · {tokenSummary}{costSummary} · {contextSummary} ⌃
           </summary>
           <div className="absolute right-0 bottom-6 z-20 w-72 rounded-lg border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg">
-            <h2 className="mb-2 font-medium">Usage</h2>
+            <h2 className="mb-2 font-medium">Session usage</h2>
             <div className="flex justify-between py-1 text-muted-foreground">
               <span>Input</span>
               <span className="text-foreground tabular-nums">{tokensUnavailable ? "Unavailable" : `${usage.total.input_tokens.toLocaleString()} tokens`}</span>
@@ -158,25 +157,6 @@ export function StatusBar({ selectedSessionId }: StatusBarProps) {
                 <span className="text-foreground tabular-nums">{money(amt)}</span>
               </div>
             ))}
-            {tasksByPlan && Object.keys(tasksByPlan).length > 0 && (
-              <div className="mt-2 border-t pt-2">
-                <h3 className="mb-1 font-medium text-[11px] text-muted-foreground">Per-Task Breakdown</h3>
-                {Object.entries(tasksByPlan).map(([taskId, totals]) => (
-                  <div key={taskId} className="py-0.5 text-[11px]">
-                    <div className="flex justify-between font-mono text-muted-foreground">
-                      <span>{taskId}</span>
-                      <span className="tabular-nums">{unreported(totals) ? "Unavailable" : `${(totals.input_tokens + totals.output_tokens).toLocaleString()} tokens`}</span>
-                    </div>
-                    {Object.entries(totals.costs ?? {}).map(([curr, amt]) => (
-                      <div key={curr} className="flex justify-between pl-2 text-[10px] text-muted-foreground">
-                        <span>{curr}</span>
-                        <span className="tabular-nums">{money(amt)}</span>
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </details>
       );

@@ -510,7 +510,7 @@ export function AgentRightPanel({
         {/* PROG-5: Task usage breakdown */}
         <section aria-label="Usage" className="border-t border-border pt-3">
           <div className="mb-2 flex items-center justify-between gap-2 font-medium">
-            <span>Usage</span>
+            <span>Task usage</span>
             {usageError && <span className="text-muted-foreground text-meta">{usageError}</span>}
           </div>
           {propUsage === undefined && fetchedUsage === null && !usageError ? (

@@ -452,6 +452,7 @@ describe("[ADR-0035.D3] Task usage and raw events modal", () => {
       );
     });
 
+    expect(container.textContent).toContain("Task usage");
     expect(container.textContent).toContain("800");
     expect(container.textContent).toContain("150");
     expect(container.textContent).toContain("USD 0.12");
