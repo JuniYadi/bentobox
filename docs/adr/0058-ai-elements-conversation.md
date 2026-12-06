@@ -36,3 +36,5 @@ D2: Wrap the composer with **Prompt Input**, show attachments with **Attachment*
 ## Consequences
 
 `ChatView.tsx` shrinks and shares components with the rest of the app. DOM-level tests in `ChatView.features*.test.tsx` and `ComposerPicker.behavior.test.tsx` need updating, but their behavioral assertions (routing, effort selection, attachment limits, scroll rules) must still pass unchanged. If an element does not fit the CodeMirror editor or the two-pane picker, keep the current component and record why in this ADR rather than forcing the swap.
+
+Registry finding: only Message, Bubble, Marker, Message Scroller, Attachment, Code Block, Questionnaire and Trace are installable (see ADR-0057). Prompt Input, Model Selector, Subagent, Queue, Chain of Thought, Confirmation, Context, Checkpoint, File Tree, Terminal and Test Results are recipes: build them locally from the installed primitives and existing `src/components/ui` components, and keep any that do not fit as they are.

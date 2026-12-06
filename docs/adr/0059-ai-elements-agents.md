@@ -38,3 +38,5 @@ Each element is adopted only if it can be adapted to our event and plan types wi
 ## Consequences
 
 Agent UI shares one visual grammar with chat. Tests in `SubAgentCard.behavior.test.tsx`, `AgentDetailView.dom.test.tsx`, `AgentRightPanel.dom.test.tsx` and `PlanCard.behavior.test.tsx` must keep proving the same behaviors (Stop only while running, cancelled is not grey, queued tasks can be stopped, recent agents persist until dismissed) against the new markup.
+
+Registry finding: only Message, Bubble, Marker, Message Scroller, Attachment, Code Block, Questionnaire and Trace are installable (see ADR-0057). Prompt Input, Model Selector, Subagent, Queue, Chain of Thought, Confirmation, Context, Checkpoint, File Tree, Terminal and Test Results are recipes: build them locally from the installed primitives and existing `src/components/ui` components, and keep any that do not fit as they are.

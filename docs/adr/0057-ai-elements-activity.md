@@ -39,7 +39,7 @@ D2: Replace the live loading line and `PlanCard`'s checklist markup with shadcn 
 - Plan approval behavior (ADR-0028, ADR-0038) does not change; only presentation does.
 - Under `prefers-reduced-motion`, shimmer and spinners are replaced by a static ellipsis.
 
-Before installing, confirm the exact registry names and whether the variant matches the Radix primitives in `src/components/ui/collapsible.tsx`. Edit copied components to match `DESIGN.md`.
+Registry finding (2026-12-06): only the shadcn base components (Trace, Message, Bubble, Marker, Message Scroller, Attachment, Code Block, Questionnaire) are installable, from the `radix-nova` registry (`https://ui.shadcn.com/r/styles/radix-nova/<name>.json`); our `new-york` style does not publish them, so they were copied in with imports rewritten to `@/lib/utils`, `@/components/ui/*` and lucide icons. The AI Elements named here (Tool, Plan, Task, Shimmer, Reasoning and the rest) are documented recipes composed from Trace, Collapsible and Code Block, not registry items. Build them as small local components on top of Trace (`src/features/session/activity/`), following the recipes at `ui.shadcn.com/docs/ai-elements`. Edit copied components to match `DESIGN.md`.
 
 ## Consequences
 
