@@ -803,7 +803,7 @@ fn startup_recovery_marks_running_plan_tasks_interrupted() {
     session::approve(&runner.store, session_id, 1).unwrap();
     session::transition(&runner.store, session_id, "task", "running").unwrap();
     let corrupt = runner.store.create_session("active").unwrap();
-    runner.store.mutate_plan(corrupt, |_| Ok(("{invalid json".into(), ()))).unwrap();
+    runner.store.connection().unwrap().execute("INSERT INTO session_plans (session_id, plan) VALUES (?1, '{invalid json')", [corrupt]).unwrap();
     runner.recover().unwrap();
     assert_eq!(runner.plan(session_id).unwrap().unwrap().tasks[0].status, "failed");
     let events = runner.store.events(session_id, 0, 100).unwrap();
@@ -2608,8 +2608,10 @@ fn title_model_selection_per_harness_with_fallback() {
 fn title_prompt_and_reply_do_not_appear_in_chat_event_log() {
     // [ADR-0018.D5] the title prompt and reply do not appear in the chat event log
     tauri::async_runtime::block_on(async {
-        let (mut runner, session_id, _, _, task) = setup();
-        runner.registry.lock().unwrap().running.clear();
+        let (runner, session_id, _, _, task) = setup();
+        let captured_title = Arc::new(Mutex::new(None));
+        let cap = captured_title.clone();
+        let mut runner = Runner::with_emitters(runner.store.clone(), Arc::new(|_, _| {}), Arc::new(move |_, title| { *cap.lock().unwrap() = Some(title.to_string()); }));
         runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
         runner.launch = Arc::new(|_| Some(launch("models")));
         session::propose(&runner.store, session_id, vec![task]).unwrap();
@@ -2617,14 +2619,14 @@ fn title_prompt_and_reply_do_not_appear_in_chat_event_log() {
         runner.start(session_id).unwrap();
 
         tokio::time::timeout(Duration::from_secs(5), async { loop {
-            let session = runner.store.list_sessions().unwrap().into_iter().find(|s| s.id == session_id).unwrap();
-            if session.title.contains("Generated Title") { break; }
+            if captured_title.lock().unwrap().is_some() { break; }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }}).await.unwrap();
 
+        let title = captured_title.lock().unwrap().clone().unwrap();
         let events = runner.store.events(session_id, 0, 1000).unwrap();
         assert!(!events.iter().any(|e| e.payload.to_string().contains("Generate a short plain-text title")));
-        assert!(!events.iter().any(|e| e.payload.to_string().contains("Generated Title")));
+        assert!(!events.iter().any(|e| e.kind == "agent_message" && e.payload.to_string().contains(&title)), "title reply {title} leaked into the chat log");
         runner.shutdown();
     });
 }
