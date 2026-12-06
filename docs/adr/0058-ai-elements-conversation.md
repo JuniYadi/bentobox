@@ -4,14 +4,14 @@ decisions:
   D1:
     title: Chat messages, turn dividers and scrolling use shadcn Message, Marker and Message Scroller
     state: accepted
-    paths: ["src/features/session/ChatView.tsx", "src/components/ui/message.tsx", "src/components/ui/marker.tsx", "src/components/ui/message-scroller.tsx"]
+    paths: ["src/features/session/ChatView.tsx", "src/features/session/AnswerAnchor.tsx", "src/components/ui/message.tsx", "src/components/ui/bubble.tsx", "src/components/ui/marker.tsx", "src/components/ui/message-scroller.tsx"]
     protected: false
     use_cases: []
     supersedes: []
   D2:
     title: The composer shell, attachments and model picker use shadcn Prompt Input, Attachment and Model Selector around the existing CodeMirror editor and routing logic
     state: accepted
-    paths: ["src/features/session/ChatView.tsx", "src/features/picker/ComposerPicker.tsx", "src/features/session/attachments.ts", "src/components/ui/prompt-input.tsx", "src/components/ui/attachment.tsx", "src/components/ui/model-selector.tsx"]
+    paths: ["src/features/session/ChatView.tsx", "src/features/picker/ComposerPicker.tsx", "src/features/session/attachments.ts", "src/components/ui/attachment.tsx", "src/components/composer/PromptShell.tsx", "src/components/composer/AttachmentChips.tsx"]
     protected: false
     use_cases: []
     supersedes: []

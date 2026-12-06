@@ -4,14 +4,14 @@ decisions:
   D1:
     title: Tool activity renders with shadcn Trace and Tool, shows only the last few actions while running, and collapses to a summary when the turn ends
     state: accepted
-    paths: ["src/features/session/ChatView.tsx", "src/components/ui/trace.tsx", "src/components/ui/tool.tsx", "src/styles/globals.css"]
+    paths: ["src/features/session/ChatView.tsx", "src/components/ui/trace.tsx", "src/features/session/activity/tools.ts", "src/features/session/activity/ToolActivity.tsx", "src/styles/globals.css"]
     protected: false
     use_cases: []
     supersedes: ["ADR-0053.D1"]
   D2:
     title: The live loading line and plan checklist use shadcn Shimmer, Plan and Task with a neutral, status-only color scheme
     state: accepted
-    paths: ["src/features/session/ChatView.tsx", "src/features/session/PlanCard.tsx", "src/components/ui/plan.tsx", "src/components/ui/task.tsx", "src/components/ui/shimmer.tsx"]
+    paths: ["src/features/session/ChatView.tsx", "src/features/session/PlanCard.tsx", "src/features/session/activity/TaskStatus.tsx"]
     protected: false
     use_cases: []
     supersedes: []

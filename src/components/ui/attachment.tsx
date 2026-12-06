@@ -191,6 +191,7 @@ function AttachmentGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/** @adr ADR-0058.D2 */
 export {
   Attachment,
   AttachmentGroup,

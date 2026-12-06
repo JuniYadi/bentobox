@@ -2,6 +2,7 @@ import * as React from "react"
 
 import { loadHighlighter } from "@/lib/highlighter"
 
+/** @adr ADR-0059.D2 */
 export function useHighlightedCode(value: string, language: string) {
   // A trailing newline would render as an extra empty line.
   const code = value.endsWith("\n") ? value.slice(0, -1) : value

@@ -118,6 +118,7 @@ function MessageScrollerButton({
   )
 }
 
+/** @adr ADR-0058.D1 */
 export {
   MessageScrollerProvider,
   MessageScroller,

@@ -237,6 +237,7 @@ function CodeBlockFooter({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/** @adr ADR-0059.D2 */
 export {
   CodeBlock,
   CodeBlockHeader,

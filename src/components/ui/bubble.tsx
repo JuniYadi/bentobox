@@ -121,4 +121,5 @@ function BubbleReactions({
   )
 }
 
+/** @adr ADR-0058.D1 */
 export { BubbleGroup, Bubble, BubbleContent, BubbleReactions }

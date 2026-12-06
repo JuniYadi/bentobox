@@ -308,6 +308,7 @@ function QuestionnaireSubmit({
   )
 }
 
+/** @adr ADR-0059.D2 */
 export {
   Questionnaire,
   QuestionnaireActions,

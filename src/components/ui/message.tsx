@@ -81,6 +81,7 @@ function MessageFooter({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/** @adr ADR-0058.D1 */
 export {
   MessageGroup,
   Message,

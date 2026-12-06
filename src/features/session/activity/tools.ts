@@ -1,5 +1,6 @@
 import type { DbEvent, JsonValue } from "../../../../src-tauri/src/db/api";
 
+/** @adr ADR-0057.D1 */
 export const VISIBLE_RUNNING_ROWS = 4;
 
 /** @adr ADR-0057.D1 */
@@ -89,6 +90,7 @@ export function failuresFirst(rows: ActivityRow[]): ActivityRow[] {
   return [...rows.filter((row) => row.status === "error"), ...rows.filter((row) => row.status !== "error")];
 }
 
+/** @adr ADR-0057.D1 */
 export const OUTPUT_PREVIEW_CHARS = 600;
 
 /** @adr ADR-0057.D1 */

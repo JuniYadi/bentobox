@@ -150,6 +150,7 @@ function TraceCollapsibleContent({
   )
 }
 
+/** @adr ADR-0057.D1 */
 export {
   Trace,
   TraceLine,

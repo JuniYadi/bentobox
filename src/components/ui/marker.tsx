@@ -65,4 +65,5 @@ function MarkerContent({ className, ...props }: React.ComponentProps<"span">) {
   )
 }
 
+/** @adr ADR-0058.D1 */
 export { Marker, MarkerIcon, MarkerContent, markerVariants }

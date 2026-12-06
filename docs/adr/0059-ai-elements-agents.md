@@ -4,14 +4,14 @@ decisions:
   D1:
     title: Sub-agent cards, the agent rail and the agent timeline use shadcn Subagent, Queue and Chain of Thought
     state: accepted
-    paths: ["src/features/agent-detail/SubAgentCard.tsx", "src/features/agent-detail/AgentDetailView.tsx", "src/features/session/AgentRail.tsx", "src/features/session/PlanCard.tsx"]
+    paths: ["src/features/agent-detail/SubAgentCard.tsx", "src/features/agent-detail/AgentDetailView.tsx", "src/features/session/AgentRail.tsx", "src/features/session/PlanCard.tsx", "src/components/agents/subagent.tsx"]
     protected: false
     use_cases: []
     supersedes: []
   D2:
     title: Confirmations, questions, context usage, checkpoints, changed files, diffs and command output use shadcn Confirmation, Questionnaire, Context, Checkpoint, File Tree, Code Block, Terminal and Test Results
     state: accepted
-    paths: ["src/features/agent-detail/StopDialog.tsx", "src/features/session/ChatView.tsx", "src/features/session/ChangedFiles.tsx", "src/features/workspace/WorktreeDiffView.tsx", "src/features/agent-detail/diff.ts"]
+    paths: ["src/features/agent-detail/StopDialog.tsx", "src/features/session/ChatView.tsx", "src/features/session/ChangedFiles.tsx", "src/features/workspace/WorktreeDiffView.tsx", "src/features/agent-detail/diff.ts", "src/components/agents/confirmation.tsx", "src/components/agents/diff-block.tsx", "src/components/chat/confirmation.tsx", "src/components/chat/context.tsx", "src/components/ui/code-block.tsx", "src/components/ui/questionnaire.tsx", "src/hooks/use-highlighted-code.ts", "src/lib/highlighter.tsx"]
     protected: false
     use_cases: []
     supersedes: []
