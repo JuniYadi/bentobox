@@ -1018,7 +1018,13 @@ impl Runner {
     /// How many agent tasks are running; the updater refuses to restart the app over them.
     /// @adr ADR-0013.D4
     pub fn running_count(&self) -> Result<usize, String> {
-        self.registry.lock().map(|registry| registry.running.len() + registry.orchestrating.len()).map_err(|_| "runner state is unavailable".to_string())
+        let (keys, orchestrating) = self.registry.lock().map(|registry| (registry.running.keys().cloned().collect::<Vec<_>>(), registry.orchestrating.len())).map_err(|_| "runner state is unavailable".to_string())?;
+        // Agents parked idle in `review` have no turn in flight and resume from the transcript, so a restart loses nothing (ADR-0056.D2).
+        let active = keys.iter().filter(|(session_id, task_id)| {
+            let idle = self.plan(*session_id).ok().flatten().is_some_and(|plan| plan.tasks.iter().any(|task| task.id == *task_id && task.status == "review"));
+            !idle
+        }).count();
+        Ok(active + orchestrating)
     }
 
     fn invalidate_team_status(&self, session_id: i64, task_id: &str, control: &TaskControl) {

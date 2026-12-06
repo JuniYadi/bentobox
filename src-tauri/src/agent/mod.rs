@@ -299,6 +299,26 @@ pub async fn list_models_with(
     probe_timeout: Duration,
     path_os: Option<OsString>,
 ) -> Result<ModelCatalog, String> {
+    if !refresh {
+        // Stale-while-revalidate: an expired catalog is still usable, so show it now and refresh behind the scenes
+        // instead of making the user wait for a full ACP probe.
+        let cached = cached_catalogs(&store)?.remove(&harness);
+        if let Some(catalog) = cached.filter(|c| !cache_is_fresh(c) && c.cached_at.is_some() && (c.status == "ready" || c.status == "unadvertised")) {
+            let (store, harness) = (store.clone(), harness.clone());
+            tauri::async_runtime::spawn(async move { let _ = list_models_probe(store, harness, true, probe_timeout, path_os).await; });
+            return Ok(catalog);
+        }
+    }
+    list_models_probe(store, harness, refresh, probe_timeout, path_os).await
+}
+
+async fn list_models_probe(
+    store: Store,
+    harness: String,
+    refresh: bool,
+    probe_timeout: Duration,
+    path_os: Option<OsString>,
+) -> Result<ModelCatalog, String> {
     let stale = cached_catalogs(&store)?.remove(&harness);
     if !refresh { if let Some(catalog) = stale.as_ref().filter(|c| cache_is_fresh(c)) { return Ok(catalog.clone()); } }
     let generation = catalog_generation(&store, &harness)?;

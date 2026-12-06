@@ -3610,6 +3610,18 @@ fn running_count_tracks_live_tasks_for_the_updater_guard() {
     assert_eq!(runner.running_count().unwrap(), 0);
 }
 
+// [ADR-0013.D4] An agent parked idle in review has no turn in flight, so it must not block the updater.
+#[test]
+fn running_count_ignores_agents_idle_in_review() {
+    let (runner, session, _control, _stop, task) = setup();
+    session::propose(&runner.store, session, vec![task]).unwrap();
+    session::approve(&runner.store, session, 1).unwrap();
+    runner.store.connection().unwrap().execute("UPDATE plan_tasks SET status = 'running' WHERE task_id = 'task'", []).ok();
+    session::transition_at_revision(&runner.store, session, "task", "running", 1).ok();
+    session::transition_at_revision(&runner.store, session, "task", "review", 1).unwrap();
+    assert_eq!(runner.running_count().unwrap(), 0);
+}
+
 // [ADR-0022.D3] A non-select mode config must not hide a later advertised mode selector.
 #[test]
 fn adr0022_mode_selector_follows_unusable_mode_config() {
