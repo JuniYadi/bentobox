@@ -697,7 +697,7 @@ for (const action of ["revise", "fork"] as const) {
   }
 }
 
-test("[ADR-0046.D1] rail lists only active agents, keeps the composer in place, and exposes reply actions", async () => {
+test("[ADR-0046.D1][ADR-0061.D4] rail lists only active agents, keeps the composer in place, and exposes reply actions", async () => {
   const opened: string[] = [], stopped: string[] = [], batches: string[][] = [], forked: string[] = [];
   let notifyResize: (width: number) => void = () => {};
   globalThis.ResizeObserver = class {
@@ -741,7 +741,11 @@ test("[ADR-0046.D1] rail lists only active agents, keeps the composer in place, 
   expect(rail.parentElement).toBe(container.querySelector("#chat")!.closest('[data-slot="message-scroller"]')!.parentElement);
   expect(rail.className).not.toContain("absolute");
   const composerWrapper = textarea.closest("form")!.parentElement!;
-  expect(composerWrapper.classList.contains("me-[308px]")).toBe(true);
+  // ADR-0061.D4: the rail's space is padding on an outer row, so the centered composer column keeps both auto margins.
+  expect(composerWrapper.classList.contains("me-[308px]")).toBe(false);
+  expect(composerWrapper.classList.contains("mx-auto")).toBe(true);
+  expect(composerWrapper.parentElement!.getAttribute("data-chat-role")).toBe("composer-row");
+  expect(composerWrapper.parentElement!.classList.contains("pe-[308px]")).toBe(true);
   expect(rail.textContent).toContain("Active agents · 2");
   expect(rail.textContent).not.toContain("Finished agent");
   expect(rail.querySelector("details")).toBeNull();

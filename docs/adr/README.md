@@ -61,3 +61,5 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0057](./0057-ai-elements-activity.md) | AI Elements, phase 1: activity (Trace, Tool, Shimmer, Plan, Task) | Accepted |
 | [0058](./0058-ai-elements-conversation.md) | AI Elements, phase 2: conversation (Message, Marker, Prompt Input, Model Selector) | Accepted |
 | [0059](./0059-ai-elements-agents.md) | AI Elements, phase 3: agents (Subagent, Queue, Confirmation, File Tree, Terminal) | Accepted |
+| [0060](./0060-project-file-tree-and-git-changes-panel.md) | Project file tree and git changes panel (File Tree, DiffBlock) | Accepted |
+| [0061](./0061-dynamic-right-panel.md) | Dynamic right panel (tab registry, auto-focus, live signals) and composer alignment with the agent rail | Accepted |
