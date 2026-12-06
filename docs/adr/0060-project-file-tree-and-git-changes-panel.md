@@ -22,6 +22,13 @@ decisions:
     protected: false
     use_cases: []
     supersedes: []
+  D4:
+    title: The Files tab updates live from a debounced filesystem watcher on the folders the user has expanded, so created, renamed and removed entries appear without a manual refresh
+    state: proposed
+    paths: ["src-tauri/src/workspace/**", "src/features/files/**"]
+    protected: false
+    use_cases: []
+    supersedes: []
 ---
 
 # ADR-0060: Project file tree and git changes panel
@@ -57,6 +64,15 @@ D3: Scope and safety, for both tabs.
 - Limits: 5,000 entries per directory (then "N more not shown"), diff output 512 KiB (existing cap, surfaced as "Diff truncated"), preview 256 KiB. All git calls use the existing timeout and run with `GIT_OPTIONAL_LOCKS=0` so a status call never blocks an agent's own git operation.
 - No network access and no writes.
 
+D4: Live updates for the Files tab (proposed; needs maintainer acceptance before code may cite it. It answers open question 3 and refines D1's "refresh on focus" behaviour).
+- Backend: `watch_dir(root)` and `unwatch_dir(root)` start and stop one `notify` watcher per validated root. The watcher is non-recursive per expanded folder (the UI registers each expanded folder and the root), so `node_modules` and `target` cost nothing unless the user expands them.
+- Events are debounced (about 250 ms) and coalesced into a `files:changed` event carrying the root and the set of affected parent folders. The UI re-lists only those folders and keeps expanded state, selection and scroll position.
+- `.git` internals are ignored by the watcher, and so are events under folders the UI has not expanded.
+- The open preview reloads when its file changes and shows "File removed" when it disappears; it is never silently replaced.
+- If the watcher cannot start (platform limit, too many watches), the tab falls back to D1's refresh on focus plus a manual refresh button and shows a small "Live updates unavailable" note.
+- Every watched path goes through the D3 validation. Watchers stop when the tab is hidden, the session changes or the window closes.
+- The Changes tab (D2) keeps its refresh rules; reusing this watcher for it is a later decision.
+
 ## Consequences
 
 Users can see and browse what the agent touched, including changes made outside tool events, without leaving the app. The right panel becomes tabbed, so `RightPanel` tests that assume only GitHub content must be updated, and the GitHub panel's own per-session tab memory (ADR-0041.D3) is unaffected because the new tabs are siblings, not GitHub sub-tabs.
@@ -71,8 +87,9 @@ Tests must prove:
 - The Changes tab refreshes when a turn ends and shows the correct count badge; a non-git project shows the explanatory state.
 - File Tree keyboard navigation (arrows, Enter, Left/Right to collapse/expand) and the reference action insert the right `@path`.
 - With worktree isolation on, the tabs read the worktree and not the main checkout.
+- D4: creating, renaming and deleting a file in an expanded folder emits one debounced `files:changed` for that folder; bursts coalesce; a change inside `.git` or an unexpanded folder emits nothing; the UI keeps expanded folders and selection across a refresh; a watcher start failure shows the fallback note.
 
 Open questions for review before accepting:
 1. Should the Files and Changes tabs live in the right panel (this proposal) or as a new left-sidebar section under the project tree?
-2. Is read-only the right first scope, or should "open in editor" (external app) be included in D1?
-3. Is refresh-on-turn-end enough, or do we want the `notify` watcher in this same ADR?
+2. Is read-only the right first scope, or should "open in editor" (external app) be included in D1? Resolved for now: D1 stays read-only. Editing inside the app is a separate decision (a later ADR).
+3. Is refresh-on-turn-end enough, or do we want the `notify` watcher in this same ADR? Proposed answer: D4 adds the watcher for the Files tab.

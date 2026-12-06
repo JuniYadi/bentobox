@@ -8,6 +8,7 @@ use tauri::State;
 // @adr ADR-0038.D6
 pub(crate) mod adoption;
 mod diff;
+pub(crate) mod files;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -1065,6 +1066,30 @@ pub(crate) fn current_branch(repo: &Path) -> Result<String, String> {
 #[tauri::command]
 pub async fn get_repo_branch(repo_path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || current_branch(Path::new(&repo_path))).await.map_err(|e| e.to_string())?
+}
+
+/// One directory level of a registered project root or managed worktree.
+/// @adr ADR-0060.D1
+/// @adr ADR-0060.D3
+#[tauri::command]
+pub async fn list_dir(store: State<'_, Store>, root: String, rel_path: String, show_ignored: bool) -> Result<files::DirListing, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = validate_editor_path(&store, &root)?;
+        files::list_dir_at(&root, &rel_path, show_ignored)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Read-only text preview of one file under a registered root.
+/// @adr ADR-0060.D1
+/// @adr ADR-0060.D3
+#[tauri::command]
+pub async fn read_file_preview(store: State<'_, Store>, root: String, rel_path: String) -> Result<files::FilePreview, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = validate_editor_path(&store, &root)?;
+        files::read_preview_at(&root, &rel_path)
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0038.D2
