@@ -1,0 +1,46 @@
+---
+adr: ADR-0057
+decisions:
+  D1:
+    title: Tool activity renders with shadcn Trace and Tool, shows only the last few actions while running, and collapses to a summary when the turn ends
+    state: accepted
+    paths: ["src/features/session/ChatView.tsx", "src/components/ui/trace.tsx", "src/components/ui/tool.tsx", "src/styles/globals.css"]
+    protected: false
+    use_cases: []
+    supersedes: ["ADR-0053.D1"]
+  D2:
+    title: The live loading line and plan checklist use shadcn Shimmer, Plan and Task with a neutral, status-only color scheme
+    state: accepted
+    paths: ["src/features/session/ChatView.tsx", "src/features/session/PlanCard.tsx", "src/components/ui/plan.tsx", "src/components/ui/task.tsx", "src/components/ui/shimmer.tsx"]
+    protected: false
+    use_cases: []
+    supersedes: []
+---
+
+# ADR-0057: AI Elements, phase 1: activity
+
+## Context
+
+A long agent turn (for example 38 tool calls) renders one `[OK] Bash · ok` row per call (ADR-0053.D1). The rows push the answer off-screen, say nothing about what ran, and the green `[OK]` prefixes make the success case the loudest thing in the chat. The full mapping and the findings on shadcn's AI components are in `docs/research/shadcn-ai-elements-mapping.md`. `DESIGN.md` says status color appears only as small dots or icons and never as fills.
+
+## Decision
+
+D1: Replace the hand-built tool log with shadcn **Trace** (rows) and **Tool** (per-call detail), installed into `src/components/ui` and adapted to `DbEvent`.
+- Running: show the last 4 actions in a fixed-height card, older ones summarized as "N earlier actions", with one status line (`Working · 1m 23s · 38 tools`). Each row has a real label (the command's first line, the file path, or the tool description), not the bare tool name.
+- Rows use `status="running"` (shimmer) and `status="error"`; completed rows have no status and render muted. Success has no color.
+- Finished: collapse to one `TraceCollapsible` summary (`Ran 38 tools · 1 failed · 182s`). A failed call stays visible in the collapsed state.
+- Expanded: the full list in a scroll area capped at about 60vh, failures first, each row expandable to its command and truncated output with "show more".
+- When the turn ends the chat scrolls to the start of the answer, not the bottom of the log, unless the user scrolled up.
+- Every event stays in the data; only rendering is windowed.
+- Supersedes ADR-0053.D1's retro activity line (marching stripes, ASCII spinner, `[OK]`/`[!!]` prefixes). ADR-0053's Stop button on the in-progress line is kept. Refines ADR-0034.D3 and ADR-0012.D8.
+
+D2: Replace the live loading line and `PlanCard`'s checklist markup with shadcn **Shimmer**, **Plan** and **Task**.
+- Plan step states map to Task: pending, running, done, failed. Only the running step is emphasized; done steps are muted.
+- Plan approval behavior (ADR-0028, ADR-0038) does not change; only presentation does.
+- Under `prefers-reduced-motion`, shimmer and spinners are replaced by a static ellipsis.
+
+Before installing, confirm the exact registry names and whether the variant matches the Radix primitives in `src/components/ui/collapsible.tsx`. Edit copied components to match `DESIGN.md`.
+
+## Consequences
+
+Long runs take a fixed amount of vertical space and the answer is reachable without scrolling a log. Existing `ChatView` and `PlanCard` DOM tests that assert on `[OK]`, `[>>]` and the old pill text must be rewritten. Tests must prove: at most 4 rows render while running; the collapsed summary shows the failure count; a failed row is visible when collapsed; the expanded list is height-capped; the viewport moves to the answer when the turn ends and does not move if the user scrolled up; reduced motion disables animation.
