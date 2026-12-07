@@ -4,7 +4,7 @@ import { sessionArchive, sessionDelete, sessionRename } from "./features/session
 import { projectRemove } from "./features/project/api";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronRight, GitBranch, PanelRight, Search } from "lucide-react";
+import { ChevronRight, PanelRight, Search } from "lucide-react";
 import { Skeleton } from "./components/ui/skeleton";
 import { Button } from "./components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
@@ -34,7 +34,6 @@ import { teamsList, type Team } from "./features/teams/api";
 import { settingsGet, settingsSet } from "./features/settings/api";
 import { formatInlineRoute, parseInlineRoute, type InlineRoute } from "./features/routing/parser";
 import { applyPickerSelection, type ModelTarget } from "./features/picker/selection";
-import { getGitHubWorkspaceStatus } from "./features/github/api";
 import packageJson from "../package.json";
 import { WorktreePopover } from "./features/workspace/WorktreePopover";
 import { WorktreeDiffView } from "./features/workspace/WorktreeDiffView";
@@ -1248,7 +1247,7 @@ export default function App() {
               : <>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} onUpdateClick={updates.available ? updates.openDialog : undefined} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
-                <Chat draft={draft !== null} draftSelection={draftSelection} shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onBeginAttach={beginAttachment} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={handlePickerSelection} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} onCompact={(taskId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSend(sessionId, taskId, "/compact").catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not compact the context: ${String(reason)}`); }); } }} />
+                <Chat projectPath={activeProject?.rootPath} draft={draft !== null} draftSelection={draftSelection} shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onBeginAttach={beginAttachment} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={handlePickerSelection} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} onCompact={(taskId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSend(sessionId, taskId, "/compact").catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not compact the context: ${String(reason)}`); }); } }} />
               </>}
           </main>
           </RoutingContext.Provider>
@@ -1328,15 +1327,6 @@ export function TopBar({
 }) {
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [branch, setBranch] = useState("");
-  useEffect(() => {
-    let active = true;
-    const refresh = () => { if (project?.rootPath) void getGitHubWorkspaceStatus(project.rootPath).then(([name]) => { if (active) setBranch(name); }).catch(() => { if (active) setBranch(""); }); else setBranch(""); };
-    refresh();
-    window.addEventListener("bentobox-branch-changed", refresh);
-    return () => { active = false; window.removeEventListener("bentobox-branch-changed", refresh); };
-  }, [project?.rootPath]);
-
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
       <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -1348,7 +1338,6 @@ export function TopBar({
           </>
         )}
       </div>
-      {!session?.optInWorktree && branch && <span className="ml-2 inline-flex items-center gap-1 rounded border px-2 py-1 text-xs"><GitBranch className="size-3" /><span className="font-mono">{branch}</span></span>}
 
       <div className="ml-auto flex items-center gap-2">
         {onUpdateClick && <Button variant="outline" size="sm" onClick={onUpdateClick}>Update available</Button>}
