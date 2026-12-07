@@ -83,6 +83,37 @@ export function saveGitHubTabs(sessionId: number | null, state: GitHubTabsState)
   } catch {}
 }
 
+/** @adr ADR-0068.D3 */
+export function loadProjectGitHubTabs(project: string, sessionId: number | null): GitHubTabsState {
+  const key = `bentobox:rightpanel:tabs:${project}`;
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved !== null) return parseTabs(saved);
+    const migrated = loadGitHubTabs(sessionId);
+    localStorage.setItem(key, JSON.stringify(migrated));
+    return migrated;
+  } catch { return emptyGitHubTabs; }
+}
+
+/** @adr ADR-0068.D3 */
+export function saveProjectGitHubTabs(project: string, state: GitHubTabsState): void {
+  try { localStorage.setItem(`bentobox:rightpanel:tabs:${project}`, JSON.stringify(state)); } catch {}
+}
+
+function parseTabs(value: string): GitHubTabsState {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as GitHubTabsState).tabs)) return emptyGitHubTabs;
+    let state = emptyGitHubTabs;
+    for (const raw of (parsed as GitHubTabsState).tabs) {
+      if (raw?.kind === "list") state = githubTabsReducer(state, { type: "open-list" });
+      else if ((raw?.kind === "issue" || raw?.kind === "pr") && Number.isInteger(raw.number) && raw.number > 0) state = githubTabsReducer(state, { type: "open-item", kind: raw.kind, number: raw.number });
+    }
+    const activeId = (parsed as GitHubTabsState).activeId;
+    return { ...state, activeId: state.tabs.some((tab) => tab.id === activeId) ? activeId : state.tabs[0]?.id ?? null };
+  } catch { return emptyGitHubTabs; }
+}
+
 /** @adr ADR-0041.D2 */
 export interface GitHubItemLink {
   owner: string;

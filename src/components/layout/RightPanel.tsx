@@ -1,15 +1,26 @@
 import * as React from "react";
+import type { DbEvent } from "../../../src-tauri/src/db/api";
 import { FilesPanel } from "../../features/files/FilesPanel";
-import { GitHubPanel } from "../../features/github/GitHubPanel";
-import { cn } from "@/lib/utils";
+import { registerFileLinkHandler } from "../../features/files/links";
+import { GitHubItemTab, GitHubListTab } from "../../features/github/GitHubPanel";
+import { checkGitHubStatus, getGitHubRepoName } from "../../features/github/api";
+import { registerGitHubLinkHandler } from "../../features/github/links";
+import { settingsGetAll } from "../../features/settings/api";
+import { TabStrip } from "../../features/right-panel/TabStrip";
+import { createTabRegistry } from "../../features/right-panel/registry";
+import { loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "../../features/right-panel/tabs";
 
 /** @adr ADR-0016.D2 */
 export interface RightPanelProps {
   collapsed?: boolean;
+  visible?: boolean;
   projectPath?: string;
   projectName?: string;
   projectId?: number;
+  projectSessionIds?: number[];
   sessionId?: number | null;
+  events?: DbEvent[] | null;
+  turnRunning?: boolean;
   onReveal?: () => void;
   onUseAsPrompt?: (prompt: string) => void;
   promptDisabled?: boolean;
@@ -17,62 +28,57 @@ export interface RightPanelProps {
   onBranchCheckout?: () => Promise<void> | void;
 }
 
-type PanelId = "github" | "files";
-const PANELS: { id: PanelId; title: string }[] = [{ id: "github", title: "GitHub" }, { id: "files", title: "Files" }];
-
-/** @adr ADR-0016.D2 */
-/** @adr ADR-0060.D1 */
-export function RightPanel({
-  collapsed = false,
-  projectPath,
-  projectName,
-  projectId,
-  sessionId = null,
-  onReveal,
-  onUseAsPrompt,
-  promptDisabled,
-  onStartSession,
-  onBranchCheckout,
-}: RightPanelProps) {
-  const [panel, setPanel] = React.useState<PanelId>("github");
-  // The tree is mounted on first use, so a project's folders are not listed for users who never open Files.
-  const [filesOpened, setFilesOpened] = React.useState(false);
-  if (collapsed) return null;
-  // Once opened, both panels stay mounted so GitHub's tabs and the file tree keep their state while hidden.
-  return (
-    <aside className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l">
-      <nav aria-label="Right panel" className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
-        {PANELS.map(({ id, title }) => (
-          <button
-            key={id}
-            type="button"
-            aria-current={panel === id ? "page" : undefined}
-            className={cn("h-7 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground", panel === id && "bg-accent font-medium text-accent-foreground")}
-            onClick={() => { setPanel(id); if (id === "files") setFilesOpened(true); }}
-          >
-            {title}
-          </button>
-        ))}
-      </nav>
-      <div hidden={panel !== "github"} className="flex min-h-0 flex-1 flex-col">
-        <GitHubPanel
-          key={`${projectPath ?? "no-project"}:${sessionId ?? "none"}`}
-          projectPath={projectPath}
-          projectName={projectName}
-          projectId={projectId}
-          sessionId={sessionId}
-          onReveal={onReveal}
-          onUseAsPrompt={onUseAsPrompt}
-          promptDisabled={promptDisabled}
-          onStartSession={onStartSession}
-          onBranchCheckout={onBranchCheckout}
-        />
-      </div>
-      {filesOpened ? (
-        <div hidden={panel !== "files"} className="flex min-h-0 flex-1 flex-col">
-          <FilesPanel projectPath={projectPath} sessionId={sessionId} active={panel === "files"} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} />
-        </div>
-      ) : null}
-    </aside>
-  );
+/** @adr ADR-0068.D1 @adr ADR-0068.D3 */
+export function RightPanel(props: RightPanelProps) {
+  if (props.collapsed) return null;
+  if (props.projectId !== undefined && props.projectSessionIds === undefined) return <aside aria-label="Loading project tabs" />;
+  return <ProjectRightPanel key={String(props.projectId ?? props.projectPath ?? "no-project")} {...props} />;
+}
+function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout }: RightPanelProps) {
+  const key = String(projectId ?? projectPath ?? "no-project");
+  const [state, dispatch] = React.useReducer(rightPanelReducer, undefined, () => loadRightPanelTabs(key, projectSessionIds ?? (sessionId === null ? [] : [sessionId])));
+  const mounted = React.useRef(new Set<string>());
+  if (state.activeId) mounted.current.add(state.activeId);
+  React.useEffect(() => { saveRightPanelTabs(key, state); }, [key, state]);
+  const reveal = React.useRef(onReveal); reveal.current = onReveal;
+  const openFile = React.useCallback((path: string, pin = false) => {
+    dispatch({ type: "open", tab: { id: `file:${path}`, type: "file", params: { path }, preview: !pin } });
+    reveal.current?.();
+  }, []);
+  React.useEffect(() => registerFileLinkHandler((input) => {
+    if (!projectPath) return false;
+    let path: string;
+    try { path = decodeURIComponent(input.split(/[?#]/)[0]); } catch { return false; }
+    const root = projectPath.replace(/\/$/, "");
+    if (path.startsWith(`${root}/`)) path = path.slice(root.length + 1);
+    if (!path || path.startsWith("/") || path.split("/").includes("..")) return false;
+    openFile(path.replace(/^\.\//, "")); return true;
+  }), [projectPath, openFile]);
+  React.useEffect(() => {
+    if (!projectPath) return;
+    return registerGitHubLinkHandler(async (link) => {
+      const repository = await getGitHubRepoName(projectPath);
+      if (repository.toLowerCase() !== `${link.owner}/${link.repo}`.toLowerCase()) return false;
+      dispatch({ type: "open", tab: { id: `${link.kind}:${link.number}`, type: link.kind, params: { number: link.number } } });
+      reveal.current?.(); return true;
+    });
+  }, [projectPath]);
+  const registry = createTabRegistry((tab: RightPanelTab) => {
+    const active = visible && state.activeId === tab.id;
+    if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
+    if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} onStatus={() => {}} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} />;
+    return <FilesPanel projectPath={projectPath} sessionId={sessionId} events={events} turnRunning={turnRunning} active={active} filePath={tab.type === "file" ? tab.params.path : undefined} onOpenFile={openFile} onCloseFile={tab.type === "file" ? () => dispatch({ type: "close", id: tab.id }) : undefined} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} />;
+  });
+  return <aside onKeyDown={(event) => {
+    if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "w" && state.activeId) { event.preventDefault(); dispatch({ type: "close", id: state.activeId }); }
+    if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "r") { const button = event.currentTarget.querySelector<HTMLButtonElement>('[role="tabpanel"]:not([hidden]) button[aria-label="Refresh GitHub"], [role="tabpanel"]:not([hidden]) button[aria-label="Refresh preview"]'); if (button) { event.preventDefault(); button.click(); } }
+  }} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l">
+    <TabStrip state={state} dispatch={dispatch} registry={registry} openType={(type) => {
+      if (type === "files") dispatch({ type: "open", tab: { id: "files", type: "files", params: {} } });
+      else if (type === "github-list") dispatch({ type: "open", tab: { id: "list", type: "github-list", params: {} } });
+      else if (type === "file") { const path = window.prompt("Project-relative file path"); if (path && !path.startsWith("/") && !path.split("/").includes("..")) openFile(path, true); }
+      else { const input = window.prompt(type === "pr" ? "Pull request number" : "Issue number"); const number = Number(input); if (input && Number.isInteger(number) && number > 0) dispatch({ type: "open", tab: { id: `${type}:${number}`, type, params: { number } } }); }
+    }} />
+    {state.tabs.map((tab) => mounted.current.has(tab.id) ? <div key={tab.id} role="tabpanel" hidden={state.activeId !== tab.id} className={state.activeId === tab.id ? "flex min-h-0 min-w-0 flex-1 flex-col" : undefined}>{registry[tab.type].render(tab)}</div> : null)}
+  </aside>;
 }

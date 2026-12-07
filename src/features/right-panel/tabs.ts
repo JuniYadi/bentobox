@@ -1,0 +1,85 @@
+/** @adr ADR-0068.D1 @adr ADR-0068.D2 */
+export type RightPanelTab =
+  | { id: string; type: "github-list" | "files"; params: Record<string, never> }
+  | { id: string; type: "issue" | "pr"; params: { number: number } }
+  | { id: string; type: "file"; params: { path: string }; preview?: boolean };
+
+export interface RightPanelState { tabs: RightPanelTab[]; activeId: string | null }
+export type RightPanelAction =
+  | { type: "open"; tab: RightPanelTab; background?: boolean }
+  | { type: "activate"; id: string }
+  | { type: "close"; id: string }
+  | { type: "move"; from: number; to: number }
+  | { type: "pin"; id: string };
+
+/** @adr ADR-0068.D1 */
+export const emptyRightPanel: RightPanelState = { tabs: [], activeId: null };
+
+/** @adr ADR-0068.D1 @adr ADR-0068.D2 */
+export function rightPanelReducer(state: RightPanelState, action: RightPanelAction): RightPanelState {
+  switch (action.type) {
+    case "open": {
+      const existing = state.tabs.find((tab) => tab.id === action.tab.id);
+      if (existing) return { ...state, tabs: action.tab.type === "file" && !action.tab.preview ? state.tabs.map((tab) => tab.id === existing.id && tab.type === "file" ? { ...tab, preview: false } : tab) : state.tabs, activeId: action.background && state.activeId ? state.activeId : existing.id };
+      const previewIndex = action.tab.type === "file" && action.tab.preview ? state.tabs.findIndex((tab) => tab.type === "file" && tab.preview) : -1;
+      const tabs = [...state.tabs];
+      if (previewIndex >= 0) tabs[previewIndex] = action.tab; else tabs.push(action.tab);
+      return { tabs, activeId: action.background && state.activeId && state.activeId !== state.tabs[previewIndex]?.id ? state.activeId : action.tab.id };
+    }
+    case "activate": return state.tabs.some((tab) => tab.id === action.id) ? { ...state, activeId: action.id } : state;
+    case "close": {
+      const index = state.tabs.findIndex((tab) => tab.id === action.id);
+      if (index < 0) return state;
+      const tabs = state.tabs.filter((tab) => tab.id !== action.id);
+      return { tabs, activeId: state.activeId === action.id ? (tabs[index] ?? tabs[index - 1])?.id ?? null : state.activeId };
+    }
+    case "move": {
+      if (action.from < 0 || action.to < 0 || action.from >= state.tabs.length || action.to >= state.tabs.length || action.from === action.to) return state;
+      const tabs = [...state.tabs];
+      const [tab] = tabs.splice(action.from, 1); tabs.splice(action.to, 0, tab);
+      return { ...state, tabs };
+    }
+    case "pin": return { ...state, tabs: state.tabs.map((tab) => tab.type === "file" && tab.id === action.id && tab.preview ? { ...tab, preview: false } : tab) };
+  }
+}
+
+/** @adr ADR-0068.D3 */
+export function loadRightPanelTabs(project: string, sessionIds: readonly number[]): RightPanelState {
+  try {
+    const saved = localStorage.getItem(`bentobox:rightpanel:tabs:${project}`);
+    const parse = (raw: string): RightPanelState => {
+      try {
+      const value = JSON.parse(raw) as { tabs?: Array<Record<string, unknown>>; activeId?: string | null };
+      let state = emptyRightPanel;
+      for (const entry of Array.isArray(value.tabs) ? value.tabs : []) {
+        let tab: RightPanelTab | null = null;
+        const type = entry.type ?? entry.kind;
+        const params = entry.params && typeof entry.params === "object" ? entry.params as Record<string, unknown> : entry;
+        if (type === "list" || type === "github-list") tab = { id: "list", type: "github-list", params: {} };
+        else if (type === "files") tab = { id: "files", type: "files", params: {} };
+        else if ((type === "issue" || type === "pr") && typeof params.number === "number" && Number.isInteger(params.number) && params.number > 0) tab = { id: `${type}:${params.number}`, type, params: { number: params.number } };
+        else if (type === "file" && typeof params.path === "string" && params.path) tab = { id: `file:${params.path}`, type, params: { path: params.path }, preview: entry.preview === true };
+        if (tab) state = rightPanelReducer(state, { type: "open", tab, background: true });
+      }
+      if (value.activeId) state = rightPanelReducer(state, { type: "activate", id: value.activeId });
+      if (Array.isArray(value.tabs) && value.tabs.length > 0 && !state.tabs.length) state = rightPanelReducer(state, { type: "open", tab: { id: "list", type: "github-list", params: {} } });
+      return state;
+      } catch { return emptyRightPanel; }
+    };
+    if (saved !== null && localStorage.getItem(`bentobox:rightpanel:migrated:${project}`) === "1") return parse(saved);
+    let state = saved === null ? emptyRightPanel : parse(saved);
+    for (const sessionId of sessionIds) {
+      const old = localStorage.getItem(`bentobox:github:tabs:${sessionId}`);
+      if (!old) continue;
+      for (const tab of parse(old).tabs) state = rightPanelReducer(state, { type: "open", tab, background: true });
+    }
+    if (!state.tabs.length) state = rightPanelReducer(state, { type: "open", tab: { id: "list", type: "github-list", params: {} } });
+    localStorage.setItem(`bentobox:rightpanel:tabs:${project}`, JSON.stringify(state));
+    localStorage.setItem(`bentobox:rightpanel:migrated:${project}`, "1");
+    return state;
+  } catch { return emptyRightPanel; }
+}
+/** @adr ADR-0068.D3 */
+export function saveRightPanelTabs(project: string, state: RightPanelState): void {
+  try { localStorage.setItem(`bentobox:rightpanel:tabs:${project}`, JSON.stringify(state)); } catch { /* Storage is optional. */ }
+}

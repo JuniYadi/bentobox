@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register();
-const { emptyGitHubTabs, githubTabsReducer, loadGitHubTabs, parseGitHubItemUrl, saveGitHubTabs } = await import("./tabs");
+const { emptyGitHubTabs, githubTabsReducer, loadGitHubTabs, loadProjectGitHubTabs, parseGitHubItemUrl, saveGitHubTabs, saveProjectGitHubTabs } = await import("./tabs");
 const open = (state: ReturnType<typeof githubTabsReducer>, number: number, background = false) =>
   githubTabsReducer(state, { type: "open-item", kind: "pr", number, background });
 
@@ -53,6 +53,17 @@ describe("[ADR-0041.D3] per-session persistence", () => {
     const s = loadGitHubTabs(1);
     expect(s.tabs.map((t) => t.id)).toEqual(["issue:3"]);
     expect(s.activeId).toBe("issue:3");
+  });
+});
+
+describe("[ADR-0068.D3] project persistence", () => {
+  test("migrates the current session once and keeps projects separate", () => {
+    saveGitHubTabs(1, open(emptyGitHubTabs, 7));
+    expect(loadProjectGitHubTabs("project-a", 1).activeId).toBe("pr:7");
+    saveProjectGitHubTabs("project-a", emptyGitHubTabs);
+    saveGitHubTabs(2, open(emptyGitHubTabs, 8));
+    expect(loadProjectGitHubTabs("project-a", 2)).toEqual(emptyGitHubTabs);
+    expect(loadProjectGitHubTabs("project-b", 2).activeId).toBe("pr:8");
   });
 });
 
