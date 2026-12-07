@@ -9,6 +9,7 @@ use tauri::State;
 pub(crate) mod adoption;
 mod diff;
 pub(crate) mod files;
+pub(crate) mod source;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -119,6 +120,9 @@ fn validate_branch(branch: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// @adr ADR-0065.D1
+pub(crate) fn validate_source_branch(branch: &str) -> Result<(), String> { validate_branch(branch).map_err(|_| "invalid source branch".to_string()) }
 
 pub(crate) fn managed_root(repo: &Path) -> Result<PathBuf, String> {
     let common = git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
@@ -1060,6 +1064,19 @@ pub(crate) fn current_branch(repo: &Path) -> Result<String, String> {
     let branch = branch.trim();
     if branch.is_empty() { return Err("Repository is in detached HEAD state".into()); }
     Ok(branch.to_owned())
+}
+
+/// Preview the base a new worktree would use and how many uncommitted files it leaves out.
+/// @adr ADR-0065.D1
+/// @adr ADR-0065.D2
+#[tauri::command]
+pub async fn worktree_source_preview(store: State<'_, Store>, project_id: i64) -> Result<source::SourceBase, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = store.project_root(project_id)?;
+        let configured = store.project_source_branch(project_id)?;
+        source::resolve_source(Path::new(&root), configured.as_deref(), true)
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0038.D2

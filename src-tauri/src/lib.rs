@@ -156,6 +156,7 @@ pub fn run() {
             workspace::merge_worktree_command,
             workspace::discard_worktree_with_backup,
             workspace::get_repo_branch,
+            workspace::worktree_source_preview,
             runner::runner_retry,
             session::session_plan_goal,
             session::fork::session_fork_from_branch,

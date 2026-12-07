@@ -79,6 +79,7 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
       case "project_unassigned_sessions": case "harness_settings_list": return [];
       case "list_session_worktrees": return forkRefreshGate || forkRefreshFails ? [{ path: "/work/fork-source", branch: "bentobox/fork-source", taskId: "fork-source" }] : [];
       case "get_repo_branch": return "main";
+      case "worktree_source_preview": return { reference: "origin/main", commit: "abcdef1234567", fetched: true, dirtyFiles: 0, warning: null };
       case "db_events": if (failHistory) throw new Error("history unavailable"); return historyEvents.filter((event) => event.session_id === args?.sessionId && event.id > Number(args?.afterId)).slice(0, Number(args?.limit));
       case "teams_list": return configuredTeams.length ? configuredTeams : failTeam ? [{ id: "t1", name: "Default", role: "orchestrator", isDefault: true, steps: [] }] : [];
       case "session_set_effort": if (failEffort) throw new Error("effort unsupported"); return null;
