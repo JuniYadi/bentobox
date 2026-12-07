@@ -6,6 +6,7 @@ import { GitHubItemTab, GitHubListTab } from "../../features/github/GitHubPanel"
 import { checkGitHubStatus, getGitHubRepoName } from "../../features/github/api";
 import { registerGitHubLinkHandler } from "../../features/github/links";
 import { settingsGetAll } from "../../features/settings/api";
+import type { TabStatus } from "../../features/github/tabTone";
 import { TabStrip } from "../../features/right-panel/TabStrip";
 import { createTabRegistry } from "../../features/right-panel/registry";
 import { loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "../../features/right-panel/tabs";
@@ -37,6 +38,8 @@ export function RightPanel(props: RightPanelProps) {
 function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout }: RightPanelProps) {
   const key = String(projectId ?? projectPath ?? "no-project");
   const [state, dispatch] = React.useReducer(rightPanelReducer, undefined, () => loadRightPanelTabs(key, projectSessionIds ?? (sessionId === null ? [] : [sessionId])));
+  const [statuses, setStatuses] = React.useState<Record<string, TabStatus>>({});
+  const setStatus = React.useCallback((id: string, status: TabStatus) => setStatuses((current) => current[id]?.state === status.state && current[id]?.isDraft === status.isDraft && current[id]?.mergeable === status.mergeable ? current : { ...current, [id]: status }), []);
   const mounted = React.useRef(new Set<string>());
   if (state.activeId) mounted.current.add(state.activeId);
   React.useEffect(() => { saveRightPanelTabs(key, state); }, [key, state]);
@@ -66,14 +69,14 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
   const registry = createTabRegistry((tab: RightPanelTab) => {
     const active = visible && state.activeId === tab.id;
     if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
-    if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} onStatus={() => {}} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} />;
+    if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} onStatus={(status) => setStatus(tab.id, status)} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} />;
     return <FilesPanel projectPath={projectPath} sessionId={sessionId} events={events} turnRunning={turnRunning} active={active} filePath={tab.type === "file" ? tab.params.path : undefined} onOpenFile={openFile} onCloseFile={tab.type === "file" ? () => dispatch({ type: "close", id: tab.id }) : undefined} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} />;
   });
   return <aside onKeyDown={(event) => {
     if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "w" && state.activeId) { event.preventDefault(); dispatch({ type: "close", id: state.activeId }); }
     if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "r") { const button = event.currentTarget.querySelector<HTMLButtonElement>('[role="tabpanel"]:not([hidden]) button[aria-label="Refresh GitHub"], [role="tabpanel"]:not([hidden]) button[aria-label="Refresh preview"]'); if (button) { event.preventDefault(); button.click(); } }
   }} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l">
-    <TabStrip state={state} dispatch={dispatch} registry={registry} openType={(type) => {
+    <TabStrip statuses={statuses} state={state} dispatch={dispatch} registry={registry} openType={(type) => {
       if (type === "files") dispatch({ type: "open", tab: { id: "files", type: "files", params: {} } });
       else if (type === "github-list") dispatch({ type: "open", tab: { id: "list", type: "github-list", params: {} } });
       else if (type === "file") { const path = window.prompt("Project-relative file path"); if (path && !path.startsWith("/") && !path.split("/").includes("..")) openFile(path, true); }

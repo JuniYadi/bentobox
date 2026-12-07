@@ -1,12 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import {
   AlertCircle,
-  CircleDot,
-  CircleX,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
   ChevronDown,
   Plus,
   RefreshCw,
@@ -41,6 +35,7 @@ import {
 } from "./api";
 import { settingsGetAll, type SettingValue } from "../settings/api";
 import { buildAgentPrompt } from "./prompt";
+import { tabTone, toneClass, TabStatusIcon, type TabStatus } from "./tabTone";
 import { registerGitHubLinkHandler } from "./links";
 import { githubCache, githubItemKey, githubListKey } from "./cache";
 import {
@@ -1167,37 +1162,9 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
   );
 }
 
-interface TabStatus { state: string; isDraft?: boolean; mergeable?: string }
-type TabTone = "success" | "warning" | "danger" | "muted" | "merged" | "neutral";
-
-/** Tab tint follows GitHub state (ADR-0027.D4 / TREE-14): open green, draft gray, merged purple, closed red, conflict amber. */
-function tabTone(status?: TabStatus): TabTone {
-  if (!status?.state) return "neutral";
-  const state = status.state.toLowerCase();
-  if (state === "merged") return "merged";
-  if (state === "closed") return "danger";
-  if (status.isDraft) return "muted";
-  if (status.mergeable === "CONFLICTING") return "warning";
-  return state === "open" ? "success" : "neutral";
-}
-
-const toneClass: Record<TabTone, { active: string; idle: string; icon: string }> = {
-  success: { active: "bg-success/25 border-success/60 text-foreground", idle: "bg-success/15 hover:bg-success/20 border-transparent text-foreground", icon: "text-success" },
-  warning: { active: "bg-warning/25 border-warning/60 text-foreground", idle: "bg-warning/15 hover:bg-warning/20 border-transparent text-foreground", icon: "text-warning" },
-  danger: { active: "bg-danger/25 border-danger/60 text-foreground", idle: "bg-danger/15 hover:bg-danger/20 border-transparent text-foreground", icon: "text-danger" },
-  muted: { active: "bg-muted border-border text-foreground", idle: "bg-muted hover:bg-muted/80 border-transparent text-muted-foreground", icon: "text-muted-foreground" },
-  merged: { active: "bg-merged/25 border-merged/60 text-foreground", idle: "bg-merged/15 hover:bg-merged/20 border-transparent text-foreground", icon: "text-merged" },
-  neutral: { active: "bg-muted border-border text-foreground", idle: "hover:bg-accent border-transparent text-muted-foreground", icon: "text-muted-foreground" },
-};
-
 function TabIcon({ tab, status }: { tab: GitHubTab; status?: TabStatus }) {
   if (tab.kind === "list") return null;
-  const state = status?.state.toLowerCase();
-  const className = `size-3 shrink-0 ${toneClass[tabTone(status)].icon}`;
-  if (tab.kind === "issue") return state === "closed" ? <CircleX className={className} aria-hidden /> : <CircleDot className={className} aria-hidden />;
-  if (state === "merged") return <GitMerge className={className} aria-hidden />;
-  if (state === "closed") return <GitPullRequestClosed className={className} aria-hidden />;
-  return status?.isDraft ? <GitPullRequestDraft className={className} aria-hidden /> : <GitPullRequest className={className} aria-hidden />;
+  return <TabStatusIcon kind={tab.kind} status={status} />;
 }
 
 function tabLabel(tab: GitHubTab): string {
