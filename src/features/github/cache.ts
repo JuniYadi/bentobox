@@ -64,3 +64,5 @@ export const githubCache = new GitHubCache();
 export const githubListKey = (project: string, kind: string, state: string, assigned: boolean, query: string): GitHubCacheKey => [project, "list", kind, state, assigned, query];
 /** @adr ADR-0068.D4 */
 export const githubItemKey = (project: string, kind: string, number: number): GitHubCacheKey => [project, "item", kind, number];
+/** @adr ADR-0072.D2 */
+export const githubDiffKey = (project: string, number: number): GitHubCacheKey => [project, "diff", number];
