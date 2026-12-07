@@ -40,3 +40,11 @@ Each element is adopted only if it can be adapted to our event and plan types wi
 Agent UI shares one visual grammar with chat. Tests in `SubAgentCard.behavior.test.tsx`, `AgentDetailView.dom.test.tsx`, `AgentRightPanel.dom.test.tsx` and `PlanCard.behavior.test.tsx` must keep proving the same behaviors (Stop only while running, cancelled is not grey, queued tasks can be stopped, recent agents persist until dismissed) against the new markup.
 
 Registry finding: only Message, Bubble, Marker, Message Scroller, Attachment, Code Block, Questionnaire and Trace are installable (see ADR-0057). Prompt Input, Model Selector, Subagent, Queue, Chain of Thought, Confirmation, Context, Checkpoint, File Tree, Terminal and Test Results are recipes: build them locally from the installed primitives and existing `src/components/ui` components, and keep any that do not fit as they are.
+
+## Implementation status (corrected by ADR-0070.D6, 2026-12-07)
+
+Built: Subagent (header only, no collapsible content; rebuilt by ADR-0070.D4), Confirmation, Code Block for diffs (`diff-block.tsx`), File Tree (Files tab).
+
+Not built, deferred to later ADRs: Queue (the rail and plan list use plain rows), Chain of Thought (the agent timeline is hand-built), Context, Checkpoint, Terminal, Test Results. Questionnaire is installed in `src/components/ui/questionnaire.tsx` but nothing uses it.
+
+Until those exist, this ADR's "code present" status for D1 and D2 only applies to the items listed as built.

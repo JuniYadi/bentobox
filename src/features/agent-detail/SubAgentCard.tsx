@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "../session/types";
-import { Subagent, SubagentActions, SubagentHeader } from "../../components/agents/subagent";
+import { Subagent, SubagentActions, SubagentHeader, SubagentContent } from "../../components/agents/subagent";
 import { Button } from "../../components/ui/button";
 import { progressElapsed, taskEvents } from "./timeline";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
@@ -39,6 +39,10 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
   }, [task.status]);
   const allEvents = events ?? [];
   const relevant = taskEvents(allEvents, task);
+  // @adr ADR-0070.D1
+  const promptEvent = relevant.filter((event) => event.kind === "user_message" && !(event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true)).sort((a, b) => a.id - b.id)[0];
+  const promptPayload = promptEvent?.payload as Record<string, unknown> | null | undefined;
+  const prompt = typeof promptPayload?.text === "string" ? promptPayload.text : null;
   const elapsed = progressElapsed(allEvents, task, Date.now());
 
   let planProgress: { done: number; total: number } | null = null;
@@ -72,7 +76,7 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
   }
 
   return (
-    <Subagent role="button" tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }} className="cursor-pointer">
+    <Subagent>
       <SubagentHeader title={task.title} team={task.team} harness={task.harness} status={task.status} elapsed={elapsed} />
 
       {planProgress && (
@@ -89,6 +93,19 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
         </div>
       )}
 
+      <SubagentContent>
+      {prompt && <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">Prompt</summary><pre className="mt-1 whitespace-pre-wrap font-sans">{prompt}</pre></details>}
+      {relevant.filter((event) => event.kind === "tool_call" || event.kind === "agent_message").map((event) => {
+        const data = event.payload as Record<string, unknown> | null;
+        const text = event.kind === "tool_call" ? String(data?.tool ?? data?.name ?? "Tool") : typeof data?.text === "string" ? data.text : "";
+        return text ? <div key={event.id} className={event.kind === "tool_call" ? "text-xs text-muted-foreground" : "whitespace-pre-wrap text-xs"}>{text}</div> : null;
+      })}
+      {allEvents.filter((event) => event.kind === "subagent_result" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.plan_task_id === task.id).map((event) => {
+        const data = event.payload as Record<string, unknown>;
+        const result = typeof data.reply === "string" ? data.reply : typeof data.error === "string" ? data.error : null;
+        return result ? <div key={event.id} className="whitespace-pre-wrap text-xs"><span className="font-medium">Result: </span>{result}</div> : null;
+      })}
+      </SubagentContent>
       <SubagentActions>
         <div className="flex items-center gap-1.5">
           {task.status === "running" && onStop && (

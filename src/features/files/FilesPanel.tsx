@@ -40,13 +40,16 @@ function formatSize(bytes: number) { return bytes < 1024 ? `${bytes} B` : bytes 
 
 function PreviewCode({ content, name }: { content: string; name: string }) {
   const extension = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "text";
-  const lines = useHighlightedCode(content, extension);
+  const { lines, notice } = useHighlightedCode(content, extension);
   return (
+    <>
+    {notice && <p className="text-xs text-muted-foreground" role="status">{notice}</p>}
     <CodeBlock size="sm" className="rounded-md">
       <CodeBlockContent lineNumbers className="py-1.5 text-xs">
         {lines.map((line, index) => <CodeBlockLine key={index}>{line || " "}</CodeBlockLine>)}
       </CodeBlockContent>
     </CodeBlock>
+    </>
   );
 }
 

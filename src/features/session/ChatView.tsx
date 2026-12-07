@@ -1,3 +1,5 @@
+import { ScrollRail } from "../../components/ui/scroll-rail";
+import { CollapsibleContent } from "../../components/ui/collapsible-content";
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, Copy, Check, GitFork, MoreHorizontal, Paperclip } from "lucide-react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -450,36 +452,16 @@ export function Chat({
     return !planTaskIds.has(data.plan_task_id) && !data.plan_task_id.startsWith("sub-") && typeof data.parent_tool_call_id !== "string" && data.synthetic !== true;
   });
   const compactions = sessionCompactions(events ?? [], new Set(tasks.map((item) => item.id)));
-  const promptText = (event: DbEvent) => event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text.trim() : "";
-  const primaryMessages = parts.flatMap(({ chatItems: items }) => items.filter((event) => event.kind === "user_message"));
-  const seenPrompts = new Map<number | null, Set<string>>();
-  const subAgentPrompts = subAgents.flatMap((sub) => {
-    const first = partitionChatTimeline(events ?? [], sub).chatItems.filter((event) => event.kind === "user_message").sort((a, b) => a.id - b.id)[0];
-    return first ? [{ task: sub, event: first }] : [];
-  }).sort((a, b) => a.event.id - b.event.id);
-  const subPrompts = subAgentPrompts.filter(({ event }) => {
-    const text = promptText(event);
-    if (!text) return false;
-    const preceding = primaryMessages.reduce<DbEvent | null>((nearest, primary) => primary.id < event.id && (!nearest || primary.id > nearest.id) ? primary : nearest, null);
-    if (preceding && promptText(preceding) === text) return false;
-    const key = preceding?.id ?? null;
-    const seen = seenPrompts.get(key) ?? new Set<string>();
-    if (seen.has(text)) return false;
-    seen.add(text);
-    seenPrompts.set(key, seen);
-    return true;
-  });
+  // @adr ADR-0070.D1: sub-agent prompts belong on their cards.
   const chatItems = [
     ...parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))),
-    ...subPrompts,
     ...(tasks[0] ? (events ?? []).filter((event) => (event.kind === "subagent_result" || event.kind === "subagent_event") && !(event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true)).map((event) => ({ task: tasks[0], event })) : []),
   ].sort((a, b) => a.event.id - b.event.id);
   const timeline = [
     ...chatItems.filter(({ event }) => event.kind !== "permission_request").map((item) => ({ kind: "chat" as const, id: item.event.id, ...item })),
     ...(plan?.tasks_started ? cards.map((item) => {
       const first = taskEvents(events ?? [], item).reduce((id, event) => event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true ? id : Math.min(id, event.id), Infinity);
-      const prompt = subAgentPrompts.find((entry) => entry.task.id === item.id);
-      return { kind: "card" as const, id: prompt ? Math.max(first, prompt.event.id) : first, task: item };
+      return { kind: "card" as const, id: first, task: item };
     }) : []),
     ...compactions.map((compaction) => ({ kind: "compaction" as const, id: compaction.id, compaction })),
   ].sort((a, b) => a.id - b.id || (a.kind === b.kind ? 0 : a.kind === "chat" ? -1 : 1));
@@ -686,15 +668,15 @@ export function Chat({
           {eventsError && <p role="alert">{eventsError}</p>}
           {eventsTruncated && <p role="status">Showing the first 5,000 events</p>}
           {events === null && !eventsError && <div aria-busy="true" aria-label="Loading chat" className="space-y-4"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div>}
-          {earlierMessages.length > 0 && <div data-chat-role="earlier" className="flex flex-col gap-5">
+          {earlierMessages.length > 0 && <>
             {earlierMessages.map((event) => {
               const text = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text : "";
-              return event.kind === "user_message"
-                ? <Message key={event.id} align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent><Markdown source={text} /></BubbleContent></Bubble></MessageContent></Message>
-                : <Message key={event.id} data-chat-role="assistant" className="text-foreground"><MessageContent><Markdown source={text} /></MessageContent></Message>;
+              return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor={event.kind === "user_message"}>{event.kind === "user_message"
+                ? <Message align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent><CollapsibleContent id={`earlier-${event.id}`} lines={25}><Markdown source={text} /></CollapsibleContent></BubbleContent></Bubble></MessageContent></Message>
+                : <Message data-chat-role="assistant" className="text-foreground"><MessageContent><CollapsibleContent id={`earlier-${event.id}`}><Markdown source={text} /></CollapsibleContent></MessageContent></Message>}</MessageScrollerItem>;
             })}
             {timeline.length > 0 && <Marker variant="separator" role="separator" className="text-meta"><MarkerContent>Continued in a new run</MarkerContent></Marker>}
-          </div>}
+          </>}
           {timeline.map((entry) => { const node = (() => {
             if (entry.kind === "compaction") {
               const { compaction } = entry;
@@ -737,7 +719,7 @@ export function Chat({
                   <Message align="end"><MessageContent>
                     <Bubble variant="secondary" align="end" data-chat-role="user" data-pending={isPending ? "true" : undefined} className={isPending ? "*:data-[slot=bubble-content]:bg-surface-elevated/70 opacity-80" : "*:data-[slot=bubble-content]:bg-surface-elevated"}>
                       <BubbleContent>
-                        <Markdown source={routed.text} />
+                        <CollapsibleContent id={`user-${event.id}`} lines={25}><Markdown source={routed.text} /></CollapsibleContent>
                         {routed.targets.length > 0 && <div className="mt-1 text-meta text-muted-foreground">Routed to {routed.targets.join(", ")}</div>}
                       </BubbleContent>
                     </Bubble>
@@ -751,7 +733,7 @@ export function Chat({
               return (
                 <Fragment key={event.id}>
                   <Message data-chat-role="assistant" className="group text-foreground"><MessageContent>
-                    <Markdown source={text} />
+                    <CollapsibleContent id={`reply-${event.id}`} streaming={turnTask.status === "running" && event.id === Math.max(...chatItems.filter((item) => item.task.id === turnTask.id && (item.event.kind === "agent_message" || item.event.kind === "user_message")).map((item) => item.event.id))}><Markdown source={text} /></CollapsibleContent>
                     {text.trim() && <div className={`mt-1 flex items-center gap-1 text-meta text-muted-foreground transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${copyResult?.id === event.id && !copyResult.ok ? "opacity-100" : "opacity-0"}`}>
                       <button type="button" aria-label={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} title={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} className="inline-flex items-center gap-1 rounded border px-1.5 hover:bg-surface-elevated" onClick={async () => { const ok = await copyText(text); setCopyResult({ id: event.id, ok }); }}>{copyResult?.id === event.id && copyResult.ok ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}{copyResult?.id === event.id ? (copyResult.ok ? "Copied" : "Copy unavailable") : "Copy"}</button>
                     </div>}
@@ -767,7 +749,7 @@ export function Chat({
           })();
             if (!node) return null;
             const itemKey = entry.kind === "compaction" ? `compaction-${entry.compaction.id}` : entry.kind === "card" ? `card-${entry.task.id}` : String(entry.event.id);
-            return <MessageScrollerItem key={itemKey} messageId={entry.kind === "chat" ? `msg-${itemKey}` : itemKey} className="flex flex-col gap-5">{node}</MessageScrollerItem>;
+            return <MessageScrollerItem key={itemKey} messageId={entry.kind === "chat" ? `msg-${itemKey}` : itemKey} scrollAnchor={entry.kind === "chat" && entry.event.kind === "user_message"} className="flex flex-col gap-5">{node}</MessageScrollerItem>;
           })}
           {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
@@ -796,6 +778,8 @@ export function Chat({
         <AnswerAnchor answerId={answerIds.length ? Math.max(...answerIds) : null} resetKey={session?.id ?? null} />
       </MessageScrollerContent>
     </MessageScrollerViewport>
+    <ScrollRail turns={[...earlierMessages.filter((event) => event.kind === "user_message").map((event) => `earlier-${event.id}`), ...timeline.filter((entry) => entry.kind === "chat" && entry.event.kind === "user_message").map((entry) => `msg-${entry.id}`)]} />
+    <MessageScrollerButton direction="start" variant="outline" size="sm" className="top-auto bottom-3 -ml-28 rounded-full px-3 text-xs">↑ Jump to top</MessageScrollerButton>
     <MessageScrollerButton id="jump" data-feature="CHAT2-7" variant="outline" size="sm" className="bottom-3 rounded-full px-3 text-xs"><span aria-hidden="true">↓</span> Jump to latest</MessageScrollerButton>
     </MessageScroller>
     </MessageScrollerProvider>

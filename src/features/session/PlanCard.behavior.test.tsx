@@ -94,7 +94,7 @@ test("[ADR-0028.D1] plan shows orchestrator identity and estimates for the edite
   await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Remove task"]')!.click(); });
   expect(container.textContent).toContain("1,300");
   expect(container.textContent).not.toContain("2,500");
-  await act(async () => { container.querySelector<HTMLButtonElement>("#add-task")!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>("[id=add-task]")!.click(); });
   expect(container.textContent).toContain("est. unknown tokens");
 });
 

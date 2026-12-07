@@ -298,3 +298,35 @@ describe("[ADR-0017.D2] steering a running agent from its detail view", () => {
     await view.unmount();
   });
 });
+
+describe("[ADR-0070.D3] agent view scroll navigation", () => {
+  test("[ADR-0070.D3] jump to top and jump to latest move the agent conversation", async () => {
+    const events: DbEvent[] = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, session_id: 7, task_id: null, kind: i % 2 === 0 ? "user_message" : "agent_message", payload: { plan_task_id: "task-header", text: `message ${i}` }, created_at: "2026-12-01" }));
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 0, width: 0, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const viewport = this.closest<HTMLElement>('[aria-label="Agent conversation"]') ?? (this.getAttribute("aria-label") === "Agent conversation" ? this : null);
+      if (this.getAttribute("aria-label") === "Agent conversation") return rect(0, 200);
+      if (this.dataset.messageId && viewport) return rect([...this.parentElement!.children].indexOf(this) * 300 - viewport.scrollTop, 300);
+      return original.call(this);
+    };
+    try {
+    const view = await mount("running", events);
+    const viewport = view.container.querySelector<HTMLElement>('[aria-label="Agent conversation"]')!;
+    expect(viewport).not.toBeNull();
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 2000 });
+    await act(async () => { viewport.scrollTop = 800; viewport.dispatchEvent(new Event("scroll")); await new Promise((resolve) => setTimeout(resolve, 40)); });
+    const top = view.byText(view.container, "↑ Jump to top");
+    const latest = view.byText(view.container, "↓ Jump to latest");
+    expect(top).toBeDefined();
+    expect(latest).toBeDefined();
+    await act(async () => { top.click(); await new Promise((resolve) => setTimeout(resolve, 40)); });
+    expect(viewport.scrollTop).toBe(0);
+    await act(async () => { latest.click(); await new Promise((resolve) => setTimeout(resolve, 40)); });
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+    expect(view.container.querySelector('nav[aria-label="Conversation turns"]')!.querySelectorAll("button")).toHaveLength(3);
+    await view.unmount();
+    } finally { HTMLElement.prototype.getBoundingClientRect = original; }
+  });
+});

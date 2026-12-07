@@ -42,7 +42,7 @@ function MessageScrollerViewport({
     <MessageScrollerPrimitive.Viewport
       data-slot="message-scroller-viewport"
       className={cn(
-        "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-thin scrollbar-gutter-stable overflow-y-auto overscroll-contain contain-content data-autoscrolling:scrollbar-thumb-transparent data-autoscrolling:scrollbar-track-transparent data-pending-scroll:invisible",
+        "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-gutter-stable overflow-y-auto overscroll-contain contain-content data-autoscrolling:scrollbar-thumb-transparent data-autoscrolling:scrollbar-track-transparent data-pending-scroll:invisible",
         className
       )}
       {...props}
@@ -68,10 +68,19 @@ function MessageScrollerItem({
   scrollAnchor = false,
   ...props
 }: React.ComponentProps<typeof MessageScrollerPrimitive.Item>) {
+  // @adr ADR-0070.D3: register the anchor after insertion so a new turn does
+  // not pull a reader away from an older position. Bottom following still
+  // uses the scroller's normal auto-scroll behavior.
+  const [anchorReady, setAnchorReady] = React.useState(false)
+  React.useEffect(() => {
+    if (!scrollAnchor) { setAnchorReady(false); return }
+    const frame = requestAnimationFrame(() => setAnchorReady(true))
+    return () => cancelAnimationFrame(frame)
+  }, [scrollAnchor])
   return (
     <MessageScrollerPrimitive.Item
       data-slot="message-scroller-item"
-      scrollAnchor={scrollAnchor}
+      scrollAnchor={scrollAnchor && anchorReady}
       className={cn(
         "min-w-0 shrink-0 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]",
         className
