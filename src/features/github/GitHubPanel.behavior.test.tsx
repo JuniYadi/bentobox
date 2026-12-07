@@ -542,6 +542,14 @@ describe("GitHub panel behavior", () => {
     await click(tab("GitHub"));
     expect(button("Merged PR").querySelector(".bg-merged")).not.toBeNull();
   });
+  test("[ADR-0027.D4] unified right-panel PR tabs are tinted by GitHub state", async () => {
+    detailRequest = async () => ({ ...detail, number: 101, state: "MERGED" });
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); await flush(); });
+    await act(async () => { await routeGitHubLink("https://github.com/a/b/pull/101"); await flush(); });
+    const wrapper = tab("PR #101").parentElement!;
+    expect(wrapper.getAttribute("data-tone")).toBe("merged");
+    expect(wrapper.className).toContain("bg-merged");
+  });
   test("[ADR-0041.D1] closing the last tab shows the empty state and + reopens one list tab", async () => {
     await render();
     await click(container.querySelector('button[aria-label="Close GitHub"]')!);
