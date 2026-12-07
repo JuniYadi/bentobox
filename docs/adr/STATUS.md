@@ -217,7 +217,7 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0071.D1 | Debug builds open bentobox-dev.sqlite and release builds open bentobox.sqlite, both in the app data dir | accepted, code and test present | - | `src-tauri/src/db/mod.rs` | `src-tauri/src/db/db_test.rs` |
 | ADR-0071.D2 | BENTOBOX_DB_PATH overrides the database path in any build; empty values are ignored | accepted, code and test present | - | `src-tauri/src/db/mod.rs` | `src-tauri/src/db/db_test.rs` |
 | ADR-0071.D3 | The database path is not an in-app setting because settings live inside the database | accepted, code present, no test | - | `src-tauri/src/db/mod.rs` | - |
-| ADR-0072.D1 | PR and issue detail cards are tinted by meaning so they are told apart | proposed | - | - | - |
-| ADR-0072.D2 | Each changed file in a pull request expands to show its diff | proposed | - | - | - |
-| ADR-0072.D3 | One action split button replaces the Actions card and sits in a pinned footer | proposed | - | - | - |
-| ADR-0072.D4 | Right-panel PR and issue tabs are tinted by GitHub state | proposed | - | - | - |
+| ADR-0072.D1 | PR and issue detail cards are tinted by meaning so they are told apart | accepted, no code yet | - | - | - |
+| ADR-0072.D2 | Each changed file in a pull request expands to show its diff | accepted, no code yet | - | - | - |
+| ADR-0072.D3 | One action split button replaces the Actions card and sits in a pinned footer | accepted, no code yet | - | - | - |
+| ADR-0072.D4 | Right-panel PR and issue tabs are tinted by GitHub state | accepted, no code yet | - | - | - |
