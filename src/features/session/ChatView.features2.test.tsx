@@ -862,7 +862,7 @@ test("[ADR-0066.D4] [ADR-0049.D3] [ADR-0066.D2] context ring always shows and Au
     await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [{ ...timelineMain, status: "review" }] }} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onCompact={(id) => compacted.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
   };
   await render([timelineMessage(1, "Go")]);
-  expect(container.querySelector('[data-feature="CHAT-CONTEXT"]')?.getAttribute("title")).toBe("Context usage not reported yet");
+  expect(container.querySelector('[data-feature="CHAT-CONTEXT"]')?.textContent).toBe("Context usage not reported yet");
   await act(async () => root?.unmount()); root = undefined; container.remove();
   await render([timelineMessage(1, "Go"), sessionEvent(2, "acp_usage_snapshot", { plan_task_id: "t1", used: 12_400, size: 200_000 })]);
   expect(container.querySelector('[data-feature="CHAT-CONTEXT"]')?.textContent).toBe("Context 12k / 200k");

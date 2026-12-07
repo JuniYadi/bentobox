@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { AlertCircleIcon, CheckIcon, Loader2Icon } from "lucide-react";
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
-import { failuresFirst, truncateOutput, windowRows, type ActivityRow } from "./tools";
+import { Terminal } from "@/components/chat/terminal";
+import { failuresFirst, isShellTool, truncateOutput, windowRows, type ActivityRow } from "./tools";
 
 /** @adr ADR-0057.D1 */
 export interface ToolActivityProps {
@@ -33,6 +34,12 @@ function RowHead({ row }: { row: ActivityRow }) {
 function RowDetail({ row }: { row: ActivityRow }) {
   const [full, setFull] = useState(false);
   const output = row.output ? truncateOutput(row.output) : null;
+  if (isShellTool(row.tool)) return (
+    <div data-activity-detail className="space-y-1 font-mono text-meta">
+      <Terminal outputProps={{ "data-activity-output": "" } as ComponentProps<"pre">} command={row.target?.trim() || row.label} output={output ? (full ? row.output ?? "" : output.shown + (output.truncated ? "…" : "")) : ""} running={row.status === "running"} copyText={async (text) => { try { await navigator.clipboard.writeText(row.output ?? text); return true; } catch { return false; } }} />
+      {output?.truncated && <button type="button" data-activity-more className="underline hover:text-foreground" onClick={() => setFull(!full)}>{full ? "Show less" : "Show more"}</button>}
+    </div>
+  );
   return (
     <div data-activity-detail className="space-y-1 font-mono text-meta">
       {row.target && <pre className="whitespace-pre-wrap break-all">{row.target}</pre>}
