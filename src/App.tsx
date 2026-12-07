@@ -1329,17 +1329,17 @@ export function TopBar({
   const [settingsOpen, setSettingsOpen] = useState(false);
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-      <div className="flex min-w-0 items-center gap-2 text-sm">
-        <span className="truncate text-muted-foreground">{project?.name ?? "Projects"}</span>
+      <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+        <span className="max-w-[30%] shrink-0 truncate text-muted-foreground">{project?.name ?? "Projects"}</span>
         {session && (
           <>
-            <ChevronRight className="size-3.5 text-muted-foreground" />
-            <span className="truncate">{session.title}</span>
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate" title={session.title}>{session.title}</span>
           </>
         )}
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         {onUpdateClick && <Button variant="outline" size="sm" onClick={onUpdateClick}>Update available</Button>}
         {/* Top-bar worktree popover (WT-2) */}
         <WorktreePopover
