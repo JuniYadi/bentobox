@@ -394,7 +394,7 @@ Spec: [`docs/design/plan-and-worktree.md`](design/plan-and-worktree.md)
 | WT-4 | Merge worktree into main | ADR-0038.D2 | none yet: needs merge_worktree backend command in src-tauri/src/workspace/mod.rs |
 | WT-5 | Open worktree in editor | ADR-0038.D2 | none yet: needs open_worktree_in_editor in src-tauri/src/workspace/mod.rs |
 | WT-6 | Discard worktree | ADR-0038.D2 | remove_worktree (src/features/workspace/api.ts) |
-| WT-7 | Project default settings | ADR-0038.D3 | none yet: needs project_settings_get/set in src-tauri/src/settings/mod.rs and src/features/settings/api.ts |
+| WT-7 | Project default settings, incl. worktree Source branch and dirty-checkout warning | ADR-0038.D3, ADR-0065.D1, ADR-0065.D2 | none yet: needs project_settings_get/set in src-tauri/src/settings/mod.rs and src/features/settings/api.ts |
 | WT-8 | Plan task editing | ADR-0038.D4 | session_propose_plan (src/features/session/api.ts) |
 | WT-9 | Plan revision request | ADR-0038.D4 | session_revise_plan (src/features/session/api.ts) |
 | WT-10 | Plan approval and build execution | ADR-0038.D4 | session_approve_plan (src/features/session/api.ts) |

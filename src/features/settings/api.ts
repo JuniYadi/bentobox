@@ -25,6 +25,8 @@ export interface ProjectSettings {
   effort: string | null;
   team: string | null;
   worktree: boolean;
+  /** Branch new task worktrees start from; null means origin/main. @adr ADR-0065.D1 */
+  source_branch?: string | null;
 }
 
 /** @adr ADR-0038.D3 */

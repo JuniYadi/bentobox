@@ -1238,7 +1238,11 @@ impl Runner {
             }
             existing.clone()
         } else if task.worktree && git {
-            let base = workspace::resolve_commit(&root, task.base_branch.as_deref().unwrap_or("HEAD"))?;
+            // ADR-0065.D1: an explicit task base wins; otherwise the project's Source branch (default origin/main) after a best-effort fetch.
+            let base = match task.base_branch.as_deref() {
+                Some(explicit) => workspace::resolve_commit(&root, explicit)?,
+                None => workspace::source::resolve_source(&root, self.store.session_source_branch(session_id)?.as_deref(), true)?.commit,
+            };
             let (base_dir, limit, projects) = self.store.worktree_config()?;
             let claim = self.store.worktree_claim(session_id, control.revision, &task.id, true)?.ok_or("worktree claim unavailable")?;
             let created = workspace::create_claimed(&root, &task.id, &base, base_dir.as_deref(), limit, &projects, &claim)?.ok_or("worktree creation disabled")?;

@@ -308,6 +308,9 @@ pub struct ProjectSettings {
     pub effort: Option<String>,
     pub team: Option<String>,
     pub worktree: bool,
+    /// Branch new task worktrees start from; `None` means origin/main. @adr ADR-0065.D1
+    #[serde(default)]
+    pub source_branch: Option<String>,
 }
 
 impl Store {
@@ -315,7 +318,20 @@ impl Store {
         let conn = self.connection()?;
         let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)", [project_id], |row| row.get(0)).map_err(|e| e.to_string())?;
         if !exists { return Err("project not found".into()); }
-        conn.query_row("SELECT harness, model, effort, team, worktree FROM project_settings WHERE project_id = ?1", [project_id], |row| Ok(ProjectSettings { harness: row.get(0)?, model: row.get(1)?, effort: row.get(2)?, team: row.get(3)?, worktree: row.get(4)? })).optional().map_err(|e| e.to_string())
+        conn.query_row("SELECT harness, model, effort, team, worktree, source_branch FROM project_settings WHERE project_id = ?1", [project_id], |row| Ok(ProjectSettings { harness: row.get(0)?, model: row.get(1)?, effort: row.get(2)?, team: row.get(3)?, worktree: row.get(4)?, source_branch: row.get(5)? })).optional().map_err(|e| e.to_string())
+    }
+
+    /// The project's configured worktree Source branch, if any.
+    /// @adr ADR-0065.D1
+    pub(crate) fn project_source_branch(&self, project_id: i64) -> Result<Option<String>, String> {
+        Ok(self.project_settings_get(project_id)?.and_then(|settings| settings.source_branch))
+    }
+
+    /// The Source branch configured for the project that owns a session.
+    /// @adr ADR-0065.D1
+    pub(crate) fn session_source_branch(&self, session_id: i64) -> Result<Option<String>, String> {
+        let project: Option<i64> = self.connection()?.query_row("SELECT project_id FROM sessions WHERE id = ?1", [session_id], |row| row.get(0)).optional().map_err(|e| e.to_string())?.flatten();
+        match project { Some(id) => self.project_source_branch(id), None => Ok(None) }
     }
 
     fn project_settings_set(&self, project_id: i64, settings: &ProjectSettings) -> Result<(), String> {
@@ -335,7 +351,9 @@ impl Store {
             let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM teams WHERE id = ?1)", [team], |row| row.get(0)).map_err(|e| e.to_string())?;
             if !exists { return Err(format!("unknown team: {team}")); }
         }
-        conn.execute("INSERT INTO project_settings (project_id, harness, model, effort, team, worktree) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(project_id) DO UPDATE SET harness=excluded.harness, model=excluded.model, effort=excluded.effort, team=excluded.team, worktree=excluded.worktree", params![project_id, settings.harness, settings.model, settings.effort, settings.team, settings.worktree]).map_err(|e| e.to_string())?;
+        let source_branch = settings.source_branch.as_deref().map(str::trim).filter(|value| !value.is_empty());
+        if let Some(branch) = source_branch { crate::workspace::validate_source_branch(branch)?; }
+        conn.execute("INSERT INTO project_settings (project_id, harness, model, effort, team, worktree, source_branch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(project_id) DO UPDATE SET harness=excluded.harness, model=excluded.model, effort=excluded.effort, team=excluded.team, worktree=excluded.worktree, source_branch=excluded.source_branch", params![project_id, settings.harness, settings.model, settings.effort, settings.team, settings.worktree, source_branch]).map_err(|e| e.to_string())?;
         Ok(())
     }
 }

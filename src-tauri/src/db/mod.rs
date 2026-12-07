@@ -15,7 +15,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 17;
+const LATEST_SCHEMA_VERSION: i64 = 18;
 
 #[derive(Clone)]
 pub struct Store(std::sync::Arc<Mutex<Connection>>);
@@ -218,6 +218,13 @@ impl Store {
                 start_commit TEXT NOT NULL,
                 PRIMARY KEY(session_id, incarnation, revision, task_id)
             ); PRAGMA user_version = 17;").map_err(|e| e.to_string())?;
+        }
+        if version < 18 {
+            // Databases that skipped v11 have no table yet; create it with the column.
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS project_settings (project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, harness TEXT, model TEXT, effort TEXT, team TEXT, worktree INTEGER NOT NULL DEFAULT 0);").map_err(|e| e.to_string())?;
+            let has_column: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_settings') WHERE name = 'source_branch')", [], |row| row.get(0)).map_err(|e| e.to_string())?;
+            if !has_column { tx.execute_batch("ALTER TABLE project_settings ADD COLUMN source_branch TEXT;").map_err(|e| e.to_string())?; }
+            tx.execute_batch("PRAGMA user_version = 18;").map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))

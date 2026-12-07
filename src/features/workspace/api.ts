@@ -155,3 +155,17 @@ export function worktreeAdoptionCandidates(sessionId: number, baseBranch: string
 export function adoptWorktree(candidate: AdoptionCandidate): Promise<void> {
   return invoke("adopt_worktree", { candidate, affirmed: true });
 }
+
+/** @adr ADR-0065.D1 */
+export interface SourceBase {
+  reference: string;
+  commit: string;
+  fetched: boolean;
+  dirtyFiles: number;
+  warning: string | null;
+}
+
+/** @adr ADR-0065.D1 */
+export function worktreeSourcePreview(projectId: number): Promise<SourceBase> {
+  return invoke<SourceBase>("worktree_source_preview", { projectId });
+}

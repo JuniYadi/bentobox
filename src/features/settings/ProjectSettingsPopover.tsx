@@ -244,6 +244,18 @@ export function ProjectSettingsPopover({
                 <span>Worktree isolation by default</span>
               </label>
 
+              <label className="grid gap-1 text-xs">
+                <span>Source branch</span>
+                <input
+                  aria-label="Source branch"
+                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                  placeholder="origin/main"
+                  value={settings.source_branch ?? ""}
+                  onChange={(e) => updateSetting({ source_branch: e.target.value || null })}
+                />
+                <span className="text-[11px] text-muted-foreground">New worktrees branch from this ref (fetched first). Empty means origin/main.</span>
+              </label>
+
               <p className="text-[11px] text-muted-foreground">Tasks can override these defaults.</p>
               <Button type="button" size="sm" disabled={saving || !projectId} onClick={() => void saveSettings()}>{saving ? "Saving…" : "Save"}</Button>
             </div>

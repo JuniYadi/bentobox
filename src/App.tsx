@@ -43,6 +43,8 @@ import { projectSettingsGet } from "./features/settings/api";
 import { handoffDispatch } from "./features/session/api";
 import type { HandoffSelection } from "./features/handoff/HandoffModal";
 import { UpdateDialog } from "./features/updater/UpdateDialog";
+import { Toaster } from "./components/ui/sonner";
+import { useWorktreeBase } from "./features/workspace/useWorktreeBase";
 import { useBackgroundUpdateCheck } from "./features/updater/useBackgroundUpdateCheck";
 
 
@@ -295,6 +297,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const { confirmBase: confirmWorktreeBase, dialog: worktreeBaseDialog } = useWorktreeBase();
   const [leftCollapsed, setLeftCollapsed] = useState(() => storedBool(storage.leftCollapsed, false));
   const pendingRailFocusProjectId = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -847,6 +850,7 @@ export default function App() {
       if (!decision.harness) throw new Error("No runnable harness is available.");
       const state = sendState({ text: promptText, harness: decision.harness, plan: null });
       if (!state.enabled) throw new Error(state.reason ?? "Cannot start session");
+      if (project.isGit && (defaults?.worktree ?? globalWorktree) && !(await confirmWorktreeBase(project.id))) return;
       const useDraft = Boolean(pendingDraft || draftRef.current?.project.id === project.id);
       const draftSession = pendingDraft ? await pendingDraft : useDraft ? await ensureDraftSession(title) : null;
       if (useDraft && !draftSession) throw new Error("The draft is no longer active.");
@@ -1161,6 +1165,7 @@ export default function App() {
         const mainEntry = routed ? { route: null, decision: resolveSendRoute({ route: null, selectedHarness: activeSession.harness ?? selectedHarness ?? detectedHarnesses.find((item) => item.capabilities.transport.toLowerCase() === "acp" && item.runnable)?.capabilities.harness_id ?? null, sessionTeam: activeSession.team, sessionModel: activeSession.model, teams, runnableHarnesses, unavailableAction }) } : resolved[0];
         if (mainEntry.decision.error !== null) { setRouteError(mainEntry.decision.error); return; }
         const { route, decision } = mainEntry as { route: InlineRoute | null; decision: ResolvedSendRoute };
+        if (worktree && activeProject && !(await confirmWorktreeBase(activeProject.id))) return;
         if (routed) await runnerAllowSubagentTargets(activeSession.id, parsed.routes.map(routeTarget), messageText);
         const tasks = buildOneTaskPlan(routed ? `${messageText}${routingNote(parsed.routes)}` : messageText, decision.harness, worktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(route?.kind === "harness" && decision.pinned ? { effort: route.effort } : {}) });
         await startDirectRun(activeSession.id, tasks);
@@ -1252,6 +1257,8 @@ export default function App() {
           <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
         </SidebarProvider>
         <StatusBar selectedSessionId={activeSessionId} />
+        {worktreeBaseDialog}
+        <Toaster />
         <UpdateDialog update={updates.available} open={updates.dialogOpen} installing={updates.installing} progress={updates.progress} error={updates.installError} onInstall={() => void updates.install()} onLater={updates.later} onSkip={updates.skip} />
         <AlertDialog open={stopCandidate !== null} onOpenChange={(open) => { if (!open && !stoppingRef.current) setStopCandidate(null); }}>
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{stopCandidate && stopCandidate.taskIds.length > 1 ? `Stop ${stopCandidate.taskIds.length} agents?` : "Stop this agent?"}</AlertDialogTitle><AlertDialogDescription>{stopCandidate && stopCandidate.taskIds.length > 1 ? "The current runs will stop. Completed work remains saved." : "The current run will stop. Completed work remains saved."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={stoppingTaskId !== null}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={stoppingTaskId !== null} onClick={() => void confirmStopChatTask()}>{stopCandidate && stopCandidate.taskIds.length > 1 ? "Stop agents" : "Stop agent"}</Button></AlertDialogFooter></AlertDialogContent>
