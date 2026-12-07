@@ -18,6 +18,7 @@ export interface FileTreeProps {
   selected: string | null;
   onToggle: (path: string) => void;
   onSelect: (path: string) => void;
+  onOpen?: (path: string) => void;
   /** Right-click actions for a row; no menu is attached when absent or empty. @adr ADR-0067.D1 */
   rowActions?: (path: string, kind: FileTreeEntry["kind"]) => FileTreeAction[];
   className?: string;
@@ -50,7 +51,9 @@ function flatten(entries: FileTreeProps["entries"], expanded: ReadonlySet<string
  * @adr ADR-0060.D1
  * @adr ADR-0067.D1
  */
-export function FileTree({ entries, expanded, selected, onToggle, onSelect, rowActions, className }: FileTreeProps) {
+export function FileTree({ entries, expanded, selected, onToggle, onSelect, onOpen, rowActions, className }: FileTreeProps) {
+  const clickTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => () => { if (clickTimer.current) clearTimeout(clickTimer.current); }, []);
   const rows = flatten(entries, expanded);
   const [focused, setFocused] = React.useState<string | null>(null);
   const refs = React.useRef(new Map<string, HTMLDivElement>());
@@ -100,7 +103,8 @@ export function FileTree({ entries, expanded, selected, onToggle, onSelect, rowA
               INDENT[Math.min(row.depth, INDENT.length - 1)],
             )}
             onFocus={() => setFocused(row.path)}
-            onClick={() => { if (isDir) onToggle(row.path); else onSelect(row.path); }}
+            onClick={() => { if (isDir) onToggle(row.path); else if (!onOpen) onSelect(row.path); else { if (clickTimer.current) clearTimeout(clickTimer.current); clickTimer.current = setTimeout(() => { clickTimer.current = null; onSelect(row.path); }, 250); } }}
+            onDoubleClick={() => { if (!isDir && onOpen) { if (clickTimer.current) clearTimeout(clickTimer.current); clickTimer.current = null; onOpen(row.path); } }}
             onKeyDown={(event) => onKeyDown(event, row, index)}
           >
             <span className="grid size-4 shrink-0 place-items-center text-muted-foreground">

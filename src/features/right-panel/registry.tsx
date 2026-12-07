@@ -1,0 +1,14 @@
+import { CircleDot, File, FolderTree, GitBranch, GitPullRequest } from "lucide-react";
+import type { TabType } from "./TabStrip";
+import type { RightPanelTab } from "./tabs";
+
+/** @adr ADR-0068.D1 */
+export function createTabRegistry(render: (tab: RightPanelTab) => React.ReactNode): Record<RightPanelTab["type"], TabType> {
+  return {
+    "github-list": { type: "github-list", icon: <GitBranch className="size-3" />, title: () => "GitHub", render, singleton: true },
+    issue: { type: "issue", icon: <CircleDot className="size-3" />, title: (tab) => tab.type === "issue" ? `#${tab.params.number}` : "Issue", render },
+    pr: { type: "pr", icon: <GitPullRequest className="size-3" />, title: (tab) => tab.type === "pr" ? `PR #${tab.params.number}` : "Pull request", render },
+    files: { type: "files", icon: <FolderTree className="size-3" />, title: () => "Files", render, singleton: true },
+    file: { type: "file", icon: <File className="size-3" />, title: (tab) => tab.type === "file" ? tab.params.path.split("/").pop() ?? tab.params.path : "File", render },
+  };
+}

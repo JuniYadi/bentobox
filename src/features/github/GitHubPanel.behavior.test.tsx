@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -10,6 +10,7 @@ const { createRoot } = await import("react-dom/client");
 const { GitHubPanel } = await import("./GitHubPanel");
 const { routeGitHubLink } = await import("./links");
 const { RightPanel } = await import("../../components/layout/RightPanel");
+const { githubCache, githubItemKey, githubListKey } = await import("./cache");
 
 const issue = { number: 42, title: "Example issue", state: "OPEN", url: "https://github.com/a/b/issues/42" };
 const detail = { ...issue, body: "A **description** with [link](https://example.com)", labels: [{ name: "bug" }], comments: [{ body: "Old comment", author: { login: "a" } }, { body: "Latest comment", author: { login: "b" } }] };
@@ -61,11 +62,109 @@ const backToList = () => click(tab("GitHub"));
 async function render(open = true) { await act(async () => { root.render(<GitHubPanel projectPath="/repo" sessionId={1} />); await flush(); }); if (open) await click(container.querySelector('button[aria-label="New GitHub tab"]')!); }
 async function click(element: Element) { await act(async () => { (element as HTMLElement).click(); await flush(); }); }
 function button(text: string) { const result = Array.from(container.querySelectorAll("button")).find((entry) => entry.textContent?.includes(text)); if (!result) throw new Error(`Button not found: ${text}`); return result; }
-beforeEach(() => { mergeCalls = []; mergeRequest = async () => undefined; mergeMethodsRequest = () => ({ mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true }); localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; listCalls = []; settingsRequest = async () => ({}); actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); handler = null; });
+beforeEach(() => { githubCache.clear(); mergeCalls = []; mergeRequest = async () => undefined; mergeMethodsRequest = () => ({ mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true }); localStorage.clear(); opened = []; worktrees = []; removalArgs = undefined; detailArgs = undefined; dirty = false; statusProbes = 0; listCalls = []; settingsRequest = async () => ({}); actionRequest = async () => undefined; list = async () => [issue]; detailRequest = async () => detail; installIpc(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
+afterEach(async () => { jest.useRealTimers(); await act(async () => root.unmount()); container.remove(); handler = null; });
 afterAll(() => { GlobalRegistrator.unregister(); });
 
 describe("GitHub panel behavior", () => {
+  test("[ADR-0068.D5] refresh forces a fresh list, spins and updates its age", async () => {
+    await render();
+    await act(async () => { root.unmount(); root = createRoot(container); });
+    jest.useFakeTimers();
+    await act(async () => { root.render(<GitHubPanel projectPath="/repo" sessionId={1} />); for (let i = 0; i < 12; i++) await Promise.resolve(); });
+    const pending = Promise.withResolvers<unknown>();
+    list = () => pending.promise;
+    const refresh = container.querySelector<HTMLButtonElement>('button[aria-label="Refresh GitHub"]')!;
+    await act(async () => { refresh.click(); for (let i = 0; i < 8; i++) await Promise.resolve(); });
+    expect(listCalls).toHaveLength(2);
+    expect(refresh.getAttribute("aria-busy")).toBe("true");
+    expect(refresh.querySelector(".animate-spin")).not.toBeNull();
+    await act(async () => { pending.resolve([issue]); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(refresh.getAttribute("aria-busy")).toBe("false");
+    await act(async () => { jest.advanceTimersByTime(180_000); });
+    expect(container.textContent).toContain("Updated 3 min ago");
+  });
+  test("[ADR-0068.D5] Command-R forces item refresh while the tab strip is focused", async () => {
+    let count = 0;
+    detailRequest = async () => { count++; return detail; };
+    await render(); await click(button("Example issue"));
+    const event = new KeyboardEvent("keydown", { key: "r", metaKey: true, bubbles: true, cancelable: true });
+    await act(async () => { tab("#42").dispatchEvent(event); await flush(); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(count).toBe(2);
+  });
+  test("[ADR-0068.D5] Retry forces a read even if a fresh cache entry appears after an error", async () => {
+    list = async () => { throw new Error("offline"); };
+    await render();
+    githubCache.set(githubListKey("/repo", "issue", "open", false, ""), [issue]);
+    list = async () => [{ ...issue, title: "Fetched again" }];
+    await click(button("Retry"));
+    expect(listCalls).toHaveLength(2);
+    expect(container.textContent).toContain("Fetched again");
+  });
+  test("[ADR-0068.D4] cached list appears immediately and focus refreshes only when stale", async () => {
+    await render();
+    await act(async () => { root.unmount(); root = createRoot(container); });
+    const pending = Promise.withResolvers<unknown>();
+    list = () => pending.promise;
+    jest.useFakeTimers();
+    await act(async () => { root.render(<GitHubPanel projectPath="/repo" sessionId={1} />); await Promise.resolve(); await Promise.resolve(); });
+    expect(container.textContent).toContain("Example issue");
+    expect(container.querySelector('[aria-label="Loading GitHub items"]')).toBeNull();
+    expect(listCalls).toHaveLength(1);
+    await act(async () => { window.dispatchEvent(new Event("focus")); await Promise.resolve(); });
+    expect(listCalls).toHaveLength(1);
+    await act(async () => { jest.advanceTimersByTime(60_001); window.dispatchEvent(new Event("focus")); await Promise.resolve(); await Promise.resolve(); });
+    expect(listCalls).toHaveLength(2);
+    expect(container.textContent).toContain("Example issue");
+    await act(async () => { pending.resolve([{ ...issue, title: "Updated issue" }]); await Promise.resolve(); await Promise.resolve(); });
+    expect(container.textContent).toContain("Updated issue");
+  });
+  test("[ADR-0068.D4] only an active PR with pending checks polls", async () => {
+    let calls = 0;
+    list = async () => [{ ...issue, title: "Example PR" }];
+    let pendingChecks = true;
+    detailRequest = async () => { calls++; return { ...detail, statusCheckRollup: [{ name: "CI", status: pendingChecks ? "IN_PROGRESS" : "COMPLETED", conclusion: pendingChecks ? undefined : "SUCCESS" }] }; };
+    await render(); await click(button("PRs"));
+    jest.useFakeTimers();
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    await act(async () => { button("Example PR").click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(calls).toBe(1);
+    await act(async () => { jest.advanceTimersByTime(30_000); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls).toBe(2);
+    await act(async () => { (tab("GitHub") as HTMLElement).click(); await Promise.resolve(); });
+    await act(async () => { jest.advanceTimersByTime(30_000); await Promise.resolve(); });
+    expect(calls).toBe(2);
+    pendingChecks = false;
+    await act(async () => { (tab("PR #42") as HTMLElement).click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await act(async () => { jest.advanceTimersByTime(30_000); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(calls).toBe(3);
+    await act(async () => { jest.advanceTimersByTime(60_000); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(calls).toBe(3);
+    delete (document as unknown as { hidden?: boolean }).hidden;
+  });
+  test("[ADR-0068.D4] reopening an item renders cached detail while stale data reloads", async () => {
+    await render(); await click(button("Example issue")); await backToList();
+    const pending = Promise.withResolvers<unknown>();
+    detailRequest = () => pending.promise;
+    jest.useFakeTimers();
+    await act(async () => { jest.advanceTimersByTime(60_001); (tab("#42") as HTMLElement).click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    const active = container.querySelector('[role="tabpanel"]:not([hidden])')!;
+    expect(active.textContent).toContain("description");
+    expect(active.querySelector(".animate-pulse")).toBeNull();
+    await act(async () => { pending.resolve({ ...detail, body: "Updated description" }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(active.textContent).toContain("Updated description");
+  });
+  test("[ADR-0068.D4] a failed background item refresh retains the cached detail", async () => {
+    await render(); await click(button("Example issue"));
+    detailRequest = async () => { throw new Error("offline"); };
+    jest.useFakeTimers();
+    await act(async () => { jest.advanceTimersByTime(60_001); window.dispatchEvent(new Event("focus")); for (let i = 0; i < 12; i++) await Promise.resolve(); });
+    const active = container.querySelector('[role="tabpanel"]:not([hidden])')!;
+    expect(active.textContent).toContain("description");
+    expect(active.textContent).toContain("Couldn't refresh");
+    expect(active.textContent).not.toContain("Failed to load details");
+  });
   test("[ADR-0026.D1] IPC status failures show retry rather than claiming the CLI is missing", async () => {
     const original = handler!;
     handler = (command, args) => command === "gh_check_status" ? Promise.reject(new Error("bridge disconnected")) : original(command, args);
@@ -196,6 +295,7 @@ describe("GitHub panel behavior", () => {
     await click(assigned);
     expect(container.textContent).not.toContain("Example issue");
     detailRequest = async () => ({ ...detail, assignees: [{ login: "Juni" }] });
+    githubCache.invalidate(["/repo", "list"]);
     await click(assigned);
     await click(assigned);
     expect(container.textContent).toContain("Example issue");
@@ -405,10 +505,8 @@ describe("GitHub panel behavior", () => {
     localStorage.setItem("bentobox:github:/other:tab", "pr");
     localStorage.setItem("bentobox:github:/other:state", "closed");
     await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]')!);
     await click(button("Example issue"));
     await act(async () => { root.render(<RightPanel projectPath="/other" sessionId={1} />); await flush(); });
-    await backToList();
     expect(button("PRs").getAttribute("aria-selected")).toBe("true");
     expect(localStorage.getItem("bentobox:github:/other:state")).toBe("closed");
     expect(localStorage.getItem("bentobox:github:/repo:tab")).toBe("issue");
@@ -463,12 +561,12 @@ describe("GitHub panel behavior", () => {
     expect(handled).toBe(false);
     expect(container.querySelectorAll('[role="tab"]').length).toBe(1);
   });
-  test("[ADR-0041.D3] tabs are restored for the same session only", async () => {
+  test("[ADR-0068.D3] tabs are restored across sessions in the same project", async () => {
     await render(); await click(button("Example issue"));
     await act(async () => { root.unmount(); root = createRoot(container); root.render(<GitHubPanel projectPath="/repo" sessionId={1} />); await flush(); });
     expect(tab("#42").getAttribute("aria-selected")).toBe("true");
     await act(async () => { root.unmount(); root = createRoot(container); root.render(<GitHubPanel projectPath="/repo" sessionId={2} />); await flush(); });
-    expect(container.querySelectorAll('[role="tab"]').length).toBe(0);
+    expect(tab("#42").getAttribute("aria-selected")).toBe("true");
   });
   test("[ADR-0036.D4] older list response cannot overwrite newer filter", async () => {
     let resolveOld!: (value: unknown) => void;
@@ -514,7 +612,7 @@ describe("GitHub panel behavior", () => {
       await openMenu();
       expect(["Merge pull request", "Squash and merge", "Rebase and merge"].every((label) => menuItem(label))).toBe(true);
     });
-    test("[GH-22] choosing squash relabels the button, and confirming merges with squash", async () => {
+    test("[GH-22] [ADR-0068.D4] choosing squash merges and invalidates the affected caches", async () => {
       await openPr();
       await chooseMethod("Squash and merge");
       expect(hasButton("Squash and merge")).toBe(true);
@@ -525,6 +623,8 @@ describe("GitHub panel behavior", () => {
       await click(button("Confirm squash and merge"));
       expect(mergeCalls).toEqual([{ projectPath: "/repo", number: 42, method: "squash" }]);
       expect(detailLoads).toBe(1);
+      expect(githubCache.get<{ state: string }>(githubItemKey("/repo", "pr", 42))?.value.state).toBe("MERGED");
+      expect(githubCache.get(githubListKey("/repo", "pr", "open", false, ""))?.invalidated).toBe(true);
       expect(container.querySelector('[aria-label="Choose merge method"]')).toBeNull();
     });
     test("[GH-22] the last chosen method is remembered for the next pull request and after a restart", async () => {

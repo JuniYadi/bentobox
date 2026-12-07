@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, setSystemTime, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -51,7 +51,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+afterEach(async () => { jest.useRealTimers(); setSystemTime(); await act(async () => root.unmount()); container.remove(); });
 afterAll(() => GlobalRegistrator.unregister());
 
 describe("FilesPanel", () => {
@@ -127,14 +127,89 @@ describe("FilesPanel", () => {
     expect(container.textContent).toContain("Open a project to browse its files.");
   });
 
-  test("[ADR-0060.D1] the tab refreshes the root and expanded folders when it becomes active", async () => {
+  test("[ADR-0068.D7] activation refreshes only stale root and expanded folders", async () => {
     localStorage.setItem("bentobox:files:/repo:1:expanded", JSON.stringify(["src"]));
     await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} active={false} />); });
     await settle();
     const before = listCalls().length;
     await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} active />); });
     await settle();
+    expect(listCalls().slice(before)).toEqual([]);
+    setSystemTime(Date.now() + 60_001);
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} active={false} />); });
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} active />); });
+    await settle();
     expect(listCalls().slice(before).map((args) => args?.relPath).sort()).toEqual(["", "src"]);
+  });
+
+  test("[ADR-0068.D7] file changes debounce and refresh the open preview and containing folder", async () => {
+    const events: import("../../../src-tauri/src/db/api").DbEvent[] = [];
+    const renderEvents = (next: typeof events) => root.render(<FilesPanel projectPath="/repo" sessionId={1} events={next} />);
+    await act(async () => { renderEvents(events); }); await settle();
+    await click(row("src")!); await click(row("src/main.ts")!);
+    const before = calls.length;
+    jest.useFakeTimers();
+    const event = (id: number) => ({ id, session_id: 1, task_id: null, kind: "file_changed", payload: { path: "src/main.ts" }, created_at: "" });
+    await act(async () => { renderEvents([event(1)]); });
+    await act(async () => { jest.advanceTimersByTime(300); renderEvents([event(1), event(2)]); });
+    await act(async () => { jest.advanceTimersByTime(499); await Promise.resolve(); });
+    expect(calls.slice(before)).toHaveLength(0);
+    await act(async () => { jest.advanceTimersByTime(1); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(calls.slice(before).filter((call) => call.command === "read_file_preview")).toHaveLength(1);
+    expect(calls.slice(before).filter((call) => call.command === "list_dir").map((call) => call.args?.relPath)).toEqual(["src"]);
+  });
+
+  test("[ADR-0068.D7] turn end and tree refresh reload the preview; deleted files can be closed", async () => {
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} turnRunning />); }); await settle();
+    await click(row("README.md")!);
+    const reads = () => calls.filter((call) => call.command === "read_file_preview").length;
+    expect(reads()).toBe(1);
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} turnRunning={false} />); }); await settle();
+    expect(reads()).toBe(2);
+    await click(container.querySelector('button[aria-label="Refresh files"]')!);
+    expect(reads()).toBe(3);
+    const base = handler!;
+    handler = (command, args) => command === "read_file_preview" ? Promise.reject(new Error("No such file or directory")) : base(command, args);
+    await click(container.querySelector('button[aria-label="Refresh preview"]')!);
+    expect(container.textContent).toContain("File no longer exists");
+    await click([...container.querySelectorAll("button")].find((item) => item.textContent === "Close")!);
+    expect(container.querySelector('section[aria-label="File preview"]')).toBeNull();
+  });
+
+  test("[ADR-0068.D7] Command-R keeps scroll and protects an unsaved preview until Reload", async () => {
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} previewHasUnsavedChanges />); }); await settle();
+    await click(row("README.md")!);
+    const scroll = container.querySelector<HTMLElement>('section[aria-label="File preview"] .overflow-auto')!;
+    scroll.scrollTop = 24;
+    const base = handler!;
+    handler = (command, args) => command === "read_file_preview" ? { size: 10, binary: false, truncated: false, content: "New content" } : base(command, args);
+    const event = new KeyboardEvent("keydown", { key: "r", metaKey: true, bubbles: true, cancelable: true });
+    await act(async () => { container.querySelector('button[aria-label="Refresh preview"]')!.dispatchEvent(event); await flush(); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(container.textContent).toContain("File changed on disk");
+    expect(container.textContent).toContain("Hello");
+    expect(container.textContent).not.toContain("New content");
+    expect(scroll.scrollTop).toBe(24);
+    await click([...container.querySelectorAll("button")].find((item) => item.textContent === "Reload")!);
+    expect(container.textContent).toContain("New content");
+    expect(scroll.scrollTop).toBe(24);
+  });
+
+  test("[ADR-0068.D7] focus refreshes stale tree and preview and reflects created and deleted files", async () => {
+    let entries = [...tree[""].entries];
+    const base = handler!;
+    handler = (command, args) => command === "list_dir" && args?.relPath === "" ? { entries, hiddenCount: 0 } : base(command, args);
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} />); }); await settle();
+    await click(row("README.md")!);
+    const before = calls.length;
+    await act(async () => { window.dispatchEvent(new Event("focus")); }); await settle();
+    expect(calls.slice(before)).toHaveLength(0);
+    entries = [{ name: "new.txt", kind: "file", size: 0, ignored: false }];
+    setSystemTime(Date.now() + 60_001);
+    await act(async () => { window.dispatchEvent(new Event("focus")); }); await settle();
+    expect(row("new.txt")).not.toBeNull();
+    expect(row("README.md")).toBeNull();
+    expect(calls.slice(before).filter((call) => call.command === "read_file_preview")).toHaveLength(1);
   });
 
   test("[ADR-0060.D1] arrow keys move, expand and collapse; Enter opens a file", async () => {
@@ -157,21 +232,109 @@ describe("FilesPanel", () => {
 });
 
 describe("RightPanel", () => {
+  test("[ADR-0068.D1] [ADR-0068.D2] [ADR-0068.D6] picker opens files, previews replace and pinned tabs persist", async () => {
+    const base = handler!;
+    handler = (command, args) => command === "read_file_preview" && args?.relPath === "README.md" ? { size: 30, binary: false, truncated: false, content: "# Hello\n<script>bad()</script>" } : base(command, args);
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); }); await settle();
+    const button = (text: string) => [...container.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+    await click(container.querySelector('button[aria-label="New tab"]')!); await click(button("Files"));
+    await click(row("README.md")!); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 275)); }); await settle();
+    const readme = button("README.md");
+    expect(readme.className).toContain("italic");
+    expect(container.querySelector("article h1")?.textContent).toBe("Hello");
+    expect(container.querySelector("article script")).toBeNull();
+    expect(container.querySelector('button[aria-label="Show raw"]')?.getAttribute("aria-pressed")).toBe("false");
+    await click(container.querySelector('button[aria-label="Show raw"]')!);
+    expect(container.querySelector('button[aria-label="Show preview"]')?.getAttribute("aria-pressed")).toBe("true");
+    await click(button("Files")); await click(row("logo.png")!); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 275)); }); await settle();
+    expect([...container.querySelectorAll('[role="tab"]')].some((tab) => tab.textContent === "README.md")).toBe(false);
+    expect(container.querySelector('button[aria-label="Show raw"], button[aria-label="Show preview"]')).toBeNull();
+    await click(button("Files"));
+    await act(async () => { row("README.md")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await flush(); }); await settle();
+    expect(button("README.md").className).not.toContain("italic");
+    expect(container.querySelector('button[aria-label="Show preview"]')).not.toBeNull();
+    await click(button("Files")); await click(row("logo.png")!); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 275)); }); await settle();
+    expect(button("README.md")).toBeTruthy();
+  });
+  test("[ADR-0068.D1] [ADR-0068.D2] singleton picker, keyboard reorder and close persist", async () => {
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); }); await settle();
+    const byText = (text: string) => [...container.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+    await click(container.querySelector('button[aria-label="New tab"]')!); await click(byText("Files"));
+    await click(container.querySelector('button[aria-label="New tab"]')!);
+    const fileButtons = [...container.querySelectorAll("button")].filter((entry) => entry.textContent === "Files");
+    const pickerFiles = fileButtons[fileButtons.length - 1]!;
+    await click(pickerFiles);
+    expect([...container.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).toEqual(["GitHub", "Files"]);
+    await act(async () => { byText("Files").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true })); await flush(); });
+    expect([...container.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).toEqual(["Files", "GitHub"]);
+    const saved = JSON.parse(localStorage.getItem("bentobox:rightpanel:tabs:/repo")!);
+    expect(saved.tabs.map((tab: { id: string }) => tab.id)).toEqual(["files", "list"]);
+    const from = byText("GitHub").parentElement!;
+    const to = byText("Files").parentElement!;
+    await act(async () => { from.dispatchEvent(new Event("dragstart", { bubbles: true })); to.dispatchEvent(new Event("dragover", { bubbles: true, cancelable: true })); });
+    expect(to.className).toContain("border-primary");
+    await act(async () => { to.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true })); await flush(); });
+    expect([...container.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).toEqual(["GitHub", "Files"]);
+    expect(JSON.parse(localStorage.getItem("bentobox:rightpanel:tabs:/repo")!).tabs.map((tab: { id: string }) => tab.id)).toEqual(["list", "files"]);
+    const event = new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true, cancelable: true });
+    await act(async () => { byText("Files").dispatchEvent(event); await flush(); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(1);
+  });
+  test("[ADR-0068.D6] relative Markdown links open file tabs", async () => {
+    const base = handler!;
+    handler = (command, args) => command === "read_file_preview" && args?.relPath === "README.md" ? { size: 30, binary: false, truncated: false, content: "[Open source](src/main.ts)" } : base(command, args);
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); }); await settle();
+    await click(container.querySelector('button[aria-label="New tab"]')!);
+    await click([...container.querySelectorAll("button")].find((entry) => entry.textContent === "Files")!);
+    await click(row("README.md")!); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 275)); }); await settle();
+    await click(container.querySelector("article a")!);
+    expect([...container.querySelectorAll('[role="tab"]')].some((tab) => tab.textContent === "main.ts")).toBe(true);
+  });
+  test("[ADR-0068.D3] switching sessions keeps the active GitHub content mounted without reads", async () => {
+    const base = handler!;
+    handler = (command, args) => {
+      if (command === "gh_check_status") return { installed: true, authenticated: true };
+      if (command === "settings_get_all") return {};
+      if (command === "gh_list_issues") return [{ number: 17, title: "Shared issue", state: "OPEN", url: "https://github.com/a/b/issues/17" }];
+      if (command === "gh_get_detail") return { number: 17, title: "Shared issue", state: "OPEN", url: "https://github.com/a/b/issues/17", body: "Shared body" };
+      return base(command, args);
+    };
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); }); await settle();
+    await click([...container.querySelectorAll("button")].find((item) => item.textContent?.includes("Shared issue"))!);
+    const reads = () => calls.filter((call) => ["gh_get_detail", "gh_list_issues", "gh_check_status"].includes(call.command)).length;
+    const before = reads();
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={2} />); }); await settle();
+    expect(reads()).toBe(before);
+    expect(container.textContent).toContain("Shared body");
+  });
+  test("[ADR-0068.D1] saved order and overflow menu restore, middle-click closes", async () => {
+    localStorage.setItem("bentobox:rightpanel:migrated:/repo", "1");
+    localStorage.setItem("bentobox:rightpanel:tabs:/repo", JSON.stringify({ tabs: [{ id: "files", type: "files", params: {} }, { id: "list", type: "github-list", params: {} }], activeId: "files" }));
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); }); await settle();
+    const tabs = () => [...container.querySelectorAll('[role="tab"]')];
+    expect(tabs().map((item) => item.textContent)).toEqual(["Files", "GitHub"]);
+    await click(container.querySelector('button[aria-label="List tabs"]')!);
+    expect([...container.querySelectorAll("button")].filter((item) => item.textContent === "GitHub")).toHaveLength(2);
+    const github = tabs()[1];
+    await act(async () => { github.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true })); });
+    expect(tabs().map((item) => item.textContent)).toEqual(["Files"]);
+  });
   test("[ADR-0060.D1] switches between GitHub and Files and keeps both mounted", async () => {
     await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} />); });
     await settle();
-    const nav = container.querySelector('nav[aria-label="Right panel"]')!;
-    const button = (label: string) => Array.from(nav.querySelectorAll("button")).find((b) => b.textContent === label)!;
-    expect(button("GitHub").getAttribute("aria-current")).toBe("page");
+    const button = (label: string) => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === label)!;
+    expect(button("GitHub").getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector('[data-feature="FILES-PANEL"]')).toBeNull();
     expect(calls.some((call) => call.command === "list_dir")).toBe(false);
+    await click(container.querySelector('button[aria-label="New tab"]')!);
     await click(button("Files"));
-    expect(button("Files").getAttribute("aria-current")).toBe("page");
+    expect(button("Files").getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector('[data-feature="FILES-PANEL"]')?.parentElement?.hidden).toBe(false);
-    expect(container.querySelector('button[aria-label="New GitHub tab"]')?.closest("[hidden]")).not.toBeNull();
+    expect(container.querySelector('input[aria-label="Search issues and pull requests"]')?.closest("[hidden]")).not.toBeNull();
     await click(button("GitHub"));
     expect(container.querySelector('[data-feature="FILES-PANEL"]')?.parentElement?.hidden).toBe(true);
-    expect(container.querySelector('button[aria-label="New GitHub tab"]')?.closest("[hidden]")).toBeNull();
+    expect(container.querySelector('input[aria-label="Search issues and pull requests"]')?.closest("[hidden]")).toBeNull();
   });
 
   const contextMenu = async (element: Element) => { await act(async () => { element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })); await flush(); }); };

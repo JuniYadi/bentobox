@@ -5,6 +5,7 @@ import type { Root } from "react-dom/client";
 import type AppType from "./App";
 import type { createRoot as CreateRootType } from "react-dom/client";
 import type { Plan } from "./features/session/types";
+import { githubCache } from "./features/github/cache";
 import { promptElement, promptValue, setPrompt } from "./test-utils/prompt";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
@@ -129,6 +130,8 @@ afterEach(async () => { if (root) await act(async () => root?.unmount()); root =
 afterEach(() => { includeSecondProject = false; favoriteItems = []; });
 afterEach(() => { pickerGate = null; pickedPaths = null; statGates.clear(); callbacks.clear(); listeners.clear(); });
 async function mount() {
+  githubCache.clear();
+  for (const id of [1, 2]) { localStorage.removeItem(`bentobox:rightpanel:tabs:${id}`); localStorage.removeItem(`bentobox:rightpanel:migrated:${id}`); }
   calls = []; requests = []; createdSession = false; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });
 }
@@ -664,7 +667,7 @@ test("[ADR-0052.D1] GitHub Use as prompt sends from an unsaved draft", async () 
     await mount();
     await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session")));
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Draft issue")));
     await act(async () => { await flush(); });
@@ -934,7 +937,7 @@ test("[ADR-0027.D4] returning from an agent preserves the open GitHub tabs and a
   try {
     await mount();
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     await click([...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "PRs"));
     await act(async () => { await flush(); });
@@ -1474,7 +1477,7 @@ test("[ADR-0038.D3] GitHub-created session applies project defaults for worktree
   try {
     await mount();
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Add auth provider"));
     await click(issueBtn);
@@ -1510,7 +1513,7 @@ test("[ADR-0038.D3] GitHub-created session inherits global defaults when project
   try {
     await mount();
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Bug in parser"));
     await click(issueBtn);
@@ -1542,7 +1545,7 @@ test("[ADR-0038.D3] GitHub-created session reports partial failure when default 
   try {
     await mount();
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Refactor API"));
     await click(issueBtn);
@@ -1574,7 +1577,7 @@ test("[ADR-0036.D3] GitHub session creation prefers default sub_agents team over
   try {
     await mount();
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("SubAgent intake"));
     await click(issueBtn);
@@ -1600,7 +1603,7 @@ test("[ADR-0036.D3] GitHub session creation aborts before session_create on pref
   try {
     await mount();
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Unrunnable issue"));
     await click(issueBtn);
@@ -1626,7 +1629,7 @@ test("[ADR-0052.D1] GitHub session creation shares a draft creation already in f
     const newSessionBtn = [...container.querySelectorAll("button")].find((element) => element.textContent?.includes("New session"));
     await click(newSessionBtn);
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Single flight issue"));
     await click(issueBtn);
@@ -1657,7 +1660,7 @@ test("[ADR-0038.D3] GitHub session creation retains selected runnable harness wh
   try {
     await mount();
     await act(async () => { await flush(); });
-    await click(container.querySelector('button[aria-label="New GitHub tab"]'));
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "GitHub"));
     await act(async () => { await flush(); });
     const issueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Selected harness test"));
     await click(issueBtn);
@@ -1747,7 +1750,7 @@ test("[ADR-0021.D1] explicit refresh probe starts a fresh request even if a back
     // Open the composer picker dialog and trigger refresh
     const pickerTrigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
     await click(pickerTrigger);
-    const refreshBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Refresh" || b.getAttribute("aria-label")?.includes("Refresh"));
+    const refreshBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Refresh");
     if (refreshBtn) {
       await click(refreshBtn);
       const refreshProbes = requests.filter(({ command, args }) => command === "agent_list_models" && args?.refresh === true);

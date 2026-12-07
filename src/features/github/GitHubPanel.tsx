@@ -42,11 +42,12 @@ import {
 import { settingsGetAll, type SettingValue } from "../settings/api";
 import { buildAgentPrompt } from "./prompt";
 import { registerGitHubLinkHandler } from "./links";
+import { githubCache, githubItemKey, githubListKey } from "./cache";
 import {
   githubTabsReducer,
   itemTabId,
-  loadGitHubTabs,
-  saveGitHubTabs,
+  loadProjectGitHubTabs,
+  saveProjectGitHubTabs,
   type GitHubTab,
   type GitHubTabsState,
 } from "./tabs";
@@ -55,10 +56,11 @@ export type GitHubItem = (GhIssue | GhPullRequest) & { kind: "issue" | "pr" };
 
 /** @adr ADR-0008.D1 */
 export interface GitHubPanelProps {
+  active?: boolean;
   projectPath?: string;
   projectName?: string;
   projectId?: number;
-  /** Tabs are remembered per session (ADR-0041.D3). */
+  /** The current session is used for session-specific actions. */
   sessionId?: number | null;
   /** Called when a link opens a tab so the host can expand the panel (ADR-0041.D2). */
   onReveal?: () => void;
@@ -100,16 +102,31 @@ function formatRelativeTime(dateStr?: string): string {
   }
 }
 
+/** @adr ADR-0068.D5 */
+function GitHubRefreshHeader({ updatedAt, refreshing, onRefresh }: { updatedAt: number | null; refreshing: boolean; onRefresh: () => void }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const timer = window.setInterval(() => tick((n) => n + 1), 60_000); return () => window.clearInterval(timer); }, []);
+  const minutes = updatedAt === null ? null : Math.max(0, Math.floor((Date.now() - updatedAt) / 60_000));
+  const age = minutes === null ? "" : minutes === 0 ? "Updated just now" : minutes === 1 ? "Updated 1 min ago" : `Updated ${minutes} min ago`;
+  return <div className="flex h-9 shrink-0 items-center justify-end gap-2 border-b px-2 text-xs text-muted-foreground">
+    <span>{age}</span>
+    <button type="button" aria-label="Refresh GitHub" title="Refresh GitHub" disabled={refreshing} aria-busy={refreshing} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" onClick={onRefresh}>
+      <RefreshCw className={`size-3.5${refreshing ? " animate-spin" : ""}`} />
+    </button>
+  </div>;
+}
+
 interface GitHubListTabProps {
   projectPath?: string;
   activeItemId: string | null;
-  refreshToken: number;
+  active: boolean;
   onOpenItem: (kind: "issue" | "pr", number: number, background: boolean, status: TabStatus) => void;
   checkStatus: () => Promise<GhStatus>;
   getSettings: () => Promise<Record<string, SettingValue>>;
 }
 
-function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, checkStatus, getSettings }: GitHubListTabProps) {
+/** @adr ADR-0068.D4 @adr ADR-0068.D5 */
+export function GitHubListTab({ projectPath, activeItemId, active, onOpenItem, checkStatus, getSettings }: GitHubListTabProps) {
   const storageKey = `bentobox:github:${projectPath ?? "default"}`;
   
   const [tab, setTab] = useState<"issue" | "pr">(() => {
@@ -143,9 +160,11 @@ function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, ch
   const [searchQuery, setSearchQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [status, setStatus] = useState<GhStatus | null>(null);
-  const [items, setItems] = useState<GitHubItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<GitHubItem[]>(() => githubCache.get<GitHubItem[]>(githubListKey(projectPath ?? "", tab, stateFilter, assignedToMe, ""))?.value ?? []);
+  const [loading, setLoading] = useState(() => !githubCache.get(githubListKey(projectPath ?? "", tab, stateFilter, assignedToMe, "")));
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
 
 
   const listContainerRef = useRef<HTMLDivElement>(null);
@@ -156,7 +175,7 @@ function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, ch
   useEffect(() => {
     let active = true;
     setSettingsLoaded(false);
-    setLoading(true);
+    if (!githubCache.get(githubListKey(projectPath ?? "", tab, stateFilter, assignedToMe, submittedQuery))) setLoading(true);
 
     getSettings()
       .then((values) => {
@@ -237,13 +256,18 @@ function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, ch
     if (!settingsLoaded) {
       setSettingsRevision((r) => r + 1);
     } else {
-      void loadData();
+      void loadData(submittedQuery, true);
     }
   };
 
-  const loadData = async (query = submittedQuery) => {
+  /** @adr ADR-0068.D4 */
+  const loadData = async (query = submittedQuery, force = false) => {
     const request = ++listRequestRef.current;
-    setLoading(true);
+    const key = githubListKey(projectPath ?? "", tab, stateFilter, assignedToMe, query);
+    const cached = githubCache.get<GitHubItem[]>(key);
+    if (cached) { setItems(cached.value); setUpdatedAt(cached.updatedAt); } else setUpdatedAt(null);
+    setLoading(!cached);
+    setRefreshing(true);
     try {
       const statusRequest = statusRequestRef.current ?? checkStatus();
       statusRequestRef.current = statusRequest;
@@ -259,37 +283,51 @@ function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, ch
         setItems([]);
         return;
       }
+      const result = await githubCache.refetch(key, async (): Promise<GitHubItem[]> => {
       const number = query.trim().match(/^#?(\d+)$/);
       if (number && projectPath) {
         const item = await getGitHubDetail(projectPath, tab, Number(number[1]));
         const itemState = item.state.toLowerCase();
         const matchesState = stateFilter === "all" || itemState === stateFilter;
         const matchesAssignee = !assignedToMe || !!st.username && !!item.assignees?.some((assignee) => assignee.login?.toLowerCase() === st.username?.toLowerCase());
-        if (request === listRequestRef.current) setItems(matchesState && matchesAssignee ? [{ ...item, kind: tab }] : []);
+        return matchesState && matchesAssignee ? [{ ...item, kind: tab }] : [];
       } else if (tab === "issue") {
         const issues = await listGitHubIssues(projectPath, query, stateFilter, assignedToMe);
-        if (request === listRequestRef.current) setItems(issues.map((i) => ({ ...i, kind: "issue" })));
+        return issues.map((i) => ({ ...i, kind: "issue" }));
       } else {
         const prs = await listGitHubPullRequests(projectPath, query, stateFilter, assignedToMe);
-        if (request === listRequestRef.current) setItems(prs.map((p) => ({ ...p, kind: "pr" })));
+        return prs.map((p) => ({ ...p, kind: "pr" }));
       }
+      }, { force });
+      if (request === listRequestRef.current) setItems(result.value);
+      if (request === listRequestRef.current) setUpdatedAt(result.updatedAt);
       if (request === listRequestRef.current) setError(null);
     } catch (err: unknown) {
-      if (request === listRequestRef.current) setError(err instanceof Error ? err.message : String(err));
+      if (request === listRequestRef.current) setError(cached ? "Couldn't refresh" : err instanceof Error ? err.message : String(err));
     } finally {
-      if (request === listRequestRef.current) setLoading(false);
+      if (request === listRequestRef.current) { setLoading(false); setRefreshing(false); }
     }
   };
 
   useEffect(() => {
-    if (!settingsLoaded) return;
+    if (!settingsLoaded || !active) return;
     void loadData();
     return () => { listRequestRef.current++; };
-  }, [settingsLoaded, tab, stateFilter, assignedToMe, projectPath, submittedQuery, refreshToken]);
+  }, [settingsLoaded, tab, stateFilter, assignedToMe, projectPath, submittedQuery, active]);
+
+  useEffect(() => {
+    if (!active || !settingsLoaded) return;
+    const focus = () => { void loadData(); };
+    window.addEventListener("focus", focus);
+    const unsubscribe = githubCache.subscribe((prefix) => {
+      if (prefix[0] === (projectPath ?? "") && prefix[1] === "list") void loadData();
+    });
+    return () => { window.removeEventListener("focus", focus); unsubscribe(); };
+  }, [active, settingsLoaded, tab, stateFilter, assignedToMe, projectPath, submittedQuery]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (submittedQuery === searchQuery) void loadData(searchQuery);
+    if (submittedQuery === searchQuery) void loadData(searchQuery, true);
     else setSubmittedQuery(searchQuery);
   };
 
@@ -299,6 +337,7 @@ function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, ch
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.metaKey && e.key.toLowerCase() === "r") { e.preventDefault(); handleRetry(); return; }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const target = e.target as HTMLElement;
     if (!target.matches("[data-item-number]")) return;
@@ -311,6 +350,7 @@ function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, ch
 
   return (
     <section onKeyDown={handleKeyDown} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+          <GitHubRefreshHeader updatedAt={updatedAt} refreshing={refreshing} onRefresh={handleRetry} />
           <div className="grid gap-2 p-3">
             <form onSubmit={handleSearchSubmit}>
               <label className="flex h-8 items-center gap-2 rounded-md border bg-background px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
@@ -401,7 +441,7 @@ function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, ch
                   size="sm"
                   variant="outline"
                   className="h-6 px-2 text-xs"
-                  disabled={loading}
+                  disabled={loading || refreshing}
                   onClick={handleRetry}
                   data-feature="GH-5"
                 >
@@ -500,21 +540,25 @@ function GitHubListTab({ projectPath, activeItemId, refreshToken, onOpenItem, ch
 
 interface GitHubItemTabProps {
   projectPath?: string;
+  active: boolean;
   tab: "issue" | "pr";
   selectedNumber: number;
   onStatus: (status: TabStatus) => void;
-  onActionDone: () => void;
   onUseAsPrompt?: (prompt: string) => void;
   promptDisabled: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
   onBranchCheckout?: () => Promise<void> | void;
 }
 
-function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDone, onUseAsPrompt, promptDisabled, onStartSession, onBranchCheckout }: GitHubItemTabProps) {
-  const [detail, setDetail] = useState<GhItemDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(true);
+/** @adr ADR-0068.D4 @adr ADR-0068.D5 */
+export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStatus, onUseAsPrompt, promptDisabled, onStartSession, onBranchCheckout }: GitHubItemTabProps) {
+  const [detail, setDetail] = useState<GhItemDetail | null>(() => projectPath ? githubCache.get<GhItemDetail>(githubItemKey(projectPath, tab, selectedNumber))?.value ?? null : null);
+  const [detailLoading, setDetailLoading] = useState(() => !projectPath || !githubCache.get(githubItemKey(projectPath, tab, selectedNumber)));
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [detailRevision, setDetailRevision] = useState(0);
+  const [refreshError, setRefreshError] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(() => projectPath ? githubCache.get(githubItemKey(projectPath, tab, selectedNumber))?.updatedAt ?? null : null);
+  const detailRequestRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
 
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -536,33 +580,52 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
     return () => { active = false; };
   }, [projectPath, tab, selectedNumber]);
 
-  useEffect(() => {
-    if (!projectPath) {
-      setDetail(null);
-      setDetailLoading(false);
-      return;
-    }
-    let active = true;
-    setDetailLoading(true);
+  /** @adr ADR-0068.D4 */
+  const loadDetail = async (force = false) => {
+    if (!projectPath) { setDetail(null); setDetailLoading(false); return; }
+    const request = ++detailRequestRef.current;
+    const key = githubItemKey(projectPath, tab, selectedNumber);
+    const cached = githubCache.get<GhItemDetail>(key);
+    if (cached) { setDetail(cached.value); setUpdatedAt(cached.updatedAt); } else setUpdatedAt(null);
+    setDetailLoading(!cached);
+    setRefreshing(true);
     setDetailError(null);
-    void (async () => {
-      try {
-        const d = await getGitHubDetail(projectPath, tab, selectedNumber);
-        if (active) { setDetail(d); onStatus({ state: d.state, isDraft: d.isDraft, mergeable: d.mergeable }); }
-      } catch (err) {
-        if (active) setDetailError(String(err));
-      } finally {
-        if (active) setDetailLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [selectedNumber, tab, projectPath, detailRevision]);
+    try {
+      const result = await githubCache.refetch(key, () => getGitHubDetail(projectPath, tab, selectedNumber), { force });
+      const d = result.value;
+      if (request === detailRequestRef.current) { setDetail(d); setUpdatedAt(result.updatedAt); setRefreshError(false); onStatus({ state: d.state, isDraft: d.isDraft, mergeable: d.mergeable }); }
+    } catch (err) {
+      if (request === detailRequestRef.current) { if (cached) setRefreshError(true); else setDetailError(String(err)); }
+    } finally {
+      if (request === detailRequestRef.current) { setDetailLoading(false); setRefreshing(false); }
+    }
+  };
+  useEffect(() => {
+    if (!active) return;
+    void loadDetail();
+    const focus = () => { void loadDetail(); };
+    window.addEventListener("focus", focus);
+    return () => { detailRequestRef.current++; window.removeEventListener("focus", focus); };
+  }, [projectPath, tab, selectedNumber, active]);
+
+  const hasPendingChecks = tab === "pr" && !!detail?.statusCheckRollup?.some((check) => classifyGhCheck(check) === "pending");
+  useEffect(() => {
+    if (!active || !hasPendingChecks) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void loadDetail(true); }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [active, hasPendingChecks, projectPath, tab, selectedNumber]);
+
+  const invalidateAfterAction = () => {
+    if (!projectPath) return;
+    githubCache.invalidate(githubItemKey(projectPath, tab, selectedNumber));
+    githubCache.invalidate([projectPath, "list"]);
+    void loadDetail();
+  };
 
   const selectedItem = detail ?? { number: selectedNumber, title: `#${selectedNumber}`, state: "", url: "" };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.metaKey && e.key.toLowerCase() === "r") { e.preventDefault(); void loadDetail(true); return; }
     if (mergeOpen && !previewOpen && e.key === "Escape" && actionLoading !== "merge") {
       e.preventDefault();
       e.stopPropagation();
@@ -644,8 +707,7 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
         setActionSuccess("checkout");
         setTimeout(() => setActionSuccess(null), 2000);
       }
-      setDetailRevision((revision) => revision + 1);
-      onActionDone();
+      invalidateAfterAction();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -676,8 +738,7 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
     try {
       await mergeGitHubPullRequest(projectPath, selectedItem.number, mergeMethod);
       setMergeOpen(false);
-      setDetailRevision((revision) => revision + 1);
-      onActionDone();
+      invalidateAfterAction();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -699,6 +760,8 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
 
   return (
     <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      <GitHubRefreshHeader updatedAt={updatedAt} refreshing={refreshing} onRefresh={() => void loadDetail(true)} />
+      {refreshError && <p className="px-4 pt-2 text-xs text-muted-foreground">Couldn't refresh</p>}
       {error && <div role="alert" className="mx-4 mt-3 shrink-0 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive">{error}</div>}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 text-xs">
           {detailLoading ? (
@@ -711,7 +774,7 @@ function GitHubItemTab({ projectPath, tab, selectedNumber, onStatus, onActionDon
             <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-destructive">
               <p className="font-semibold">Failed to load details</p>
               <p className="mt-1 text-meta">{detailError}</p>
-              <Button size="sm" variant="outline" className="mt-2" onClick={() => setDetailRevision((revision) => revision + 1)}>
+              <Button size="sm" variant="outline" className="mt-2" onClick={() => void loadDetail(true)}>
                 Retry
               </Button>
             </div>
@@ -1149,12 +1212,18 @@ const MERGE_METHODS: Record<GhMergeMethod, { button: string; confirm: string; hi
   rebase: { button: "Rebase and merge", confirm: "rebase and merge", hint: "The commits are replayed onto the base branch.", allowed: "rebaseMergeAllowed" },
 };
 
+/** @adr ADR-0068.D3 */
+export function GitHubPanel(props: GitHubPanelProps) {
+  return <ProjectGitHubPanel key={String(props.projectId ?? props.projectPath ?? "no-project")} {...props} />;
+}
+
 /** @adr ADR-0041.D1 */
-export function GitHubPanel({
+function ProjectGitHubPanel({
   projectPath,
   projectName,
-  projectId: _projectId,
+  projectId,
   sessionId = null,
+  active: panelActive = true,
   onReveal,
   onUseAsPrompt,
   promptDisabled = false,
@@ -1163,15 +1232,15 @@ export function GitHubPanel({
   checkStatus = checkGitHubStatus,
   getSettings = settingsGetAll,
 }: GitHubPanelProps) {
-  const [state, dispatch] = useReducer(githubTabsReducer, sessionId, (id): GitHubTabsState => loadGitHubTabs(id));
-  const [refreshToken, setRefreshToken] = useState(0);
+  const projectKey = String(projectId ?? projectPath ?? "no-project");
+  const [state, dispatch] = useReducer(githubTabsReducer, sessionId, (id): GitHubTabsState => loadProjectGitHubTabs(projectKey, id));
   const mounted = useRef(new Set<string>());
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const onRevealRef = useRef(onReveal);
   onRevealRef.current = onReveal;
   if (state.activeId) mounted.current.add(state.activeId);
 
-  useEffect(() => { saveGitHubTabs(sessionId, state); }, [sessionId, state]);
+  useEffect(() => { saveProjectGitHubTabs(projectKey, state); }, [projectKey, state]);
 
   /** @adr ADR-0041.D2 */
   useEffect(() => {
@@ -1205,7 +1274,12 @@ export function GitHubPanel({
   const activeItemId = state.activeId && state.activeId !== "list" ? state.activeId : null;
 
   return (
-    <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+    <section onKeyDown={(event) => {
+      if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        event.currentTarget.querySelector<HTMLButtonElement>('[role="tabpanel"]:not([hidden]) button[aria-label="Refresh GitHub"]')?.click();
+      }
+    }} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2" data-feature="GH-15">
         <div role="tablist" aria-label="GitHub tabs" data-feature="GH-14" className="flex min-w-0 items-center gap-1 overflow-x-auto">
           {state.tabs.map((tab, index) => {
@@ -1257,7 +1331,7 @@ export function GitHubPanel({
         >
           <Plus className="size-4" />
         </button>
-        <span className="sr-only" data-feature="GH-17">Tabs restore per session</span>
+        <span className="sr-only" data-feature="GH-17">Tabs restore per project</span>
       </div>
 
       {state.tabs.length === 0 && (
@@ -1283,7 +1357,7 @@ export function GitHubPanel({
               <GitHubListTab
                 projectPath={projectPath}
                 activeItemId={activeItemId}
-                refreshToken={refreshToken}
+                active={panelActive && active}
                 onOpenItem={openItem}
                 checkStatus={checkStatus}
                 getSettings={getSettings}
@@ -1291,10 +1365,10 @@ export function GitHubPanel({
             ) : (
               <GitHubItemTab
                 projectPath={projectPath}
+                active={panelActive && active}
                 tab={tab.kind}
                 selectedNumber={tab.number}
                 onStatus={(status) => setStatus(tab.id, status)}
-                onActionDone={() => setRefreshToken((token) => token + 1)}
                 onUseAsPrompt={onUseAsPrompt}
                 promptDisabled={promptDisabled}
                 onStartSession={onStartSession}
