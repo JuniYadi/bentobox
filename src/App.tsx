@@ -227,7 +227,7 @@ export default function App() {
   useLayoutEffect(() => {
     if (view.kind === "main" && focusComposerOnReturn.current) {
       focusComposerOnReturn.current = false;
-      document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus();
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus());
     } else if (view.kind === "main" && focusWorktreeOnReturn.current) {
       focusWorktreeOnReturn.current = false;
       (document.querySelector<HTMLButtonElement>("#worktree-button") ?? document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content'))?.focus();

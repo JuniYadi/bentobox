@@ -871,6 +871,7 @@ test("[ADR-0033.D4] closing settings returns focus to the session composer", asy
     await click(container.querySelector('button[aria-label="Settings"]'));
     const button = close === "Close settings" ? container.querySelector('button[aria-label="Close settings"]') : [...container.querySelectorAll("button")].find((item) => item.textContent === close);
     await click(button);
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
     expect(document.activeElement).toBe(promptElement(container));
   }
 });

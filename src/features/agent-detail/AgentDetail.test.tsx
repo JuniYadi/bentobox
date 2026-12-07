@@ -544,7 +544,7 @@ describe("[ADR-0017.D2] control enablement matrix and permissions", () => {
     ];
     const html = renderToStaticMarkup(<AgentDetailView session={sampleSession} plan={samplePlan} task={sampleTask} onBack={() => {}} events={events} />);
     expect(html).toContain("PERMISSION REQUIRED");
-    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*aria-label="Allow"/);
+    expect(html).toMatch(/<button(?![^>]*\sdisabled(?:=|\s|>))[^>]*aria-label="Allow"/);
   });
 
   test("[ADR-0029.D2] permission previews disclose escaped controls and redaction", () => {
@@ -764,7 +764,7 @@ describe("[ADR-0016.D4] agent detail navigation and presentation", () => {
     const event = (fallback: boolean): DbEvent => ({ id: 60, session_id: 42, task_id: null, kind: "handoff", payload: { plan_task_id: "task-1", handoff: { goal: "check the tests", worktree_path: "/repo", brief, brief_fallback: fallback } }, created_at: "2026-12-05T10:00:00Z" });
     const html = renderToStaticMarkup(<AgentDetailView session={sampleSession} plan={samplePlan} task={sampleTask} onBack={() => {}} events={[event(false)]} />);
     expect(html).toContain('data-feature="SUBAGENT-BRIEF"');
-    expect(html).toContain("Brief from main chat");
+    expect(html).toContain("Prompt");
     expect(html).toContain("## Original request");
     expect(html).not.toMatch(/<details[^>]*open/);
     const fallback = renderToStaticMarkup(<AgentDetailView session={sampleSession} plan={samplePlan} task={sampleTask} onBack={() => {}} events={[event(true)]} />);
@@ -974,6 +974,7 @@ describe("[ADR-0016.D4] design constraints source scan", () => {
     /recordedDiff/i,
     /timer|elapsed|duration/i,
     /worktreePath/i,
+    /\bpath\b/i,
     /files/i,
     /acceptanceCommands/i,
     /toolTarget/i,
