@@ -66,3 +66,4 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0062](./0062-edit-files-in-the-files-tab.md) | Edit files in the Files tab (CodeMirror, hash-checked atomic save) | Proposed |
 | [0064](./0064-release-feedback-resize-scrollbar-files-ignored.md) | Release feedback: resize handle, dark scrollbar, Files tab ignored/refresh | Accepted |
 | [0066](./0066-composer-menu-cleanup-auto-compact-and-context-ring.md) | Composer menu cleanup, auto-compact and the context ring | Accepted |
+| [0067](./0067-file-tree-context-and-file-references.md) | File tree context actions and file references in the composer | Accepted |
