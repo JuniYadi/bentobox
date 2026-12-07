@@ -1,4 +1,5 @@
 import * as React from "react";
+import { cn } from "@/lib/utils";
 import { RefreshCw } from "lucide-react";
 import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@/components/ui/code-block";
 import { FileTree } from "@/components/ui/file-tree";
@@ -21,6 +22,10 @@ function readSet(key: string): Set<string> {
   try { const value = JSON.parse(localStorage.getItem(key) ?? "[]"); return new Set(Array.isArray(value) ? value.filter((v) => typeof v === "string") : []); } catch { return new Set(); }
 }
 function saveSet(key: string, value: Set<string>) { try { localStorage.setItem(key, JSON.stringify([...value])); } catch { /* Expansion is a convenience only. */ } }
+const SHOW_IGNORED_KEY = "bentobox:files:showIgnored";
+function readFlag(key: string, fallback: boolean) {
+  try { const raw = localStorage.getItem(key); return raw === null ? fallback : raw === "true"; } catch { return fallback; }
+}
 function formatSize(bytes: number) { return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`; }
 
 function PreviewCode({ content, name }: { content: string; name: string }) {
@@ -40,12 +45,14 @@ function PreviewCode({ content, name }: { content: string; name: string }) {
  * Folders load when opened; nothing walks the whole repository.
  *
  * @adr ADR-0060.D1
+ * @adr ADR-0064.D2
  */
 export function FilesPanel({ projectPath, sessionId = null, active = true, onUseAsPrompt, promptDisabled }: FilesPanelProps) {
   const [root, setRoot] = React.useState<string | null>(projectPath ?? null);
   const storageKey = `bentobox:files:${projectPath ?? ""}:${sessionId ?? "none"}`;
   const [expanded, setExpanded] = React.useState<Set<string>>(() => readSet(`${storageKey}:expanded`));
-  const [showIgnored, setShowIgnored] = React.useState(false);
+  const [showIgnored, setShowIgnored] = React.useState(() => readFlag(SHOW_IGNORED_KEY, true));
+  const [refreshing, setRefreshing] = React.useState(false);
   const [listings, setListings] = React.useState<Record<string, DirListing | undefined>>({});
   const [error, setError] = React.useState<string | null>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -120,11 +127,11 @@ export function FilesPanel({ projectPath, sessionId = null, active = true, onUse
     <div className="flex min-h-0 flex-1 flex-col" data-feature="FILES-PANEL">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2 text-xs">
         <label className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground">
-          <input type="checkbox" checked={showIgnored} onChange={(event) => setShowIgnored(event.target.checked)} />
+          <input type="checkbox" checked={showIgnored} onChange={(event) => { setShowIgnored(event.target.checked); try { localStorage.setItem(SHOW_IGNORED_KEY, String(event.target.checked)); } catch { /* Preference is a convenience only. */ } }} />
           <span className="truncate">Show ignored</span>
         </label>
-        <button type="button" aria-label="Refresh files" title="Refresh files" className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" onClick={() => void load(["", ...expanded])}>
-          <RefreshCw className="size-3.5" />
+        <button type="button" aria-label="Refresh files" title="Refresh files" className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" disabled={refreshing} aria-busy={refreshing} onClick={() => { setRefreshing(true); const started = Date.now(); void load(["", ...expanded]).finally(() => setTimeout(() => setRefreshing(false), Math.max(0, 400 - (Date.now() - started)))); }}>
+          <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-1">

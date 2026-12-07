@@ -58,11 +58,11 @@ describe("FilesPanel", () => {
   test("[ADR-0060.D1] lists only the root level until a folder is opened, then loads that folder", async () => {
     await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} />); });
     await settle();
-    expect(listCalls()).toEqual([{ root: "/repo", relPath: "", showIgnored: false }]);
+    expect(listCalls()).toEqual([{ root: "/repo", relPath: "", showIgnored: true }]);
     expect(row("src")).not.toBeNull();
     expect(row("src/main.ts")).toBeNull();
     await click(row("src")!);
-    expect(listCalls().slice(-1)[0]).toEqual({ root: "/repo", relPath: "src", showIgnored: false });
+    expect(listCalls().slice(-1)[0]).toEqual({ root: "/repo", relPath: "src", showIgnored: true });
     expect(row("src/main.ts")).not.toBeNull();
     expect(container.textContent).toContain("7 more not shown in src");
   });
@@ -101,7 +101,13 @@ describe("FilesPanel", () => {
     await settle();
     expect(row("src/main.ts")).not.toBeNull();
     await click(container.querySelector('input[type="checkbox"]')!);
-    expect(listCalls().slice(-1)[0]).toEqual({ root: "/repo", relPath: "src", showIgnored: true });
+    expect(listCalls().slice(-1)[0]).toEqual({ root: "/repo", relPath: "src", showIgnored: false });
+    expect(localStorage.getItem("bentobox:files:showIgnored")).toBe("false");
+    await act(async () => { root.unmount(); });
+    root = createRoot(container);
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} />); });
+    await settle();
+    expect((container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(false);
   });
 
   test("[ADR-0060.D3] with worktree isolation the tree reads the session's worktree, not the main checkout", async () => {
@@ -109,7 +115,7 @@ describe("FilesPanel", () => {
     handler = (command, args) => command === "list_session_worktrees" ? [{ path: "/repo/.worktrees/task-1", branch: "b" }] : base(command, args);
     await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} />); });
     await settle();
-    expect(listCalls().slice(-1)[0]).toEqual({ root: "/repo/.worktrees/task-1", relPath: "", showIgnored: false });
+    expect(listCalls().slice(-1)[0]).toEqual({ root: "/repo/.worktrees/task-1", relPath: "", showIgnored: true });
   });
 
   test("[ADR-0060.D1] a failing root listing is shown as an alert, and no project shows guidance", async () => {
