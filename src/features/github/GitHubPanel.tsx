@@ -1,17 +1,25 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
   ChevronDown,
+  FileText,
+  Files,
   Plus,
   RefreshCw,
   Search,
+  XCircle,
   X,
 } from "lucide-react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { loadMergeMethod, saveMergeMethod } from "./mergeMethod";
 import { Markdown } from "../../components/markdown/Markdown";
+import { DiffBlock } from "../../components/agents/diff-block";
+import { numberDiff } from "../agent-detail/diff";
+import { routeFileLink } from "../files/links";
 import { listWorktrees, removeWorktree, type Worktree } from "../workspace/api";
 import {
   checkGitHubStatus,
@@ -20,12 +28,14 @@ import {
   getCiRollupStatus,
   getGitHubDetail,
   getGitHubMergeMethods,
+  getGitHubPrDiff,
   getGitHubRepoName,
   getGitHubWorkspaceStatus,
   listGitHubIssues,
   listGitHubPullRequests,
   mergeGitHubPullRequest,
   openGitHubUrl,
+  type GhFileDiff,
   type GhIssue,
   type GhItemDetail,
   type GhMergeMethod,
@@ -36,8 +46,9 @@ import {
 import { settingsGetAll, type SettingValue } from "../settings/api";
 import { buildAgentPrompt } from "./prompt";
 import { tabTone, toneClass, TabStatusIcon, type TabStatus } from "./tabTone";
+import { cardToneClass, type CardTone } from "./cardTone";
 import { registerGitHubLinkHandler } from "./links";
-import { githubCache, githubItemKey, githubListKey } from "./cache";
+import { githubCache, githubDiffKey, githubItemKey, githubListKey } from "./cache";
 import {
   githubTabsReducer,
   itemTabId,
@@ -565,6 +576,7 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
   const [checksOpen, setChecksOpen] = useState(false);
   const [mergeMethods, setMergeMethods] = useState<GhMergeMethods | null>(null);
   const [chosenMethod, setChosenMethod] = useState<GhMergeMethod>(() => loadMergeMethod() ?? "merge");
+  const [diffFiles, setDiffFiles] = useState<GhFileDiff[] | null>(() => projectPath && tab === "pr" ? githubCache.get<GhFileDiff[]>(githubDiffKey(projectPath, selectedNumber))?.value ?? null : null);
 
   useEffect(() => {
     if (!projectPath || tab !== "pr") return;
@@ -574,6 +586,17 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
     void listWorktrees(projectPath, true).then((entries) => { if (active) setWorktrees(entries); }).catch((err) => { if (active) setError(String(err)); });
     return () => { active = false; };
   }, [projectPath, tab, selectedNumber]);
+
+  /** @adr ADR-0072.D2 */
+  useEffect(() => {
+    setDiffFiles(projectPath && tab === "pr" ? githubCache.get<GhFileDiff[]>(githubDiffKey(projectPath, selectedNumber))?.value ?? null : null);
+  }, [projectPath, tab, selectedNumber]);
+
+  /** @adr ADR-0072.D2 Loads and caches the PR's per-file diff on first expand of the changed-files disclosure. */
+  const loadDiff = () => {
+    if (!projectPath || tab !== "pr") return;
+    void githubCache.refetch(githubDiffKey(projectPath, selectedNumber), () => getGitHubPrDiff(projectPath, selectedNumber)).then((result) => setDiffFiles(result.value)).catch(() => undefined);
+  };
 
   /** @adr ADR-0068.D4 */
   const loadDetail = async (force = false) => {
@@ -753,6 +776,69 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
     return { tone: "bg-success", text: `All ${checks.length} checks passed` };
   })();
 
+  /** @adr ADR-0072.D1 The Checks card is tinted by the overall check result; it stays neutral when there are none. */
+  const checksCardTone: CardTone = (() => {
+    const states = checks.map(classifyGhCheck);
+    if (states.some((state) => state === "failing")) return "danger";
+    if (states.some((state) => state === "pending")) return "warning";
+    if (checks.length > 0) return "success";
+    return "neutral";
+  })();
+  const ChecksCardIcon = checksCardTone === "success" ? CheckCircle2 : checksCardTone === "warning" ? AlertTriangle : checksCardTone === "danger" ? XCircle : CheckCircle2;
+
+  /** @adr ADR-0072.D1 The pinned footer keeps its own tint, matching merge readiness. */
+  const footerTone: CardTone = mergeBlocked ? "danger" : checks.some((check) => classifyGhCheck(check) === "failing") ? "warning" : detail?.mergeable === "MERGEABLE" ? "success" : "neutral";
+
+  /** @adr ADR-0072.D3 One split button replaces the Actions card: "Start session from this" is primary, the rest live in its dropdown. */
+  const actionSplitButton = (
+    <div className="inline-flex shrink-0">
+      <Button
+        size="sm"
+        className="h-7 rounded-r-none text-xs"
+        onClick={handleStartSession}
+        disabled={!projectPath || !onStartSession || actionLoading === "session"}
+        data-feature="GH-8"
+      >
+        {actionLoading === "session" ? "Starting…" : "Start session from this"}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm" className="h-7 rounded-l-none border-l border-background/30 px-1.5" aria-label="More actions">
+            <ChevronDown className="size-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuItem onSelect={() => setPreviewOpen(true)} data-feature="GH-7">Preview prompt</DropdownMenuItem>
+          <DropdownMenuItem onSelect={handleUseAsPrompt} disabled={promptDisabled || !onUseAsPrompt} data-feature="GH-9">{actionSuccess === "prompt" ? "Inserted!" : "Use as prompt"}</DropdownMenuItem>
+          {tab === "pr" && (
+            <DropdownMenuItem onSelect={() => handleExecuteAction("checkout")} disabled={actionLoading === "checkout" || dirty !== false} data-feature="GH-10">
+              {actionLoading === "checkout" ? "Checking out…" : actionSuccess === "checkout" ? "Checked out!" : "Check out branch"}
+            </DropdownMenuItem>
+          )}
+          {tab === "pr" && <DropdownMenuItem onSelect={() => void handleAgentAction("review")} disabled={!onStartSession || !projectPath || !!actionLoading}>Review with agent</DropdownMenuItem>}
+          <DropdownMenuItem onSelect={() => void handleAgentAction("resolve")} disabled={!onStartSession || !projectPath || !!actionLoading}>Resolve with agent</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void openGitHubUrl(selectedItem.url)} disabled={!selectedItem.url} data-feature="GH-11">Open in browser ↗</DropdownMenuItem>
+          {tab === "pr" && detail?.isDraft && (
+            <DropdownMenuItem onSelect={() => handleExecuteAction("ready")} disabled={actionLoading === "ready"}>
+              {actionLoading === "ready" ? "Marking ready…" : "Ready for review"}
+            </DropdownMenuItem>
+          )}
+          {(detail?.state || selectedItem.state).toLowerCase() === "closed" && (
+            <DropdownMenuItem onSelect={() => handleExecuteAction("reopen")} disabled={actionLoading === "reopen"}>
+              {actionLoading === "reopen" ? "Reopening…" : "Reopen"}
+            </DropdownMenuItem>
+          )}
+          {matchingWorktree && (
+            <DropdownMenuItem onSelect={() => void handleRemoveWorktree()} disabled={!!actionLoading || !matchingWorktree.instance}>
+              Remove worktree
+              {!matchingWorktree.instance && <span className="block text-meta text-muted-foreground" role="status">Cannot remove worktree: instance identity is unavailable.</span>}
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+
   return (
     <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       <GitHubRefreshHeader updatedAt={updatedAt} refreshing={refreshing} onRefresh={() => void loadDetail(true)} />
@@ -883,7 +969,7 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
               </section>
 
               <section className="rounded-md border p-3">
-                <h3 className="mb-1.5 text-xs font-semibold">Description</h3>
+                <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold"><FileText className="size-3.5 text-muted-foreground" aria-hidden />Description</h3>
                 {detail?.body ? (
                   <Markdown source={detail.body} />
                 ) : (
@@ -927,8 +1013,8 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
               )}
 
               {tab === "pr" && detail?.statusCheckRollup && detail.statusCheckRollup.length > 0 && (
-                <section className="rounded-md border p-3">
-                  <h3 className="mb-1.5 text-xs font-semibold">Checks · {detail.statusCheckRollup.length} total</h3>
+                <section className={`rounded-md border p-3 ${cardToneClass[checksCardTone]}`}>
+                  <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold"><ChecksCardIcon className={`size-3.5 ${checksCardTone === "success" ? "text-success" : checksCardTone === "warning" ? "text-warning" : checksCardTone === "danger" ? "text-danger" : "text-muted-foreground"}`} aria-hidden />Checks · {detail.statusCheckRollup.length} total</h3>
                   <div className="space-y-1">
                     {detail.statusCheckRollup.map((check, idx) => {
                       const state = (check.conclusion || check.state || check.status || "").toLowerCase();
@@ -949,115 +1035,62 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
                 </section>
               )}
 
+              {/* @adr ADR-0072.D2 */}
               {tab === "pr" && detail?.files && detail.files.length > 0 && (
                 <section className="rounded-md border p-3">
-                  <h3 className="mb-1.5 flex items-center justify-between text-xs font-semibold">
-                    <span>Changed files · {detail.files.length}</span>
-                    {(detail.additions !== undefined || detail.deletions !== undefined) && (
-                      <span className="font-mono">
-                        +{detail.additions ?? 0} −{detail.deletions ?? 0}
-                      </span>
-                    )}
-                  </h3>
-                  <div className="space-y-1">
-                    {detail.files.map((file, idx) => (
-                      <div key={idx} className="flex items-center gap-1.5 text-meta">
-                        <span className="truncate font-mono">{file.path}</span>
-                        {(file.additions !== undefined || file.deletions !== undefined) && (
-                          <span className="ml-auto font-mono text-muted-foreground">
-                            +{file.additions ?? 0} −{file.deletions ?? 0}
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                  <details>
+                    <summary className="flex cursor-pointer items-center justify-between text-xs font-semibold" onClick={loadDiff}>
+                      <span className="flex items-center gap-1.5"><Files className="size-3.5 text-muted-foreground" aria-hidden />Changed files · {detail.files.length}</span>
+                      {(detail.additions !== undefined || detail.deletions !== undefined) && (
+                        <span className="font-mono">
+                          +{detail.additions ?? 0} −{detail.deletions ?? 0}
+                        </span>
+                      )}
+                    </summary>
+                    <div className="mt-1.5 space-y-1 border-t pt-1.5">
+                      {detail.files.map((file, idx) => {
+                        const match = diffFiles?.find((entry) => entry.path === file.path);
+                        return (
+                          <details key={idx}>
+                            <summary className="flex cursor-pointer items-center gap-1.5 text-meta">
+                              <button
+                                type="button"
+                                className="min-w-0 flex-1 truncate text-left font-mono underline-offset-2 hover:underline"
+                                onClick={(event) => { event.preventDefault(); event.stopPropagation(); routeFileLink(file.path); }}
+                              >
+                                {file.path}
+                              </button>
+                              {(file.additions !== undefined || file.deletions !== undefined) && (
+                                <span className="ml-auto font-mono text-muted-foreground">
+                                  +{file.additions ?? 0} −{file.deletions ?? 0}
+                                </span>
+                              )}
+                            </summary>
+                            {!diffFiles ? null : match?.unavailable || !match ? (
+                              <p className="px-1 italic">Diff unavailable</p>
+                            ) : (
+                              <DiffBlock diff={match.diff} display={numberDiff(match.diff)} className="my-1 max-h-64" />
+                            )}
+                          </details>
+                        );
+                      })}
+                    </div>
+                  </details>
                 </section>
               )}
 
-              <section className="rounded-md border p-3" aria-label="Actions"><h3 className="mb-1.5 text-xs font-semibold">Actions</h3><div className="flex flex-wrap gap-1.5">
-                <Button
-                  size="sm"
-                  className="h-7 text-xs"
-                  onClick={handleStartSession}
-                  disabled={!projectPath || !onStartSession || actionLoading === "session"}
-                  data-feature="GH-8"
-                >
-                  {actionLoading === "session" ? "Starting…" : "Start session from this"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  onClick={() => setPreviewOpen(true)}
-                  data-feature="GH-7"
-                >
-                  Preview prompt
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  onClick={handleUseAsPrompt}
-                  disabled={promptDisabled || !onUseAsPrompt}
-                  data-feature="GH-9"
-                >
-                  {actionSuccess === "prompt" ? "Inserted!" : "Use as prompt"}
-                </Button>
-                {tab === "pr" && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    onClick={() => handleExecuteAction("checkout")}
-                    disabled={actionLoading === "checkout" || dirty !== false}
-                    data-feature="GH-10"
-                  >
-                    {actionLoading === "checkout" ? "Checking out…" : actionSuccess === "checkout" ? "Checked out!" : "Check out branch"}
-                  </Button>
-                )}
-                {tab === "pr" && detail?.isDraft && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    onClick={() => handleExecuteAction("ready")}
-                    disabled={actionLoading === "ready"}
-                  >
-                    {actionLoading === "ready" ? "Marking ready…" : "Ready for review"}
-                  </Button>
-                )}
-                {(detail?.state || selectedItem.state).toLowerCase() === "closed" && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    onClick={() => handleExecuteAction("reopen")}
-                    disabled={actionLoading === "reopen"}
-                  >
-                    {actionLoading === "reopen" ? "Reopening…" : "Reopen"}
-                  </Button>
-                )}
-                {tab === "pr" && <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("review")}>Review with agent</Button>}
-                <Button size="sm" variant="outline" disabled={!onStartSession || !projectPath || !!actionLoading} onClick={() => void handleAgentAction("resolve")}>Resolve with agent</Button>
-                {matchingWorktree && <><Button size="sm" variant="outline" disabled={!!actionLoading || !matchingWorktree.instance} onClick={() => void handleRemoveWorktree()}>Remove worktree</Button>{!matchingWorktree.instance && <span className="text-xs text-muted-foreground" role="status">Cannot remove worktree: instance identity is unavailable.</span>}</>}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  onClick={() => void openGitHubUrl(selectedItem.url)}
-                  disabled={!selectedItem.url}
-                  data-feature="GH-11"
-                >
-                  Open in browser ↗
-                </Button>
-                </div>
-              </section>
             </div>
           )}
       </div>
+      {/* @adr ADR-0072.D3 Merged/closed PRs and issues get a slim footer holding only the split button; the open-PR case puts it beside the merge controls below. */}
+      {!(tab === "pr" && (detail?.state || selectedItem.state).toUpperCase() === "OPEN") && !detailLoading && !detailError && (
+        <section aria-label="Item actions" className="flex shrink-0 justify-end border-t bg-background p-3 text-xs">
+          {actionSplitButton}
+        </section>
+      )}
       {/* @adr ADR-0043.D3 */}
       {tab === "pr" && detail && !detailLoading && !detailError && detail.state.toUpperCase() === "OPEN" && (
-        <section aria-label="Merge status" className="max-h-[50%] shrink-0 space-y-2 overflow-y-auto border-t bg-background p-3 text-xs" data-feature="GH-21">
+        <section aria-label="Merge status" className={`max-h-[50%] shrink-0 space-y-2 overflow-y-auto border-t p-3 text-xs ${footerTone === "neutral" ? "bg-background" : cardToneClass[footerTone]}`} data-feature="GH-21">
           <ul className="space-y-1">
             <li className="flex items-center gap-1.5" data-feature="GH-21">
               <span className={`size-2 shrink-0 rounded-full ${checkSummary.tone}`} />
@@ -1096,42 +1129,46 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
               </span>
             </li>
           </ul>
-          {detail.isDraft ? (
-            <p className="text-muted-foreground">This is a draft. Mark it ready for review to merge.</p>
-          ) : mergeOpen ? (
-            <div role="group" aria-label="Merge pull request" className="flex gap-1.5" data-feature="GH-18">
-              <Button size="sm" className="h-7 text-xs" onClick={() => void handleMerge()} disabled={mergeBlocked || actionLoading === "merge"}>
-                {actionLoading === "merge" ? "Merging…" : `Confirm ${MERGE_METHODS[mergeMethod].confirm}`}
-              </Button>
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setMergeOpen(false)} disabled={actionLoading === "merge"}>Cancel</Button>
-            </div>
-          ) : (
-            <div className="inline-flex" data-feature="GH-22">
-              <Button size="sm" className="h-7 rounded-r-none text-xs" onClick={() => setMergeOpen(true)} disabled={!projectPath || !!actionLoading || mergeBlocked} data-feature="GH-18">
-                {MERGE_METHODS[mergeMethod].button}
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="sm" className="h-7 rounded-l-none border-l border-background/30 px-1.5" aria-label="Choose merge method" disabled={!projectPath || !!actionLoading}>
-                    <ChevronDown className="size-3.5" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64">
-                  <DropdownMenuRadioGroup value={mergeMethod} onValueChange={(value) => chooseMergeMethod(value as GhMergeMethod)}>
-                    {(["merge", "squash", "rebase"] as const).map((method) => {
-                      const allowed = mergeMethods ? mergeMethods[MERGE_METHODS[method].allowed] : true;
-                      return (
-                        <DropdownMenuRadioItem key={method} value={method} disabled={!allowed} className="flex-col items-start gap-0 text-xs">
-                          <span className="font-medium">{MERGE_METHODS[method].button}</span>
-                          <span className="text-meta text-muted-foreground" data-feature={allowed ? undefined : "GH-20"}>{allowed ? MERGE_METHODS[method].hint : "Disabled by the repository settings"}</span>
-                        </DropdownMenuRadioItem>
-                      );
-                    })}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          )}
+          {/* @adr ADR-0072.D3 The split button shares this row with the merge controls; merge itself stays a separate control. */}
+          <div className="flex items-center justify-between gap-1.5">
+            {detail.isDraft ? (
+              <p className="text-muted-foreground">This is a draft. Mark it ready for review to merge.</p>
+            ) : mergeOpen ? (
+              <div role="group" aria-label="Merge pull request" className="flex gap-1.5" data-feature="GH-18">
+                <Button size="sm" className="h-7 text-xs" onClick={() => void handleMerge()} disabled={mergeBlocked || actionLoading === "merge"}>
+                  {actionLoading === "merge" ? "Merging…" : `Confirm ${MERGE_METHODS[mergeMethod].confirm}`}
+                </Button>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setMergeOpen(false)} disabled={actionLoading === "merge"}>Cancel</Button>
+              </div>
+            ) : (
+              <div className="inline-flex" data-feature="GH-22">
+                <Button size="sm" className="h-7 rounded-r-none text-xs" onClick={() => setMergeOpen(true)} disabled={!projectPath || !!actionLoading || mergeBlocked} data-feature="GH-18">
+                  {MERGE_METHODS[mergeMethod].button}
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="sm" className="h-7 rounded-l-none border-l border-background/30 px-1.5" aria-label="Choose merge method" disabled={!projectPath || !!actionLoading}>
+                      <ChevronDown className="size-3.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-64">
+                    <DropdownMenuRadioGroup value={mergeMethod} onValueChange={(value) => chooseMergeMethod(value as GhMergeMethod)}>
+                      {(["merge", "squash", "rebase"] as const).map((method) => {
+                        const allowed = mergeMethods ? mergeMethods[MERGE_METHODS[method].allowed] : true;
+                        return (
+                          <DropdownMenuRadioItem key={method} value={method} disabled={!allowed} className="flex-col items-start gap-0 text-xs">
+                            <span className="font-medium">{MERGE_METHODS[method].button}</span>
+                            <span className="text-meta text-muted-foreground" data-feature={allowed ? undefined : "GH-20"}>{allowed ? MERGE_METHODS[method].hint : "Disabled by the repository settings"}</span>
+                          </DropdownMenuRadioItem>
+                        );
+                      })}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
+            {actionSplitButton}
+          </div>
         </section>
       )}
       {previewOpen && selectedItem && (

@@ -149,6 +149,7 @@ pub fn run() {
             github::gh_repo_name,
             github::gh_merge_pr,
             github::gh_repo_merge_methods,
+            github::gh_pr_diff,
             runner::workspace_prune_worktrees,
             runner::updater_check_beta,
             runner::workspace_prune_candidates,

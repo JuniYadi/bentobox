@@ -110,3 +110,41 @@ fn gh_merge_pr_rejects_unknown_method() {
     let res = rt.block_on(gh_merge_pr("/tmp".into(), 1, "fast-forward".into()));
     assert_eq!(res.unwrap_err(), "Unsupported merge method");
 }
+
+// [ADR-0072.D2] A multi-file diff splits into one entry per file, keyed by the "b/" path.
+#[test]
+fn split_pr_diff_separates_each_file() {
+    let raw = "diff --git a/src/x.rs b/src/x.rs\nindex 123..456 100644\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/src/y.rs b/src/y.rs\nindex 789..abc 100644\n--- a/src/y.rs\n+++ b/src/y.rs\n@@ -1 +1 @@\n-foo\n+bar\n";
+    let files = split_pr_diff(raw);
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].path, "src/x.rs");
+    assert!(!files[0].unavailable);
+    assert!(files[0].diff.contains("-old"));
+    assert!(files[0].diff.contains("+new"));
+    assert_eq!(files[1].path, "src/y.rs");
+    assert!(files[1].diff.contains("-foo"));
+    assert!(files[1].diff.contains("+bar"));
+}
+
+// [ADR-0072.D2] A binary file's diff is reported unavailable with no diff text.
+#[test]
+fn split_pr_diff_marks_binary_files_unavailable() {
+    let raw = "diff --git a/img.png b/img.png\nindex 111..222 100644\nBinary files a/img.png and b/img.png differ\n";
+    let files = split_pr_diff(raw);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "img.png");
+    assert!(files[0].unavailable);
+    assert_eq!(files[0].diff, "");
+}
+
+// [ADR-0072.D2] A diff larger than the per-file limit is reported unavailable rather than rendered in full.
+#[test]
+fn split_pr_diff_marks_oversized_files_unavailable() {
+    let huge = "+line\n".repeat(GH_FILE_DIFF_LIMIT / 6 + 10);
+    let raw = format!("diff --git a/big.txt b/big.txt\nindex 111..222 100644\n--- a/big.txt\n+++ b/big.txt\n{huge}");
+    let files = split_pr_diff(&raw);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "big.txt");
+    assert!(files[0].unavailable);
+    assert_eq!(files[0].diff, "");
+}

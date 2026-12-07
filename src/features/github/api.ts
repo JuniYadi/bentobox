@@ -195,6 +195,18 @@ export function getGitHubWorkspaceStatus(projectPath: string): Promise<[string, 
   return invoke("gh_workspace_status", { projectPath });
 }
 
+/** @adr ADR-0072.D2 */
+export interface GhFileDiff {
+  path: string;
+  diff: string;
+  unavailable: boolean;
+}
+
+/** @adr ADR-0072.D2 */
+export function getGitHubPrDiff(projectPath: string, number: number): Promise<GhFileDiff[]> {
+  return invoke<GhFileDiff[]>("gh_pr_diff", { projectPath, number });
+}
+
 /** @adr ADR-0008.D1 */
 export async function openGitHubUrl(url: string): Promise<void> {
   try {

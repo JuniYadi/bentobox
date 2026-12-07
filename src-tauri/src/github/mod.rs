@@ -284,6 +284,58 @@ pub async fn gh_workspace_status(project_path: String) -> Result<(String, bool),
     }).await.map_err(|e| e.to_string())?
 }
 
+/// @adr ADR-0072.D2 A single file's diff a note replaces when it is binary or larger than the limit.
+const GH_FILE_DIFF_LIMIT: usize = 200_000;
+
+/// @adr ADR-0072.D2
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GhFileDiff {
+    pub path: String,
+    pub diff: String,
+    pub unavailable: bool,
+}
+
+/// @adr ADR-0072.D2
+fn finish_file_diff(path: String, lines: &[&str]) -> GhFileDiff {
+    let diff = lines.join("\n");
+    let binary = diff.starts_with("Binary files ") || diff.contains("\nBinary files ");
+    let oversized = diff.len() > GH_FILE_DIFF_LIMIT;
+    let unavailable = binary || oversized;
+    GhFileDiff { path, diff: if unavailable { String::new() } else { diff }, unavailable }
+}
+
+/// @adr ADR-0072.D2 Splits `gh pr diff` output per file. The path comes from the last " b/" on
+/// each "diff --git a/... b/..." header, which still works when the path itself contains " b/".
+fn split_pr_diff(raw: &str) -> Vec<GhFileDiff> {
+    let mut files: Vec<GhFileDiff> = Vec::new();
+    let mut lines: Vec<&str> = Vec::new();
+    let mut current: Option<String> = None;
+    for line in raw.split('\n') {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            if let Some(path) = current.take() {
+                files.push(finish_file_diff(path, &lines));
+            }
+            lines.clear();
+            current = rest.rfind(" b/").map(|idx| rest[idx + 3..].to_string());
+        }
+        lines.push(line);
+    }
+    if let Some(path) = current {
+        files.push(finish_file_diff(path, &lines));
+    }
+    files
+}
+
+/// @adr ADR-0072.D2
+#[tauri::command]
+pub async fn gh_pr_diff(project_path: String, number: u64) -> Result<Vec<GhFileDiff>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let args: Vec<String> = ["pr", "diff", &number.to_string()].iter().map(|s| s.to_string()).collect();
+        let output = execute_gh(Some(&project_path), &args)?;
+        Ok(split_pr_diff(&String::from_utf8_lossy(&output)))
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 #[path = "github_test.rs"]
 mod tests;

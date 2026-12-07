@@ -671,7 +671,8 @@ test("[ADR-0052.D1] GitHub Use as prompt sends from an unsaved draft", async () 
     await act(async () => { await flush(); });
     await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Draft issue")));
     await act(async () => { await flush(); });
-    await click([...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Use as prompt")));
+    await act(async () => { container.querySelector('[aria-label="More actions"]')!.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); await flush(); });
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes("Use as prompt")));
     expect(calls).not.toContain("session_create");
     expect(promptValue(container)).toContain("Draft issue");
     await click(sendButton());
