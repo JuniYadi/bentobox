@@ -3,28 +3,28 @@ adr: ADR-0072
 decisions:
   D1:
     title: PR and issue detail cards are tinted by meaning so they are told apart
-    state: proposed
+    state: accepted
     paths: ["src/features/github/**"]
     protected: false
     use_cases: []
     supersedes: []
   D2:
     title: Each changed file in a pull request expands to show its diff
-    state: proposed
+    state: accepted
     paths: ["src/features/github/**", "src-tauri/src/github/**"]
     protected: false
     use_cases: []
     supersedes: []
   D3:
     title: One action split button replaces the Actions card and sits in a pinned footer
-    state: proposed
+    state: accepted
     paths: ["src/features/github/**"]
     protected: false
     use_cases: []
     supersedes: []
   D4:
     title: Right-panel PR and issue tabs are tinted by GitHub state
-    state: proposed
+    state: accepted
     paths: ["src/features/github/**", "src/features/right-panel/**", "src/components/layout/RightPanel.tsx"]
     protected: false
     use_cases: []
