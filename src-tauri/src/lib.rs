@@ -31,8 +31,15 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
-            let store =
-                db::Store::open(data_dir.join("bentobox.sqlite")).map_err(std::io::Error::other)?;
+            let db_path = db::resolve_db_path(
+                &data_dir,
+                cfg!(debug_assertions),
+                std::env::var("BENTOBOX_DB_PATH").ok().as_deref(),
+            );
+            if let Some(parent) = db_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let store = db::Store::open(db_path).map_err(std::io::Error::other)?;
             let runner = runner::Runner::new(store.clone(), app.handle().clone());
             runner.recover().map_err(std::io::Error::other)?;
             app.manage(runner);

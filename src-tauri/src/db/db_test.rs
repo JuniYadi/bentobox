@@ -380,3 +380,20 @@ fn sensitive_keys_and_token_usage_counters_are_distinguished() {
         assert_eq!(payload[key], count, "key {key}");
     }
 }
+
+// [ADR-0071.D1] Debug and release builds use different database files.
+#[test]
+fn dev_and_release_use_separate_files() {
+    let dir = Path::new("/data");
+    assert_eq!(resolve_db_path(dir, true, None), dir.join("bentobox-dev.sqlite"));
+    assert_eq!(resolve_db_path(dir, false, None), dir.join("bentobox.sqlite"));
+}
+
+// [ADR-0071.D2] BENTOBOX_DB_PATH wins in any build; blank is ignored.
+#[test]
+fn env_override_wins_and_blank_is_ignored() {
+    let dir = Path::new("/data");
+    assert_eq!(resolve_db_path(dir, false, Some("/tmp/x.sqlite")), PathBuf::from("/tmp/x.sqlite"));
+    assert_eq!(resolve_db_path(dir, true, Some("/tmp/x.sqlite")), PathBuf::from("/tmp/x.sqlite"));
+    assert_eq!(resolve_db_path(dir, true, Some("  ")), dir.join("bentobox-dev.sqlite"));
+}

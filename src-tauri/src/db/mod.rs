@@ -5,17 +5,29 @@
 // @adr ADR-0037.D5
 // @adr ADR-0038.D3
 // @adr ADR-0038.D6
+// @adr ADR-0071.D1
+// @adr ADR-0071.D2
+// @adr ADR-0071.D3
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
 use tauri::State;
 
 const LATEST_SCHEMA_VERSION: i64 = 18;
+
+/// Picks the sqlite path: env override, else dev or release file name.
+pub fn resolve_db_path(data_dir: &Path, debug: bool, env_override: Option<&str>) -> PathBuf {
+    match env_override {
+        Some(p) if !p.trim().is_empty() => PathBuf::from(p),
+        _ if debug => data_dir.join("bentobox-dev.sqlite"),
+        _ => data_dir.join("bentobox.sqlite"),
+    }
+}
 
 #[derive(Clone)]
 pub struct Store(std::sync::Arc<Mutex<Connection>>);
