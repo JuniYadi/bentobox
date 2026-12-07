@@ -187,3 +187,5 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0062.D2 | Saving writes only an existing regular UTF-8 text file inside the validated root, atomically, and refuses to overwrite a file that changed on disk since it was loaded | proposed | - | - | - |
 | ADR-0062.D3 | Editing is blocked while the session's agent is running, and unsaved edits are never discarded silently | proposed | - | - | - |
 | ADR-0063.D1 | The status bar shows session-scoped usage only and labels it as Session; the per-task breakdown lives only in the agent panel's Task usage section | accepted, code and test present | CHAT2-11, PROG-5 | `src/components/layout/StatusBar.tsx` | `src/features/session/ChatView.features3.test.tsx` |
+| ADR-0064.D1 | The panel resize handles have a wide hit area and capture the pointer, and native scrollbars are visible on the dark theme | accepted, no code yet | - | - | `src/styles/scrollbar.test.ts` |
+| ADR-0064.D2 | The Files tab shows ignored files by default, remembers the Show ignored choice, and shows a spinner while it refreshes | accepted, code present, no test | - | `src/features/files/FilesPanel.tsx` | - |
