@@ -15,7 +15,7 @@ import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSu
 import { AgentRail, activeAgents, agentElapsed, recentAgents } from "./AgentRail";
 import { ChangedFiles } from "./ChangedFiles";
 import { ToolActivity } from "./activity/ToolActivity";
-import { summarizeTurn } from "./activity/tools";
+import { summarizeTurn, thoughtText } from "./activity/tools";
 import { changedFiles } from "./changes";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
@@ -40,6 +40,8 @@ import { AnswerAnchor } from "./AnswerAnchor";
 import { Confirmation, ConfirmationActions, ConfirmationDescription, ConfirmationHeader, ConfirmationNote, ConfirmationState, ConfirmationTitle } from "../../components/chat/confirmation";
 import { BranchChip } from "./BranchChip";
 import { ContextUsage } from "../../components/chat/context";
+import { Reasoning } from "../../components/chat/reasoning";
+import { Suggestion, Suggestions, followUpSuggestions } from "../../components/chat/suggestion";
 import { PromptShell } from "../../components/composer/PromptShell";
 import { AttachmentChips } from "../../components/composer/AttachmentChips";
 import { PromptEditor, type PromptEditorHandle } from "../../components/markdown/PromptEditor";
@@ -637,7 +639,7 @@ export function Chat({
     if (!inProgress && reply) answerIds.push(reply.id);
     const turnChangedFiles = changedFiles(taskEvents(events ?? [], turnTask), userId, nextUserId);
     return (
-      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm"><ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} /><ChangedFiles files={turnChangedFiles} /></div>
+      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm">{!inProgress && thoughtText(turnEvents) && <Reasoning streaming={false} seconds={elapsedSeconds}>{thoughtText(turnEvents)}</Reasoning>}<ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} /><ChangedFiles files={turnChangedFiles} /></div>
     );
   };
 
@@ -754,12 +756,12 @@ export function Chat({
           {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
           )}
-          {task && plan?.tasks_started && (task.status === "running" || task.status === "queued") && (
-            <div role="status" className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm">
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <span aria-hidden="true" className="size-3.5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-                <span>{activeTool ? `Running ${activeTool}...` : "Thinking..."}</span>
-              </div>
+          {task && plan?.tasks_started && (task.status === "running" || task.status === "queued") && (() => {
+            const lastUser = Math.max(0, ...(events ?? []).filter((item) => item.kind === "user_message").map((item) => item.id));
+            const turnThoughts = (events ?? []).filter((item) => item.id > lastUser && item.kind === "agent_thought");
+            const thoughts = thoughtText(turnThoughts);
+            return <div role="status" className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-sm">
+              <Reasoning streaming seconds={null} title={activeTool ? `Running ${activeTool}...` : "Thinking..."} className="min-w-0 flex-1">{thoughts || null}</Reasoning>
               <Button
                 type="button"
                 variant="outline"
@@ -770,8 +772,8 @@ export function Chat({
               >
                 {stoppingTaskId === task.id ? "Stopping…" : "Stop"}
               </Button>
-            </div>
-          )}
+            </div>;
+          })()}
           {task && handoffOpen && (task.status === "review" || task.status === "completed") && <HandoffModal task={task} isOpen onClose={() => setHandoffOpen(false)} sourceSessionId={session.id} sessions={handoffSessions} harnesses={harnesses} catalogs={pickerCatalogs} onProbe={onProbePicker} onSubmit={onSubmitHandoff ? (selection) => onSubmitHandoff(task.id, selection) : undefined} />}
 
         </>}
@@ -844,6 +846,7 @@ export function Chat({
           </Confirmation>
         );
       })}
+      {task && (task.status === "review" || task.status === "completed") && !prompt.trim() && <Suggestions data-feature="CHAT-SUGGEST">{followUpSuggestions({ failed: false, changedFiles: activityItems.some((item) => item.kind === "tool_call") ? 1 : 0 }).map((text) => <Suggestion key={text} suggestion={text} onSelect={(value) => onPromptChange(value)} />)}</Suggestions>}
       <form ref={composerRef} onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className="relative" data-feature="CHAT2-4">
         {runningAgents.length > 0 && <div data-feature="CHAT-RAIL" className="absolute -top-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border bg-background px-2.5 py-0.5 text-meta text-muted-foreground whitespace-nowrap">
           <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning" />

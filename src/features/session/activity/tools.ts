@@ -15,6 +15,18 @@ export interface ActivityRow {
   target?: string;
   /** Tool output when the event carries it. */
   output?: string;
+  /** Tool name (tool rows only). */
+  tool?: string;
+}
+
+/** True for tools that run a shell command, so their output reads as a terminal. @adr ADR-0073.D2 */
+export function isShellTool(name: string | undefined): boolean {
+  return /^(bash|shell|sh|zsh|terminal|execute|run_command|run_shell_command|exec_command|command)$/i.test(name ?? "");
+}
+
+/** Concatenated `agent_thought` text of a turn. @adr ADR-0073.D1 */
+export function thoughtText(turnEvents: DbEvent[]): string {
+  return turnEvents.filter((item) => item.kind === "agent_thought").map((item) => { const p = item.payload; return p && typeof p === "object" && !Array.isArray(p) && typeof p.text === "string" ? p.text : ""; }).join("").trim();
 }
 
 /** @adr ADR-0057.D1 */
@@ -58,7 +70,7 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
     const status = tool.status === "failed" ? "error" : tool.status === "completed" ? "done" : "running";
     if (status === "error") failed += 1;
     const target = firstLine(tool.target);
-    rows.push({ key: `tool-${key}`, id: tool.id, kind: "tool", status, label: target ? `${tool.name} ${target}` : tool.name, detail: status === "error" ? "failed" : status === "running" ? "running" : "ok", target: tool.target, output: tool.output });
+    rows.push({ key: `tool-${key}`, id: tool.id, kind: "tool", status, label: target ? `${tool.name} ${target}` : tool.name, detail: status === "error" ? "failed" : status === "running" ? "running" : "ok", target: tool.target, output: tool.output, tool: tool.name });
   }
   for (const item of turnEvents) {
     if (item.kind === "tool_call" || item.kind === "tool_call_update") continue;

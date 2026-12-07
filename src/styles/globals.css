@@ -81,3 +81,12 @@
 .markdown pre code .hljs-emphasis { font-style: italic; }
 .markdown pre code .hljs-strong { font-weight: 700; }
 
+
+/** Text shimmer for running titles (ADR-0073.D1). */
+@keyframes shimmer-sweep { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+.shimmer {
+  background: linear-gradient(110deg, currentColor 35%, color-mix(in oklab, currentColor 30%, transparent) 50%, currentColor 65%) 150% 0 / 250% 100% no-repeat;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer-sweep 2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; background: none; color: inherit; } }
