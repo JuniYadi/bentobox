@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen, Link2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./context-menu";
 
 /** @adr ADR-0060.D1 */
 export interface FileTreeEntry {
@@ -17,8 +18,13 @@ export interface FileTreeProps {
   selected: string | null;
   onToggle: (path: string) => void;
   onSelect: (path: string) => void;
+  /** Right-click actions for a row; no menu is attached when absent or empty. @adr ADR-0067.D1 */
+  rowActions?: (path: string, kind: FileTreeEntry["kind"]) => FileTreeAction[];
   className?: string;
 }
+
+/** @adr ADR-0067.D1 */
+export interface FileTreeAction { label: string; onSelect: () => void; disabled?: boolean }
 
 interface Row { path: string; depth: number; entry: FileTreeEntry }
 
@@ -42,8 +48,9 @@ function flatten(entries: FileTreeProps["entries"], expanded: ReadonlySet<string
  * Up/Down move, Right expands (or enters), Left collapses (or goes to the parent), Enter opens.
  *
  * @adr ADR-0060.D1
+ * @adr ADR-0067.D1
  */
-export function FileTree({ entries, expanded, selected, onToggle, onSelect, className }: FileTreeProps) {
+export function FileTree({ entries, expanded, selected, onToggle, onSelect, rowActions, className }: FileTreeProps) {
   const rows = flatten(entries, expanded);
   const [focused, setFocused] = React.useState<string | null>(null);
   const refs = React.useRef(new Map<string, HTMLDivElement>());
@@ -74,7 +81,8 @@ export function FileTree({ entries, expanded, selected, onToggle, onSelect, clas
         const isDir = row.entry.kind === "dir";
         const open = isDir && expanded.has(row.path);
         const Icon = row.entry.kind === "link" ? Link2 : isDir ? (open ? FolderOpen : Folder) : File;
-        return (
+        const actions = rowActions?.(row.path, row.entry.kind) ?? [];
+        const item = (
           <div
             key={row.path}
             ref={(node) => { if (node) refs.current.set(row.path, node); else refs.current.delete(row.path); }}
@@ -101,6 +109,15 @@ export function FileTree({ entries, expanded, selected, onToggle, onSelect, clas
             <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 truncate">{row.entry.name}</span>
           </div>
+        );
+        if (!actions.length) return item;
+        return (
+          <ContextMenu key={row.path}>
+            <ContextMenuTrigger asChild>{item}</ContextMenuTrigger>
+            <ContextMenuContent>
+              {actions.map((action) => <ContextMenuItem key={action.label} disabled={action.disabled} onSelect={action.onSelect}>{action.label}</ContextMenuItem>)}
+            </ContextMenuContent>
+          </ContextMenu>
         );
       })}
     </div>

@@ -24,6 +24,8 @@ import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
 import type { Plan, PlanTask, Session } from "./types";
 import type { Team } from "../teams/api";
 import { autocompleteRoutes } from "../routing/suggest";
+import { searchFiles } from "../files/api";
+import { isFileReference } from "../files/reference";
 import { formatInlineRoute, parseInlineRoute, removeInlineRoute, type InlineRoute } from "../routing/parser";
 import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
@@ -82,7 +84,7 @@ export interface ChatProps {
   eventsTruncated?: boolean;
   scrollRef?: React.Ref<HTMLElement>;
   nonGit?: boolean;
-  /** Project root used to show the current branch under the composer. */
+  /** Project root used for the branch chip and `@` file suggestions. @adr ADR-0067.D3 */
   projectPath?: string;
   projectId?: number;
   onPermission?: (taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always") => void;
@@ -105,18 +107,28 @@ export interface ChatProps {
   shortcutHint?: string;
 }
 
-function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { prompt: string; onPromptChange: (value: string) => void; onSend?: () => void; harnesses: DetectedHarness[]; plan: Plan | null }) {
+function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan, root }: { prompt: string; onPromptChange: (value: string) => void; onSend?: () => void; harnesses: DetectedHarness[]; plan: Plan | null; root?: string }) {
   const routing = useContext(RoutingContext);
   const editorRef = useRef<PromptEditorHandle>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const prefix = caret === null ? null : /(?:^|\s)(@\S*)$/.exec(prompt.slice(0, caret));
   const tokenStart = prefix && caret !== null ? caret - prefix[1].length : null;
-  const suggestions = prefix ? autocompleteRoutes(prefix[1], harnesses, routing.catalogs, routing.teams) : [];
-  function selectSuggestion(value: string) {
+  const [fileMatches, setFileMatches] = useState<{ query: string; paths: string[] }>({ query: "", paths: [] });
+  const fileQuery = prefix && !prefix[1].startsWith("@team:") ? prefix[1].slice(1) : null;
+  useEffect(() => {
+    if (!root || fileQuery === null || fileQuery.includes(":")) return;
+    let cancelled = false;
+    const timer = setTimeout(() => { searchFiles(root, fileQuery).then((paths) => { if (!cancelled) setFileMatches({ query: fileQuery, paths }); }).catch(() => { if (!cancelled) setFileMatches({ query: fileQuery, paths: [] }); }); }, 80);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [root, fileQuery]);
+  const routeSuggestions = prefix ? autocompleteRoutes(prefix[1], harnesses, routing.catalogs, routing.teams) : [];
+  const fileSuggestions = fileQuery !== null && fileMatches.query === fileQuery ? fileMatches.paths.map((path) => ({ value: `@${path}`, availability: "File", file: true })) : [];
+  const suggestions: Array<{ value: string; availability: string; file?: boolean }> = [...routeSuggestions, ...fileSuggestions];
+  function selectSuggestion(value: string, file = false) {
     if (tokenStart === null || caret === null) return;
     const end = caret + (prompt.slice(caret).match(/^\S*/)?.[0].length ?? 0);
-    const completion = value.includes("/") || value.startsWith("@team:") ? `${value} ` : `${value}/`;
+    const completion = file || value.includes("/") || value.startsWith("@team:") ? `${value} ` : `${value}/`;
     const suffix = prompt.slice(end);
     const next = prompt.slice(0, tokenStart) + completion + (completion.endsWith(" ") ? suffix.replace(/^\s*/, "") : suffix);
     const nextCaret = tokenStart + completion.length;
@@ -124,7 +136,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
     setCaret(completion.endsWith("/") ? nextCaret : null);
     requestAnimationFrame(() => { editorRef.current?.focus(); editorRef.current?.setSelection(nextCaret); });
   }
-  const candidates = [...prompt.matchAll(/@([^\s/:]+)\/[^\s]+|@team:([^\s]+)/g)];
+  const candidates = [...prompt.matchAll(/@([^\s/:]+)\/[^\s]+|@team:([^\s]+)/g)].filter((match) => !isFileReference(match[0], harnesses.map((h) => h.capabilities.harness_id)));
   const knownHarnesses = harnesses.map((h) => h.capabilities.harness_id);
   const knownTeams = routing.teams.map((t) => t.name);
   const parseHarnesses = [...knownHarnesses, ...candidates.flatMap((m) => m[1] ? [m[1]] : [])];
@@ -157,7 +169,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
         {suggestions.length > 0 && (
           <div role="listbox" aria-label="Route suggestions" className="absolute bottom-full left-0 z-10 max-h-48 w-full overflow-auto rounded border bg-popover p-1 shadow-md">
             {suggestions.map((item, index) => (
-              <button type="button" role="option" aria-selected={index === suggestionIndex % suggestions.length} key={item.value} className="flex w-full justify-between rounded px-2 py-1 text-left text-xs hover:bg-accent" onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(item.value)}>
+              <button type="button" role="option" aria-selected={index === suggestionIndex % suggestions.length} key={item.value} className="flex w-full justify-between rounded px-2 py-1 text-left text-xs hover:bg-accent" onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(item.value, item.file)}>
                 <span>{item.value}</span>
                 <span className="text-muted-foreground">{item.availability}</span>
               </button>
@@ -173,14 +185,14 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan }: { promp
           onCaret={(nextCaret) => { setCaret(nextCaret); setSuggestionIndex(0); }}
           onKey={(key) => {
             if (key === "Enter") {
-              if (suggestions.length > 0) { selectSuggestion(suggestions[suggestionIndex % suggestions.length].value); return true; }
+              if (suggestions.length > 0) { selectSuggestion(suggestions[suggestionIndex % suggestions.length].value, suggestions[suggestionIndex % suggestions.length].file); return true; }
               if (onSend) { onSend(); return true; }
               return false;
             }
             if (!suggestions.length) return false;
             if (key === "Escape") { setCaret(null); return true; }
             if (key === "ArrowDown" || key === "ArrowUp") { setSuggestionIndex((index) => (index + (key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length); return true; }
-            if (key === "Tab") { selectSuggestion(suggestions[suggestionIndex % suggestions.length].value); return true; }
+            if (key === "Tab") { selectSuggestion(suggestions[suggestionIndex % suggestions.length].value, suggestions[suggestionIndex % suggestions.length].file); return true; }
             return false;
           }}
         />
@@ -856,7 +868,7 @@ export function Chat({
         </div>}
         {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-background/90 text-sm">Drop files to attach</div>}
         <PromptShell className={draggingFiles ? "ring-2 ring-ring" : undefined}
-          editor={<RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} />}
+          editor={<RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} root={projectPath} />}
           attachments={attachments.length > 0 ? <AttachmentChips paths={attachments} onRemove={onDetachAttachment} /> : undefined}
           notices={<>
         {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">

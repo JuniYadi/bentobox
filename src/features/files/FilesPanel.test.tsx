@@ -173,4 +173,54 @@ describe("RightPanel", () => {
     expect(container.querySelector('[data-feature="FILES-PANEL"]')?.parentElement?.hidden).toBe(true);
     expect(container.querySelector('button[aria-label="New GitHub tab"]')?.closest("[hidden]")).toBeNull();
   });
+
+  const contextMenu = async (element: Element) => { await act(async () => { element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })); await flush(); }); };
+  const menuItem = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((item) => item.textContent === label);
+  const written: string[] = [];
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => { written.push(text); } }, configurable: true });
+
+  test("[ADR-0067.D1] right-click Add to chat context inserts @path for a file and @dir/ for a folder", async () => {
+    const used: string[] = [];
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} onUseAsPrompt={(text) => used.push(text)} />); });
+    await settle();
+    await contextMenu(row("README.md")!);
+    await click(menuItem("Add to chat context")!);
+    await contextMenu(row("src")!);
+    await click(menuItem("Add to chat context")!);
+    expect(used).toEqual(["@README.md ", "@src/ "]);
+  });
+
+  test("[ADR-0067.D2] right-click copies the absolute path and the relative path", async () => {
+    written.length = 0;
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} />); });
+    await settle();
+    await click(row("src")!);
+    await contextMenu(row("src/main.ts")!);
+    expect(menuItem("Add to chat context")).toBeUndefined();
+    await click(menuItem("Copy path")!);
+    await contextMenu(row("src/main.ts")!);
+    await click(menuItem("Copy relative path")!);
+    expect(written).toEqual(["/repo/src/main.ts", "src/main.ts"]);
+  });
+
+  test("[ADR-0067.D4] the preview shows line numbers", async () => {
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} />); });
+    await settle();
+    await click(row("README.md")!);
+    await settle();
+    expect(container.querySelector('section[aria-label="File preview"] [data-numbered]')).not.toBeNull();
+  });
+
+  test("[ADR-0067.D5] the preview is tall by default and Expand preview hides the tree until collapsed", async () => {
+    await act(async () => { root.render(<FilesPanel projectPath="/repo" sessionId={1} />); });
+    await settle();
+    await click(row("README.md")!);
+    const section = container.querySelector('section[aria-label="File preview"]')!;
+    expect(section.className).toContain("h-[60%]");
+    await click(container.querySelector('button[aria-label="Expand preview"]')!);
+    expect(container.querySelector('[role="tree"]')!.parentElement!.className).toContain("hidden");
+    expect(section.className).toContain("flex-1");
+    await click(container.querySelector('button[aria-label="Collapse preview"]')!);
+    expect(container.querySelector('[role="tree"]')!.parentElement!.className).not.toContain("hidden");
+  });
 });

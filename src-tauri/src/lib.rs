@@ -153,6 +153,7 @@ pub fn run() {
             workspace::worktree_diff_command,
             workspace::list_dir,
             workspace::read_file_preview,
+            workspace::search_files,
             workspace::merge_worktree_command,
             workspace::discard_worktree_with_backup,
             workspace::get_repo_branch,

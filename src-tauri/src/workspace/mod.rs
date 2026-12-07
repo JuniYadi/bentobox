@@ -1109,6 +1109,17 @@ pub async fn read_file_preview(store: State<'_, Store>, root: String, rel_path: 
     }).await.map_err(|e| e.to_string())?
 }
 
+/// Files under a registered root matching an `@` query, for composer suggestions.
+/// @adr ADR-0067.D3
+#[tauri::command]
+pub async fn search_files(store: State<'_, Store>, root: String, query: String, limit: Option<usize>) -> Result<Vec<String>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = validate_editor_path(&store, &root)?;
+        files::search_files_at(&root, &query, limit.unwrap_or(20))
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// @adr ADR-0038.D2
 #[tauri::command]
 pub async fn worktree_diff_command(store: State<'_, Store>, session_id: i64, _repo_path: String, task_id: String, base_branch: String) -> Result<WorktreeDiffSummary, String> {

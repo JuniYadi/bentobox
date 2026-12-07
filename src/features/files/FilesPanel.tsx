@@ -1,6 +1,6 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { RefreshCw } from "lucide-react";
+import { Maximize2, Minimize2, RefreshCw } from "lucide-react";
 import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@/components/ui/code-block";
 import { FileTree } from "@/components/ui/file-tree";
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
@@ -33,7 +33,7 @@ function PreviewCode({ content, name }: { content: string; name: string }) {
   const lines = useHighlightedCode(content, extension);
   return (
     <CodeBlock size="sm" className="rounded-md">
-      <CodeBlockContent className="py-1.5 text-meta">
+      <CodeBlockContent lineNumbers className="py-1.5 text-xs">
         {lines.map((line, index) => <CodeBlockLine key={index}>{line || " "}</CodeBlockLine>)}
       </CodeBlockContent>
     </CodeBlock>
@@ -46,6 +46,10 @@ function PreviewCode({ content, name }: { content: string; name: string }) {
  *
  * @adr ADR-0060.D1
  * @adr ADR-0064.D2
+ * @adr ADR-0067.D1
+ * @adr ADR-0067.D2
+ * @adr ADR-0067.D4
+ * @adr ADR-0067.D5
  */
 export function FilesPanel({ projectPath, sessionId = null, active = true, onUseAsPrompt, promptDisabled }: FilesPanelProps) {
   const [root, setRoot] = React.useState<string | null>(projectPath ?? null);
@@ -57,6 +61,7 @@ export function FilesPanel({ projectPath, sessionId = null, active = true, onUse
   const [error, setError] = React.useState<string | null>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [preview, setPreview] = React.useState<{ path: string; value?: FilePreview; error?: string } | null>(null);
+  const [expandedPreview, setExpandedPreview] = React.useState(false);
   const generation = React.useRef(0);
 
   // D3: with worktree isolation the session works in its own worktree, so the tree shows that one.
@@ -119,6 +124,13 @@ export function FilesPanel({ projectPath, sessionId = null, active = true, onUse
       .catch((e) => setPreview((current) => current?.path === path ? { path, error: errorText(e) } : current));
   };
 
+  const copy = (text: string) => { void navigator.clipboard?.writeText(text).catch(() => {}); };
+  const rowActions = (path: string, kind: "dir" | "file" | "link") => [
+    ...(onUseAsPrompt ? [{ label: "Add to chat context", disabled: promptDisabled, onSelect: () => onUseAsPrompt(kind === "dir" ? `@${path}/ ` : `@${path} `) }] : []),
+    { label: "Copy path", onSelect: () => copy(root ? `${root.replace(/\/$/, "")}/${path}` : path) },
+    { label: "Copy relative path", onSelect: () => copy(path) },
+  ];
+
   if (!projectPath) return <div className="p-4 text-xs text-muted-foreground">Open a project to browse its files.</div>;
 
   const entries = Object.fromEntries(Object.entries(listings).map(([path, listing]) => [path, listing?.entries]));
@@ -134,19 +146,22 @@ export function FilesPanel({ projectPath, sessionId = null, active = true, onUse
           <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto p-1">
+      <div className={cn("min-h-0 flex-1 overflow-auto p-1", preview && expandedPreview && "hidden")}>
         {error ? <p role="alert" className="p-2 text-xs text-destructive">{error}</p> : null}
         {!error && listings[""] && listings[""]!.entries.length === 0 ? <p className="p-2 text-xs text-muted-foreground">This folder is empty.</p> : null}
-        <FileTree entries={entries} expanded={expanded} selected={selected} onToggle={toggle} onSelect={select} />
+        <FileTree entries={entries} expanded={expanded} selected={selected} onToggle={toggle} onSelect={select} rowActions={rowActions} />
         {Object.entries(listings).filter(([, listing]) => listing && listing.hiddenCount > 0).map(([path, listing]) => (
           <p key={path} className="px-2 py-1 text-xs text-muted-foreground">{listing!.hiddenCount} more not shown{path ? ` in ${path}` : ""}</p>
         ))}
       </div>
       {preview ? (
-        <section aria-label="File preview" className="flex max-h-[50%] min-h-24 shrink-0 flex-col border-t">
+        <section aria-label="File preview" className={cn("flex min-h-24 flex-col border-t", expandedPreview ? "min-h-0 flex-1" : "h-[60%] shrink-0")}>
           <div className="flex h-8 shrink-0 items-center gap-2 px-2 text-xs">
             <span className="min-w-0 flex-1 truncate font-medium" title={preview.path}>{name}</span>
             {preview.value ? <span className="shrink-0 text-muted-foreground">{formatSize(preview.value.size)}</span> : null}
+            <button type="button" aria-label={expandedPreview ? "Collapse preview" : "Expand preview"} title={expandedPreview ? "Collapse preview" : "Expand preview"} aria-pressed={expandedPreview} className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" onClick={() => setExpandedPreview((value) => !value)}>
+              {expandedPreview ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+            </button>
             {onUseAsPrompt ? <button type="button" disabled={promptDisabled} className="shrink-0 rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:opacity-50" onClick={() => onUseAsPrompt(`@${preview.path}`)}>Use as prompt reference</button> : null}
           </div>
           <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">

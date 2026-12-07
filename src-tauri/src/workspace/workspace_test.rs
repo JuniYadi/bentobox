@@ -1483,3 +1483,31 @@ fn preview_returns_text_truncates_and_flags_binary() { // [ADR-0060.D1]
     assert!(bin.binary && bin.content.is_empty() && bin.size == 4);
     assert!(files::read_preview_at(&repo.0, "").is_err());
 }
+
+#[test]
+fn search_files_ranks_name_prefix_first_and_skips_ignored() { // [ADR-0067.D3]
+    let repo = Repo::new();
+    fs::write(repo.0.join(".gitignore"), "secret.log\n").unwrap();
+    fs::create_dir_all(repo.0.join("src/lib")).unwrap();
+    fs::write(repo.0.join("src/lib/main.rs"), "").unwrap();
+    fs::write(repo.0.join("src/domain.rs"), "").unwrap();
+    fs::write(repo.0.join("main.md"), "").unwrap();
+    fs::write(repo.0.join("secret.log"), "").unwrap();
+    let found = files::search_files_at(&repo.0, "main", 20).unwrap();
+    assert_eq!(found, ["main.md", "src/lib/main.rs", "src/domain.rs"]);
+    let by_path = files::search_files_at(&repo.0, "lib/", 20).unwrap();
+    assert_eq!(by_path, ["src/lib/main.rs"]);
+    assert!(files::search_files_at(&repo.0, "secret", 20).unwrap().is_empty());
+    assert_eq!(files::search_files_at(&repo.0, "", 2).unwrap().len(), 2);
+}
+
+#[test]
+fn search_files_walks_outside_a_repository_and_skips_heavy_folders() { // [ADR-0067.D3]
+    let dir = std::env::temp_dir().join(format!("bentobox-search-nogit-{}-{}", std::process::id(), NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    fs::create_dir_all(dir.join("node_modules/pkg")).unwrap();
+    fs::write(dir.join("node_modules/pkg/index.js"), "").unwrap();
+    fs::write(dir.join("index.html"), "").unwrap();
+    let found = files::search_files_at(&dir, "index", 20).unwrap();
+    assert_eq!(found, ["index.html"]);
+    fs::remove_dir_all(&dir).unwrap();
+}

@@ -31,3 +31,8 @@ export function listDir(root: string, relPath: string, showIgnored: boolean): Pr
 export function readFilePreview(root: string, relPath: string): Promise<FilePreview> {
   return invoke<FilePreview>("read_file_preview", { root, relPath });
 }
+
+/** Files under `root` matching an `@` query, best matches first. @adr ADR-0067.D3 */
+export function searchFiles(root: string, query: string, limit = 20): Promise<string[]> {
+  return invoke<string[]>("search_files", { root, query, limit });
+}
