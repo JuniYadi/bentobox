@@ -1,6 +1,7 @@
 // @adr ADR-0010.D1
 // @adr ADR-0020.D2
 // @adr ADR-0021.D2
+// @adr ADR-0066.D1
 // @adr ADR-0011.D1
 // @adr ADR-0022.D1
 // @adr ADR-0038.D6
@@ -201,7 +202,7 @@ impl Store {
 
     pub(crate) fn create_named_session(&self, title: &str, project_id: i64, workspace_path: &str, opt_in_worktree: bool) -> Result<SessionSummary, String> {
         let conn = self.connection()?;
-        let summary = conn.query_row("INSERT INTO sessions (state, title, project_id, workspace_path, opt_in_worktree, created_at) VALUES ('active', ?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id, title, workspace_path, opt_in_worktree, created_at, concise_replies, model, team, effort, harness", params![title, project_id, workspace_path, opt_in_worktree], session_summary).map_err(|e| e.to_string())?;
+        let summary = conn.query_row("INSERT INTO sessions (state, title, project_id, workspace_path, opt_in_worktree, concise_replies, created_at) VALUES ('active', ?1, ?2, ?3, ?4, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id, title, workspace_path, opt_in_worktree, created_at, concise_replies, model, team, effort, harness", params![title, project_id, workspace_path, opt_in_worktree], session_summary).map_err(|e| e.to_string())?;
         if !title.is_empty() && title != "New session" {
             let _ = conn.execute("INSERT OR REPLACE INTO session_title_state (session_id, custom) VALUES (?1, 1)", [summary.id]);
         }

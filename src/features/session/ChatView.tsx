@@ -34,6 +34,7 @@ import { Marker, MarkerContent } from "../../components/ui/marker";
 import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "../../components/ui/message-scroller";
 import { AnswerAnchor } from "./AnswerAnchor";
 import { Confirmation, ConfirmationActions, ConfirmationDescription, ConfirmationHeader, ConfirmationNote, ConfirmationState, ConfirmationTitle } from "../../components/chat/confirmation";
+import { BranchChip } from "./BranchChip";
 import { ContextUsage } from "../../components/chat/context";
 import { PromptShell } from "../../components/composer/PromptShell";
 import { AttachmentChips } from "../../components/composer/AttachmentChips";
@@ -81,6 +82,8 @@ export interface ChatProps {
   eventsTruncated?: boolean;
   scrollRef?: React.Ref<HTMLElement>;
   nonGit?: boolean;
+  /** Project root used to show the current branch under the composer. */
+  projectPath?: string;
   projectId?: number;
   onPermission?: (taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always") => void;
   permissionsInFlight?: ReadonlySet<string>;
@@ -248,6 +251,7 @@ export function Chat({
   eventsTruncated,
   scrollRef,
   nonGit = false,
+  projectPath,
   projectId,
   onPermission,
   permissionsInFlight,
@@ -391,6 +395,12 @@ export function Chat({
     void settingsGet("chat.show_activity")
       .then((value) => { if (active && typeof value === "boolean") setShowActivity(value); })
       .catch((reason: unknown) => { if (active) setActivityError(`Show activity unavailable: ${String(reason)}`); });
+    return () => { active = false; };
+  }, []);
+  const [autoCompact, setAutoCompact] = useState(true);
+  useEffect(() => {
+    let active = true;
+    void settingsGet("chat.auto_compact").then((value) => { if (active && typeof value === "boolean") setAutoCompact(value); }).catch(() => {});
     return () => { active = false; };
   }, []);
   const showingPlan = showsPlanCard(plan);
@@ -601,6 +611,18 @@ export function Chat({
 
   const pickerState = modelPickerState(modelCatalog);
   const isRunActive = Boolean(task && (task.status === "running" || task.status === "review"));
+  const canCompact = Boolean(task && isRunActive && onCompact && agentCommands.includes("compact"));
+  const compacting = compactions.some((item) => item.status === "in_progress");
+  const autoCompactKey = useRef<string | null>(null);
+  const contextUsed = contextUsage?.used ?? 0;
+  const contextSize = contextUsage?.size ?? 0;
+  useEffect(() => {
+    if (!task || !onCompact || !shouldAutoCompact({ enabled: autoCompact, status: task.status, canCompact, used: contextUsed, size: contextSize, compacting })) return;
+    const key = `${task.id}:${contextUsed}`;
+    if (autoCompactKey.current === key) return;
+    autoCompactKey.current = key;
+    onCompact(task.id);
+  }, [autoCompact, task, canCompact, contextUsed, contextSize, compacting, onCompact]);
   const activeModelId = isRunActive && liveModelId !== undefined ? liveModelId : (session?.model ?? (typeof draftSelection?.model === "string" ? draftSelection.model : null));
   const availableModels = isRunActive ? liveModels ?? [] : pickerState.models;
   const liveCatalog: ModelCatalog | null = isRunActive && liveModels !== null ? { status: liveModels.length ? "ready" : "unadvertised", note: null, currentModel: liveModelId ?? null, models: liveModels, effort: liveEffort ?? null } : null;
@@ -853,6 +875,7 @@ export function Chat({
         )}
           </>}
           toolbar={<>
+          <ContextUsage data-feature="CHAT-CONTEXT" used={contextUsage?.used ?? 0} size={contextUsage?.size ?? 0} format={formatTokens} />
           <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? draftSelection?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onFavoriteSelect={isDraft ? (id, model, effort) => onSelectPicker?.(id, model, effort, true) : undefined} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort, true)} onSettings={() => onPickerSettings?.()} />
           {task && task.status === "running" && modes.length > 1 && (
             <DropdownMenu>
@@ -876,12 +899,9 @@ export function Chat({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {isRunActive && contextUsage && contextUsage.size > 0 && <ContextUsage data-feature="CHAT-CONTEXT" used={contextUsage.used} size={contextUsage.size} format={formatTokens} />}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon-sm" aria-label="More options"><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuCheckboxItem checked={session?.optInWorktree ?? false} disabled={!session || nonGit} onCheckedChange={onToggleWorktree}>Run in worktree</DropdownMenuCheckboxItem>
-              {nonGit && <p className="px-2 py-1 text-xs text-muted-foreground">Unavailable: this project is not a Git repository.</p>}
               <DropdownMenuCheckboxItem checked={session?.conciseReplies ?? false} disabled={!session} onCheckedChange={onToggleConcise}>Concise replies</DropdownMenuCheckboxItem>
               <DropdownMenuCheckboxItem checked={showActivity} onCheckedChange={(next) => {
                 const previous = showActivity;
@@ -895,8 +915,7 @@ export function Chat({
                 });
               }}>Show tool activity</DropdownMenuCheckboxItem>
               {task && plan?.tasks_started && (task.status === "review" || task.status === "completed") && <DropdownMenuItem onClick={() => setHandoffOpen(true)} data-feature="WT-11">Hand off...</DropdownMenuItem>}
-              <DropdownMenuItem disabled={!session && !isDraft} onClick={() => void attachFiles()}>Attach files…</DropdownMenuItem>
-              {task && isRunActive && agentCommands.includes("compact") && onCompact && <DropdownMenuItem data-feature="CHAT-COMPACT" onClick={() => onCompact(task.id)}>Compact context</DropdownMenuItem>}
+              {canCompact && <DropdownMenuCheckboxItem data-feature="CHAT-COMPACT" checked={autoCompact} onCheckedChange={(next) => { setAutoCompact(next); void settingsSet("chat.auto_compact", next).catch(() => setAutoCompact(!next)); }}>Auto-compact context</DropdownMenuCheckboxItem>}
               {teams.length > 0 && <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={!session || !onSelectTeam}>Team</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
@@ -913,8 +932,9 @@ export function Chat({
           submit={task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined}><ArrowUp className="size-4" /></Button>}
         />
       </form>
-      <div className="pt-1 text-meta text-muted-foreground text-xs">
-        Enter to send · Shift+Enter newline · {shortcutHint} shortcuts
+      <div className="flex items-center justify-between gap-3 pt-1 text-meta text-muted-foreground text-xs">
+        <span>Enter to send · Shift+Enter newline · {shortcutHint} shortcuts</span>
+        <BranchChip repoPath={projectPath ?? session?.workspacePath} worktree={session?.optInWorktree ?? false} nonGit={nonGit} disabled={!session} onToggleWorktree={onToggleWorktree} />
       </div>
     </div>
     </div>
@@ -941,6 +961,14 @@ export function sessionCompactions(events: DbEvent[], taskIds: ReadonlySet<strin
     byId.set(key, entry);
   }
   return [...byId.values()];
+}
+
+/** Compact automatically at this share of the context window. @adr ADR-0066.D2 */
+export const AUTO_COMPACT_RATIO = 0.85;
+
+/** True when an idle run should compact on its own: between turns, agent supports it, usage at or above the threshold, none already running. @adr ADR-0066.D2 */
+export function shouldAutoCompact(input: { enabled: boolean; status: string; canCompact: boolean; used: number; size: number; compacting: boolean }): boolean {
+  return input.enabled && input.canCompact && !input.compacting && input.status === "review" && input.size > 0 && input.used / input.size >= AUTO_COMPACT_RATIO;
 }
 
 /** @adr ADR-0049.D3 */

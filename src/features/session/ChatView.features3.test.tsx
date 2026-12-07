@@ -31,7 +31,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
-test("[ADR-0040.D2] nonGit disables worktree in the overflow and keeps shortcuts hint", async () => {
+test("[ADR-0066.D3] nonGit hides the worktree switch and keeps shortcuts hint", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/folder", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
 
   container = document.createElement("div");
@@ -46,10 +46,7 @@ test("[ADR-0040.D2] nonGit disables worktree in the overflow and keeps shortcuts
     );
   });
 
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-  const item = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((element) => element.textContent?.includes("Run in worktree"));
-  expect(item?.getAttribute("aria-disabled")).toBe("true");
-  expect(document.body.textContent).toContain("Unavailable: this project is not a Git repository.");
+  expect(container.querySelector('[data-feature="CHAT-WORKTREE"]')).toBeNull();
   expect(container.textContent).toContain("Enter to send · Shift+Enter newline");
 });
 

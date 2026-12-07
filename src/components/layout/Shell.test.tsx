@@ -185,13 +185,10 @@ describe("[ADR-0016.D3] plan in the shell", () => {
     expect(html.match(/>Open agent<\/button>/g)).toHaveLength(1);
   });
 
-  test("[ADR-0040.D2] disables worktree isolation for a non-git project", async () => {
+  test("[ADR-0066.D3] hides the worktree switch for a non-git project", async () => {
     const session = { id: 1, title: "Session", workspacePath: "/folder", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
     await renderChat(<Chat session={session} plan={null} nonGit busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} />);
-    await React.act(async () => host.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    const item = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((element) => element.textContent?.includes("Run in worktree"));
-    expect(item?.getAttribute("aria-disabled")).toBe("true");
-    expect(document.body.textContent).toContain("Unavailable: this project is not a Git repository.");
+    expect(host.querySelector('[data-feature="CHAT-WORKTREE"]')).toBeNull();
   });
 });
 

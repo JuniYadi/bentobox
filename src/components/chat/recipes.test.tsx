@@ -12,9 +12,9 @@ test("[ADR-0059.D2] Confirmation lays out header, notes, actions and state with 
   expect(html).toContain("bg-warning");
 });
 
-test("[ADR-0059.D2] Context shows used and total tokens as text with a bounded meter", () => {
+test("[ADR-0066.D4] Context is a ring whose tooltip carries used and total tokens", () => {
   const html = renderToStaticMarkup(<ContextUsage used={500} size={200} format={(n) => String(n)} />);
   expect(html).toContain("Context 500 / 200");
   expect(html).toContain('aria-valuenow="200"');
-  expect(html).toContain("width:100%");
+  expect(html).toContain('data-ratio="1"');
 });

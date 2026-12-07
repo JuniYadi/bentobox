@@ -485,8 +485,10 @@ fn adr0020_concise_setting_persists_across_reopen_and_validates_session_id() {
     let project = store.add_project(&name, &repo_root).unwrap();
     let session = store.create_named_session("Chat", project.id, "/repo", false).unwrap();
 
-    // Default is false
-    assert!(!session.concise_replies);
+    // [ADR-0066.D1] a new session starts with concise replies on
+    assert!(session.concise_replies);
+    assert!(store.session_concise(session.id).unwrap());
+    store.set_session_concise(session.id, false).unwrap();
     assert!(!store.session_concise(session.id).unwrap());
 
     // Error on unknown id

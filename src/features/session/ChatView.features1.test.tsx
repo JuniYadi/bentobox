@@ -274,7 +274,7 @@ async function renderActivityToggle(handlers: { get: () => unknown; set: (args: 
 test("[ADR-0040.D2] Show tool activity reads and writes only chat.show_activity", async () => {
   const view = await renderActivityToggle({ get: () => true, set: () => null });
   try {
-    expect(view.calls.filter((call) => call.cmd === "settings_get").map((call) => call.args)).toEqual([{ key: "chat.show_activity" }]);
+    expect(view.calls.filter((call) => call.cmd === "settings_get").map((call) => call.args)).toEqual([{ key: "chat.show_activity" }, { key: "chat.auto_compact" }]);
     expect(view.box().getAttribute("aria-checked")).toBe("true");
     await act(async () => { view.box().click(); });
     expect(view.calls.filter((call) => call.cmd === "settings_set").map((call) => call.args)).toEqual([{ key: "chat.show_activity", value: false }]);

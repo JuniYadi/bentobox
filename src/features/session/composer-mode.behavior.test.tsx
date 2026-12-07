@@ -74,7 +74,7 @@ test("[ADR-0032.D4] historic mode events do not enable mode changes for an inact
   expect(onMode).not.toHaveBeenCalled();
 });
 
-test("[ADR-0040.D2] overflow toggles session options and offers teams only when available", async () => {
+test("[ADR-0066.D3] the worktree switch sits by the branch; overflow toggles session options and offers teams only when available", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const onToggleWorktree = mock(() => {});
   const onToggleConcise = mock(() => {});
@@ -87,11 +87,11 @@ test("[ADR-0040.D2] overflow toggles session options and offers teams only when 
   const open = async () => act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   await open();
   expect([...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent === "Team")).toBe(false);
-  const worktree = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((item) => item.textContent?.includes("Run in worktree"))!;
+  expect([...document.querySelectorAll('[role="menuitemcheckbox"]')].some((item) => item.textContent?.includes("Run in worktree"))).toBe(false);
+  const worktree = container.querySelector<HTMLButtonElement>('[data-feature="CHAT-WORKTREE"]')!;
   expect(worktree.getAttribute("aria-checked")).toBe("false");
   await act(async () => worktree.click());
   expect(onToggleWorktree).toHaveBeenCalledTimes(1);
-  await open();
   const concise = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((item) => item.textContent?.includes("Concise replies"))!;
   await act(async () => concise.click());
   expect(onToggleConcise).toHaveBeenCalledTimes(1);

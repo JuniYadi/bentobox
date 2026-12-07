@@ -16,6 +16,7 @@ let container: HTMLDivElement;
 let createRoot: typeof CreateRootType;
 let Chat: typeof import("./ChatView").Chat;
 let RoutingContext: typeof import("./ChatView").RoutingContext;
+let shouldAutoCompact: typeof import("./ChatView").shouldAutoCompact;
 // Loaded after GlobalRegistrator.register(): Radix captures `document` at import time, so a static import breaks menus.
 let agentElapsed: typeof import("./AgentRail").agentElapsed;
 let TooltipProvider: typeof import("../../components/ui/tooltip").TooltipProvider;
@@ -23,7 +24,7 @@ let TooltipProvider: typeof import("../../components/ui/tooltip").TooltipProvide
 beforeAll(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ TooltipProvider } = await import("../../components/ui/tooltip"));
-  ({ Chat, RoutingContext } = await import("./ChatView"));
+  ({ Chat, RoutingContext, shouldAutoCompact } = await import("./ChatView"));
   ({ agentElapsed } = await import("./AgentRail"));
 });
 
@@ -510,7 +511,7 @@ test("[ADR-0044.D1] elapsed starts at the current non-synthetic turn", async () 
   expect(agentElapsed([events[3]], [timelineSub], now)).toBe("0:00");
 });
 
-test("[ADR-0052.D6] attachment controls require a session or draft, including the overflow action", async () => {
+test("[ADR-0052.D6] attachment controls require a session or draft; Attach files is only the paperclip button (ADR-0066.D3)", async () => {
   const picked: string[][] = [];
   Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string) => {
     if (cmd === "plugin:dialog|open") return ["/repo/spec.pdf"];
@@ -522,14 +523,10 @@ test("[ADR-0052.D6] attachment controls require a session or draft, including th
   try {
     await act(async () => { root!.render(render(false)); });
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.disabled).toBe(true);
-    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    expect([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes("Attach files"))?.getAttribute("aria-disabled")).toBe("true");
-    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); root!.render(render(true)); });
-    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.disabled).toBe(false);
-    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent?.includes("Attach files"))!;
-    expect(item.getAttribute("aria-disabled")).not.toBe("true");
-    await act(async () => { item.click(); });
+    await act(async () => { root!.render(render(true)); });
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!;
+    expect(button.disabled).toBe(false);
+    await act(async () => { button.click(); });
     expect(picked).toEqual([["/repo/spec.pdf"]]);
   } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
@@ -876,12 +873,15 @@ test("[ADR-0049.D3] a compaction shows as one row that expands to its summary", 
   expect(rows[0].textContent).toContain("Summary text");
 });
 
-test("[ADR-0049.D3] context usage and Compact appear only for a live run whose agent advertises compact", async () => {
+test("[ADR-0066.D4] [ADR-0049.D3] [ADR-0066.D2] context ring always shows and Auto-compact appears only for a live run whose agent advertises compact", async () => {
   const compacted: string[] = [];
   const render = async (events: DbEvent[]) => {
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
     await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [{ ...timelineMain, status: "review" }] }} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onCompact={(id) => compacted.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
   };
+  await render([timelineMessage(1, "Go")]);
+  expect(container.querySelector('[data-feature="CHAT-CONTEXT"]')?.getAttribute("title")).toBe("Context usage not reported yet");
+  await act(async () => root?.unmount()); root = undefined; container.remove();
   await render([timelineMessage(1, "Go"), sessionEvent(2, "acp_usage_snapshot", { plan_task_id: "t1", used: 12_400, size: 200_000 })]);
   expect(container.querySelector('[data-feature="CHAT-CONTEXT"]')?.textContent).toBe("Context 12k / 200k");
   await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })); });
@@ -889,10 +889,32 @@ test("[ADR-0049.D3] context usage and Compact appear only for a live run whose a
   await act(async () => root?.unmount()); root = undefined; container.remove();
   await render([timelineMessage(1, "Go"), sessionEvent(2, "available_commands", { plan_task_id: "t1", commands: ["compact"] })]);
   await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })); });
-  const item = document.querySelector<HTMLElement>('[data-feature="CHAT-COMPACT"]');
-  expect(item?.textContent).toBe("Compact context");
-  await act(async () => { item!.click(); });
+  expect(document.querySelector('[data-feature="CHAT-COMPACT"]')?.textContent).toBe("Auto-compact context");
+  expect(compacted).toEqual([]);
+});
+
+test("[ADR-0066.D2] an idle run at 85% of the context window compacts once, and not below it", async () => {
+  const compacted: string[] = [];
+  const mount = async (used: number) => {
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [{ ...timelineMain, status: "review" }] }} events={[timelineMessage(1, "Go"), sessionEvent(2, "available_commands", { plan_task_id: "t1", commands: ["compact"] }), sessionEvent(3, "acp_usage_snapshot", { plan_task_id: "t1", used, size: 200_000 })]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onCompact={(id) => compacted.push(id)} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  };
+  await mount(169_999);
+  expect(compacted).toEqual([]);
+  await act(async () => root?.unmount()); root = undefined; container.remove();
+  await mount(170_000);
   expect(compacted).toEqual(["t1"]);
+});
+
+test("[ADR-0066.D2] shouldAutoCompact needs an idle run, an advertised command, 85% usage, and no compaction in flight", () => {
+  const base = { enabled: true, status: "review", canCompact: true, used: 170, size: 200, compacting: false };
+  expect(shouldAutoCompact(base)).toBe(true);
+  expect(shouldAutoCompact({ ...base, enabled: false })).toBe(false);
+  expect(shouldAutoCompact({ ...base, status: "running" })).toBe(false);
+  expect(shouldAutoCompact({ ...base, canCompact: false })).toBe(false);
+  expect(shouldAutoCompact({ ...base, compacting: true })).toBe(false);
+  expect(shouldAutoCompact({ ...base, used: 169 })).toBe(false);
+  expect(shouldAutoCompact({ ...base, size: 0 })).toBe(false);
 });
 
 const runningMain: PlanTask = { ...timelineMain, status: "running" };
