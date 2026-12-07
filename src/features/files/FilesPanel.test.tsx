@@ -387,3 +387,12 @@ describe("RightPanel", () => {
     expect(container.querySelector('[role="tree"]')!.parentElement!.className).not.toContain("hidden");
   });
 });
+
+test("[ADR-0070.D5] JSON preview renders colored tokens", async () => {
+  previews["settings.json"] = { size: 18, binary: false, truncated: false, content: '{"enabled": true}' };
+  await act(async () => { root.render(<FilesPanel projectPath="/repo" filePath="settings.json" />); });
+  for (let i = 0; i < 15 && !container.querySelector('[style*="--shiki-dark"]'); i++) await settle();
+  const tokens = [...container.querySelectorAll<HTMLElement>('[style*="--shiki-dark"]')];
+  expect(tokens.length).toBeGreaterThan(1);
+  expect(new Set(tokens.map((token) => token.style.getPropertyValue("--shiki-dark"))).size).toBeGreaterThan(1);
+});

@@ -87,8 +87,9 @@ describe("[ADR-0036.D4] Keyboard navigation and preference persistence", () => {
 describe("[ADR-0016.D2] status bar presentation", () => {
   test("renders unavailable quota with its backend reason without inventing zero", async () => {
     const source = await readFile(new URL("../../components/layout/StatusBar.tsx", import.meta.url), "utf8");
-    expect(source).toContain('identical ? text : `${state.harnessId} ${text}`');
-    expect(source).toContain("quota Unavailable");
+    expect(source).toContain('identical ? "quota" : `${state.harnessId} quota`');
+    expect(source).toContain('detail: state.reason');
+    expect(source).toContain('status: "unavailable"');
     expect(source).not.toContain("quota 0");
     const html = renderToStaticMarkup(<StatusBar selectedSessionId={null} />);
     expect(html).toContain("No session");

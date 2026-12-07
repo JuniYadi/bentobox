@@ -23,8 +23,8 @@
   /* Native scrollbars must stay visible on the dark theme (ADR-0064.D1). */
   :root { color-scheme: light; }
   :root.dark { color-scheme: dark; }
-  * { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--muted-foreground) 55%, transparent) transparent; }
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  * { scrollbar-width: auto; scrollbar-color: color-mix(in oklab, var(--muted-foreground) 55%, transparent) transparent; }
+  ::-webkit-scrollbar { width: 14px; height: 14px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent); border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
   ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in oklab, var(--muted-foreground) 75%, transparent); }

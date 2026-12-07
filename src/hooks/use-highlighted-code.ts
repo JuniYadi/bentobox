@@ -11,22 +11,26 @@ export function useHighlightedCode(value: string, language: string) {
     highlighter: Awaited<ReturnType<typeof loadHighlighter>>
   } | null>(null)
   const highlighter = loaded?.language === language ? loaded.highlighter : null
+  const [failure, setFailure] = React.useState<{ language: string; message: string } | null>(null)
+  const tooLarge = code.split("\n").length > 20_000
 
   React.useEffect(() => {
     let cancelled = false
 
+    if (tooLarge) return
     loadHighlighter(language)
       .then((next) => {
         if (!cancelled) {
+          setFailure(null)
           setLoaded({ language, highlighter: next })
         }
       })
-      .catch(() => {})
+      .catch((error: unknown) => { if (!cancelled) setFailure({ language, message: String(error) }) })
 
     return () => {
       cancelled = true
     }
-  }, [language])
+  }, [language, tooLarge])
 
   // The complete lines, highlighted. While the code streams, only the new
   // lines are tokenized, starting from the grammar state of the last one.
@@ -45,18 +49,18 @@ export function useHighlightedCode(value: string, language: string) {
 
   const end = code.lastIndexOf("\n") + 1
 
-  if (highlighter && end > next.text.length) {
-    const result = highlighter.highlight(
-      code.slice(next.text.length, end - 1),
-      next.state
-    )
-
-    next = {
-      highlighter,
-      text: code.slice(0, end),
-      lines: [...next.lines, ...result.lines],
-      state: result.state,
+  if (highlighter && !tooLarge && end > next.text.length) {
+    // @adr ADR-0070.D5: carry grammar state across bounded chunks.
+    const pending = code.slice(next.text.length, end - 1).split("\n")
+    const chunkSize = code.split("\n").length > 5_000 ? 2_000 : pending.length
+    let state = next.state
+    const lines = [...next.lines]
+    for (let i = 0; i < pending.length; i += chunkSize) {
+      const result = highlighter.highlight(pending.slice(i, i + chunkSize).join("\n"), state)
+      lines.push(...result.lines)
+      state = result.state
     }
+    next = { highlighter, text: code.slice(0, end), lines, state }
   }
 
   if (next !== done) {
@@ -66,11 +70,12 @@ export function useHighlightedCode(value: string, language: string) {
   // The last line is still being written, so it is tokenized on every render.
   const tail = code.slice(end)
 
-  return React.useMemo(() => {
-    if (!highlighter) {
+  const lines = React.useMemo(() => {
+    if (!highlighter || tooLarge) {
       return code.split("\n")
     }
 
     return [...next.lines, highlighter.highlight(tail, next.state).lines[0]]
-  }, [code, highlighter, next, tail])
+  }, [code, highlighter, next, tail, tooLarge])
+  return { lines, notice: tooLarge ? "Highlighting skipped for files over 20,000 lines." : failure?.language === language ? `Highlighting unavailable: ${failure.message}` : null }
 }

@@ -1,3 +1,6 @@
+import { ScrollRail } from "../../components/ui/scroll-rail";
+import { MessageScroller, MessageScrollerProvider, MessageScrollerViewport, MessageScrollerContent, MessageScrollerItem, MessageScrollerButton } from "../../components/ui/message-scroller";
+import { CollapsibleContent } from "../../components/ui/collapsible-content";
 import { DiffBlock } from "../../components/agents/diff-block";
 import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "../../components/ui/trace";
 import { useRef, useState } from "react";
@@ -234,7 +237,7 @@ export function AgentDetailView({
       )}
 
       {/* Main chat / timeline scroll area */}
-      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+      <MessageScrollerProvider autoScroll defaultScrollPosition="end"><MessageScroller className="flex-1"><MessageScrollerViewport aria-label="Agent conversation"><MessageScrollerContent className="gap-4 p-4">
         {eventsTruncated && (
           <div role="status" className="flex items-center justify-center gap-1.5 border-b border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
             <span className="size-2 shrink-0 rounded-full bg-warning" />
@@ -254,6 +257,7 @@ export function AgentDetailView({
           </div>
         ) : (
           timeline.map((item) => {
+            const node = (() => {
             const payload = item.event.payload !== null && typeof item.event.payload === "object" && !Array.isArray(item.event.payload)
               ? (item.event.payload as Record<string, JsonValue>)
               : {};
@@ -356,8 +360,8 @@ export function AgentDetailView({
                     )}
                     {brief && (
                       <details data-feature="SUBAGENT-BRIEF" className="text-xs">
-                        <summary className="cursor-pointer text-muted-foreground">{briefFallback ? "Latest exchange from main chat (brief unavailable)" : "Brief from main chat"}</summary>
-                        <pre className="mt-1.5 max-h-80 overflow-auto whitespace-pre-wrap font-sans text-foreground">{brief}</pre>
+                        <summary className="cursor-pointer text-muted-foreground">{briefFallback ? "Latest exchange from main chat (brief unavailable)" : "Prompt"}</summary>
+                        <CollapsibleContent id={`brief-${item.event.id}`}><pre className="mt-1.5 whitespace-pre-wrap font-sans text-foreground">{brief}</pre></CollapsibleContent>
                       </details>
                     )}
                   </Card>
@@ -415,7 +419,7 @@ export function AgentDetailView({
             if (item.type === "queued_message" || item.type === "user_message" || item.type === "undelivered_message") {
               const text = typeof payload.text === "string" ? payload.text : "";
               const status = item.type === "queued_message" ? "Queued" : item.type === "undelivered_message" ? "Undelivered" : "Sent";
-              return <Card key={item.event.id} className="p-3 text-xs"><span className="inline-flex items-center gap-1.5 text-muted-foreground"><span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${item.type === "undelivered_message" ? "bg-danger" : item.type === "queued_message" ? "bg-warning" : "bg-success"}`} />{status}: </span><span className="whitespace-pre-wrap">{text}</span></Card>;
+              return <Card key={item.event.id} className="p-3 text-xs"><span className="inline-flex items-center gap-1.5 text-muted-foreground"><span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${item.type === "undelivered_message" ? "bg-danger" : item.type === "queued_message" ? "bg-warning" : "bg-success"}`} />{status}: </span><CollapsibleContent id={`agent-user-${item.event.id}`} lines={25}><span className="whitespace-pre-wrap">{text}</span></CollapsibleContent></Card>;
             }
 
             if (item.type === "permission") {
@@ -483,10 +487,10 @@ export function AgentDetailView({
                       {pending && payload.allow_always === true && <Button type="button" size="sm" disabled={permissionBusy} onClick={() => void handleRespondPermission(requestId, "allow_always")}>Always allow</Button>}
                     </div>
                   </div>
-                  {payload.proposed_diffs_truncated === true && <p className="text-warning">Preview incomplete: some proposed changes were omitted due to size limits.</p>}
-                  {diffs.some((diff) => diff.lineEndingsIncomplete) && <p className="text-warning">Preview incomplete: line endings or the final newline are not represented exactly.</p>}
-                  {diffs.some((diff) => diff.pathEscaped || escapePathControls(diff.path) !== diff.path || escapeDiffControls(diff.diff) !== diff.diff) && <p className="text-warning">Special characters in the preview are shown using escapes.</p>}
-                  {diffs.length > 0 && <p className="text-warning">{diffs.some((diff) => diff.path.includes("[REDACTED]") || diff.diff.includes("[REDACTED]")) ? "Preview contains redacted content and cannot be fully reviewed here." : "Preview content may be redacted and cannot necessarily be fully reviewed here."} Inspect the original proposed changes before allowing.</p>}
+                  {payload.proposed_diffs_truncated === true && <p className="text-muted-foreground">Preview incomplete: some proposed changes were omitted due to size limits.</p>}
+                  {diffs.some((diff) => diff.lineEndingsIncomplete) && <p className="text-muted-foreground">Preview incomplete: line endings or the final newline are not represented exactly.</p>}
+                  {diffs.some((diff) => diff.pathEscaped || escapePathControls(diff.path) !== diff.path || escapeDiffControls(diff.diff) !== diff.diff) && <p className="text-muted-foreground">Special characters in the preview are shown using escapes.</p>}
+                  {diffs.length > 0 && <p className="text-muted-foreground">{diffs.some((diff) => diff.path.includes("[REDACTED]") || diff.diff.includes("[REDACTED]")) ? "Preview contains redacted content and cannot be fully reviewed here." : "Preview content may be redacted and cannot necessarily be fully reviewed here."} Inspect the original proposed changes before allowing.</p>}
                   {diffs.some((diff) => diff.diff !== "Diff unavailable: size limit exceeded") ? (
                     <details>
                       <summary className="cursor-pointer">View diff</summary>
@@ -547,7 +551,7 @@ export function AgentDetailView({
               return (
                 <div key={item.event.id} className="flex flex-col gap-1.5">
                   <Card className="flex flex-col gap-1 p-3 text-xs">
-                    <p className="whitespace-pre-wrap">{text}</p>
+                    <CollapsibleContent id={`agent-reply-${item.event.id}`} streaming={task.status === "running" && item.event.id === Math.max(...timeline.filter((entry) => entry.type === "agent_message" || entry.type === "user_message").map((entry) => entry.event.id))}><p className="whitespace-pre-wrap">{text}</p></CollapsibleContent>
                   </Card>
                 </div>
               );
@@ -571,9 +575,15 @@ export function AgentDetailView({
 
 
             return null;
+            })();
+            return node && <MessageScrollerItem key={item.event.id} messageId={`agent-${item.event.id}`} scrollAnchor={item.event.kind === "user_message"}>{node}</MessageScrollerItem>;
           })
         )}
-      </div>
+      </MessageScrollerContent></MessageScrollerViewport>
+      <ScrollRail turns={timeline.filter((item) => item.event.kind === "user_message").map((item) => `agent-${item.event.id}`)} />
+      <MessageScrollerButton direction="start" variant="outline" size="sm" className="top-auto bottom-4 -ml-28">↑ Jump to top</MessageScrollerButton>
+      <MessageScrollerButton direction="end" variant="outline" size="sm">↓ Jump to latest</MessageScrollerButton>
+      </MessageScroller></MessageScrollerProvider>
       <form className="border-t border-border p-3" onSubmit={(event) => { event.preventDefault(); void handleSteer(); }}>
         <textarea aria-label="Steer this agent" placeholder="Steer this agent…" value={steerText} onChange={(event) => setSteerText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void handleSteer(); } }} disabled={!canSteer || steering} className="w-full resize-y rounded border border-input bg-background p-2 text-xs" />
         <Button type="submit" size="sm" disabled={!canSteer || steering || !steerText.trim()}>{steering ? "Sending…" : "Send"}</Button>

@@ -5,6 +5,7 @@ import type { Root } from "react-dom/client";
 import type { SubAgentCard as SubAgentCardType } from "./SubAgentCard";
 import type { createRoot as CreateRootType } from "react-dom/client";
 import type { PlanTask } from "@/features/session/types";
+import type { DbEvent } from "../../../src-tauri/src/db/api";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -75,7 +76,7 @@ test("[ADR-0038.D1] Open agent button on completed task card triggers onOpen wit
     );
   });
 
-  const openBtn = container.querySelector("button:last-of-type") as HTMLButtonElement;
+  const openBtn = [...container.querySelectorAll("button")].find((button) => button.textContent === "Open agent")!;
   expect(openBtn.textContent).toContain("Open agent");
 
   await act(async () => {
@@ -210,21 +211,32 @@ test("[ADR-0038.D5] task and status changes close the handoff without reopening 
   expect(container.querySelector('[role="dialog"]')).toBeNull();
 });
 
-test("[ADR-0012.D8] the whole card opens the agent and inner buttons do not double-open", async () => {
+test("[ADR-0070.D4] the card expands and its actions retain their behavior", async () => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   let opens = 0;
   await act(async () => { root!.render(<SubAgentCard task={completedTask} onOpen={() => { opens += 1; }} />); });
-  const card = container.querySelector('[role="button"]') as HTMLElement;
-  await act(async () => { card.click(); });
-  expect(opens).toBe(1);
-  await act(async () => { card.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-  expect(opens).toBe(2);
+  const trigger = container.querySelector<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]')!;
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => trigger.click());
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(opens).toBe(0);
   const openBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Open agent")!;
-  await act(async () => { openBtn.click(); });
-  expect(opens).toBe(3);
-  const handoff = container.querySelector('[data-feature="WT-11"]') as HTMLButtonElement;
-  await act(async () => { handoff.click(); });
-  expect(opens).toBe(3);
+  await act(async () => openBtn.click());
+  expect(opens).toBe(1);
+  await act(async () => (container.querySelector('[data-feature="WT-11"]') as HTMLButtonElement).click());
+  expect(opens).toBe(1);
+});
+
+test("[ADR-0070.D4] the expanded trace includes tool calls and final result", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: "task-1", tool: "Read" }, created_at: "2026-12-01" },
+    { id: 2, session_id: 1, task_id: null, kind: "subagent_result", payload: { plan_task_id: "task-1", reply: "Finished work" }, created_at: "2026-12-01" },
+  ];
+  await act(async () => root!.render(<SubAgentCard task={completedTask} events={events} onOpen={() => {}} />));
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]')!.click());
+  expect(container.textContent).toContain("Read");
+  expect(container.textContent).toContain("Finished work");
 });

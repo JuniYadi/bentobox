@@ -166,6 +166,28 @@ function mockScrollerLayout() {
 }
 const frame = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
 
+test("[ADR-0070.D3] the turn rail follows the visible turn and navigates", async () => {
+  const restore = mockScrollerLayout();
+  try {
+    await renderTurn([timelineMain], [timelineMessage(1, "first"), agentReply(2, "reply"), timelineMessage(3, "second")], true);
+    const scroll = container.querySelector<HTMLElement>("#chat")!;
+    Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 1000 });
+    await frame();
+    await act(async () => { scroll.scrollTop = 0; scroll.dispatchEvent(new Event("scroll")); });
+    await frame();
+    const ticks = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Conversation turns"] button');
+    expect(ticks).toHaveLength(2);
+    expect(ticks[0].getAttribute("aria-current")).toBe("true");
+    await act(async () => ticks[1].click());
+    await frame();
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+    await act(async () => scroll.dispatchEvent(new Event("scroll")));
+    await frame();
+    expect(ticks[1].getAttribute("aria-current")).toBe("true");
+  } finally { restore(); }
+});
+
 test("[ADR-0034.D1][ADR-0058.D1] streaming does not move a reader who scrolled up, and Jump to latest reflects it", async () => {
   const restore = mockScrollerLayout();
   try {
@@ -448,58 +470,18 @@ test("[ADR-0012.D7] sub-agent result is not part of the sub-agent's own timeline
   expect(partitionChatTimeline(events, timelineMain)).toEqual({ chatItems: [], activityItems: [] });
 });
 
-test("[ADR-0044.D1] routed prompt stays before its card and synthetic handback is hidden", async () => {
-  for (const primary of [[timelineMain], [timelineMain, { ...timelineMain, id: "t2", title: "Another task" }]]) {
-    const prompt = { ...timelineMessage(3, "Routed request"), payload: { plan_task_id: "sub-one", text: "Routed request" } };
-    const state = { ...timelineMessage(2, ""), kind: "task_state", payload: { plan_task_id: "sub-one" } };
-    const synthetic = { ...timelineMessage(4, "Secret handback"), payload: { plan_task_id: "t1", text: "Secret handback", synthetic: true } };
-    await renderTimeline([...primary, timelineSub], [state, prompt, synthetic, resultEvent(5, {})]);
-    const chat = container.querySelector("#chat")!;
-    const bubbles = [...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent?.includes("Routed request"));
-    expect(bubbles).toHaveLength(1);
-    const card = [...chat.querySelectorAll('[role="button"]')].find((node) => node.textContent?.includes("First delegate"))!;
-    expect(bubbles[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(chat.textContent).not.toContain("Secret handback");
-    expect(chat.textContent).not.toContain("Found");
-    await act(async () => root!.unmount()); root = undefined; container.remove();
-  }
-});
-
-test("[ADR-0044.D1] shared routed text renders one bubble and both anchor cards", async () => {
+test("[ADR-0070.D1] routed prompts stay on their cards and cards remain anchored to their first event", async () => {
   const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
   const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
-  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "Routed request"), routed(2, "sub-one", " Routed request "), routed(3, "sub-two", "Routed request")]);
+  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "delegate work"), { ...routed(2, "sub-one", ""), kind: "task_state" }, routed(3, "sub-one", "private prompt"), routed(4, "sub-two", "other prompt")]);
   const chat = container.querySelector("#chat")!;
-  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent?.includes("Routed request"))).toHaveLength(1);
-  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
-});
-
-test("[ADR-0044.D1] repeated routed text renders once per send with both cards", async () => {
-  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
-  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
-  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "run tests"), routed(2, "sub-one", "run tests"), routed(3, "t1", "another request"), routed(4, "sub-two", "run tests")]);
-  const chat = container.querySelector("#chat")!;
-  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent === "run tests")).toHaveLength(2);
-  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
-});
-
-test("[ADR-0044.D1] duplicate routed prompts within a send render one bubble", async () => {
-  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
-  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
-  await renderTimeline([timelineMain, timelineSub, second], [routed(1, "t1", "delegate work"), routed(2, "sub-one", "run tests"), routed(3, "sub-two", " run tests ")]);
-  const chat = container.querySelector("#chat")!;
-  expect([...chat.querySelectorAll('[data-chat-role="user"]')].filter((node) => node.textContent === "run tests")).toHaveLength(1);
-  expect([...chat.querySelectorAll('[role="button"]')].filter((node) => /First delegate|Second delegate/.test(node.textContent ?? ""))).toHaveLength(2);
-});
-
-test("[ADR-0044.D1] duplicate sub-agent prompts keep the earliest nonempty bubble", async () => {
-  const second = { ...timelineSub, id: "sub-two", title: "Second delegate" };
-  const blank = { ...timelineSub, id: "sub-blank", title: "Blank delegate" };
-  const routed = (id: number, taskId: string, text: string): DbEvent => ({ ...timelineMessage(id, text), payload: { plan_task_id: taskId, text } });
-  await renderTimeline([timelineMain, timelineSub, second, blank], [routed(3, "sub-one", " Shared "), routed(2, "sub-two", "Shared"), routed(4, "sub-blank", "   ")]);
-  const bubbles = [...container.querySelectorAll('[data-chat-role="user"]')];
-  expect(bubbles).toHaveLength(1);
-  expect(bubbles[0].textContent).toBe("Shared");
+  expect([...chat.querySelectorAll('[data-chat-role="user"]')].map((node) => node.textContent)).toEqual(["delegate work"]);
+  const cards = [...chat.querySelectorAll<HTMLElement>('[data-slot="subagent"]')];
+  expect(cards).toHaveLength(2);
+  await act(async () => { cards[0].querySelector<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]')!.click(); });
+  expect(cards[0].textContent).toContain("Prompt");
+  expect(cards[0].textContent).toContain("private prompt");
+  expect(cards[1].textContent).not.toContain("private prompt");
 });
 
 test("[ADR-0044.D1] elapsed starts at the current non-synthetic turn", async () => {
@@ -852,11 +834,11 @@ test("[ADR-0049.D1] the conversation of an earlier, replaced run stays visible a
     sessionEvent(3, "agent_message", { plan_task_id: "sub-x", text: "Sub-agent chatter" }),
     timelineMessage(4, "Follow-up"),
   ]);
-  const earlier = container.querySelector('[data-chat-role="earlier"]')!;
-  expect(earlier.textContent).toContain("Earlier question");
-  expect(earlier.textContent).toContain("Earlier answer");
-  expect(earlier.textContent).not.toContain("Sub-agent chatter");
-  expect(earlier.querySelector('[role="separator"]')?.textContent).toContain("Continued in a new run");
+  const chat = container.querySelector("#chat")!;
+  expect(chat.textContent).toContain("Earlier question");
+  expect(chat.textContent).toContain("Earlier answer");
+  expect(chat.textContent).not.toContain("Sub-agent chatter");
+  expect(chat.querySelector('[role="separator"]')?.textContent).toContain("Continued in a new run");
   expect(container.textContent).toContain("Follow-up");
 });
 
@@ -980,3 +962,29 @@ test("[ADR-0058.D1] a reader who scrolled up is not moved to the answer when the
   } finally { restore(); }
 });
 
+
+test("[ADR-0070.D2] Copy returns the full reply and expansion survives a remount", async () => {
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const written = { text: "" };
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { written.text = value; } } });
+  const scrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 5000 });
+  try {
+    const full = Array.from({ length: 80 }, (_, i) => `line ${i}`).join("\n");
+    const events = [timelineMessage(1, "question"), agentReply(2, full)];
+    await renderTurn([timelineMain], events, true);
+    const reply = () => container.querySelector('[data-chat-role="assistant"]')!;
+    await act(async () => reply().querySelector<HTMLButtonElement>('button[aria-label="Copy reply"]')!.click());
+    expect(written.text).toBe(full);
+    const more = () => [...reply().querySelectorAll("button")].find((b) => b.textContent === "Show more" || b.textContent === "Show less")!;
+    await act(async () => more().click());
+    expect(more().textContent).toBe("Show less");
+    await act(async () => root!.unmount());
+    container.remove();
+    await renderTurn([timelineMain], events, true);
+    expect(more().textContent).toBe("Show less");
+  } finally {
+    if (scrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", scrollHeight);
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});

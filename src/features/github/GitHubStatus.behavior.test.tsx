@@ -49,9 +49,10 @@ test("[ADR-0026.D1] settings displays a rejected GitHub status", async () => {
   await act(async () => { root!.render(<SettingsView onClose={() => {}} checkStatus={() => status.promise} />); });
   const button = [...container.querySelectorAll("button")].find((element) => element.textContent === "GitHub");
   expect(button).toBeDefined();
-  await act(async () => { button!.click(); });
-  expect(container.textContent).toContain("Checking GitHub CLI");
+  expect(button!.disabled).toBe(true);
+  expect(button!.title).toBe("Checking GitHub CLI");
   await act(async () => { status.reject(new Error("status failed")); await status.promise.catch(() => {}); });
+  await act(async () => { button!.click(); });
   expect(container.textContent).toContain("GitHub status unavailable: status failed");
   expect(container.textContent).not.toContain("Checking GitHub CLI");
 });
