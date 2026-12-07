@@ -372,13 +372,14 @@ export function WorktreePopover({
         variant="outline"
         size="sm"
         data-feature="WT-2"
+        title="Worktrees"
         aria-expanded={isOpen}
         aria-controls="worktree-popover"
         onClick={onToggle}
         className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium"
       >
         <GitBranch className="size-3.5" />
-        <span>{worktreeEnabled === false ? "Worktrees off" : actualBranch ? <>Worktree · <span className="font-mono">{actualBranch}</span></> : "Worktree"} ⌄</span>
+        <span className="max-lg:sr-only">{worktreeEnabled === false ? "Worktrees off" : actualBranch ? <>Worktree · <span className="font-mono">{actualBranch}</span></> : "Worktree"} ⌄</span>
       </Button>
 
       {isOpen && (

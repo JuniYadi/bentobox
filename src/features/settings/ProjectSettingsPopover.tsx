@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { Settings2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -131,10 +131,12 @@ export function ProjectSettingsPopover({
         size="sm"
         aria-expanded={isOpen}
         aria-controls="settings-popover"
+        title="Project settings"
         onClick={onToggle}
         className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium"
       >
-        Project settings ⌄
+        <Settings2 className="size-3.5 lg:hidden" aria-hidden="true" />
+        <span className="max-lg:sr-only">Project settings ⌄</span>
       </Button>
 
       {isOpen && (
