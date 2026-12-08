@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 18;
+const LATEST_SCHEMA_VERSION: i64 = 19;
 
 /// Picks the sqlite path: env override, else dev or release file name.
 pub fn resolve_db_path(data_dir: &Path, debug: bool, env_override: Option<&str>) -> PathBuf {
@@ -237,6 +237,12 @@ impl Store {
             let has_column: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_settings') WHERE name = 'source_branch')", [], |row| row.get(0)).map_err(|e| e.to_string())?;
             if !has_column { tx.execute_batch("ALTER TABLE project_settings ADD COLUMN source_branch TEXT;").map_err(|e| e.to_string())?; }
             tx.execute_batch("PRAGMA user_version = 18;").map_err(|e| e.to_string())?;
+        }
+        if version < 19 {
+            // @adr ADR-0075.D1
+            let has_column: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_settings') WHERE name = 'github_account')", [], |row| row.get(0)).map_err(|e| e.to_string())?;
+            if !has_column { tx.execute_batch("ALTER TABLE project_settings ADD COLUMN github_account TEXT;").map_err(|e| e.to_string())?; }
+            tx.execute_batch("PRAGMA user_version = 19;").map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))

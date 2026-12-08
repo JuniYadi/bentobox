@@ -6,6 +6,7 @@ export interface GhStatus {
   installed: boolean;
   authenticated: boolean;
   username?: string;
+  accounts?: string[];
   message: string;
 }
 

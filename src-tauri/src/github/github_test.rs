@@ -47,9 +47,7 @@ fn gh_list_items_handles_arguments() {
 // [ADR-0027.D4] Unsupported actions fail fast with informative error
 #[test]
 fn gh_unsupported_action_rejected() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let res = rt.block_on(gh_item_action("/tmp".into(), "issue".into(), 1, "invalid_action".into()));
-    assert!(res.is_err());
+    let res = item_action_args("issue", "invalid_action");
     assert!(res.unwrap_err().contains("Unsupported GitHub action"));
 }
 
@@ -106,9 +104,7 @@ fn merge_args_map_each_method_to_one_flag() {
 
 #[test]
 fn gh_merge_pr_rejects_unknown_method() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let res = rt.block_on(gh_merge_pr("/tmp".into(), 1, "fast-forward".into()));
-    assert_eq!(res.unwrap_err(), "Unsupported merge method");
+    assert_eq!(merge_args(1, "fast-forward").unwrap_err(), "Unsupported merge method");
 }
 
 // [ADR-0072.D2] A multi-file diff splits into one entry per file, keyed by the "b/" path.

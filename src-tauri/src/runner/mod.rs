@@ -1473,7 +1473,7 @@ impl Runner {
         });
         let stderr = incoming.clone();
         let stderr_count = AtomicU64::new(0);
-        let agent = AcpAgent::new(AcpAgentConfig::new(spec.program).args(spec.args)).with_debug(move |line, direction| {
+        let agent = AcpAgent::new(AcpAgentConfig::new(spec.program).args(spec.args).envs(self.store.gh_env_for_session(session_id))).with_debug(move |line, direction| {
             if direction == LineDirection::Stderr && stderr_count.fetch_add(1, Ordering::Relaxed) <= 500 { let _ = stderr.send(Incoming::Stderr(line.to_owned())); }
         });
         let notifications = incoming.clone();

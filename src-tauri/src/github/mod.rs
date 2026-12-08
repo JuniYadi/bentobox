@@ -8,6 +8,7 @@
 // @adr ADR-0041.D2
 // @adr ADR-0043.D1
 // @adr ADR-0043.D2
+pub(crate) mod account;
 use crate::db::Store;
 use tauri::State;
 use serde::{Deserialize, Serialize};
@@ -71,13 +72,13 @@ pub async fn gh_check_status() -> Result<GhStatus, String> {
 #[tauri::command]
 pub async fn gh_list_issues(store: State<'_, Store>, project_path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || list_items(&list_defaults(&store)?, "issue", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || list_items(&list_defaults(&store)?, &store, "issue", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn gh_list_prs(store: State<'_, Store>, project_path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || list_items(&list_defaults(&store)?, "pr", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || list_items(&list_defaults(&store)?, &store, "pr", project_path, query, state, assigned)).await.map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -85,6 +86,8 @@ pub struct GhStatus {
     pub installed: bool,
     pub authenticated: bool,
     pub username: Option<String>,
+    #[serde(default)]
+    pub accounts: Vec<String>,
     pub message: String,
 }
 
@@ -106,6 +109,24 @@ pub struct GhPullRequest {
     pub head_ref_name: Option<String>,
 }
 
+/// Parses `gh auth status` output listing every logged-in account.
+/// Returns (active account, all accounts).
+fn parse_gh_accounts(text: &str) -> (Option<String>, Vec<String>) {
+    let mut accounts: Vec<String> = Vec::new();
+    let mut active: Option<String> = None;
+    for line in text.lines() {
+        if let Some(rest) = line.split("account ").nth(1).filter(|_| line.contains("Logged in to")) {
+            if let Some(name) = rest.split_whitespace().next() {
+                accounts.push(name.to_string());
+            }
+        } else if line.contains("Active account: true") {
+            active = accounts.last().cloned();
+        }
+    }
+    let user = active.or_else(|| accounts.first().cloned());
+    (user, accounts)
+}
+
 fn check_status() -> Result<GhStatus, String> {
     let check_cmd = run_bounded(Command::new("gh").arg("--version"), GH_TIMEOUT);
     let _version_output = match check_cmd {
@@ -115,6 +136,7 @@ fn check_status() -> Result<GhStatus, String> {
                 installed: true,
                 authenticated: false,
                 username: None,
+                accounts: vec![],
                 message: "GitHub CLI returned non-zero when checking version.".into(),
             });
         }
@@ -124,6 +146,7 @@ fn check_status() -> Result<GhStatus, String> {
                 installed: false,
                 authenticated: false,
                 username: None,
+                accounts: vec![],
                 message: "GitHub CLI (`gh`) is not installed or not in PATH.".into(),
             });
         }
@@ -140,17 +163,13 @@ fn check_status() -> Result<GhStatus, String> {
                 String::from_utf8_lossy(&out.stderr)
             );
             if out.status.success() || combined.contains("Logged in to github.com") {
-                let user = combined
-                    .lines()
-                    .find(|l| l.contains("account "))
-                    .and_then(|l| l.split("account ").nth(1))
-                    .and_then(|s| s.split_whitespace().next())
-                    .map(|s| s.to_string());
+                let (user, accounts) = parse_gh_accounts(&combined);
 
                 Ok(GhStatus {
                     installed: true,
                     authenticated: true,
                     username: user,
+                    accounts,
                     message: "GitHub CLI is authenticated.".into(),
                 })
             } else {
@@ -158,6 +177,7 @@ fn check_status() -> Result<GhStatus, String> {
                     installed: true,
                     authenticated: false,
                     username: None,
+                    accounts: vec![],
                     message: "GitHub CLI is installed but not authenticated. Run `gh auth login`."
                         .into(),
                 })
@@ -168,13 +188,14 @@ fn check_status() -> Result<GhStatus, String> {
             installed: true,
             authenticated: false,
             username: None,
+            accounts: vec![],
             message: format!("Failed to check gh auth status: {}", e),
         }),
     }
 }
 
-fn execute_gh(path: Option<&str>, args: &[String]) -> Result<Vec<u8>, String> {
-    execute_gh_with_timeout(path, args, GH_READ_TIMEOUT)
+fn execute_gh(path: Option<&str>, args: &[String], env: &[(String, String)]) -> Result<Vec<u8>, String> {
+    execute_gh_with_timeout(path, args, GH_READ_TIMEOUT, env)
 }
 
 /// Saved GitHub list preferences (Settings, GitHub). The repository applies as `--repo` only when the caller gave no project path; state and assignee apply when the caller sends none.
@@ -188,9 +209,9 @@ fn list_defaults(store: &Store) -> Result<ListDefaults, String> {
     })
 }
 
-fn execute_gh_with_timeout(path: Option<&str>, args: &[String], timeout: Duration) -> Result<Vec<u8>, String> {
+fn execute_gh_with_timeout(path: Option<&str>, args: &[String], timeout: Duration, env: &[(String, String)]) -> Result<Vec<u8>, String> {
     let mut command = Command::new("gh");
-    command.args(args);
+    command.args(args).envs(env.iter().map(|(k, v)| (k, v)));
     if let Some(path) = path { command.current_dir(path); }
     let output = run_bounded(&mut command, timeout)?;
     if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_string()); }
@@ -208,35 +229,44 @@ fn list_args(defaults: &ListDefaults, kind: &str, has_project: bool, query: Opti
     args
 }
 
-fn list_items(defaults: &ListDefaults, kind: &str, path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
+fn list_items(defaults: &ListDefaults, store: &Store, kind: &str, path: Option<String>, query: Option<String>, state: Option<String>, assigned: Option<bool>) -> Result<serde_json::Value, String> {
     let args = list_args(defaults, kind, path.as_deref().is_some_and(|path| !path.is_empty()), query, state, assigned);
-    let output = execute_gh(path.as_deref(), &args)?;
+    let output = execute_gh(path.as_deref(), &args, &store.gh_env_for_path(path.as_deref()))?;
     serde_json::from_slice(&output).map_err(|e| format!("Failed to parse GitHub list: {e}"))
 }
 
 #[tauri::command]
-pub async fn gh_get_detail(project_path: String, kind: String, number: u64) -> Result<serde_json::Value, String> {
+pub async fn gh_get_detail(store: State<'_, Store>, project_path: String, kind: String, number: u64) -> Result<serde_json::Value, String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let env = store.gh_env_for_path(Some(&project_path));
         if kind != "issue" && kind != "pr" { return Err("Invalid GitHub item type".into()); }
         let fields = if kind == "pr" { "number,title,state,author,body,labels,assignees,milestone,comments,createdAt,url,baseRefName,headRefName,isDraft,mergeable,reviewDecision,statusCheckRollup,files,additions,deletions" } else { "number,title,state,author,body,labels,assignees,milestone,comments,createdAt,url" };
         let args = vec![kind, "view".into(), number.to_string(), "--json".into(), fields.into()];
-        serde_json::from_slice(&execute_gh(Some(&project_path), &args)?).map_err(|e| format!("Failed to parse GitHub detail: {e}"))
+        serde_json::from_slice(&execute_gh(Some(&project_path), &args, &env)?).map_err(|e| format!("Failed to parse GitHub detail: {e}"))
     }).await.map_err(|e| e.to_string())?
 }
 
+fn item_action_args(kind: &str, action: &str) -> Result<Vec<String>, String> {
+    let args = match (kind, action) {
+        ("pr", "checkout") => vec!["pr", "checkout"],
+        ("pr", "ready") => vec!["pr", "ready"],
+        ("pr", "reopen") => vec!["pr", "reopen"],
+        ("issue", "reopen") => vec!["issue", "reopen"],
+        _ => return Err("Unsupported GitHub action".into()),
+    };
+    Ok(args.into_iter().map(String::from).collect())
+}
+
 #[tauri::command]
-pub async fn gh_item_action(project_path: String, kind: String, number: u64, action: String) -> Result<(), String> {
+pub async fn gh_item_action(store: State<'_, Store>, project_path: String, kind: String, number: u64, action: String) -> Result<(), String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let args = match (kind.as_str(), action.as_str()) {
-            ("pr", "checkout") => vec!["pr", "checkout"],
-            ("pr", "ready") => vec!["pr", "ready"],
-            ("pr", "reopen") => vec!["pr", "reopen"],
-            ("issue", "reopen") => vec!["issue", "reopen"],
-            _ => return Err("Unsupported GitHub action".into()),
-        };
-        let mut args: Vec<String> = args.into_iter().map(String::from).collect();
+        let env = store.gh_env_for_path(Some(&project_path));
+        let args = item_action_args(&kind, &action)?;
+        let mut args = args;
         args.push(number.to_string());
-        execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT).map(|_| ())
+        execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT, &env).map(|_| ())
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -247,26 +277,32 @@ fn merge_args(number: u64, method: &str) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub async fn gh_merge_pr(project_path: String, number: u64, method: String) -> Result<(), String> {
+pub async fn gh_merge_pr(store: State<'_, Store>, project_path: String, number: u64, method: String) -> Result<(), String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let env = store.gh_env_for_path(Some(&project_path));
         let args = merge_args(number, &method)?;
-        execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT).map(|_| ())
+        execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT, &env).map(|_| ())
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn gh_repo_merge_methods(project_path: String) -> Result<serde_json::Value, String> {
+pub async fn gh_repo_merge_methods(store: State<'_, Store>, project_path: String) -> Result<serde_json::Value, String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let env = store.gh_env_for_path(Some(&project_path));
         let args: Vec<String> = ["repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"].iter().map(|s| s.to_string()).collect();
-        serde_json::from_slice(&execute_gh(Some(&project_path), &args)?).map_err(|e| format!("Failed to parse merge methods: {e}"))
+        serde_json::from_slice(&execute_gh(Some(&project_path), &args, &env)?).map_err(|e| format!("Failed to parse merge methods: {e}"))
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn gh_repo_name(project_path: String) -> Result<String, String> {
+pub async fn gh_repo_name(store: State<'_, Store>, project_path: String) -> Result<String, String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let env = store.gh_env_for_path(Some(&project_path));
         let args: Vec<String> = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"].iter().map(|s| s.to_string()).collect();
-        Ok(String::from_utf8_lossy(&execute_gh(Some(&project_path), &args)?).trim().to_string())
+        Ok(String::from_utf8_lossy(&execute_gh(Some(&project_path), &args, &env)?).trim().to_string())
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -328,10 +364,12 @@ fn split_pr_diff(raw: &str) -> Vec<GhFileDiff> {
 
 /// @adr ADR-0072.D2
 #[tauri::command]
-pub async fn gh_pr_diff(project_path: String, number: u64) -> Result<Vec<GhFileDiff>, String> {
+pub async fn gh_pr_diff(store: State<'_, Store>, project_path: String, number: u64) -> Result<Vec<GhFileDiff>, String> {
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let env = store.gh_env_for_path(Some(&project_path));
         let args: Vec<String> = ["pr", "diff", &number.to_string()].iter().map(|s| s.to_string()).collect();
-        let output = execute_gh(Some(&project_path), &args)?;
+        let output = execute_gh(Some(&project_path), &args, &env)?;
         Ok(split_pr_diff(&String::from_utf8_lossy(&output)))
     }).await.map_err(|e| e.to_string())?
 }
@@ -339,3 +377,16 @@ pub async fn gh_pr_diff(project_path: String, number: u64) -> Result<Vec<GhFileD
 #[cfg(test)]
 #[path = "github_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod gh_accounts_tests {
+    use super::parse_gh_accounts;
+
+    #[test]
+    fn parses_multiple_accounts_and_active() {
+        let t = "github.com\n  ✓ Logged in to github.com account alice (keyring)\n  - Active account: false\n  ✓ Logged in to github.com account bob (keyring)\n  - Active account: true\n";
+        let (u, a) = parse_gh_accounts(t);
+        assert_eq!(u.as_deref(), Some("bob"));
+        assert_eq!(a, vec!["alice", "bob"]);
+    }
+}

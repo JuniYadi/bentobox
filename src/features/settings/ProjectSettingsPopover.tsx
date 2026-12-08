@@ -8,6 +8,7 @@ import {
   type ProjectSettings,
 } from "@/features/settings/api";
 import { settingsGet } from "@/features/settings/api";
+import { checkGitHubStatus } from "@/features/github/api";
 import { teamsList, type Team } from "@/features/teams/api";
 import {
   listDetectedHarnesses,
@@ -52,6 +53,18 @@ export function ProjectSettingsPopover({
   const [globalTeam, setGlobalTeam] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loadedTeams, setLoadedTeams] = useState<Team[]>([]);
+  const [ghAccounts, setGhAccounts] = useState<string[]>([]);
+  const [ghDefault, setGhDefault] = useState<string | null>(null);
+
+  // @adr ADR-0075.D1
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    void Promise.all([checkGitHubStatus(), settingsGet("github.default_account")])
+      .then(([status, def]) => { if (active) { setGhAccounts(status?.accounts ?? []); setGhDefault(typeof def === "string" && def ? def : null); } })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isOpen]);
 
   useEffect(() => {
     if (harnesses && harnesses.length > 0) {
@@ -245,6 +258,22 @@ export function ProjectSettingsPopover({
                 />
                 <span>Worktree isolation by default</span>
               </label>
+
+              {ghAccounts.length > 0 && (
+                <label className="grid gap-1 text-xs">
+                  <span>GitHub account</span>
+                  <select
+                    aria-label="GitHub account"
+                    className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                    value={settings.github_account ?? ""}
+                    onChange={(e) => updateSetting({ github_account: e.target.value || null })}
+                  >
+                    <option value="">{ghDefault ? `Default (${ghDefault})` : "Default (gh active account)"}</option>
+                    {settings.github_account && !ghAccounts.includes(settings.github_account) && <option value={settings.github_account} disabled>{settings.github_account} (not logged in)</option>}
+                    {ghAccounts.map((account) => <option key={account} value={account}>{account}</option>)}
+                  </select>
+                </label>
+              )}
 
               <label className="grid gap-1 text-xs">
                 <span>Source branch</span>
