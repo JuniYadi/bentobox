@@ -873,6 +873,7 @@ export default function App() {
         if (draftRef.current === current) {
           draftRef.current = null; setDraft(null); setDraftSelection(null);
           activeSessionIdRef.current = session.id; setActiveSessionId(session.id);
+          dispatchTabs({ type: "open", tab: sessionTab(session.id) });
           setError(partial.length ? `Session created, but could not apply the ${partial.join(" or ")}.` : null);
         }
         void reloadProjects().catch(() => {});
@@ -920,7 +921,7 @@ export default function App() {
       createdSessionId = session.id;
       if (!draftSession) {
         setReopenPickerOnReturn(false); setOpenPickerSignal(0);
-        setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); activeSessionIdRef.current = session.id; setView({ kind: "main" });
+        setConversation((current) => nextStateAfterCreate(current, session)); setActiveSessionId(session.id); activeSessionIdRef.current = session.id; dispatchTabs({ type: "open", tab: sessionTab(session.id) }); setView({ kind: "main" });
         await applySessionDefaults(session, defaults, defaultEffort, defaultTeam, partial);
       }
       const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
