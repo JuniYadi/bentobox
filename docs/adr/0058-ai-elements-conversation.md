@@ -27,6 +27,7 @@ decisions:
 
 D1: Render user and assistant messages with **Message** (or **Bubble**), separators and notes between turns with **Marker**, and scroll handling with **Message Scroller**.
 - The "Jump to latest" control, the scroll-to-answer rule from ADR-0057.D1 and the "don't auto-scroll when the user scrolled up" rule move into Message Scroller usage; behavior stays the same.
+- Scroll-to-answer applies only when the final answer is taller than the viewport. A shorter answer follows the end, because anchoring it to the top leaves a blank spacer below that the reader must scroll past.
 - Markdown rendering stays `react-markdown` (`src/components/markdown/Markdown.tsx`).
 
 D2: Wrap the composer with **Prompt Input**, show attachments with **Attachment**, and replace the picker presentation with **Model Selector**.

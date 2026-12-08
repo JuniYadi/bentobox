@@ -8,7 +8,7 @@ import { useMessageScroller, useMessageScrollerScrollable } from "../../componen
  * @adr ADR-0058.D1
  */
 export function AnswerAnchor({ answerId, resetKey }: { answerId: number | null; resetKey: number | null }) {
-  const { scrollToMessage } = useMessageScroller();
+  const { scrollToMessage, scrollToEnd } = useMessageScroller();
   const { end: scrolledUp } = useMessageScrollerScrollable();
   const scrolledUpRef = useRef(scrolledUp);
   scrolledUpRef.current = scrolledUp;
@@ -19,7 +19,15 @@ export function AnswerAnchor({ answerId, resetKey }: { answerId: number | null; 
     // First render and session switches only record the baseline; the view starts at the end.
     if (!previous || previous.key !== resetKey || answerId === null || answerId === previous.id) return;
     if (scrolledUpRef.current) return;
+    // Anchoring to the answer start adds a spacer below it; only worth it when the answer
+    // is taller than the viewport. A short answer fits, so follow the end and leave no blank area.
+    const el = document.querySelector<HTMLElement>(`#chat [data-message-id="msg-${answerId}"]`);
+    const viewport = document.getElementById("chat");
+    if (el && viewport && el.getBoundingClientRect().height <= viewport.getBoundingClientRect().height) {
+      scrollToEnd({ behavior: "auto" });
+      return;
+    }
     scrollToMessage(`msg-${answerId}`, { align: "start" });
-  }, [answerId, resetKey, scrollToMessage]);
+  }, [answerId, resetKey, scrollToMessage, scrollToEnd]);
   return null;
 }
