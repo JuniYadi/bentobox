@@ -683,7 +683,7 @@ export function Chat({
           </div>
         )}
 
-        {!session && !isDraft ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">No session selected. Choose a project to create a session.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : !session ? null : <>
+        {!session && !isDraft ? loading ? <div aria-busy="true" aria-label="Loading chat" className="space-y-4 py-8"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div> : <div className="flex flex-col items-center gap-3 py-20 text-center text-sm text-muted-foreground">Belum ada session aktif. Buat session baru untuk mulai.<Button variant="outline" onClick={onCreateSession} disabled={loading}>New session</Button></div> : !session ? null : <>
           {planLoading && !plan && <div role="status" aria-busy="true" aria-label="Loading plan" className="space-y-3 rounded-lg border border-border p-3"><Skeleton className="h-5 w-1/3" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>}
           {showsPlanCard(plan) && plan && <PlanCard key={plan.session_id} plan={plan} busy={busy || revisionBusy} error={revisionError ?? defaultsError ?? undefined} onApprove={onApprove} onDismiss={onDismiss} onPlanChange={(updated) => { if (activeSessionRef.current === updated.session_id) onPlanChange?.(updated); }} onRevisionBusyChange={setRevisionBusy} harnesses={harnesses} availableTeams={teams} pickerCatalogs={pickerCatalogs} onProbeCatalog={onProbePicker} tasks={editedTasks} onTasksChange={setEditedTasks} feedback={planFeedback} onFeedbackChange={setPlanFeedback} defaultHarness={defaultHarness ?? selectedHarness ?? undefined} defaultTeam={defaultTeam ?? teams.find((team) => team.role === "orchestrator" && team.isDefault)?.id ?? undefined} taskDefaults={taskDefaults && taskDefaults.projectId === projectId ? { ...taskDefaults.settings, effort: taskDefaults.settings.effort ?? taskDefaults.effort, worktree: !nonGit && taskDefaults.settings.worktree } : undefined} taskDefaultsUnavailable={projectId !== undefined && taskDefaults?.projectId !== projectId} />}
           {eventsError && <p role="alert">{eventsError}</p>}
@@ -866,6 +866,7 @@ export function Chat({
         );
       })}
       {task && (task.status === "review" || task.status === "completed") && !prompt.trim() && <Suggestions data-feature="CHAT-SUGGEST">{followUpSuggestions({ failed: false, changedFiles: activityItems.some((item) => item.kind === "tool_call") ? 1 : 0 }).map((text) => <Suggestion key={text} suggestion={text} onSelect={(value) => onPromptChange(value)} />)}</Suggestions>}
+      {(session || isDraft) && <>
       <form ref={composerRef} onSubmit={(event) => { event.preventDefault(); if (!sendDisabled && send) send(); }} className="relative" data-feature="CHAT2-4">
         {runningAgents.length > 0 && <div data-feature="CHAT-RAIL" className="absolute -top-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border bg-background px-2.5 py-0.5 text-meta text-muted-foreground whitespace-nowrap">
           <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning" />
@@ -954,6 +955,7 @@ export function Chat({
         <span>Enter to send · Shift+Enter newline · {shortcutHint} shortcuts</span>
         <BranchChip repoPath={projectPath ?? session?.workspacePath} worktree={session?.optInWorktree ?? false} nonGit={nonGit} disabled={!session} onToggleWorktree={onToggleWorktree} />
       </div>
+      </>}
     </div>
     </div>
   </>;
