@@ -50,6 +50,13 @@ decisions:
     protected: false
     use_cases: []
     supersedes: []
+  D8:
+    title: An unsaved new-session draft shows as an active "New session" tab, closing it discards the draft, and it becomes the session's tab once the session is created
+    state: accepted
+    paths: ["src/features/tabs/**"]
+    protected: false
+    use_cases: []
+    supersedes: []
 ---
 
 # ADR-0076: Center-pane tabs for chat, files and diffs
@@ -65,6 +72,7 @@ D4: A file tab toggles Edit / Diff. Diff compares the working copy to HEAD with 
 D5: The list of open tabs is stored (localStorage) and restored; the active tab is whatever session the app opens. A chat in a background tab keeps running in the runner and shows its status dot. An overflow menu lists every tab.
 D6: A + button sits next to the tabs. It always lists the projects first, even with one, so the user sees where the session starts; choosing one opens that project's draft. It is shown whenever a project exists, even with no tab open. This moves the entry point of ADR-0052.D1; the draft behavior there is unchanged. `Cmd/Ctrl+N` and the palette action still work.
 D7: CodeMirror language packs cover TypeScript/JavaScript, JSON, CSS, HTML/XML, Markdown, Rust, Python, YAML, TOML and shell. Token colors are `--code-*` variables in `globals.css` with light and dark values.
+D8: While a draft (ADR-0052.D1) is open, the strip shows an italic "New session" tab, selected, with a close button that discards the draft and returns to the last tab. When the first prompt creates the session, the draft tab is replaced by that session's normal tab.
 
 ## Suggested order
 Each step ships as its own PR; steps 1–5 were built together in the first PR, with D6 and D7 added in review.

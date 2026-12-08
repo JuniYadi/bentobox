@@ -65,3 +65,13 @@ test("[ADR-0076.D6] the + button shows with no tabs open, hides with no projects
   await render([], []);
   expect(container.querySelector('[data-region="center-tabs"]')).toBeNull();
 });
+
+test("[ADR-0076.D8] an open draft shows as a selected New session tab that can be discarded", async () => {
+  let closed = 0;
+  await act(async () => root.render(<CenterTabStrip state={{ tabs: [sessionTab(1)], activeId: null }} info={() => ({ title: "S" })} dirty={new Set()} onSelect={() => {}} onClose={() => {}} draft={{ projectName: "Alpha", onClose: () => { closed++; } }} shortcutsEnabled={false} />));
+  const tabs = [...container.querySelectorAll('[role="tab"]')].map((item) => ({ title: item.textContent, selected: item.getAttribute("aria-selected") }));
+  expect(tabs).toEqual([{ title: "S", selected: "false" }, { title: "New session", selected: "true" }]);
+  expect(container.querySelector('[data-draft-tab="true"] [role="tab"]')?.getAttribute("title")).toBe("New session in Alpha");
+  await act(async () => (container.querySelector('button[aria-label="Discard new session"]') as HTMLElement).click());
+  expect(closed).toBe(1);
+});

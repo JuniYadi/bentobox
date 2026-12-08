@@ -170,5 +170,10 @@ test("[ADR-0076.D6] New session lives in the tab strip, not under each project i
   await click(projectChoice!);
   expect(container.querySelector('[data-feature="PROMPT-EDITOR"]')).not.toBeNull();
   expect(calls.some((call) => call.command === "session_create")).toBe(false);
-  expect(tabs().every((item) => !item.selected)).toBe(true);
+  // The draft is visible as the selected tab, and no real session tab is selected.
+  expect(tabs()).toEqual([{ title: "Session 1", selected: false }, { title: "New session", selected: true }]);
+  expect(container.querySelector('[data-draft-tab="true"] [role="tab"]')?.getAttribute("title")).toBe("New session in Project");
+  await click(container.querySelector('button[aria-label="Discard new session"]'));
+  expect(container.querySelector('[data-draft-tab="true"]')).toBeNull();
+  expect(tabs()).toEqual([{ title: "Session 1", selected: true }]);
 });

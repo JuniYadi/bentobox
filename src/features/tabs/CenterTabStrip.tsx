@@ -16,8 +16,9 @@ const glyphColor: Partial<Record<SessionGlyph, string>> = { running: "bg-success
  * @adr ADR-0076.D1
  * @adr ADR-0076.D5
  * @adr ADR-0076.D6
+ * @adr ADR-0076.D8
  */
-export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects = [], creatingSession = false, onNewSession, shortcutsEnabled = true }: {
+export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects = [], creatingSession = false, onNewSession, draft = null, shortcutsEnabled = true }: {
   state: CenterTabsState;
   info: (tab: CenterTab) => CenterTabInfo;
   dirty: ReadonlySet<string>;
@@ -27,6 +28,8 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects
   projects?: ReadonlyArray<{ id: number; name: string }>;
   creatingSession?: boolean;
   onNewSession?: (projectId: number) => void;
+  /** An unsaved draft is open: it shows as an active tab so it is never invisible. Closing it discards the draft. @adr ADR-0076.D8 */
+  draft?: { projectName: string; onClose: () => void } | null;
   shortcutsEnabled?: boolean;
 }) {
   const [overflow, setOverflow] = React.useState(false);
@@ -70,7 +73,7 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects
   React.useEffect(() => { if (state.activeId) refs.current.get(state.activeId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); }, [state.activeId]);
 
   const canCreate = projects.length > 0 && onNewSession !== undefined;
-  if (state.tabs.length === 0 && !canCreate) return null;
+  if (state.tabs.length === 0 && !canCreate && !draft) return null;
   return <div data-region="center-tabs" className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
     <div role="tablist" aria-label="Open tabs" className="flex min-w-0 items-center gap-1 overflow-x-auto">
       {state.tabs.map((tab) => {
@@ -87,6 +90,11 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects
           <button type="button" aria-label={`Close ${title}`} className="shrink-0 rounded p-0.5 opacity-60 hover:opacity-100" onClick={() => onClose(tab)}><X className="size-3" /></button>
         </div>;
       })}
+      {draft && <div data-draft-tab="true" className="group flex h-7 max-w-52 shrink-0 items-center rounded-md border border-border bg-accent px-1 text-xs text-accent-foreground">
+        <MessageSquare aria-hidden="true" className="size-3 shrink-0" />
+        <button type="button" role="tab" aria-selected="true" title={`New session in ${draft.projectName}`} className="min-w-0 flex-1 truncate px-1 text-left italic">New session</button>
+        <button type="button" aria-label="Discard new session" className="shrink-0 rounded p-0.5 opacity-60 hover:opacity-100" onClick={draft.onClose}><X className="size-3" /></button>
+      </div>}
     </div>
     {canCreate && <div ref={projectMenuRef} className="relative">
       <button type="button" aria-label="New session" aria-haspopup="menu" aria-expanded={projectMenu} disabled={creatingSession} className="grid size-6 place-items-center rounded hover:bg-accent disabled:opacity-50" onClick={() => setProjectMenu(!projectMenu)}><Plus aria-hidden="true" className="size-4" /><span className="sr-only">New session</span></button>
