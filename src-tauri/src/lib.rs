@@ -181,7 +181,30 @@ pub fn run() {
             session::fork::session_fork_from_branch,
             handoff::dispatch::handoff_preview,
             handoff::dispatch::handoff_dispatch,
-            handoff::dispatch::handoff_changed_files
+            handoff::dispatch::handoff_changed_files,
+            workspace::git::git_status_command,
+            workspace::git::git_file_diff_command,
+            workspace::git::git_stage_file_command,
+            workspace::git::git_unstage_file_command,
+            workspace::git::git_stage_all_command,
+            workspace::git::git_unstage_all_command,
+            workspace::git::git_apply_hunk_command,
+            workspace::git::git_discard_file_command,
+            workspace::git::git_discard_all_command,
+            workspace::git::git_commit_command,
+            workspace::git::git_undo_last_commit_command,
+            workspace::git::git_list_branches_command,
+            workspace::git::git_checkout_branch_command,
+            workspace::git::git_create_branch_command,
+            workspace::git::git_fetch_command,
+            workspace::git::git_pull_command,
+            workspace::git::git_push_command,
+            workspace::git::git_resolve_conflict_command,
+            workspace::git::git_abort_operation_command,
+            workspace::git::git_continue_operation_command,
+            workspace::git::git_log_graph_command,
+            workspace::git::git_commit_detail_command,
+            workspace::git::git_commit_file_diff_command
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
