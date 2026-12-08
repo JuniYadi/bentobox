@@ -9,6 +9,8 @@ import { settingsGetAll } from "../../features/settings/api";
 import type { TabStatus } from "../../features/github/tabTone";
 import { TabStrip } from "../../features/right-panel/TabStrip";
 import { createTabRegistry } from "../../features/right-panel/registry";
+import { TerminalTab } from "../../features/terminal/TerminalTab";
+import { closeTerminalSession } from "../../features/terminal/sessions";
 import { loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "../../features/right-panel/tabs";
 
 /** @adr ADR-0016.D2 */
@@ -43,6 +45,12 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
   const mounted = React.useRef(new Set<string>());
   if (state.activeId) mounted.current.add(state.activeId);
   React.useEffect(() => { saveRightPanelTabs(key, state); }, [key, state]);
+  // Terminals outlive project switches (the panel remounts); only closing the tab kills them.
+  const previousTabs = React.useRef(state.tabs);
+  React.useEffect(() => {
+    for (const tab of previousTabs.current) if (tab.type === "terminal" && !state.tabs.some((next) => next.id === tab.id)) closeTerminalSession(tab.id);
+    previousTabs.current = state.tabs;
+  }, [state.tabs]);
   const reveal = React.useRef(onReveal); reveal.current = onReveal;
   const openFile = React.useCallback((path: string, pin = false) => {
     dispatch({ type: "open", tab: { id: `file:${path}`, type: "file", params: { path }, preview: !pin } });
@@ -70,6 +78,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     const active = visible && state.activeId === tab.id;
     if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
     if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} onStatus={(status) => setStatus(tab.id, status)} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} />;
+    if (tab.type === "terminal") return <TerminalTab id={tab.id} projectPath={projectPath} ssh={tab.params.ssh} active={active} />;
     return <FilesPanel projectPath={projectPath} sessionId={sessionId} events={events} turnRunning={turnRunning} active={active} filePath={tab.type === "file" ? tab.params.path : undefined} onOpenFile={openFile} onCloseFile={tab.type === "file" ? () => dispatch({ type: "close", id: tab.id }) : undefined} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} />;
   });
   return <aside onKeyDown={(event) => {
@@ -78,6 +87,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
   }} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l">
     <TabStrip statuses={statuses} state={state} dispatch={dispatch} registry={registry} openType={(type) => {
       if (type === "files") dispatch({ type: "open", tab: { id: "files", type: "files", params: {} } });
+      else if (type === "terminal" || type === "ssh") dispatch({ type: "open", tab: { id: `term:${crypto.randomUUID()}`, type: "terminal", params: { ssh: type === "ssh" } } });
       else if (type === "github-list") dispatch({ type: "open", tab: { id: "list", type: "github-list", params: {} } });
       else if (type === "file") { const path = window.prompt("Project-relative file path"); if (path && !path.startsWith("/") && !path.split("/").includes("..")) openFile(path, true); }
       else { const input = window.prompt(type === "pr" ? "Pull request number" : "Issue number"); const number = Number(input); if (input && Number.isInteger(number) && number > 0) dispatch({ type: "open", tab: { id: `${type}:${number}`, type, params: { number } } }); }

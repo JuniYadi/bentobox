@@ -6,7 +6,7 @@ import type { RightPanelAction, RightPanelState, RightPanelTab } from "./tabs";
 export interface TabType { type: RightPanelTab["type"]; icon: React.ReactNode; title: (tab: RightPanelTab) => string; singleton?: boolean; render: (tab: RightPanelTab) => React.ReactNode }
 
 /** @adr ADR-0068.D1 @adr ADR-0068.D2 */
-export function TabStrip({ state, dispatch, registry, openType, statuses = {} }: { statuses?: Record<string, TabStatus>; state: RightPanelState; dispatch: (action: RightPanelAction) => void; registry: Record<RightPanelTab["type"], TabType>; openType: (type: RightPanelTab["type"]) => void }) {
+export function TabStrip({ state, dispatch, registry, openType, statuses = {} }: { statuses?: Record<string, TabStatus>; state: RightPanelState; dispatch: (action: RightPanelAction) => void; registry: Record<RightPanelTab["type"], TabType>; openType: (type: RightPanelTab["type"] | "ssh") => void }) {
   const [picker, setPicker] = useState(false);
   const [overflow, setOverflow] = useState(false);
   const [drop, setDrop] = useState<number | null>(null);
@@ -21,7 +21,7 @@ export function TabStrip({ state, dispatch, registry, openType, statuses = {} }:
       </div>)}
     </div>
     <div className="relative"><button type="button" aria-label="List tabs" aria-expanded={overflow} onClick={() => setOverflow(!overflow)}><ChevronDown className="size-4" /></button>{overflow && <div className="absolute right-0 z-50 min-w-40 rounded border bg-popover p-1 shadow-md">{state.tabs.map((tab) => <button className="block w-full px-2 py-1 text-left text-xs" key={tab.id} onClick={() => { dispatch({ type: "activate", id: tab.id }); setOverflow(false); }}>{registry[tab.type].title(tab)}</button>)}</div>}</div>
-    <div className="relative"><button type="button" aria-label="New tab" aria-expanded={picker} onClick={() => setPicker(!picker)}><Plus className="size-4" /></button>{picker && <div className="absolute right-0 z-50 min-w-40 rounded border bg-popover p-1 shadow-md">{(["github-list", "issue", "pr", "files", "file"] as const).map((type) => <button key={type} className="block w-full px-2 py-1 text-left text-xs" onClick={() => { openType(type); setPicker(false); }}>{({ "github-list": "GitHub", issue: "Issue", pr: "Pull request", files: "Files", file: "File" })[type]}</button>)}</div>}</div>
+    <div className="relative"><button type="button" aria-label="New tab" aria-expanded={picker} onClick={() => setPicker(!picker)}><Plus className="size-4" /></button>{picker && <div className="absolute right-0 z-50 min-w-40 rounded border bg-popover p-1 shadow-md">{(["github-list", "issue", "pr", "files", "file", "terminal", "ssh"] as const).map((type) => <button key={type} className="block w-full px-2 py-1 text-left text-xs" onClick={() => { openType(type); setPicker(false); }}>{({ "github-list": "GitHub", issue: "Issue", pr: "Pull request", files: "Files", file: "File", terminal: "Terminal", ssh: "SSH" })[type]}</button>)}</div>}</div>
   </div>;
 }
 
