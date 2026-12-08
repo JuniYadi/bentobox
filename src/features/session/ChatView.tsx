@@ -643,22 +643,43 @@ export function Chat({
   const liveCatalog: ModelCatalog | null = isLivePicker && liveModels !== null ? { status: liveModels.length ? "ready" : "unadvertised", note: null, currentModel: liveModelId ?? null, models: liveModels, effort: liveEffort ?? null } : null;
   const selectedPickerCatalog = liveCatalog ?? (modelCatalog && typeof modelCatalog !== "string" && isLivePicker ? { ...modelCatalog, models: availableModels } : modelCatalog);
 
-  const renderActivity = (userId: number, turnTask: PlanTask) => {
+  const turnProgress = (userId: number, turnTask: PlanTask) => {
     const turnEvents = activityByTurn.get(userId)!;
-    const activity = summarizeTurn(turnEvents);
-    const times = turnEvents.map((item) => Date.parse(item.created_at)).filter((time) => !Number.isNaN(time));
     const lastActivityId = turnEvents[turnEvents.length - 1].id;
     const following = chatItems.filter((item) => item.task.id === turnTask.id && item.event.id > userId);
     const nextUserId = following.find((item) => item.event.kind === "user_message")?.event.id ?? Infinity;
     const reply = following.find((item) => item.event.kind === "agent_message" && item.event.id > lastActivityId && item.event.id < nextUserId)?.event;
+    return { turnEvents, nextUserId, reply, inProgress: turnTask.status === "running" && !reply && nextUserId === Infinity };
+  };
+  const hasLiveActivity = Boolean(task && task.status === "running" && [...activityByTurn.keys()].some((userId) => {
+    const item = chatItems.find((entry) => entry.event.id === userId);
+    return item?.task.id === task.id && turnProgress(userId, item.task).inProgress;
+  }));
+
+  const renderActivity = (userId: number, turnTask: PlanTask) => {
+    const { turnEvents, nextUserId, reply, inProgress } = turnProgress(userId, turnTask);
+    const activity = summarizeTurn(turnEvents);
+    const times = turnEvents.map((item) => Date.parse(item.created_at)).filter((time) => !Number.isNaN(time));
     const replyTime = reply ? Date.parse(reply.created_at) : NaN;
-    const inProgress = turnTask.status === "running" && !reply && nextUserId === Infinity;
     const end = inProgress ? activityNow : !Number.isNaN(replyTime) ? replyTime : Math.max(...times);
     const elapsedSeconds = times.length ? Math.max(0, Math.floor((end - Math.min(...times)) / 1000)) : null;
     if (!inProgress && reply) answerIds.push(reply.id);
     const turnChangedFiles = changedFiles(taskEvents(events ?? [], turnTask), userId, nextUserId);
+    const thoughts = thoughtText(turnEvents);
     return (
-      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm">{!inProgress && thoughtText(turnEvents) && <Reasoning streaming={false} seconds={elapsedSeconds}>{thoughtText(turnEvents)}</Reasoning>}<ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} /><ChangedFiles files={turnChangedFiles} /></div>
+      <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm">
+        {inProgress ? (
+          <div role="status" className="rounded-lg border border-border bg-card px-3 py-2 text-sm">
+            <Reasoning streaming seconds={null} title={activeTool ? `Running ${activeTool}...` : "Thinking..."} className="min-w-0 flex-1">
+              {thoughts || null}
+            </Reasoning>
+          </div>
+        ) : (
+          thoughts && <Reasoning streaming={false} seconds={elapsedSeconds}>{thoughts}</Reasoning>
+        )}
+        <ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} />
+        <ChangedFiles files={turnChangedFiles} />
+      </div>
     );
   };
 
@@ -776,7 +797,7 @@ export function Chat({
           {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
           )}
-          {task && plan?.tasks_started && (task.status === "running" || task.status === "queued") && (() => {
+          {task && plan?.tasks_started && (task.status === "running" || task.status === "queued") && !hasLiveActivity && (() => {
             const lastUser = Math.max(0, ...(events ?? []).filter((item) => item.kind === "user_message").map((item) => item.id));
             const turnThoughts = (events ?? []).filter((item) => item.id > lastUser && item.kind === "agent_thought");
             const thoughts = thoughtText(turnThoughts);

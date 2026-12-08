@@ -441,6 +441,19 @@ test("[ADR-0012.D6] a running main task names its unfinished tool call", async (
   expect(container.querySelector('#chat [role="status"]')!.textContent).toContain("Thinking...");
 });
 
+test("[ADR-0073.D1] running activity renders Reasoning above ToolActivity with a single Stop button", async () => {
+  await renderMain("running", [timelineMessage(1, "Go"), toolEvent(2, { tool_call_id: "a", tool: "Read", status: "in_progress" })]);
+  const chat = container.querySelector("#chat")!;
+  const stopButtons = [...chat.querySelectorAll("button")].filter((b) => /^stop$/i.test(b.textContent?.trim() ?? ""));
+  expect(stopButtons).toHaveLength(1);
+  const activity = chat.querySelector('[data-chat-role="activity"]')!;
+  const children = [...activity.children];
+  const reasoningIdx = children.findIndex((el) => el.querySelector('[data-slot="reasoning"]'));
+  const toolIdx = children.findIndex((el) => el.textContent?.includes("Working"));
+  expect(reasoningIdx).toBeGreaterThanOrEqual(0);
+  expect(toolIdx).toBeGreaterThan(reasoningIdx);
+});
+
 test("[ADR-0012.D6] review and completed main tasks render no status row or raw status text", async () => {
   for (const status of ["review", "completed"] as const) {
     await renderMain(status, [timelineMessage(1, "Go")]);
