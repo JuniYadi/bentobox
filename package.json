@@ -7,6 +7,8 @@
     "dev": "vite",
     "test": "bun test --isolate",
     "build": "bun run tokens:check && tsc && vite build",
+    "bump": "bun scripts/bump-version.ts",
+    "changelog": "bun scripts/changelog.ts",
     "tokens": "bun scripts/design-tokens.ts",
     "tokens:check": "bun scripts/design-tokens.ts --check",
     "preview": "vite preview",

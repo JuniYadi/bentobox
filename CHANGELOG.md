@@ -1,0 +1,239 @@
+# Changelog
+
+All notable changes to BentoBox are documented here. This file is generated from
+Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
+
+## [0.1.0] - 2026-12-07
+
+### Features
+
+- **ADR-0073**: chat Reasoning, Terminal, Suggestions and Context card ([#104](https://github.com/JuniYadi/bentobox/pull/104))
+- **ADR-0071**: separate dev and release database ([#101](https://github.com/JuniYadi/bentobox/pull/101))
+- **ADR-0070**: collapsible long content, scroll navigation, Subagent trace card ([#100](https://github.com/JuniYadi/bentobox/pull/100))
+
+### Bug Fixes
+
+- **ADR-0027**: tint unified right-panel PR and issue tabs by GitHub state ([#102](https://github.com/JuniYadi/bentobox/pull/102))
+
+### Documentation
+
+- **ADR-0072**: propose PR view cards, diff preview and action menu ([#103](https://github.com/JuniYadi/bentobox/pull/103))
+
+## [0.0.16] - 2026-12-07
+
+### Features
+
+- **ADR-0068**: unified right-panel tabs, GitHub cache and auto refresh ([#98](https://github.com/JuniYadi/bentobox/pull/98))
+- **ADR-0067**: file tree context menu, @ file suggestions, preview line numbers and size ([#96](https://github.com/JuniYadi/bentobox/pull/96))
+- **ADR-0066**: composer menu cleanup, auto-compact and a persistent context ring ([#95](https://github.com/JuniYadi/bentobox/pull/95))
+
+### Bug Fixes
+
+- **ADR-0065**: worktree branches from origin/main; warn on dirty checkout ([#94](https://github.com/JuniYadi/bentobox/pull/94))
+- **ADR-0064**: resize handle, dark scrollbar, Files tab ignored default and refresh spinner ([#93](https://github.com/JuniYadi/bentobox/pull/93))
+
+### Refactoring
+
+- **ADR-0066**: collapse top bar buttons to icons on small screens ([#97](https://github.com/JuniYadi/bentobox/pull/97))
+
+## [0.0.15] - 2026-12-07
+
+### Features
+
+- **ADR-0063**: show session usage in the status bar and task usage only in the agent panel ([#91](https://github.com/JuniYadi/bentobox/pull/91))
+- **ADR-0060**: read-only Files tab with a lazy file tree and preview ([#89](https://github.com/JuniYadi/bentobox/pull/89))
+
+### Bug Fixes
+
+- **ADR-0013, ADR-0021**: ignore idle agents on update, seed draft picker from project defaults, serve stale model catalog while revalidating ([#87](https://github.com/JuniYadi/bentobox/pull/87))
+
+### Documentation
+
+- propose ADR-0062 to edit files in the Files tab ([#90](https://github.com/JuniYadi/bentobox/pull/90))
+
+### Tests
+
+- **ADR-0017, ADR-0018**: repair two stale runner tests ([#88](https://github.com/JuniYadi/bentobox/pull/88))
+
+## [0.0.14] - 2026-12-06
+
+### Bug Fixes
+
+- **ADR-0057**: label tool rows from the ACP call's rawInput and title, not only its location ([#85](https://github.com/JuniYadi/bentobox/pull/85))
+- **ADR-0061**: keep the composer aligned with messages when the agent rail is visible ([#84](https://github.com/JuniYadi/bentobox/pull/84))
+
+## [0.0.13] - 2026-12-06
+
+### Features
+
+- **ADR-0057, ADR-0058, ADR-0059**: migrate chat UI to shadcn AI Elements recipes ([#82](https://github.com/JuniYadi/bentobox/pull/82))
+- **ADR-0055**: harness update check and terminal-based install ([#80](https://github.com/JuniYadi/bentobox/pull/80))
+
+### Bug Fixes
+
+- **ADR-0056**: stop queued tasks, evict idle agents, and route @harness through the main agent ([#81](https://github.com/JuniYadi/bentobox/pull/81))
+
+## [0.0.12] - 2026-12-05
+
+### Features
+
+- **ADR-0054**: merge composer Write/Preview into a CodeMirror live-preview editor ([#77](https://github.com/JuniYadi/bentobox/pull/77))
+
+### Bug Fixes
+
+- **ADR-0052**: enable attachments in session drafts ([#78](https://github.com/JuniYadi/bentobox/pull/78))
+
+## [0.0.11] - 2026-12-05
+
+### Features
+
+- **ADR-0053**: animate live agent activity and add stop controls ([#74](https://github.com/JuniYadi/bentobox/pull/74))
+- **ADR-0052**: implement sidebar drafts and controls ([#73](https://github.com/JuniYadi/bentobox/pull/73))
+
+## [0.0.10] - 2026-12-05
+
+### Features
+
+- **ADR-0051**: show indicator-only status bar items with tooltip details ([#71](https://github.com/JuniYadi/bentobox/pull/71))
+- **ADR-0050**: add Markdown preview and diff colors ([#70](https://github.com/JuniYadi/bentobox/pull/70))
+
+## [0.0.9] - 2026-12-05
+
+### Features
+
+- **ADR-0049, ADR-0018**: keep the conversation in the session, brief sub-agents, surface compaction ([#68](https://github.com/JuniYadi/bentobox/pull/68))
+
+### Bug Fixes
+
+- **ADR-0021**: cache ACP models and improve composer ([#67](https://github.com/JuniYadi/bentobox/pull/67))
+
+## [0.0.8] - 2026-12-04
+
+### Features
+
+- **ADR-0046, ADR-0047, ADR-0048**: add agent rail actions and attachments ([#65](https://github.com/JuniYadi/bentobox/pull/65))
+- **ADR-0045**: register Antigravity (`agy acp`) as a native ACP harness ([#64](https://github.com/JuniYadi/bentobox/pull/64))
+- **ADR-0044**: sub-agent rail, kept prompt and one result row ([#62](https://github.com/JuniYadi/bentobox/pull/62))
+
+### Bug Fixes
+
+- **ADR-0013**: write latest.json once, after every build ([#61](https://github.com/JuniYadi/bentobox/pull/61))
+
+### Documentation
+
+- record agy ACP research and propose ADR-0045 for the Antigravity harness ([#63](https://github.com/JuniYadi/bentobox/pull/63))
+
+## [0.0.7] - 2026-12-03
+
+### Features
+
+- **ADR-0043**: pinned merge status and a split merge button with a remembered method ([#59](https://github.com/JuniYadi/bentobox/pull/59))
+- **ADR-0043**: merge, squash or rebase a pull request from its GitHub tab ([#58](https://github.com/JuniYadi/bentobox/pull/58))
+- **ADR-0036**: GitHub dynamic tabs, plus ADR-0043 PR merge proposal ([#57](https://github.com/JuniYadi/bentobox/pull/57))
+
+## [0.0.6] - 2026-12-03
+
+### Features
+
+- **ADR-0013**: check for updates in the background and prompt the user (v0.0.6) ([#56](https://github.com/JuniYadi/bentobox/pull/56))
+
+## [0.0.5] - 2026-12-03
+
+### Features
+
+- **ADR-0012**: multi-route sub-agents that report back to the main agent ([#54](https://github.com/JuniYadi/bentobox/pull/54))
+- **ADR-0040**: simplify the chat composer and unblock sessions after a failed run ([#53](https://github.com/JuniYadi/bentobox/pull/53))
+
+## [0.0.4] - 2026-12-02
+
+### Features
+
+- **ADR-0038**: show worktree branch and scoped diff ([#50](https://github.com/JuniYadi/bentobox/pull/50))
+- **ADR-0038, ADR-0030, ADR-0028**: protect worktrees and complete UI contracts ([#49](https://github.com/JuniYadi/bentobox/pull/49))
+- **ADR-0028, ADR-0038**: read-only orchestrator revision and handoff dispatch ([#44](https://github.com/JuniYadi/bentobox/pull/44))
+- **ADR-0039**: UI inspection with Tauri MCP bridge and Playwright MCP ([#42](https://github.com/JuniYadi/bentobox/pull/42))
+- **ADR-0032**: always show the Auto mode control in the composer ([#43](https://github.com/JuniYadi/bentobox/pull/43))
+- **ADR-0038, ADR-0028**: plan editor, worktree popover, project defaults and handoff modal ([#41](https://github.com/JuniYadi/bentobox/pull/41))
+- **ADR-0034, ADR-0031**: chat v2 with Markdown, quiet activity, retry and usage popover ([#40](https://github.com/JuniYadi/bentobox/pull/40))
+- **ADR-0030, ADR-0033**: settings sections, keybindings and worktree prune ([#39](https://github.com/JuniYadi/bentobox/pull/39))
+- **ADR-0035, ADR-0029**: unified agent progress panel ([#37](https://github.com/JuniYadi/bentobox/pull/37))
+- **ADR-0032, ADR-0022**: composer picker mode config and live catalogs ([#38](https://github.com/JuniYadi/bentobox/pull/38))
+- **ADR-0037, ADR-0027**: onboarding, dialogs, search palette, row menus and notifications ([#36](https://github.com/JuniYadi/bentobox/pull/36))
+- **ADR-0036, ADR-0027**: GitHub issue and PR detail, filters and agent actions ([#34](https://github.com/JuniYadi/bentobox/pull/34))
+- **ADR-0024, ADR-0025, ADR-0022, ADR-0012**: two-pane harness picker with effort and favorites, harness path overrides ([#29](https://github.com/JuniYadi/bentobox/pull/29))
+
+### Bug Fixes
+
+- **ADR-0027, ADR-0028, ADR-0033**: restore navigation controls ([#48](https://github.com/JuniYadi/bentobox/pull/48))
+- **ADR-0027, ADR-0030, ADR-0029**: show accurate agent activity ([#47](https://github.com/JuniYadi/bentobox/pull/47))
+- **ADR-0038, ADR-0028, ADR-0035**: restore handoff and plan workflows ([#46](https://github.com/JuniYadi/bentobox/pull/46))
+- **ADR-0028, ADR-0036, ADR-0035, ADR-0030**: restore screen contracts ([#45](https://github.com/JuniYadi/bentobox/pull/45))
+- **ADR-0026**: preserve worktrees and queued prompts safely ([#35](https://github.com/JuniYadi/bentobox/pull/35))
+- **ADR-0026**: precheck bugs B1-B10 and chat extraction ([#33](https://github.com/JuniYadi/bentobox/pull/33))
+
+### Refactoring
+
+- **ADR-0038**: build without dev-only libc dependency ([#51](https://github.com/JuniYadi/bentobox/pull/51))
+- **ADR-0023**: drop unused mut on shell stdout binding ([#31](https://github.com/JuniYadi/bentobox/pull/31))
+
+### Documentation
+
+- accept ADR-0027 to ADR-0038 and ADR-0022.D3, resolve frame overlaps ([#32](https://github.com/JuniYadi/bentobox/pull/32))
+- ADR-0026 precheck backlog, must-fix UX, 12 design frames with feature specs ([#30](https://github.com/JuniYadi/bentobox/pull/30))
+
+## [0.0.3] - 2026-11-29
+
+### Bug Fixes
+
+- **ADR-0023**: import login shell PATH so GUI launches detect harnesses ([#28](https://github.com/JuniYadi/bentobox/pull/28))
+
+## [0.0.2] - 2026-11-29
+
+### Features
+
+- **ADR-0013**: sign macOS and Windows builds, opt-in signed updates ([#26](https://github.com/JuniYadi/bentobox/pull/26))
+- **ADR-0011, ADR-0012**: teams with fallback chains, generated teams, inline @route syntax ([#25](https://github.com/JuniYadi/bentobox/pull/25))
+- **ADR-0016, ADR-0018, ADR-0020, ADR-0021**: match UI to frames, chat frame, plain prompt, per-session model picker ([#22](https://github.com/JuniYadi/bentobox/pull/22))
+- **ADR-0018, ADR-0019**: chat-first agent sessions and native project picker ([#21](https://github.com/JuniYadi/bentobox/pull/21))
+- **ADR-0017**: run approved plan tasks as ACP agents ([#20](https://github.com/JuniYadi/bentobox/pull/20))
+- **ADR-0016**: plan card, sub-agent detail, settings view ([#17](https://github.com/JuniYadi/bentobox/pull/17))
+- **ADR-0016**: shadcn foundation and window-sized app shell ([#16](https://github.com/JuniYadi/bentobox/pull/16))
+- **ADR-0010, ADR-0002**: orchestrator-only sessions, plan gate, usage vs quota ([#14](https://github.com/JuniYadi/bentobox/pull/14))
+- **ADR-0003, ADR-0004, ADR-0007**: worktrees, auth status, handoff ([#9](https://github.com/JuniYadi/bentobox/pull/9))
+
+### Documentation
+
+- accept ADR-0017 run agents over ACP ([#19](https://github.com/JuniYadi/bentobox/pull/19))
+- propose ADR-0017 run agents over ACP ([#18](https://github.com/JuniYadi/bentobox/pull/18))
+- propose ADR-0016 UI from approved design frames ([#15](https://github.com/JuniYadi/bentobox/pull/15))
+- accept ADR-0014 and ADR-0015 ([#13](https://github.com/JuniYadi/bentobox/pull/13))
+- propose ADR-0014 window geometry and ADR-0015 build footprint ([#10](https://github.com/JuniYadi/bentobox/pull/10))
+- accept ADR-0013 release pipeline ([#6](https://github.com/JuniYadi/bentobox/pull/6))
+- accept ADRs 0010-0012, design system v2 ([#4](https://github.com/JuniYadi/bentobox/pull/4))
+
+### Chores
+
+- gitignore screenshoots/ and .worktrees/ ([#24](https://github.com/JuniYadi/bentobox/pull/24))
+- add BentoBox app icon set and favicon ([#23](https://github.com/JuniYadi/bentobox/pull/23))
+- **deps**: bump actions/setup-node from 4 to 7 ([#12](https://github.com/JuniYadi/bentobox/pull/12))
+- **deps**: bump actions/checkout from 4 to 7 ([#11](https://github.com/JuniYadi/bentobox/pull/11))
+- trim debug info in dev profile to cut target/ size ([#8](https://github.com/JuniYadi/bentobox/pull/8))
+- open main window maximized with sane minimum size ([#7](https://github.com/JuniYadi/bentobox/pull/7))
+
+## [0.0.1] - 2026-11-28
+
+### Features
+
+- **ADR-0009**: implement three-column desktop layout with mode switcher and github bridge (7530744)
+
+### Documentation
+
+- ADR-0013 release pipeline + version 0.0.1 ([#3](https://github.com/JuniYadi/bentobox/pull/3))
+- add design system specification and tokens (ea7d8cd)
+- accept foundational ADRs 0001 through 0009 (d1ba5fc)
+
+### Chores
+
+- add release build workflow for Tauri bundles ([#2](https://github.com/JuniYadi/bentobox/pull/2))
+- initialize repository with decision-protocol and foundational ADRs (3222843)
+
