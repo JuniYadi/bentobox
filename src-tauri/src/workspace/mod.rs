@@ -1109,6 +1109,39 @@ pub async fn read_file_preview(store: State<'_, Store>, root: String, rel_path: 
     }).await.map_err(|e| e.to_string())?
 }
 
+/// A whole text file for editing.
+/// @adr ADR-0076.D3
+#[tauri::command]
+pub async fn read_file_editable(store: State<'_, Store>, root: String, rel_path: String) -> Result<files::EditableFile, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = validate_editor_path(&store, &root)?;
+        files::read_editable_at(&root, &rel_path)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Save an existing file under a registered root; returns the new modification time.
+/// @adr ADR-0076.D3
+#[tauri::command]
+pub async fn write_file(store: State<'_, Store>, root: String, rel_path: String, content: String, expected_modified_ms: Option<u64>) -> Result<u64, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = validate_editor_path(&store, &root)?;
+        files::write_file_at(&root, &rel_path, &content, expected_modified_ms)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// The file's content at HEAD for a diff, or null when it has no committed version.
+/// @adr ADR-0076.D4
+#[tauri::command]
+pub async fn read_file_head(store: State<'_, Store>, root: String, rel_path: String) -> Result<Option<String>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = validate_editor_path(&store, &root)?;
+        files::head_content_at(&root, &rel_path)
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// Files under a registered root matching an `@` query, for composer suggestions.
 /// @adr ADR-0067.D3
 #[tauri::command]

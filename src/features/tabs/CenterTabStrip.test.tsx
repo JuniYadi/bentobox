@@ -1,0 +1,77 @@
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+
+GlobalRegistrator.register();
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const { createRoot } = await import("react-dom/client");
+const { CenterTabStrip } = await import("./CenterTabStrip");
+const { emptyCenterTabs, sessionTab } = await import("./tabs");
+
+let container: HTMLDivElement;
+let root: Root;
+beforeEach(() => { container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+afterAll(() => GlobalRegistrator.unregister());
+const plus = () => container.querySelector<HTMLButtonElement>('button[aria-label="New session"]');
+async function render(projects: Array<{ id: number; name: string }>, created: number[], creating = false, tabs = emptyCenterTabs) {
+  await act(async () => root.render(<CenterTabStrip state={tabs} info={() => ({ title: "S" })} dirty={new Set()} onSelect={() => {}} onClose={() => {}} projects={projects} creatingSession={creating} onNewSession={(id) => created.push(id)} shortcutsEnabled={false} />));
+}
+
+test("[ADR-0076.D6] even with one project the + button lists it, so the user sees where the session starts", async () => {
+  const created: number[] = [];
+  await render([{ id: 7, name: "Only" }], created);
+  expect(container.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => plus()!.click());
+  expect(created).toEqual([]);
+  expect([...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Only"]);
+  await act(async () => (container.querySelector('[role="menuitem"]') as HTMLElement).click());
+  expect(created).toEqual([7]);
+});
+
+test("[ADR-0076.D6] the project menu closes on Escape and on a click elsewhere without starting a session", async () => {
+  const created: number[] = [];
+  await render([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }], created);
+  await act(async () => plus()!.click());
+  expect(container.querySelector('[role="menu"]')).not.toBeNull();
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(container.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => plus()!.click());
+  await act(async () => { document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+  expect(container.querySelector('[role="menu"]')).toBeNull();
+  expect(created).toEqual([]);
+});
+
+test("[ADR-0076.D6] with several projects the + button asks which project first", async () => {
+  const created: number[] = [];
+  await render([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }], created);
+  await act(async () => plus()!.click());
+  expect(created).toEqual([]);
+  const items = [...container.querySelectorAll('[role="menuitem"]')];
+  expect(items.map((item) => item.textContent)).toEqual(["Alpha", "Beta"]);
+  await act(async () => (items[1] as HTMLElement).click());
+  expect(created).toEqual([2]);
+  expect(container.querySelector('[role="menu"]')).toBeNull();
+});
+
+test("[ADR-0076.D6] the + button shows with no tabs open, hides with no projects, and is disabled while a session is being created", async () => {
+  await render([{ id: 1, name: "A" }], []);
+  expect(container.querySelector('[data-region="center-tabs"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="List open tabs"]')).toBeNull();
+  await render([{ id: 1, name: "A" }], [], true, { tabs: [sessionTab(1)], activeId: null });
+  expect(plus()!.disabled).toBe(true);
+  expect(container.querySelector('[aria-label="List open tabs"]')).not.toBeNull();
+  await render([], []);
+  expect(container.querySelector('[data-region="center-tabs"]')).toBeNull();
+});
+
+test("[ADR-0076.D8] an open draft shows as a selected New session tab that can be discarded", async () => {
+  let closed = 0;
+  await act(async () => root.render(<CenterTabStrip state={{ tabs: [sessionTab(1)], activeId: null }} info={() => ({ title: "S" })} dirty={new Set()} onSelect={() => {}} onClose={() => {}} draft={{ projectName: "Alpha", onClose: () => { closed++; } }} shortcutsEnabled={false} />));
+  const tabs = [...container.querySelectorAll('[role="tab"]')].map((item) => ({ title: item.textContent, selected: item.getAttribute("aria-selected") }));
+  expect(tabs).toEqual([{ title: "S", selected: "false" }, { title: "New session", selected: "true" }]);
+  expect(container.querySelector('[data-draft-tab="true"] [role="tab"]')?.getAttribute("title")).toBe("New session in Alpha");
+  await act(async () => (container.querySelector('button[aria-label="Discard new session"]') as HTMLElement).click());
+  expect(closed).toBe(1);
+});
