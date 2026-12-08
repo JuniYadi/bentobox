@@ -9,6 +9,8 @@ use tauri::State;
 pub(crate) mod adoption;
 mod diff;
 pub(crate) mod files;
+// @adr ADR-0078.D4
+pub(crate) mod git;
 pub(crate) mod source;
 use serde::Serialize;
 use std::io::Read;
@@ -1206,3 +1208,7 @@ mod tests;
 #[cfg(test)]
 #[path = "worktree_policy_test.rs"]
 mod worktree_policy_tests;
+
+#[cfg(test)]
+#[path = "git_test.rs"]
+mod git_tests;

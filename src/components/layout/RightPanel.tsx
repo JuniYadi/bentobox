@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import { FilesPanel } from "../../features/files/FilesPanel";
+import { GitPanel } from "../../features/git/GitPanel";
 import { registerFileLinkHandler } from "../../features/files/links";
 import { GitHubItemTab, GitHubListTab } from "../../features/github/GitHubPanel";
 import { checkGitHubStatus, getGitHubRepoName } from "../../features/github/api";
@@ -79,9 +80,21 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
       reveal.current?.(); return true;
     });
   }, [projectPath]);
+  const [gitInitialView, setGitInitialView] = React.useState<"changes" | "tree">("changes");
+  React.useEffect(() => {
+    const onOpenGit = (event: Event) => {
+      const detail = (event as CustomEvent<{ view?: "changes" | "tree" }>).detail;
+      if (detail?.view) setGitInitialView(detail.view);
+      dispatch({ type: "open", tab: { id: "git", type: "git", params: {} } });
+      reveal.current?.();
+    };
+    window.addEventListener("bentobox-open-git", onOpenGit);
+    return () => window.removeEventListener("bentobox-open-git", onOpenGit);
+  }, []);
   const registry = createTabRegistry((tab: RightPanelTab) => {
     const active = visible && state.activeId === tab.id;
     if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
+    if (tab.type === "git") return <GitPanel projectPath={projectPath} active={active} initialView={gitInitialView} onBranchChanged={onBranchCheckout} />;
     if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} onStatus={(status) => setStatus(tab.id, status)} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} />;
     if (tab.type === "terminal") return <TerminalTab id={tab.id} projectPath={projectPath} ssh={tab.params.ssh} active={active} />;
     return <FilesPanel projectPath={projectPath} sessionId={sessionId} events={events} turnRunning={turnRunning} active={active} filePath={tab.type === "file" ? tab.params.path : undefined} onOpenFile={openFile} onCloseFile={tab.type === "file" ? () => dispatch({ type: "close", id: tab.id }) : undefined} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} />;
@@ -92,6 +105,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
   }} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l">
     <TabStrip statuses={statuses} state={state} dispatch={dispatch} registry={registry} openType={(type) => {
       if (type === "files") dispatch({ type: "open", tab: { id: "files", type: "files", params: {} } });
+      else if (type === "git") dispatch({ type: "open", tab: { id: "git", type: "git", params: {} } });
       else if (type === "terminal" || type === "ssh") dispatch({ type: "open", tab: { id: `term:${crypto.randomUUID()}`, type: "terminal", params: { ssh: type === "ssh" } } });
       else if (type === "github-list") dispatch({ type: "open", tab: { id: "list", type: "github-list", params: {} } });
       else if (type === "file") { const path = window.prompt("Project-relative file path"); if (path && !path.startsWith("/") && !path.split("/").includes("..")) openFile(path, true); }
