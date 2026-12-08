@@ -3,6 +3,27 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.2.0] - 2026-12-08
+
+### Features
+
+- **ADR-0075**: run gh as a per-project account and add a default-account button ([#112](https://github.com/JuniYadi/bentobox/pull/112))
+- **ADR-0074**: add Terminal and SSH tabs to the right panel ([#109](https://github.com/JuniYadi/bentobox/pull/109))
+
+### Bug Fixes
+
+- **ADR-0052**: hide composer when no session or draft is open ([#111](https://github.com/JuniYadi/bentobox/pull/111))
+- **ADR-0070**: ease out the anchor spacer when a turn finishes ([#108](https://github.com/JuniYadi/bentobox/pull/108))
+
+### Documentation
+
+- README screenshots, issue templates and sidebar icon ([#107](https://github.com/JuniYadi/bentobox/pull/107))
+
+### Chores
+
+- remove unused tauri.svg and vite.svg template assets ([#110](https://github.com/JuniYadi/bentobox/pull/110))
+- add CHANGELOG.md, SECURITY.md and changelog generation on version bump ([#106](https://github.com/JuniYadi/bentobox/pull/106))
+
 ## [0.1.0] - 2026-12-07
 
 ### Features
