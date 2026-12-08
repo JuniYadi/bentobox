@@ -625,6 +625,7 @@ export function Chat({
 
   const pickerState = modelPickerState(modelCatalog);
   const isRunActive = Boolean(task && (task.status === "running" || task.status === "review"));
+  const isLivePicker = Boolean(isRunActive && task && selectedHarness === task.harness);
   const canCompact = Boolean(task && isRunActive && onCompact && agentCommands.includes("compact"));
   const compacting = compactions.some((item) => item.status === "in_progress");
   const autoCompactKey = useRef<string | null>(null);
@@ -637,10 +638,10 @@ export function Chat({
     autoCompactKey.current = key;
     onCompact(task.id);
   }, [autoCompact, task, canCompact, contextUsed, contextSize, compacting, onCompact]);
-  const activeModelId = isRunActive && liveModelId !== undefined ? liveModelId : (session?.model ?? (typeof draftSelection?.model === "string" ? draftSelection.model : null));
-  const availableModels = isRunActive ? liveModels ?? [] : pickerState.models;
-  const liveCatalog: ModelCatalog | null = isRunActive && liveModels !== null ? { status: liveModels.length ? "ready" : "unadvertised", note: null, currentModel: liveModelId ?? null, models: liveModels, effort: liveEffort ?? null } : null;
-  const selectedPickerCatalog = liveCatalog ?? (modelCatalog && typeof modelCatalog !== "string" && isRunActive ? { ...modelCatalog, models: availableModels } : modelCatalog);
+  const activeModelId = isLivePicker && liveModelId !== undefined ? liveModelId : (session?.model ?? (typeof draftSelection?.model === "string" ? draftSelection.model : null));
+  const availableModels = isLivePicker ? liveModels ?? [] : pickerState.models;
+  const liveCatalog: ModelCatalog | null = isLivePicker && liveModels !== null ? { status: liveModels.length ? "ready" : "unadvertised", note: null, currentModel: liveModelId ?? null, models: liveModels, effort: liveEffort ?? null } : null;
+  const selectedPickerCatalog = liveCatalog ?? (modelCatalog && typeof modelCatalog !== "string" && isLivePicker ? { ...modelCatalog, models: availableModels } : modelCatalog);
 
   const renderActivity = (userId: number, turnTask: PlanTask) => {
     const turnEvents = activityByTurn.get(userId)!;
@@ -895,7 +896,7 @@ export function Chat({
           </>}
           toolbar={<>
           <ContextUsage data-feature="CHAT-CONTEXT" used={contextUsage?.used ?? 0} size={contextUsage?.size ?? 0} format={formatTokens} />
-          <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? draftSelection?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isRunActive} liveEffort={isRunActive ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onFavoriteSelect={isDraft ? (id, model, effort) => onSelectPicker?.(id, model, effort, true) : undefined} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort, true)} onSettings={() => onPickerSettings?.()} />
+          <ComposerPicker openPickerSignal={openPickerSignal} onPickerSignalHandled={onPickerSignalHandled} harnesses={harnesses} selectedHarness={selectedHarness} model={activeModelId} effort={session?.effort ?? draftSelection?.effort ?? null} catalogs={{ ...pickerCatalogs, ...(selectedHarness && selectedPickerCatalog ? { [selectedHarness]: selectedPickerCatalog } : {}) }} live={isLivePicker} liveEffort={isLivePicker ? liveEffort ?? null : undefined} onProbe={(id, refresh) => onProbePicker?.(id, refresh)} onSelect={(id, model, effort) => onSelectPicker?.(id, model, effort)} onFavoriteSelect={isDraft ? (id, model, effort) => onSelectPicker?.(id, model, effort, true) : undefined} onEffort={(id, model, effort) => onSelectPicker?.(id, model, effort, true)} onSettings={() => onPickerSettings?.()} />
           {task && task.status === "running" && modes.length > 1 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

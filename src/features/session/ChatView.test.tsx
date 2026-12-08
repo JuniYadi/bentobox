@@ -66,3 +66,21 @@ test("[ADR-0028.D1] pending plan fetch shows a loading state without inventing a
   expect(pending).toMatch(/<button[^>]*disabled[^>]*aria-label="Send"/);
   expect(render(false)).not.toContain('aria-label="Loading plan"');
 });
+
+test("switched harness in review does not show previous harness live model", () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, harness: "codex", model: "gpt-5.3-codex", effort: "medium", team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "agy", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "review" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Review" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "session_models", payload: { plan_task_id: "t1", available: [{ id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" }], current: "gemini-4-hydrogen" }, created_at: "2026-12-09" }];
+  const harnesses = [
+    { runnable: true, executable_path: "/agy", launch_note: null, capabilities: { harness_id: "agy", display_name: "Antigravity", transport: "acp" as const, transport_args: [], executable: "agy", binary_version: null, models: null, effort_levels: null, features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null }, known_limitations: [] } },
+    { runnable: true, executable_path: "/codex", launch_note: null, capabilities: { harness_id: "codex", display_name: "OpenAI Codex", transport: "acp" as const, transport_args: [], executable: "codex", binary_version: null, models: null, effort_levels: null, features: { session_lifecycle: null, events: null, tool_permissions: null, cancellation: null, resume_history: null, usage_context: null }, known_limitations: [] } },
+  ];
+  const pickerCatalogs = {
+    codex: { status: "ready" as const, note: null, currentModel: "gpt-5.3-codex", models: [{ id: "gpt-5.3-codex", name: "GPT-5.3 Codex" }], effort: null },
+  };
+  const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} harnesses={harnesses} selectedHarness="codex" pickerCatalogs={pickerCatalogs} modelCatalog={pickerCatalogs.codex} /></TooltipProvider>);
+  expect(html).toContain("OpenAI Codex");
+  expect(html).toContain("GPT-5.3 Codex");
+  expect(html).not.toContain("Gemini 4 Hydrogen");
+});
