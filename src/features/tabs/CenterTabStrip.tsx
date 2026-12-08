@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronDown, File, MessageSquare, X } from "lucide-react";
+import { ChevronDown, File, MessageSquare, Plus, X } from "lucide-react";
 import type { SessionGlyph } from "../project/api";
 import type { CenterTab, CenterTabsState } from "./tabs";
 
@@ -13,16 +13,22 @@ const glyphColor: Partial<Record<SessionGlyph, string>> = { running: "bg-success
  * Cmd/Ctrl+1..9 select a tab, Ctrl+Tab cycles, Cmd/Ctrl+W closes the active tab, middle-click closes.
  * @adr ADR-0076.D1
  * @adr ADR-0076.D5
+ * @adr ADR-0076.D6
  */
-export function CenterTabStrip({ state, info, dirty, onSelect, onClose, shortcutsEnabled = true }: {
+export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects = [], creatingSession = false, onNewSession, shortcutsEnabled = true }: {
   state: CenterTabsState;
   info: (tab: CenterTab) => CenterTabInfo;
   dirty: ReadonlySet<string>;
   onSelect: (tab: CenterTab) => void;
   onClose: (tab: CenterTab) => void;
+  /** Projects a new session can start in; the + button is shown when there is at least one. @adr ADR-0076.D6 */
+  projects?: ReadonlyArray<{ id: number; name: string }>;
+  creatingSession?: boolean;
+  onNewSession?: (projectId: number) => void;
   shortcutsEnabled?: boolean;
 }) {
   const [overflow, setOverflow] = React.useState(false);
+  const [projectMenu, setProjectMenu] = React.useState(false);
   const refs = React.useRef(new Map<string, HTMLElement>());
   const latest = React.useRef({ state, onSelect, onClose });
   latest.current = { state, onSelect, onClose };
@@ -52,9 +58,10 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, shortcut
 
   React.useEffect(() => { if (state.activeId) refs.current.get(state.activeId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); }, [state.activeId]);
 
-  if (state.tabs.length === 0) return null;
+  const canCreate = projects.length > 0 && onNewSession !== undefined;
+  if (state.tabs.length === 0 && !canCreate) return null;
   return <div data-region="center-tabs" className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
-    <div role="tablist" aria-label="Open tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+    <div role="tablist" aria-label="Open tabs" className="flex min-w-0 items-center gap-1 overflow-x-auto">
       {state.tabs.map((tab) => {
         const { title, glyph } = info(tab);
         const active = state.activeId === tab.id;
@@ -68,11 +75,18 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, shortcut
         </div>;
       })}
     </div>
-    <div className="relative">
+    {canCreate && <div className="relative">
+      <button type="button" aria-label="New session" aria-haspopup={projects.length > 1 ? "menu" : undefined} aria-expanded={projects.length > 1 ? projectMenu : undefined} disabled={creatingSession} className="grid size-6 place-items-center rounded hover:bg-accent disabled:opacity-50" onClick={() => { if (projects.length === 1) onNewSession(projects[0].id); else setProjectMenu(!projectMenu); }}><Plus aria-hidden="true" className="size-4" /><span className="sr-only">New session</span></button>
+      {projectMenu && projects.length > 1 && <div role="menu" aria-label="Start a session in" className="absolute right-0 z-50 max-h-72 min-w-48 overflow-auto rounded border bg-popover p-1 shadow-md">
+        {projects.map((project) => <button key={project.id} role="menuitem" type="button" className="block w-full truncate px-2 py-1 text-left text-xs hover:bg-accent" onClick={() => { setProjectMenu(false); onNewSession(project.id); }}>{project.name}</button>)}
+      </div>}
+    </div>}
+    <div className="flex-1" />
+    {state.tabs.length > 0 && <div className="relative">
       <button type="button" aria-label="List open tabs" aria-expanded={overflow} onClick={() => setOverflow(!overflow)}><ChevronDown className="size-4" /></button>
       {overflow && <div role="menu" className="absolute right-0 z-50 max-h-72 min-w-48 overflow-auto rounded border bg-popover p-1 shadow-md">
         {state.tabs.map((tab) => <button key={tab.id} role="menuitem" type="button" className={`block w-full truncate px-2 py-1 text-left text-xs ${state.activeId === tab.id ? "font-medium" : ""}`} onClick={() => { onSelect(tab); setOverflow(false); }}>{info(tab).title}</button>)}
       </div>}
-    </div>
+    </div>}
   </div>;
 }

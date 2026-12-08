@@ -2,7 +2,13 @@ import * as React from "react";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { json } from "@codemirror/lang-json";
+import { rust } from "@codemirror/lang-rust";
+import { python } from "@codemirror/lang-python";
+import { yaml } from "@codemirror/lang-yaml";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
+import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { javascript } from "@codemirror/lang-javascript";
 import { css } from "@codemirror/lang-css";
 import { html } from "@codemirror/lang-html";
@@ -12,11 +18,19 @@ import { tags } from "@lezer/highlight";
 import { readFileEditable, readFileHead, writeFile } from "../files/api";
 
 const highlight = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.definitionKeyword, tags.controlKeyword, tags.moduleKeyword], fontWeight: "600" },
+  { tag: [tags.keyword, tags.operatorKeyword, tags.definitionKeyword, tags.controlKeyword, tags.moduleKeyword, tags.modifier, tags.self], color: "var(--code-keyword)" },
   { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--muted-foreground)", fontStyle: "italic" },
-  { tag: [tags.string, tags.regexp, tags.number, tags.bool, tags.null], color: "var(--muted-foreground)" },
-  { tag: [tags.heading, tags.strong], fontWeight: "700" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp, tags.character, tags.attributeValue], color: "var(--code-string)" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom, tags.unit], color: "var(--code-number)" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.macroName], color: "var(--code-function)" },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName, tags.standard(tags.tagName)], color: "var(--code-type)" },
+  { tag: [tags.propertyName, tags.attributeName, tags.labelName, tags.definition(tags.propertyName)], color: "var(--code-property)" },
+  { tag: [tags.operator, tags.punctuation, tags.meta, tags.processingInstruction, tags.angleBracket], color: "var(--code-meta)" },
+  { tag: tags.heading, color: "var(--code-function)", fontWeight: "700" },
+  { tag: tags.strong, fontWeight: "700" },
   { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: [tags.link, tags.url], color: "var(--code-function)", textDecoration: "underline" },
+  { tag: tags.invalid, color: "var(--destructive, red)" },
 ]);
 
 const theme = EditorView.theme({
@@ -29,14 +43,21 @@ const theme = EditorView.theme({
   ".cm-mergeView": { height: "100%", overflow: "auto" },
 });
 
-/** @adr ADR-0076.D3 */
+/** Language support by file name; unknown types stay plain text. @adr ADR-0076.D7 */
 export function languageFor(path: string): Extension[] {
-  switch (path.split("/").pop()?.split(".").pop()?.toLowerCase()) {
-    case "ts": case "tsx": return [javascript({ jsx: true, typescript: true })];
+  const name = (path.split("/").pop() ?? "").toLowerCase();
+  switch (name.includes(".") ? name.split(".").pop() : name) {
+    case "ts": case "tsx": case "mts": case "cts": return [javascript({ jsx: true, typescript: true })];
     case "js": case "jsx": case "mjs": case "cjs": return [javascript({ jsx: true })];
+    case "json": case "jsonc": case "webmanifest": return [json()];
     case "css": return [css()];
-    case "html": case "htm": return [html()];
-    case "md": case "markdown": return [markdown()];
+    case "html": case "htm": case "svg": case "xml": return [html()];
+    case "md": case "markdown": case "mdx": return [markdown()];
+    case "rs": return [rust()];
+    case "py": case "pyi": return [python()];
+    case "yml": case "yaml": return [yaml()];
+    case "toml": case "lock": return name.endsWith("bun.lock") ? [json()] : [StreamLanguage.define(toml)];
+    case "sh": case "bash": case "zsh": case "bashrc": case "zshrc": return [StreamLanguage.define(shell)];
     default: return [];
   }
 }

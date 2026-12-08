@@ -36,6 +36,20 @@ decisions:
     protected: false
     use_cases: []
     supersedes: []
+  D6:
+    title: The tab strip has a + button that starts a new session (asking which project when there are several), and the sidebar no longer has a New session row under each project
+    state: accepted
+    paths: ["src/features/tabs/**", "src/components/layout/ProjectTree.tsx"]
+    protected: false
+    use_cases: []
+    supersedes: []
+  D7:
+    title: The file editor and diff highlight syntax by file type in both themes, and unknown types stay plain text
+    state: accepted
+    paths: ["src/features/tabs/**", "src/styles/globals.css"]
+    protected: false
+    use_cases: []
+    supersedes: []
 ---
 
 # ADR-0076: Center-pane tabs for chat, files and diffs
@@ -49,9 +63,11 @@ D2: File previews open as center tabs, not in the right panel. The right panel k
 D3: File tabs use CodeMirror 6 (already used by the composer, ADR-0054). `Cmd+S` writes the file through a Rust command that rejects paths outside the project. A save over a newer on-disk version asks first.
 D4: A file tab toggles Edit / Diff. Diff compares the working copy to HEAD with `@codemirror/merge`. When an agent edits a file, its card offers "Open diff".
 D5: The list of open tabs is stored (localStorage) and restored; the active tab is whatever session the app opens. A chat in a background tab keeps running in the runner and shows its status dot. An overflow menu lists every tab.
+D6: A + button sits next to the tabs. With one project it opens that project's draft at once; with several it first lists the projects. It is shown whenever a project exists, even with no tab open. This moves the entry point of ADR-0052.D1; the draft behavior there is unchanged. `Cmd/Ctrl+N` and the palette action still work.
+D7: CodeMirror language packs cover TypeScript/JavaScript, JSON, CSS, HTML/XML, Markdown, Rust, Python, YAML, TOML and shell. Token colors are `--code-*` variables in `globals.css` with light and dark values.
 
 ## Suggested order
-Each step ships as its own PR; steps 1–5 were built together in the first PR.
+Each step ships as its own PR; steps 1–5 were built together in the first PR, with D6 and D7 added in review.
 1. D1 — tab strip, chat sessions as tabs (the architectural change).
 2. D2 — file previews as tabs.
 3. D3 — editable file tabs with save.

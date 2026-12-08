@@ -26,12 +26,10 @@ export interface ProjectTreeProps {
   activeSessionId: number | null;
   filter: string;
   loading: boolean;
-  creatingSession?: boolean;
   expanded: Record<number, boolean>;
   onAddProject: () => void;
   onToggleProject: (id: number, expanded: boolean) => void;
   onSelectSession: (id: number) => void;
-  onCreateSession: (project: Project) => void;
   onRenameSession?: (id: number, title: string) => void;
   onArchiveSession?: (id: number, archived: boolean) => void;
   onDeleteSession?: (item: ProjectSession) => void;
@@ -76,7 +74,7 @@ export function ProjectTree(props: ProjectTreeProps) {
   </SidebarGroup>;
 }
 
-function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, creatingSession = false, onToggleProject, onSelectSession, onCreateSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject }: ProjectTreeProps) {
+function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, onToggleProject, onSelectSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject }: ProjectTreeProps) {
   const [showArchived, setShowArchived] = useState(false);
   const search = filter.toLowerCase();
   const matches = projects.filter((project) => (project.name + " " + (sessionsByProject[project.id] ?? []).map((session) => session.title).join(" ")).toLowerCase().includes(search));
@@ -91,7 +89,6 @@ function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = 
             <ContextMenu.Root><ContextMenu.Trigger asChild><div className="flex items-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" onClick={() => onToggleProject(project.id, !isOpen)}><SidebarMenuButton data-project-id={project.id} className="min-w-0 flex-1" aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span>{project.name}</span>{project.branch && <span className="ml-auto truncate text-xs text-muted-foreground">{project.branch}</span>}{!isOpen && sessions.length > 0 && <span className="text-xs text-muted-foreground" aria-label={`${sessions.length} sessions`}>{sessions.length}</span>}</SidebarMenuButton>{!project.isGit && <SidebarStatusMark label={nonGitWarning} className="grid size-7 shrink-0 place-items-center"><TriangleAlert aria-hidden="true" className="size-4 text-warning" /></SidebarStatusMark>}</div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
             {isOpen && <ul className="my-0.5 mb-1.5 ml-[17px] border-l border-border pl-2">
               {sessions.map((item) => <SidebarMenuItem key={item.id}><SessionRow item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onDelete={onDeleteSession} /></SidebarMenuItem>)}
-              <SidebarMenuItem><SidebarMenuButton disabled={creatingSession} className="h-7" onClick={() => onCreateSession(project)}><Plus /><span>New session</span></SidebarMenuButton></SidebarMenuItem>
             </ul>}
           </SidebarMenuItem>
         </SidebarMenu>;

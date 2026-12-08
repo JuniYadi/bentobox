@@ -74,7 +74,8 @@ test("[ADR-0076.D1] closing the active tab activates its neighbour, and closing 
   await click(container.querySelector('button[aria-label="Close Session 3"]'));
   await click(container.querySelector('button[aria-label="Close Session 1"]'));
   expect(tabs()).toEqual([]);
-  expect(container.querySelector('[data-region="center-tabs"]')).toBeNull();
+  // The strip stays so a new session can still be started from it.
+  expect(container.querySelector('[data-region="center-tabs"] button[aria-label="New session"]')).not.toBeNull();
 });
 
 test("[ADR-0076.D5] open tabs are restored after a restart", async () => {
@@ -148,4 +149,17 @@ test("[ADR-0076.D1] Cmd/Ctrl+number selects a tab", async () => {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { code: "Digit1", key: "1", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true })); });
   expect(tabs().map((item) => item.selected)).toEqual([true, false]);
+});
+
+test("[ADR-0076.D6] New session lives in the tab strip, not under each project in the sidebar", async () => {
+  await mount();
+  await openSession(1);
+  const sidebar = container.querySelector('[data-region="left"]')!;
+  expect([...sidebar.querySelectorAll("button")].some((item) => item.textContent?.includes("New session") && item.title !== "New session")).toBe(false);
+  const plus = container.querySelector<HTMLButtonElement>('[data-region="center-tabs"] button[aria-label="New session"]');
+  expect(plus).not.toBeNull();
+  await click(plus);
+  expect(container.querySelector('[data-feature="PROMPT-EDITOR"]')).not.toBeNull();
+  expect(calls.some((call) => call.command === "session_create")).toBe(false);
+  expect(tabs().every((item) => !item.selected)).toBe(true);
 });

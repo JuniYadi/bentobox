@@ -135,6 +135,12 @@ async function mount() {
   calls = []; requests = []; createdSession = false; container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => { root!.render(<App />); });
 }
+/** Starts a session from the center tab strip; with several projects it picks the menu entry at `index`. */
+async function startSession(index = 0) {
+  await click(container.querySelector('[data-region="center-tabs"] button[aria-label="New session"]'));
+  const items = [...container.querySelectorAll('[data-region="center-tabs"] [role="menuitem"]')].filter((item) => !item.closest('[aria-label="Open tabs"]') && item.closest('[aria-label="Start a session in"]'));
+  if (items.length) await click(items[index]);
+}
 async function click(element: Element | null | undefined) {
   expect(element).toBeTruthy();
   await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
@@ -290,14 +296,13 @@ test("[ADR-0052.D6] validation completing after a project switch remains with th
   const gate = Promise.withResolvers<void>();
   statGates.set(pickedPaths[0], gate);
   await mount();
-  const newSessions = () => [...container.querySelectorAll("button")].filter((button) => button.textContent?.trim() === "New session");
-  await click(newSessions()[0]);
+  await startSession(0);
   await click(container.querySelector('button[aria-label="Attach files"]'));
-  await click(newSessions()[1]);
+  await startSession(1);
   await act(async () => { gate.resolve(); await gate.promise; await flush(); });
   expect(container.querySelector('[aria-label="Remove project-one.pdf"]')).toBeNull();
   expect(calls).not.toContain("session_create");
-  await click(newSessions()[0]);
+  await startSession(0);
   expect(container.querySelector('[aria-label="Remove project-one.pdf"]')).not.toBeNull();
 });
 
@@ -475,18 +480,17 @@ test("[ADR-0052.D1] failed drafts from different projects retain their own text"
   includeSecondProject = true;
   createSessionGate = Promise.withResolvers<unknown>();
   await mount();
-  const newSessions = () => [...container.querySelectorAll("button")].filter((button) => button.textContent?.trim() === "New session");
-  await click(newSessions()[0]);
+  await startSession(0);
   await enterPrompt("Project one text");
   await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
   createSessionGate = Promise.withResolvers<unknown>();
-  await click(newSessions()[1]);
+  await startSession(1);
   expect(promptValue(container)).toBe("");
   await enterPrompt("Project two text");
   await act(async () => { createSessionGate!.reject(new Error("offline")); await createSessionGate!.promise.catch(() => {}); });
-  await click(newSessions()[0]);
+  await startSession(0);
   expect(promptValue(container)).toBe("Project one text");
-  await click(newSessions()[1]);
+  await startSession(1);
   expect(promptValue(container)).toBe("Project two text");
 });
 

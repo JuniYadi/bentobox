@@ -16,7 +16,7 @@ test("[ADR-0037.D6] session context menu exposes rename, archive and delete acti
   const project = { id: 1, name: "Project", rootPath: "/project", isGit: true, createdAt: "" };
   const session = { id: 7, title: "Review", phase: null, lastActivityAt: "", state: "active" as const, taskStatuses: [] };
   const rename = mock(() => {}); const archive = mock(() => {}); const remove = mock(() => {});
-  await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: [session] }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onCreateSession={() => {}} onRenameSession={rename} onArchiveSession={archive} onDeleteSession={remove} /></SidebarProvider>));
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: [session] }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onRenameSession={rename} onArchiveSession={archive} onDeleteSession={remove} /></SidebarProvider>));
   const row = container.querySelector<HTMLButtonElement>('button[title="Review"]')!;
   await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 })));
   expect(document.body.textContent).toContain("Rename");
@@ -51,7 +51,7 @@ test("[ADR-0037.D6] project context menu requests removal of the selected projec
   const root = createRoot(container);
   const project = { id: 1, name: "Project", rootPath: "/project", isGit: true, createdAt: "" };
   const remove = mock(() => {});
-  await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onCreateSession={() => {}} onRemoveProject={remove} /></SidebarProvider>));
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onRemoveProject={remove} /></SidebarProvider>));
   const row = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Project"))!;
   await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 })));
   const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Remove from BentoBox…")!;

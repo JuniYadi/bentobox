@@ -7,7 +7,7 @@ GlobalRegistrator.register();
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
 const { EditorView } = await import("@codemirror/view");
-const { FileEditorTab } = await import("./FileEditorTab");
+const { FileEditorTab, languageFor } = await import("./FileEditorTab");
 
 type Args = Record<string, unknown> | undefined;
 let handler: (command: string, args?: Args) => unknown;
@@ -133,5 +133,23 @@ describe("[ADR-0076.D4] diff against HEAD", () => {
     await mount({ diffRequest: 1 });
     expect(container.querySelector(".cm-mergeView")).not.toBeNull();
     expect(button("Diff").getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("[ADR-0076.D7] syntax highlighting", () => {
+  const spans = () => container.querySelectorAll(".cm-content .cm-line span").length;
+  test("code files are tokenized into highlighted spans and plain text is not", async () => {
+    handler = (command) => command === "read_file_editable" ? { content: "const a = 1; // note\nlet s = \"x\";\n", modifiedMs: 1, binary: false, tooLarge: false } : null;
+    await mount();
+    expect(spans()).toBeGreaterThanOrEqual(5);
+    const classes = new Set([...container.querySelectorAll(".cm-content .cm-line span")].map((node) => node.className));
+    expect(classes.size).toBeGreaterThanOrEqual(3);
+    await act(async () => { root.render(<FileEditorTab root="/p" path="notes.txt" />); await flush(); await flush(); });
+    expect(spans()).toBe(0);
+  });
+
+  test("known extensions get a language and unknown ones stay plain", () => {
+    for (const path of ["a.ts", "a.tsx", "a.js", "a.json", "a.css", "a.html", "a.md", "a.rs", "a.py", "a.yml", "a.yaml", "Cargo.toml", "Cargo.lock", "bun.lock", "run.sh", ".zshrc"]) expect(languageFor(path).length, path).toBeGreaterThan(0);
+    for (const path of ["a.txt", "LICENSE", "a.unknown"]) expect(languageFor(path), path).toEqual([]);
   });
 });

@@ -32,7 +32,7 @@ test("[ADR-0052.D2] expanded project warning and session statuses have hover and
   const root = createRoot(container);
   const selected: number[] = [];
   const statuses = [session, { ...session, id: 8, taskStatuses: ["failed"] }, { ...session, id: 9, phase: "Review", taskStatuses: [] }, { ...session, id: 10, phase: "Plan", taskStatuses: [] }, { ...session, id: 11, taskStatuses: [] }, { ...session, id: 12, state: "closed" as const, taskStatuses: [] }];
-  await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: statuses }} activeSessionId={7} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={(id) => selected.push(id)} onCreateSession={() => {}} /></SidebarProvider>));
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: statuses }} activeSessionId={7} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={(id) => selected.push(id)} /></SidebarProvider>));
   const wrapper = container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
   wrapper.style.setProperty("--sidebar-width", "16rem");
   wrapper.style.setProperty("--sidebar-width-icon", "3rem");
