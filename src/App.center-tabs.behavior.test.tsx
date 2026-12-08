@@ -129,7 +129,12 @@ test("[ADR-0076.D3] closing a file with unsaved edits asks first and keeps the t
   const { EditorView } = await import("@codemirror/view");
   const edit = async () => { await click([...container.querySelectorAll("button")].find((item) => item.textContent === "Edit") ?? null); const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('section[aria-label^="File "] .cm-editor')!)!; await act(async () => view.dispatch({ changes: { from: 0, insert: "x" } })); };
   await edit();
-  expect(container.querySelector('[data-region="center-tabs"] [aria-label="Unsaved changes"]')).not.toBeNull();
+  const unsavedTab = container.querySelector('[data-region="center-tabs"] [data-unsaved="true"]');
+  expect(unsavedTab).not.toBeNull();
+  expect(unsavedTab?.className).toContain("bg-warning");
+  expect(unsavedTab?.getAttribute("title")).toBe("Unsaved changes. Press Cmd/Ctrl+S to save.");
+  expect(unsavedTab?.querySelector('[role="tab"]')?.getAttribute("title")).toContain("Unsaved changes");
+  expect(unsavedTab?.textContent).toContain("Unsaved changes");
   const asked: string[] = [];
   const original = window.confirm;
   window.confirm = (message?: string) => { asked.push(String(message)); return false; };

@@ -48,11 +48,11 @@ describe("[ADR-0076.D3] editable file tab", () => {
     expect(view().state.doc.toString()).toBe("const a = 1;\n");
     expect(button("Save").disabled).toBe(true);
     await type("// hi\n");
-    expect(container.querySelector('[aria-label="Unsaved changes"]')).not.toBeNull();
+    expect([...container.querySelectorAll('[role="status"]')].find((node) => node.textContent === "Unsaved changes")).toBeDefined();
     expect(dirtyStates[dirtyStates.length - 1]).toBe(true);
     await click(button("Save"));
     expect(calls.find((call) => call.command === "write_file")?.args).toEqual({ root: "/p", relPath: "src/a.ts", content: "// hi\nconst a = 1;\n", expectedModifiedMs: 100 });
-    expect(container.querySelector('[aria-label="Unsaved changes"]')).toBeNull();
+    expect([...container.querySelectorAll('[role="status"]')].find((node) => node.textContent === "Unsaved changes")).toBeUndefined();
     expect(dirtyStates[dirtyStates.length - 1]).toBe(false);
     // A second save uses the time returned by the first one.
     await type("x");

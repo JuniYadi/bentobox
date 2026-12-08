@@ -5,6 +5,8 @@ import type { CenterTab, CenterTabsState } from "./tabs";
 
 export interface CenterTabInfo { title: string; glyph?: SessionGlyph }
 
+/** Tooltip on a file tab with edits that are not saved to disk yet. @adr ADR-0076.D3 */
+const unsavedHint = "Unsaved changes. Press Cmd/Ctrl+S to save.";
 const glyphLabel: Partial<Record<SessionGlyph, string>> = { running: "Running", "needs-approval": "Needs approval", failed: "Failed" };
 const glyphColor: Partial<Record<SessionGlyph, string>> = { running: "bg-success animate-pulse", "needs-approval": "bg-warning", failed: "bg-danger" };
 
@@ -66,11 +68,13 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects
         const { title, glyph } = info(tab);
         const active = state.activeId === tab.id;
         const label = glyph ? glyphLabel[glyph] : undefined;
-        return <div key={tab.id} ref={(node) => { if (node) refs.current.set(tab.id, node); else refs.current.delete(tab.id); }} className={`group flex h-7 max-w-52 shrink-0 items-center rounded-md border px-1 text-xs ${active ? "border-border bg-accent text-accent-foreground" : "border-transparent text-muted-foreground hover:bg-accent/50"}`}>
+        const unsaved = dirty.has(tab.id);
+        const tone = unsaved ? (active ? "border-warning bg-warning/25 text-foreground" : "border-warning/60 bg-warning/15 text-foreground") : active ? "border-border bg-accent text-accent-foreground" : "border-transparent text-muted-foreground hover:bg-accent/50";
+        return <div key={tab.id} ref={(node) => { if (node) refs.current.set(tab.id, node); else refs.current.delete(tab.id); }} data-unsaved={unsaved ? "true" : undefined} title={unsaved ? unsavedHint : undefined} className={`group flex h-7 max-w-52 shrink-0 items-center rounded-md border px-1 text-xs ${tone}`}>
           {tab.type === "file" ? <File aria-hidden="true" className="size-3 shrink-0" /> : <MessageSquare aria-hidden="true" className="size-3 shrink-0" />}
-          <button type="button" role="tab" aria-selected={active} title={tab.type === "file" ? tab.path : title} className="min-w-0 flex-1 truncate px-1 text-left" onClick={() => onSelect(tab)} onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(tab); } }}>{title}</button>
+          <button type="button" role="tab" aria-selected={active} title={unsaved ? unsavedHint : tab.type === "file" ? tab.path : title} className="min-w-0 flex-1 truncate px-1 text-left" onClick={() => onSelect(tab)} onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(tab); } }}>{title}</button>
           {label && glyph && <span role="img" aria-label={label} title={label} className={`mr-0.5 size-1.5 shrink-0 rounded-full ${glyphColor[glyph]}`} />}
-          {dirty.has(tab.id) && <span role="img" aria-label="Unsaved changes" className="mr-0.5 shrink-0">●</span>}
+          {unsaved && <span className="sr-only">Unsaved changes</span>}
           <button type="button" aria-label={`Close ${title}`} className="shrink-0 rounded p-0.5 opacity-60 hover:opacity-100" onClick={() => onClose(tab)}><X className="size-3" /></button>
         </div>;
       })}

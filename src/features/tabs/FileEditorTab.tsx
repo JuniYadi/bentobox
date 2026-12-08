@@ -187,7 +187,7 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
 
   return <section aria-label={`File ${path}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs">
-      <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={path}>{path}{dirty && <span aria-label="Unsaved changes" className="ml-1 text-foreground">●</span>}</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={path}>{path}{dirty && <span role="status" className="ml-2 rounded bg-warning/20 px-1.5 py-0.5 font-sans text-foreground">Unsaved changes</span>}</span>
       {load.status === "ready" && <>
         <div role="group" aria-label="File view" className="flex overflow-hidden rounded border">
           <button type="button" aria-pressed={mode === "edit"} className={`px-2 py-0.5 ${mode === "edit" ? "bg-accent text-accent-foreground" : "text-muted-foreground"}`} onClick={() => toggle("edit")}>Edit</button>
