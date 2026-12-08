@@ -3,12 +3,15 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act } from "react";
 import type { Root, createRoot as CreateRootType } from "react-dom/client";
 import type AppType from "./App";
+import { promptElement, setPrompt } from "./test-utils/prompt";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const project = { id: 1, name: "Project", rootPath: "/repo", isGit: true, createdAt: "2026-01-01" };
 const sessions = [1, 2, 3].map((id) => ({ id, title: `Session ${id}`, workspacePath: "/repo", optInWorktree: true, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] }));
 const summaries = sessions.map(({ id, title }) => ({ id, title, phase: "Build", lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] }));
+const createdSessions: typeof sessions = [];
+const createdSummaries: typeof summaries = [];
 let calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
 const callbacks = new Map<number, (event: unknown) => void>();
 let callbackId = 0;
@@ -19,9 +22,16 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value
     calls.push({ command, args });
     switch (command) {
       case "plugin:event|listen": return args!.handler;
-      case "project_tree": return [{ project, sessions: summaries }];
+      case "project_tree": return [{ project, sessions: [...summaries, ...createdSummaries] }];
       case "project_unassigned_sessions": case "teams_list": case "favorites_list": case "harness_settings_list": case "list_detected_harnesses": case "worktree_adoption_candidates": case "list_session_worktrees": return [];
-      case "session_list": return sessions;
+      case "session_list": return [...sessions, ...createdSessions];
+      case "session_create": {
+        const id = 4 + createdSessions.length;
+        const created = { id, title: String(args?.title ?? "New session"), workspacePath: "/repo", optInWorktree: true, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+        createdSessions.push(created);
+        createdSummaries.push({ id, title: created.title, phase: "Build", lastActivityAt: "2026-01-01", state: "active", taskStatuses: [] });
+        return created;
+      }
       case "session_get_plan": return null;
       case "db_events": return [];
       case "read_file_editable": return { content: "const a = 1;\n", modifiedMs: 1, binary: false, tooLarge: false };
@@ -40,7 +50,7 @@ let App: typeof AppType;
 let createRoot: typeof CreateRootType;
 beforeAll(async () => { ({ createRoot } = await import("react-dom/client")); ({ default: App } = await import("./App")); });
 beforeEach(() => { localStorage.clear(); });
-afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); localStorage.clear(); callbacks.clear(); calls = []; });
+afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); localStorage.clear(); callbacks.clear(); calls = []; createdSessions.length = 0; createdSummaries.length = 0; });
 afterAll(async () => { await GlobalRegistrator.unregister(); });
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root!.render(<App />)); await settle(); }
 async function settle() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); }); }
@@ -176,4 +186,40 @@ test("[ADR-0076.D6] New session lives in the tab strip, not under each project i
   await click(container.querySelector('button[aria-label="Discard new session"]'));
   expect(container.querySelector('[data-draft-tab="true"]')).toBeNull();
   expect(tabs()).toEqual([{ title: "Session 1", selected: true }]);
+});
+
+test("[ADR-0076.D8] materializing a draft after a file tab does not hide the chat wrapper or blur the prompt editor", async () => {
+  await mount();
+  await openSession(1);
+  await openDiff("src/a.ts");
+  expect(tabs()).toEqual([{ title: "Session 1", selected: false }, { title: "a.ts", selected: true }]);
+
+  await click(container.querySelector<HTMLButtonElement>('[data-region="center-tabs"] button[aria-label="New session"]'));
+  const projectChoice = [...container.querySelectorAll('[data-region="center-tabs"] [role="menuitem"]')].find((item) => item.textContent === "Project");
+  await click(projectChoice!);
+
+  const editor = promptElement(container) as HTMLElement;
+  editor.focus();
+  expect(document.activeElement).toBe(editor);
+
+  const chatWrapper = editor.closest("div.contents, div.hidden") as HTMLElement;
+  expect(chatWrapper).not.toBeNull();
+  let hidDuringTransition = false;
+  const observer = new MutationObserver(() => {
+    if (chatWrapper.classList.contains("hidden")) hidDuringTransition = true;
+  });
+  observer.observe(chatWrapper, { attributes: true, attributeFilter: ["class"] });
+
+  await act(async () => { setPrompt(container, "a"); });
+  await settle();
+  observer.disconnect();
+
+  expect(hidDuringTransition).toBe(false);
+  expect(chatWrapper.classList.contains("hidden")).toBe(false);
+  expect(document.activeElement).toBe(editor);
+  expect(tabs()).toEqual([
+    { title: "Session 1", selected: false },
+    { title: "a.ts", selected: false },
+    { title: "New session", selected: true },
+  ]);
 });
