@@ -31,6 +31,15 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects
 }) {
   const [overflow, setOverflow] = React.useState(false);
   const [projectMenu, setProjectMenu] = React.useState(false);
+  const projectMenuRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!projectMenu) return;
+    const outside = (event: MouseEvent) => { if (!projectMenuRef.current?.contains(event.target as Node)) setProjectMenu(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setProjectMenu(false); };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", escape); };
+  }, [projectMenu]);
   const refs = React.useRef(new Map<string, HTMLElement>());
   const latest = React.useRef({ state, onSelect, onClose });
   latest.current = { state, onSelect, onClose };
@@ -79,10 +88,11 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, projects
         </div>;
       })}
     </div>
-    {canCreate && <div className="relative">
-      <button type="button" aria-label="New session" aria-haspopup={projects.length > 1 ? "menu" : undefined} aria-expanded={projects.length > 1 ? projectMenu : undefined} disabled={creatingSession} className="grid size-6 place-items-center rounded hover:bg-accent disabled:opacity-50" onClick={() => { if (projects.length === 1) onNewSession(projects[0].id); else setProjectMenu(!projectMenu); }}><Plus aria-hidden="true" className="size-4" /><span className="sr-only">New session</span></button>
-      {projectMenu && projects.length > 1 && <div role="menu" aria-label="Start a session in" className="absolute right-0 z-50 max-h-72 min-w-48 overflow-auto rounded border bg-popover p-1 shadow-md">
-        {projects.map((project) => <button key={project.id} role="menuitem" type="button" className="block w-full truncate px-2 py-1 text-left text-xs hover:bg-accent" onClick={() => { setProjectMenu(false); onNewSession(project.id); }}>{project.name}</button>)}
+    {canCreate && <div ref={projectMenuRef} className="relative">
+      <button type="button" aria-label="New session" aria-haspopup="menu" aria-expanded={projectMenu} disabled={creatingSession} className="grid size-6 place-items-center rounded hover:bg-accent disabled:opacity-50" onClick={() => setProjectMenu(!projectMenu)}><Plus aria-hidden="true" className="size-4" /><span className="sr-only">New session</span></button>
+      {projectMenu && <div role="menu" aria-label="Start a session in" className="absolute left-0 top-full z-50 mt-1 max-h-72 min-w-48 overflow-auto rounded border bg-popover p-1 shadow-md">
+        <p className="px-2 py-1 text-[11px] text-muted-foreground">Start a session in</p>
+        {projects.map((project) => <button key={project.id} role="menuitem" type="button" className="block w-full truncate px-2 py-1.5 text-left text-xs hover:bg-accent" onClick={() => { setProjectMenu(false); onNewSession(project.id); }}>{project.name}</button>)}
       </div>}
     </div>}
     <div className="flex-1" />

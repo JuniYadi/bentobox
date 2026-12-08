@@ -164,6 +164,10 @@ test("[ADR-0076.D6] New session lives in the tab strip, not under each project i
   const plus = container.querySelector<HTMLButtonElement>('[data-region="center-tabs"] button[aria-label="New session"]');
   expect(plus).not.toBeNull();
   await click(plus);
+  expect(calls.some((call) => call.command === "session_create")).toBe(false);
+  const projectChoice = [...container.querySelectorAll('[data-region="center-tabs"] [role="menuitem"]')].find((item) => item.textContent === "Project");
+  expect(projectChoice).toBeDefined();
+  await click(projectChoice!);
   expect(container.querySelector('[data-feature="PROMPT-EDITOR"]')).not.toBeNull();
   expect(calls.some((call) => call.command === "session_create")).toBe(false);
   expect(tabs().every((item) => !item.selected)).toBe(true);

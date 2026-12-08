@@ -19,12 +19,28 @@ async function render(projects: Array<{ id: number; name: string }>, created: nu
   await act(async () => root.render(<CenterTabStrip state={tabs} info={() => ({ title: "S" })} dirty={new Set()} onSelect={() => {}} onClose={() => {}} projects={projects} creatingSession={creating} onNewSession={(id) => created.push(id)} shortcutsEnabled={false} />));
 }
 
-test("[ADR-0076.D6] with one project the + button starts a session in it straight away", async () => {
+test("[ADR-0076.D6] even with one project the + button lists it, so the user sees where the session starts", async () => {
   const created: number[] = [];
   await render([{ id: 7, name: "Only" }], created);
   expect(container.querySelector('[role="menu"]')).toBeNull();
   await act(async () => plus()!.click());
+  expect(created).toEqual([]);
+  expect([...container.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Only"]);
+  await act(async () => (container.querySelector('[role="menuitem"]') as HTMLElement).click());
   expect(created).toEqual([7]);
+});
+
+test("[ADR-0076.D6] the project menu closes on Escape and on a click elsewhere without starting a session", async () => {
+  const created: number[] = [];
+  await render([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }], created);
+  await act(async () => plus()!.click());
+  expect(container.querySelector('[role="menu"]')).not.toBeNull();
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(container.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => plus()!.click());
+  await act(async () => { document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+  expect(container.querySelector('[role="menu"]')).toBeNull();
+  expect(created).toEqual([]);
 });
 
 test("[ADR-0076.D6] with several projects the + button asks which project first", async () => {
