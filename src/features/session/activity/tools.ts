@@ -4,6 +4,12 @@ import type { DbEvent, JsonValue } from "../../../../src-tauri/src/db/api";
 export const VISIBLE_RUNNING_ROWS = 4;
 
 /** @adr ADR-0057.D1 */
+export const VISIBLE_PREVIEW_ROWS = 4;
+
+/** @adr ADR-0057.D1 */
+export const LABEL_PREVIEW_CHARS = 50;
+
+/** @adr ADR-0057.D1 */
 export interface ActivityRow {
   key: string;
   id: number;

@@ -118,3 +118,39 @@ test("[ADR-0057.D1] a Bash row shows its command, and a later update without a t
   expect(rows[0].label).toBe("Bash cargo test --lib");
   expect(rows[0].status).toBe("error");
 });
+
+test("[ADR-0057.D1] finished expanded list previews 4 rows and toggles Show all / Show fewer", async () => {
+  await mount(many(7, "completed"), { inProgress: false, defaultOpen: true });
+  const list = container.querySelector("[data-activity-list]")!;
+  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(4);
+  const toggle = container.querySelector<HTMLButtonElement>("[data-activity-show-all]")!;
+  expect(toggle.textContent).toBe("Show all 7");
+  await act(async () => { toggle.click(); });
+  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(7);
+  expect(toggle.textContent).toBe("Show fewer");
+  await act(async () => { toggle.click(); });
+  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(4);
+});
+
+test("[ADR-0057.D1] running tool rows are expandable to inspect command and live output", async () => {
+  const events: DbEvent[] = [{ ...tool(1, "in_progress", "bun test\n--isolate"), payload: { tool_call_id: "c1", tool: "bash", target: "bun test\n--isolate", status: "in_progress", output: "running..." } }];
+  await mount(events, { inProgress: true });
+  const expandable = container.querySelector("[data-activity-expandable]");
+  expect(expandable).not.toBeNull();
+  await act(async () => { expandable!.querySelector<HTMLButtonElement>("button")!.click(); });
+  expect(container.querySelector("[data-activity-detail]")!.textContent).toContain("--isolate");
+  expect(container.querySelector("[data-activity-output]")!.textContent).toContain("running...");
+});
+
+test("[ADR-0057.D1] long single-line command without output is expandable and renders unwrapped in Terminal", async () => {
+  const longCmd = "bun test src/features/settings/HarnessesSection.test.tsx src/features/settings/HarnessCards.behavior.test.tsx";
+  const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "c1", tool: "run_command", target: longCmd, status: "completed" }, created_at: "2026-12-06" }];
+  await mount(events, { inProgress: false, defaultOpen: true });
+  const expandable = container.querySelector("[data-activity-expandable]");
+  expect(expandable).not.toBeNull();
+  await act(async () => { expandable!.querySelector<HTMLButtonElement>("button")!.click(); });
+  const cmdNode = container.querySelector('[data-slot="terminal-command"]')!;
+  expect(cmdNode.textContent).toBe(longCmd);
+  expect(cmdNode.className).not.toContain("truncate");
+  expect(cmdNode.className).toContain("whitespace-pre-wrap");
+});
