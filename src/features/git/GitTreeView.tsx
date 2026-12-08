@@ -54,21 +54,17 @@ function computeGraphRows(commits: GitGraphCommit[]): GraphRow[] {
       incomingCols.push(col);
     }
 
-    // Clear duplicate expectations of this commit before assigning parents.
     for (const ic of incomingCols) {
       lanes[ic] = null;
     }
 
     const outgoing: Array<{ fromCol: number; toCol: number; colorCol: number }> = [];
-
-    // Preserve pass-through lanes that weren't this commit.
     lanes.forEach((h, idx) => {
       if (h !== null) {
         outgoing.push({ fromCol: idx, toCol: idx, colorCol: idx });
       }
     });
 
-    // Assign parents.
     const parents = commit.parents ?? [];
     parents.forEach((parentHash, pIdx) => {
       let targetCol = lanes.indexOf(parentHash);
@@ -107,7 +103,7 @@ function computeGraphRows(commits: GitGraphCommit[]): GraphRow[] {
 }
 
 const LANE_W = 14;
-const ROW_CY = 14;
+const ROW_CY = 13;
 
 /** Compact SVG commit/branch/worktree graph and commit inspector for the right panel. @adr ADR-0078.D1 */
 export function GitTreeView({ repoPath, active, refreshSignal }: GitTreeViewProps) {
@@ -216,77 +212,85 @@ export function GitTreeView({ repoPath, active, refreshSignal }: GitTreeViewProp
                   selected ? "bg-accent" : ""
                 }`}
               >
-                <svg
-                  width={graphWidth}
-                  className="shrink-0 self-stretch overflow-visible"
-                  aria-hidden="true"
-                >
-                  {/* Incoming lines from top of row to commit dot */}
-                  {incomingCols.map((ic) => {
-                    const ix = ic * LANE_W + LANE_W / 2 + 2;
-                    const c = LANE_COLORS[ic % LANE_COLORS.length];
-                    return ix === cx ? (
-                      <line
-                        key={`in-${ic}`}
-                        x1={ix}
-                        y1={0}
-                        x2={cx}
-                        y2={ROW_CY}
-                        stroke={c}
-                        strokeWidth={1.75}
-                      />
-                    ) : (
-                      <path
-                        key={`in-${ic}`}
-                        d={`M ${ix} 0 C ${ix} ${ROW_CY * 0.6}, ${cx} ${ROW_CY * 0.4}, ${cx} ${ROW_CY}`}
-                        fill="none"
-                        stroke={c}
-                        strokeWidth={1.75}
-                      />
-                    );
-                  })}
+                <div className="relative shrink-0" style={{ width: graphWidth }}>
+                  <svg
+                    className="absolute inset-0 h-full w-full overflow-visible"
+                    aria-hidden="true"
+                  >
+                    {incomingCols.map((ic) => {
+                      const ix = ic * LANE_W + LANE_W / 2 + 2;
+                      const c = LANE_COLORS[ic % LANE_COLORS.length];
+                      return ix === cx ? (
+                        <line
+                          key={`in-${ic}`}
+                          x1={ix}
+                          y1={0}
+                          x2={cx}
+                          y2={ROW_CY}
+                          stroke={c}
+                          strokeWidth={1.75}
+                        />
+                      ) : (
+                        <path
+                          key={`in-${ic}`}
+                          d={`M ${ix} 0 C ${ix} ${ROW_CY * 0.65}, ${cx} ${ROW_CY * 0.35}, ${cx} ${ROW_CY}`}
+                          fill="none"
+                          stroke={c}
+                          strokeWidth={1.75}
+                        />
+                      );
+                    })}
 
-                  {/* Outgoing lines from commit dot / pass-throughs to bottom of row */}
-                  {outgoing.map((e, i) => {
-                    const x1 = e.fromCol * LANE_W + LANE_W / 2 + 2;
-                    const x2 = e.toCol * LANE_W + LANE_W / 2 + 2;
-                    const c = LANE_COLORS[e.colorCol % LANE_COLORS.length];
-                    const startY = e.fromCol === col ? ROW_CY : 0;
-                    return x1 === x2 ? (
-                      <line
-                        key={`out-${i}`}
-                        x1={x1}
-                        y1={startY}
-                        x2={x2}
-                        y2="100%"
-                        stroke={c}
-                        strokeWidth={1.75}
-                      />
-                    ) : (
-                      <path
-                        key={`out-${i}`}
-                        d={`M ${x1} ${startY} C ${x1} ${startY + 10}, ${x2} ${startY + 4}, ${x2} 28 L ${x2} 200`}
-                        fill="none"
-                        stroke={c}
-                        strokeWidth={1.75}
-                      />
-                    );
-                  })}
+                    {outgoing.map((e, i) => {
+                      const x1 = e.fromCol * LANE_W + LANE_W / 2 + 2;
+                      const x2 = e.toCol * LANE_W + LANE_W / 2 + 2;
+                      const c = LANE_COLORS[e.colorCol % LANE_COLORS.length];
+                      const startY = e.fromCol === col ? ROW_CY : 0;
+                      const joinY = startY + 14;
+                      return x1 === x2 ? (
+                        <line
+                          key={`out-${i}`}
+                          x1={x1}
+                          y1={startY}
+                          x2={x2}
+                          y2="100%"
+                          stroke={c}
+                          strokeWidth={1.75}
+                        />
+                      ) : (
+                        <g key={`out-${i}`}>
+                          <path
+                            d={`M ${x1} ${startY} C ${x1} ${startY + 9}, ${x2} ${startY + 5}, ${x2} ${joinY}`}
+                            fill="none"
+                            stroke={c}
+                            strokeWidth={1.75}
+                          />
+                          <line
+                            x1={x2}
+                            y1={joinY}
+                            x2={x2}
+                            y2="100%"
+                            stroke={c}
+                            strokeWidth={1.75}
+                          />
+                        </g>
+                      );
+                    })}
 
-                  {/* Commit dot */}
-                  <circle
-                    cx={cx}
-                    cy={ROW_CY}
-                    r={3.5}
-                    fill={color}
-                    stroke="var(--background)"
-                    strokeWidth={1.5}
-                  />
-                </svg>
+                    <circle
+                      cx={cx}
+                      cy={ROW_CY}
+                      r={3.5}
+                      fill={color}
+                      stroke="var(--background)"
+                      strokeWidth={1.5}
+                    />
+                  </svg>
+                </div>
 
-                <div className="min-w-0 flex-1 py-1.5">
+                <div className="min-w-0 flex-1 py-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium leading-4">
+                    <span className="truncate font-medium leading-[18px]">
                       {commit.subject}
                     </span>
                     <span className="shrink-0 text-[10px] text-muted-foreground">
@@ -295,18 +299,28 @@ export function GitTreeView({ repoPath, active, refreshSignal }: GitTreeViewProp
                   </div>
                   {(commit.refs.length > 0 || commit.worktrees.length > 0) && (
                     <div className="mt-0.5 flex flex-wrap gap-1">
-                      {commit.refs.map((r) => (
-                        <span
-                          key={r}
-                          className="rounded border bg-muted px-1 py-0 font-mono text-[10px]"
-                        >
-                          {r}
-                        </span>
-                      ))}
+                      {commit.refs.map((r) => {
+                        const isHead = r.startsWith("HEAD");
+                        const isRemote = r.startsWith("origin/");
+                        return (
+                          <span
+                            key={r}
+                            className={`max-w-52 truncate rounded border px-1 py-0 font-mono text-[10px] leading-4 ${
+                              isHead
+                                ? "border-primary/40 bg-primary/15 text-primary"
+                                : isRemote
+                                  ? "border-border/60 bg-muted/40 text-muted-foreground"
+                                  : "bg-muted text-foreground"
+                            }`}
+                          >
+                            {r}
+                          </span>
+                        );
+                      })}
                       {commit.worktrees.map((wt) => (
                         <span
                           key={wt}
-                          className="rounded border border-primary/40 bg-primary/10 px-1 py-0 font-mono text-[10px] text-primary"
+                          className="max-w-44 truncate rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0 font-mono text-[10px] leading-4 text-amber-600 dark:text-amber-400"
                         >
                           wt:{wt}
                         </span>
