@@ -72,9 +72,10 @@ describe("[ADR-0078.D1] [ADR-0078.D2] [ADR-0078.D3] [ADR-0078.D4] GitPanel", () 
       if (cmd === "git_log_graph_command") {
         return [
           {
-            graph: "* ",
+            graph: "",
             hash: "1111111",
             shortHash: "1111111",
+            parents: [],
             subject: "feat: add git panel",
             author: "juniyadi",
             relativeTime: "2m ago",

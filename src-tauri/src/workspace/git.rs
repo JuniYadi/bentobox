@@ -50,6 +50,7 @@ pub struct GitGraphCommit {
     pub graph: String,
     pub hash: String,
     pub short_hash: String,
+    pub parents: Vec<String>,
     pub subject: String,
     pub author: String,
     pub relative_time: String,
@@ -462,15 +463,20 @@ fn worktree_branch_map(repo: &Path) -> HashMap<String, Vec<String>> {
         return map;
     };
     let mut cur_path: Option<String> = None;
+    let mut index = 0usize;
     for line in out.lines() {
         if let Some(p) = line.strip_prefix("worktree ") {
             cur_path = Some(p.to_string());
         } else if let Some(b) = line.strip_prefix("branch refs/heads/") {
-            if let Some(ref p) = cur_path {
-                map.entry(b.to_string()).or_default().push(p.clone());
+            // Skip index 0 (the main repository checkout) so only linked worktrees get wt: badges.
+            if index > 0 {
+                if let Some(ref p) = cur_path {
+                    map.entry(b.to_string()).or_default().push(p.clone());
+                }
             }
         } else if line.is_empty() {
             cur_path = None;
+            index += 1;
         }
     }
     map
@@ -694,12 +700,11 @@ pub(crate) fn git_log_graph(
     let max_count = limit.clamp(1, 200).to_string();
     let mut args = vec![
         "log",
-        "--graph",
         "--topo-order",
         "--decorate=short",
         "--max-count",
         &max_count,
-        "--format=\x1e%H\x1f%h\x1f%s\x1f%an\x1f%ar\x1f%D",
+        "--format=%H\x1f%h\x1f%P\x1f%s\x1f%an\x1f%ar\x1f%D",
     ];
     if all_branches {
         args.push("--branches");
@@ -714,47 +719,42 @@ pub(crate) fn git_log_graph(
 
     let mut commits = Vec::new();
     for line in out.lines() {
-        if let Some((graph, data)) = line.split_once('\x1e') {
-            let fields: Vec<&str> = data.split('\x1f').collect();
-            if fields.len() >= 6 {
-                let refs: Vec<String> = fields[5]
-                    .split(',')
-                    .map(|r| r.trim())
-                    .filter(|r| !r.is_empty())
-                    .map(|r| r.to_string())
-                    .collect();
-                let mut worktrees = Vec::new();
-                for r in &refs {
-                    let bname = r.strip_prefix("HEAD -> ").unwrap_or(r);
-                    if let Some(paths) = wt_map.get(bname) {
-                        for p in paths {
-                            if let Some(name) = Path::new(p).file_name().and_then(|n| n.to_str()) {
-                                worktrees.push(name.to_string());
-                            }
+        if line.is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\x1f').collect();
+        if fields.len() >= 7 {
+            let parents: Vec<String> = fields[2]
+                .split_whitespace()
+                .map(|p| p.to_string())
+                .collect();
+            let refs: Vec<String> = fields[6]
+                .split(',')
+                .map(|r| r.trim())
+                .filter(|r| !r.is_empty())
+                .map(|r| r.to_string())
+                .collect();
+            let mut worktrees = Vec::new();
+            for r in &refs {
+                let bname = r.strip_prefix("HEAD -> ").unwrap_or(r);
+                if let Some(paths) = wt_map.get(bname) {
+                    for p in paths {
+                        if let Some(name) = Path::new(p).file_name().and_then(|n| n.to_str()) {
+                            worktrees.push(name.to_string());
                         }
                     }
                 }
-                commits.push(GitGraphCommit {
-                    graph: graph.to_string(),
-                    hash: fields[0].to_string(),
-                    short_hash: fields[1].to_string(),
-                    subject: fields[2].to_string(),
-                    author: fields[3].to_string(),
-                    relative_time: fields[4].to_string(),
-                    refs,
-                    worktrees,
-                });
             }
-        } else if !line.trim().is_empty() {
             commits.push(GitGraphCommit {
-                graph: line.to_string(),
-                hash: String::new(),
-                short_hash: String::new(),
-                subject: String::new(),
-                author: String::new(),
-                relative_time: String::new(),
-                refs: Vec::new(),
-                worktrees: Vec::new(),
+                graph: String::new(),
+                hash: fields[0].to_string(),
+                short_hash: fields[1].to_string(),
+                parents,
+                subject: fields[3].to_string(),
+                author: fields[4].to_string(),
+                relative_time: fields[5].to_string(),
+                refs,
+                worktrees,
             });
         }
     }

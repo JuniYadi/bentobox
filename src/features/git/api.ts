@@ -36,6 +36,7 @@ export interface GitGraphCommit {
   graph: string;
   hash: string;
   shortHash: string;
+  parents: string[];
   subject: string;
   author: string;
   relativeTime: string;

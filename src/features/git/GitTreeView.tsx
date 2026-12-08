@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DiffBlock } from "@/components/agents/diff-block";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,7 +15,101 @@ export interface GitTreeViewProps {
   refreshSignal: number;
 }
 
-/** Compact commit/branch/worktree graph and commit inspector for the right panel. @adr ADR-0078.D1 */
+const LANE_COLORS = [
+  "#3b82f6", // blue
+  "#10b981", // emerald
+  "#f59e0b", // amber
+  "#ec4899", // pink
+  "#8b5cf6", // violet
+  "#06b6d4", // cyan
+];
+
+interface GraphRow {
+  commit: GitGraphCommit;
+  col: number;
+  maxCols: number;
+  incomingCols: number[];
+  outgoing: Array<{ fromCol: number; toCol: number; colorCol: number }>;
+}
+
+function computeGraphRows(commits: GitGraphCommit[]): GraphRow[] {
+  const lanes: Array<string | null> = [];
+  const rows: GraphRow[] = [];
+
+  for (const commit of commits) {
+    const incomingCols: number[] = [];
+    lanes.forEach((h, idx) => {
+      if (h === commit.hash) incomingCols.push(idx);
+    });
+
+    let col = incomingCols[0] ?? -1;
+    if (col === -1) {
+      col = lanes.indexOf(null);
+      if (col === -1) {
+        col = lanes.length;
+        lanes.push(commit.hash);
+      } else {
+        lanes[col] = commit.hash;
+      }
+      incomingCols.push(col);
+    }
+
+    // Clear duplicate expectations of this commit before assigning parents.
+    for (const ic of incomingCols) {
+      lanes[ic] = null;
+    }
+
+    const outgoing: Array<{ fromCol: number; toCol: number; colorCol: number }> = [];
+
+    // Preserve pass-through lanes that weren't this commit.
+    lanes.forEach((h, idx) => {
+      if (h !== null) {
+        outgoing.push({ fromCol: idx, toCol: idx, colorCol: idx });
+      }
+    });
+
+    // Assign parents.
+    const parents = commit.parents ?? [];
+    parents.forEach((parentHash, pIdx) => {
+      let targetCol = lanes.indexOf(parentHash);
+      if (targetCol === -1) {
+        if (pIdx === 0 && lanes[col] === null) {
+          targetCol = col;
+        } else {
+          const empty = lanes.indexOf(null);
+          targetCol = empty !== -1 ? empty : lanes.length;
+        }
+        lanes[targetCol] = parentHash;
+      }
+      outgoing.push({
+        fromCol: col,
+        toCol: targetCol,
+        colorCol: pIdx === 0 ? col : targetCol,
+      });
+    });
+
+    while (lanes.length > 0 && lanes[lanes.length - 1] === null) {
+      lanes.pop();
+    }
+
+    const maxCols = Math.max(
+      1,
+      col + 1,
+      lanes.length,
+      ...incomingCols.map((c) => c + 1),
+      ...outgoing.map((e) => Math.max(e.fromCol, e.toCol) + 1),
+    );
+
+    rows.push({ commit, col, maxCols, incomingCols, outgoing });
+  }
+
+  return rows;
+}
+
+const LANE_W = 14;
+const ROW_CY = 14;
+
+/** Compact SVG commit/branch/worktree graph and commit inspector for the right panel. @adr ADR-0078.D1 */
 export function GitTreeView({ repoPath, active, refreshSignal }: GitTreeViewProps) {
   const [allBranches, setAllBranches] = useState(true);
   const [commits, setCommits] = useState<GitGraphCommit[]>([]);
@@ -43,6 +136,12 @@ export function GitTreeView({ repoPath, active, refreshSignal }: GitTreeViewProp
   useEffect(() => {
     if (active) void loadGraph();
   }, [active, refreshSignal, loadGraph]);
+
+  const rows = useMemo(() => computeGraphRows(commits), [commits]);
+  const graphWidth = useMemo(
+    () => Math.max(20, Math.min(84, Math.max(1, ...rows.map((r) => r.maxCols)) * LANE_W + 6)),
+    [rows],
+  );
 
   const handleSelectCommit = async (hash: string) => {
     if (!hash) return;
@@ -88,15 +187,9 @@ export function GitTreeView({ repoPath, active, refreshSignal }: GitTreeViewProp
             Current
           </Button>
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-6 w-6 p-0"
-          aria-label="Refresh git tree"
-          onClick={() => void loadGraph()}
-        >
-          <RefreshCw className={`size-3 ${loading ? "animate-spin" : ""}`} />
-        </Button>
+        <span className="text-[11px] text-muted-foreground">
+          {commits.length} commits
+        </span>
       </div>
 
       {error && (
@@ -105,54 +198,122 @@ export function GitTreeView({ repoPath, active, refreshSignal }: GitTreeViewProp
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto divide-y">
-        {commits.length === 0 && !loading ? (
+      <div className="min-h-0 flex-1 overflow-y-auto py-1">
+        {rows.length === 0 && !loading ? (
           <p className="p-4 text-xs text-muted-foreground">No commits found.</p>
         ) : (
-          commits.map((c, idx) => {
-            const clickable = Boolean(c.hash);
-            const selected = clickable && c.hash === selectedHash;
+          rows.map((row) => {
+            const { commit, col, incomingCols, outgoing } = row;
+            const selected = commit.hash === selectedHash;
+            const cx = col * LANE_W + LANE_W / 2 + 2;
+            const color = LANE_COLORS[col % LANE_COLORS.length];
+
             return (
               <div
-                key={`${c.hash || "graph"}-${idx}`}
-                onClick={() => clickable && void handleSelectCommit(c.hash)}
-                className={`flex items-start gap-2 px-3 py-1.5 text-xs ${
-                  clickable ? "cursor-pointer hover:bg-accent/50" : "opacity-75"
-                } ${selected ? "bg-accent" : ""}`}
+                key={commit.hash}
+                onClick={() => void handleSelectCommit(commit.hash)}
+                className={`relative flex cursor-pointer items-stretch gap-1.5 px-2.5 text-xs hover:bg-accent/50 ${
+                  selected ? "bg-accent" : ""
+                }`}
               >
-                <span className="shrink-0 whitespace-pre font-mono text-[11px] text-muted-foreground">
-                  {c.graph}
-                </span>
-                {clickable && (
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{c.subject}</span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">
-                        {c.relativeTime}
-                      </span>
-                    </div>
-                    {(c.refs.length > 0 || c.worktrees.length > 0) && (
-                      <div className="mt-0.5 flex flex-wrap gap-1">
-                        {c.refs.map((r) => (
-                          <span
-                            key={r}
-                            className="rounded border bg-muted px-1 py-0 font-mono text-[10px]"
-                          >
-                            {r}
-                          </span>
-                        ))}
-                        {c.worktrees.map((wt) => (
-                          <span
-                            key={wt}
-                            className="rounded border border-primary/40 bg-primary/10 px-1 py-0 font-mono text-[10px] text-primary"
-                          >
-                            wt:{wt}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                <svg
+                  width={graphWidth}
+                  className="shrink-0 self-stretch overflow-visible"
+                  aria-hidden="true"
+                >
+                  {/* Incoming lines from top of row to commit dot */}
+                  {incomingCols.map((ic) => {
+                    const ix = ic * LANE_W + LANE_W / 2 + 2;
+                    const c = LANE_COLORS[ic % LANE_COLORS.length];
+                    return ix === cx ? (
+                      <line
+                        key={`in-${ic}`}
+                        x1={ix}
+                        y1={0}
+                        x2={cx}
+                        y2={ROW_CY}
+                        stroke={c}
+                        strokeWidth={1.75}
+                      />
+                    ) : (
+                      <path
+                        key={`in-${ic}`}
+                        d={`M ${ix} 0 C ${ix} ${ROW_CY * 0.6}, ${cx} ${ROW_CY * 0.4}, ${cx} ${ROW_CY}`}
+                        fill="none"
+                        stroke={c}
+                        strokeWidth={1.75}
+                      />
+                    );
+                  })}
+
+                  {/* Outgoing lines from commit dot / pass-throughs to bottom of row */}
+                  {outgoing.map((e, i) => {
+                    const x1 = e.fromCol * LANE_W + LANE_W / 2 + 2;
+                    const x2 = e.toCol * LANE_W + LANE_W / 2 + 2;
+                    const c = LANE_COLORS[e.colorCol % LANE_COLORS.length];
+                    const startY = e.fromCol === col ? ROW_CY : 0;
+                    return x1 === x2 ? (
+                      <line
+                        key={`out-${i}`}
+                        x1={x1}
+                        y1={startY}
+                        x2={x2}
+                        y2="100%"
+                        stroke={c}
+                        strokeWidth={1.75}
+                      />
+                    ) : (
+                      <path
+                        key={`out-${i}`}
+                        d={`M ${x1} ${startY} C ${x1} ${startY + 10}, ${x2} ${startY + 4}, ${x2} 28 L ${x2} 200`}
+                        fill="none"
+                        stroke={c}
+                        strokeWidth={1.75}
+                      />
+                    );
+                  })}
+
+                  {/* Commit dot */}
+                  <circle
+                    cx={cx}
+                    cy={ROW_CY}
+                    r={3.5}
+                    fill={color}
+                    stroke="var(--background)"
+                    strokeWidth={1.5}
+                  />
+                </svg>
+
+                <div className="min-w-0 flex-1 py-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-medium leading-4">
+                      {commit.subject}
+                    </span>
+                    <span className="shrink-0 text-[10px] text-muted-foreground">
+                      {commit.relativeTime}
+                    </span>
                   </div>
-                )}
+                  {(commit.refs.length > 0 || commit.worktrees.length > 0) && (
+                    <div className="mt-0.5 flex flex-wrap gap-1">
+                      {commit.refs.map((r) => (
+                        <span
+                          key={r}
+                          className="rounded border bg-muted px-1 py-0 font-mono text-[10px]"
+                        >
+                          {r}
+                        </span>
+                      ))}
+                      {commit.worktrees.map((wt) => (
+                        <span
+                          key={wt}
+                          className="rounded border border-primary/40 bg-primary/10 px-1 py-0 font-mono text-[10px] text-primary"
+                        >
+                          wt:{wt}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })
