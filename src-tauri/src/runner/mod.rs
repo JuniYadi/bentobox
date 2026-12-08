@@ -1447,9 +1447,11 @@ impl Runner {
                             let mut events = worker_control.events.lock().map_err(|_| "event lock poisoned")?;
                             events.flush()?;
                             let mut payload = json!({"request_id": request_id, "operation": operation, "can_allow": allow.is_some(), "can_deny": deny.is_some(), "allow_always": allow_always_flag});
+                            if let Some(kind) = request.tool_call.fields.kind.as_ref() { payload["tool_kind"] = json!(kind); }
                             if !diffs.is_empty() { payload["proposed_diffs"] = json!(diffs); }
                             if truncated { payload["proposed_diffs_truncated"] = json!(true); }
-                            if request.tool_call.fields.content.is_none() { payload["proposed_diffs_unavailable"] = json!(true); }
+                            let expects_diff = matches!(request.tool_call.fields.kind, None | Some(agent_client_protocol::v1::schema::ToolKind::Edit | agent_client_protocol::v1::schema::ToolKind::Delete | agent_client_protocol::v1::schema::ToolKind::Move));
+                            if request.tool_call.fields.content.is_none() && expects_diff { payload["proposed_diffs_unavailable"] = json!(true); }
                             if let Some(target) = target { payload["target"] = json!(target); }
                             events.append("permission_request", payload)?;
                             if *worker_control.stop.borrow() || terminal || superseded.load(Ordering::Relaxed) {

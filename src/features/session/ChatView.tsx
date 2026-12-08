@@ -7,6 +7,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { appendAttachments, attachmentFilters, attachmentLabel, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
 import { copyText, forkOrigin } from "./replies";
+import { escapeDiffControls, escapePathControls, permissionDiffUnavailableMessage, sanitizeOperationText } from "./permission";
 import { Button } from "../../components/ui/button";
 import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
@@ -840,14 +841,16 @@ export function Chat({
           item && typeof item === "object" && !Array.isArray(item) && typeof item.path === "string" && typeof item.diff === "string"
             ? [{ path: item.path, diff: item.diff, pathEscaped: item.path_escaped === true, lineEndingsIncomplete: item.line_endings_incomplete === true }] : []) : [];
         const hasDiff = diffs.some((diff) => diff.diff !== "Diff unavailable: size limit exceeded");
-        const escapeDiffControls = (text: string) => text.replace(/[\\\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-        const escapePathControls = (text: string) => text.replace(/[\\\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
         const escapedDiffControls = diffs.some((diff) => diff.pathEscaped || escapePathControls(diff.path) !== diff.path || escapeDiffControls(diff.diff) !== diff.diff);
+        const operationText = typeof payload.operation === "string" ? sanitizeOperationText(payload.operation) : null;
+        const targetText = typeof payload.target === "string" ? escapePathControls(payload.target) : null;
+        const descriptionText = [operationText, targetText].filter((v): v is string => v !== null).join(" ") || "Operation requested";
+        const diffMessage = hasDiff ? null : permissionDiffUnavailableMessage(payload, diffs);
         return (
           <Confirmation key={event.id} aria-label="Pending permission" data-feature="CHAT2-6">
             <ConfirmationHeader>
               <ConfirmationTitle>Permission required</ConfirmationTitle>
-              <ConfirmationDescription>{[payload.operation, payload.target].filter((v): v is string => typeof v === "string").map(escapePathControls).join(" ") || "Operation requested"}</ConfirmationDescription>
+              <ConfirmationDescription className="whitespace-pre-wrap break-words">{descriptionText}</ConfirmationDescription>
               <span className="flex-1" />
               <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onOpenAgent(itemTask.id)}>
                 Open agent
@@ -867,7 +870,7 @@ export function Chat({
                   </div>
                 ))}
               </details>
-            ) : <ConfirmationNote tone="muted">{diffs.length ? "Proposed diff unavailable: size limit exceeded." : payload.proposed_diffs_truncated === true ? "No proposed diff could be displayed." : payload.proposed_diffs_unavailable === true ? "Proposed diff unavailable: the permission request did not include content." : "No proposed diff provided by the agent."}</ConfirmationNote>}
+            ) : diffMessage && <ConfirmationNote tone="muted">{diffMessage}</ConfirmationNote>}
             <ConfirmationActions id="permission-actions">
               <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={locked || payload.can_deny === false} onClick={() => onPermission?.(itemTask.id, requestId, "deny")}>
                 Deny
