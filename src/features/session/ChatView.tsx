@@ -226,15 +226,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan, root }: {
   );
 }
 
-
-/** @adr ADR-0031.D1 */
-/** @adr ADR-0037.D3 */
-/** @adr ADR-0040.D2 */
-/** @adr ADR-0044.D1 */
-/** @adr ADR-0049.D1 */
-/** @adr ADR-0049.D3 */
-/** @adr ADR-0054.D1 */
-/** @adr ADR-0052.D6 */
+/** @adr ADR-0070.D3 */
 /** Drop the anchor spacer once a turn finishes so no big blank area stays below the reply. */
 function SpacerReset({ running }: { running: boolean }) {
   const { scrollToEnd } = useMessageScroller();
@@ -253,6 +245,14 @@ function SpacerReset({ running }: { running: boolean }) {
   return null;
 }
 
+/** @adr ADR-0031.D1 */
+/** @adr ADR-0037.D3 */
+/** @adr ADR-0040.D2 */
+/** @adr ADR-0044.D1 */
+/** @adr ADR-0049.D1 */
+/** @adr ADR-0049.D3 */
+/** @adr ADR-0054.D1 */
+/** @adr ADR-0052.D6 */
 export function Chat({
   session,
   draft: isDraft = false,
