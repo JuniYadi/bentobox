@@ -287,8 +287,11 @@ function catalogMessage(catalog: ModelCatalog): string {
 /** @adr ADR-0033.D2 */
 /** @adr ADR-0033.D3 */
 /** @adr ADR-0045.D4 */
+/** @adr ADR-0077.D1 */
+/** @adr ADR-0077.D2 */
 export function HarnessesSection({ onHarnessesChanged, initialEntries }: HarnessesSectionProps) {
   const [entries, setEntries] = useState<HarnessSettingsEntry[] | null>(initialEntries ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialEntries?.[0]?.harnessId ?? null);
   const [authMap, setAuthMap] = useState<Record<string, AuthStatus | null>>({});
   const [error, setError] = useState<string | null>(null);
   const [enabled, setEnabled] = useState<Record<string, boolean>>({});
@@ -525,46 +528,83 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
     );
   }
 
+  const selectedEntry =
+    entries.find((entry) => entry.harnessId === selectedId) ?? entries[0];
+  const selectedStatus = getHarnessStatus(selectedEntry);
+  const selectedAuth = authMap[selectedEntry.harnessId];
+  const selectedFooter = getFooterText(selectedEntry);
+  const selectedMonogram = getHarnessMonogram(selectedEntry.harnessId);
+  const selectedEnabled = enabled[selectedEntry.harnessId] !== false;
+  const selectedEffortOverrides = Object.entries(modelEfforts[selectedEntry.harnessId] ?? {});
+  const hasCustomPath = Boolean(selectedEntry.executable.override || selectedEntry.launcher?.override);
+
   return (
     <section aria-label="Installed harnesses">
-      <h2 className="mb-2 font-medium">Installed harnesses</h2>
-      <p className="mb-4 text-sm text-muted-foreground">
-        Authentication is managed by each agent's own login.
-      </p>
-      {settingsError && <p role="alert" className="text-sm text-destructive">{settingsError}</p>}
-      {settingsLoadError && <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry loading harness settings</Button>}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-medium">Installed harnesses</h2>
+          <p className="text-sm text-muted-foreground">
+            Authentication is managed by each agent's own login.
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            aria-label="Check for harness updates"
+            checked={updateCheck}
+            disabled={savingEnabled !== null}
+            onChange={(event) => void changeUpdateCheck(event.target.checked)}
+          />
+          <span>Check for harness updates</span>
+        </label>
+      </div>
 
-      <label className="mb-3 flex items-center gap-2 text-sm">
-        <input type="checkbox" aria-label="Check for harness updates" checked={updateCheck} disabled={savingEnabled !== null} onChange={(event) => void changeUpdateCheck(event.target.checked)} />
-        Check for harness updates <span className="text-xs text-muted-foreground">(contacts the npm registry; off by default)</span>
-      </label>
+      {settingsError && <p role="alert" className="mb-3 text-sm text-destructive">{settingsError}</p>}
+      {settingsLoadError && (
+        <Button className="mb-3" variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>
+          Retry loading harness settings
+        </Button>
+      )}
 
-      <div className="space-y-3">
-        {entries.map((entry) => {
-          const status = getHarnessStatus(entry);
-          const auth = authMap[entry.harnessId];
-          const footer = getFooterText(entry);
-          const monogram = getHarnessMonogram(entry.harnessId);
+      <div className="grid items-start gap-4 md:grid-cols-[240px_minmax(0,1fr)]">
+        <nav aria-label="Harness list" className="space-y-1">
+          {entries.map((entry) => {
+            const status = getHarnessStatus(entry);
+            const monogram = getHarnessMonogram(entry.harnessId);
+            const isSelected = entry.harnessId === selectedEntry.harnessId;
+            const isEnabled = enabled[entry.harnessId] !== false;
+            const updateInfo = updates[entry.harnessId];
 
-          return (
-            <Card key={entry.harnessId} className="gap-0 py-0 shadow-none border-border">
-              <CardContent className="p-0">
-                <header className="flex items-center gap-2 px-4 pt-3.5 pb-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="inline-grid h-4 w-4 place-items-center rounded bg-secondary text-xs font-medium text-foreground"
-                  >
-                    {monogram}
+            return (
+              <button
+                key={entry.harnessId}
+                type="button"
+                aria-label={`Select ${entry.displayName}`}
+                aria-pressed={isSelected}
+                onClick={() => setSelectedId(entry.harnessId)}
+                className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors ${
+                  isSelected
+                    ? "border-ring bg-accent/60 text-foreground"
+                    : "border-transparent hover:border-border hover:bg-accent/30 text-foreground"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 inline-grid h-5 w-5 shrink-0 place-items-center rounded bg-secondary text-xs font-medium text-foreground"
+                >
+                  {monogram}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-1.5">
+                    <span className="truncate text-sm font-medium">{entry.displayName}</span>
+                    {!isEnabled && (
+                      <span className="shrink-0 text-[11px] text-muted-foreground">Off</span>
+                    )}
                   </span>
-                  <span className="font-medium">{entry.displayName}</span>
-                  <span className="inline-flex h-5 items-center rounded-md border border-border px-1.5 text-xs text-muted-foreground">
-                    {entry.transport === "acp" ? "ACP" : "Native process"}
-                  </span>
-                  <label className="ml-auto flex items-center gap-1 text-xs"><input type="checkbox" aria-label={`Enable ${entry.displayName}`} checked={enabled[entry.harnessId] !== false} disabled={savingEnabled !== null} onChange={(event) => void changeEnabled(entry.harnessId, event.target.checked)} /> Enabled</label>
-                  <div className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                     <span
                       aria-hidden="true"
-                      className={`inline-block h-1.5 w-1.5 rounded-full ${
+                      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
                         status.kind === "ok"
                           ? "text-success bg-current"
                           : status.kind === "warn"
@@ -572,66 +612,324 @@ export function HarnessesSection({ onHarnessesChanged, initialEntries }: Harness
                           : "text-destructive bg-current"
                       }`}
                     />
-                    <span>{status.label}</span>
-                  </div>
-                  {updates[entry.harnessId]?.updateAvailable && <span className="text-xs text-warning">Update v{updates[entry.harnessId].latest}</span>}
-                </header>
+                    <span className="truncate">
+                      {!entry.detected || !entry.runnable
+                        ? status.label
+                        : entry.version
+                        ? `v${entry.version}`
+                        : status.label}
+                    </span>
+                    {updateInfo?.updateAvailable && (
+                      <span className="ml-auto shrink-0 text-warning">Update</span>
+                    )}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
 
-                <div className="grid gap-3 px-4 py-3">
-                  <HarnessUpdateControls harnessId={entry.harnessId} displayName={entry.displayName} detected={entry.detected} info={updates[entry.harnessId]} onLaunched={() => void recheckAuth(entry.harnessId)} />
-                  <fieldset disabled={!entry.detected || !entry.runnable} title={!entry.detected || !entry.runnable ? "Harness is unavailable" : undefined}>
-                  <label className="text-xs">Default effort <select aria-label={`Default effort for ${entry.displayName}`} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} value={efforts[entry.harnessId] ?? "default"} onChange={(event) => void changeEffort(entry.harnessId, event.target.value)} className="rounded border bg-background px-2 py-1"><option value="default">Agent default</option>{effortOptions(entry.harnessId).map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</select></label>
-                  <details className="text-xs"><summary className="cursor-pointer">Per-model effort defaults</summary><div className="mt-2 flex flex-wrap items-center gap-2"><input aria-label={`Model ID for ${entry.displayName}`} placeholder="Model ID" value={modelDrafts[entry.harnessId] ?? ""} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onChange={(event) => setModelDrafts((previous) => ({ ...previous, [entry.harnessId]: event.target.value }))} className="rounded border bg-background px-2 py-1" /><select aria-label={`Model effort for ${entry.displayName}`} value={modelChoices[entry.harnessId] ?? "medium"} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onChange={(event) => setModelChoices((previous) => ({ ...previous, [entry.harnessId]: event.target.value }))} className="rounded border bg-background px-2 py-1">{effortOptions(entry.harnessId).map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</select><Button type="button" variant="outline" size="sm" disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onClick={() => void changeModelEffort(entry.harnessId, modelDrafts[entry.harnessId] ?? "", modelChoices[entry.harnessId] ?? "medium")}>Save model default</Button></div>{Object.entries(modelEfforts[entry.harnessId] ?? {}).map(([model, effort]) => <div key={model} className="mt-1 flex items-center gap-2"><span>{model}: {effort}</span><button type="button" disabled={savingEnabled !== null} onClick={() => void changeModelEffort(entry.harnessId, model, null)} aria-label={`Remove effort default for ${model}`}>Remove</button></div>)}</details>
-                  <div className="mt-2 text-xs"><Button type="button" variant="outline" size="sm" disabled={savingEnabled !== null || enabled[entry.harnessId] === false} onClick={() => void loadModels(entry.harnessId)}>List models</Button>{modelCatalogs[entry.harnessId] && <div className="mt-1">{modelCatalogs[entry.harnessId].models.length ? modelCatalogs[entry.harnessId].models.map((model) => <button type="button" key={model.id} className="mr-2 underline" onClick={() => setModelDrafts((previous) => ({ ...previous, [entry.harnessId]: model.id }))}>{model.name}</button>) : <span>{catalogMessage(modelCatalogs[entry.harnessId])}</span>}</div>}</div>
-                  </fieldset>
-                  <label className="text-xs">Concurrency <input type="number" min="1" aria-label={`Concurrency for ${entry.displayName}`} disabled={savingEnabled !== null || enabled[entry.harnessId] === false} value={concurrency[entry.harnessId] ?? "3"} onChange={(event) => setConcurrency((previous) => ({ ...previous, [entry.harnessId]: event.target.value }))} onBlur={() => void saveConcurrency(entry.harnessId)} className="rounded border bg-background px-2 py-1" /></label>
-                  <div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={savingEnabled !== null} onClick={() => void recheckAuth(entry.harnessId)}>Re-check detection and authentication</Button>{["claude", "codex", "agy"].includes(entry.harnessId) && <Button type="button" variant="outline" size="sm" disabled={!entry.detected || savingEnabled !== null} onClick={() => void login(entry.harnessId)}>Open login in terminal</Button>}</div>
+        <Card key={selectedEntry.harnessId} className="gap-0 py-0 shadow-none border-border">
+          <CardContent className="p-0">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-grid h-6 w-6 place-items-center rounded bg-secondary text-xs font-medium text-foreground"
+                >
+                  {selectedMonogram}
+                </span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{selectedEntry.displayName}</span>
+                    <span className="inline-flex h-5 items-center rounded-md border border-border px-1.5 text-xs text-muted-foreground">
+                      {selectedEntry.transport === "acp" ? "ACP" : "Native process"}
+                    </span>
+                    {updates[selectedEntry.harnessId]?.updateAvailable && (
+                      <span className="text-xs text-warning">
+                        Update v{updates[selectedEntry.harnessId].latest}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span
+                      aria-hidden="true"
+                      className={`inline-block h-1.5 w-1.5 rounded-full ${
+                        selectedStatus.kind === "ok"
+                          ? "text-success bg-current"
+                          : selectedStatus.kind === "warn"
+                          ? "text-warning bg-current"
+                          : "text-destructive bg-current"
+                      }`}
+                    />
+                    <span>{selectedStatus.label}</span>
+                    {selectedEntry.version && <span>· v{selectedEntry.version}</span>}
+                    {selectedEntry.detected && (
+                      <span>· {selectedAuth?.state ?? "unavailable"}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  aria-label={`Enable ${selectedEntry.displayName}`}
+                  checked={selectedEnabled}
+                  disabled={savingEnabled !== null}
+                  onChange={(event) => void changeEnabled(selectedEntry.harnessId, event.target.checked)}
+                />
+                Enabled
+              </label>
+            </header>
+
+            <div className="grid gap-4 p-4">
+              <HarnessUpdateControls
+                harnessId={selectedEntry.harnessId}
+                displayName={selectedEntry.displayName}
+                detected={selectedEntry.detected}
+                info={updates[selectedEntry.harnessId]}
+                onLaunched={() => void recheckAuth(selectedEntry.harnessId)}
+              />
+
+              <fieldset
+                disabled={!selectedEntry.detected || !selectedEntry.runnable}
+                title={!selectedEntry.detected || !selectedEntry.runnable ? "Harness is unavailable" : undefined}
+                className="grid gap-3"
+              >
+                <div className="grid grid-cols-[120px_1fr] items-center gap-3 text-xs">
+                  <label htmlFor={`${selectedEntry.harnessId}-effort`} className="text-muted-foreground">
+                    Default effort
+                  </label>
+                  <select
+                    id={`${selectedEntry.harnessId}-effort`}
+                    aria-label={`Default effort for ${selectedEntry.displayName}`}
+                    disabled={savingEnabled !== null || !selectedEnabled}
+                    value={efforts[selectedEntry.harnessId] ?? "default"}
+                    onChange={(event) => void changeEffort(selectedEntry.harnessId, event.target.value)}
+                    className="h-7 w-full max-w-[220px] rounded border border-border bg-background px-2 text-xs"
+                  >
+                    <option value="default">Agent default</option>
+                    {effortOptions(selectedEntry.harnessId).map((value) => (
+                      <option key={value} value={value}>
+                        {value[0].toUpperCase() + value.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-[120px_1fr] items-center gap-3 text-xs">
+                  <label htmlFor={`${selectedEntry.harnessId}-concurrency`} className="text-muted-foreground">
+                    Concurrency
+                  </label>
+                  <input
+                    id={`${selectedEntry.harnessId}-concurrency`}
+                    type="number"
+                    min="1"
+                    aria-label={`Concurrency for ${selectedEntry.displayName}`}
+                    disabled={savingEnabled !== null || !selectedEnabled}
+                    value={concurrency[selectedEntry.harnessId] ?? "3"}
+                    onChange={(event) =>
+                      setConcurrency((previous) => ({ ...previous, [selectedEntry.harnessId]: event.target.value }))
+                    }
+                    onBlur={() => void saveConcurrency(selectedEntry.harnessId)}
+                    className="h-7 w-full max-w-[220px] rounded border border-border bg-background px-2 text-xs"
+                  />
+                </div>
+
+                <details className="border-t border-border pt-3 text-xs">
+                  <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                    Models &amp; per-model effort
+                    {selectedEffortOverrides.length > 0 && (
+                      <span className="ml-2 font-normal">({selectedEffortOverrides.length})</span>
+                    )}
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    <div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={savingEnabled !== null || !selectedEnabled}
+                        onClick={() => void loadModels(selectedEntry.harnessId)}
+                      >
+                        List models
+                      </Button>
+                      {modelCatalogs[selectedEntry.harnessId] && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {modelCatalogs[selectedEntry.harnessId].models.length ? (
+                            modelCatalogs[selectedEntry.harnessId].models.map((model) => (
+                              <button
+                                type="button"
+                                key={model.id}
+                                className="underline"
+                                onClick={() =>
+                                  setModelDrafts((previous) => ({
+                                    ...previous,
+                                    [selectedEntry.harnessId]: model.id,
+                                  }))
+                                }
+                              >
+                                {model.name}
+                              </button>
+                            ))
+                          ) : (
+                            <span className="text-muted-foreground">
+                              {catalogMessage(modelCatalogs[selectedEntry.harnessId])}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        aria-label={`Model ID for ${selectedEntry.displayName}`}
+                        placeholder="Model ID"
+                        value={modelDrafts[selectedEntry.harnessId] ?? ""}
+                        disabled={savingEnabled !== null || !selectedEnabled}
+                        onChange={(event) =>
+                          setModelDrafts((previous) => ({
+                            ...previous,
+                            [selectedEntry.harnessId]: event.target.value,
+                          }))
+                        }
+                        className="h-7 rounded border border-border bg-background px-2"
+                      />
+                      <select
+                        aria-label={`Model effort for ${selectedEntry.displayName}`}
+                        value={modelChoices[selectedEntry.harnessId] ?? "medium"}
+                        disabled={savingEnabled !== null || !selectedEnabled}
+                        onChange={(event) =>
+                          setModelChoices((previous) => ({
+                            ...previous,
+                            [selectedEntry.harnessId]: event.target.value,
+                          }))
+                        }
+                        className="h-7 rounded border border-border bg-background px-2"
+                      >
+                        {effortOptions(selectedEntry.harnessId).map((value) => (
+                          <option key={value} value={value}>
+                            {value[0].toUpperCase() + value.slice(1)}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={savingEnabled !== null || !selectedEnabled}
+                        onClick={() =>
+                          void changeModelEffort(
+                            selectedEntry.harnessId,
+                            modelDrafts[selectedEntry.harnessId] ?? "",
+                            modelChoices[selectedEntry.harnessId] ?? "medium"
+                          )
+                        }
+                      >
+                        Save model default
+                      </Button>
+                    </div>
+
+                    {selectedEffortOverrides.length > 0 && (
+                      <div className="space-y-1">
+                        {selectedEffortOverrides.map(([model, effort]) => (
+                          <div key={model} className="flex items-center gap-2">
+                            <span>
+                              {model}: {effort}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={savingEnabled !== null}
+                              onClick={() => void changeModelEffort(selectedEntry.harnessId, model, null)}
+                              aria-label={`Remove effort default for ${model}`}
+                              className="text-muted-foreground underline hover:text-foreground"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </details>
+              </fieldset>
+
+              <details className="border-t border-border pt-3 text-xs">
+                <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                  Connection &amp; paths
+                  {hasCustomPath && <span className="ml-2 font-normal">(Custom)</span>}
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={savingEnabled !== null}
+                      onClick={() => void recheckAuth(selectedEntry.harnessId)}
+                    >
+                      Re-check detection and authentication
+                    </Button>
+                    {["claude", "codex", "agy"].includes(selectedEntry.harnessId) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!selectedEntry.detected || savingEnabled !== null}
+                        onClick={() => void login(selectedEntry.harnessId)}
+                      >
+                        Open login in terminal
+                      </Button>
+                    )}
+                  </div>
+
                   <PathFieldControl
-                    harnessId={entry.harnessId}
+                    harnessId={selectedEntry.harnessId}
                     kind="executable"
                     label="Executable"
-                    field={entry.executable}
-                    placeholder={`/path/to/${entry.harnessId}`}
-                    onCommit={(p) => handleCommitPath(entry.harnessId, "executable", p)}
-                    onReset={() => handleResetPath(entry.harnessId, "executable")}
+                    field={selectedEntry.executable}
+                    placeholder={`/path/to/${selectedEntry.harnessId}`}
+                    onCommit={(p) => handleCommitPath(selectedEntry.harnessId, "executable", p)}
+                    onReset={() => handleResetPath(selectedEntry.harnessId, "executable")}
                   />
 
-                  {entry.launcher !== null && (
+                  {selectedEntry.launcher !== null && (
                     <details className="border-t border-border pt-2.5">
                       <summary className="cursor-pointer text-xs text-muted-foreground">
                         Advanced · adapter launcher
                       </summary>
                       <div className="mt-2.5">
                         <PathFieldControl
-                          harnessId={entry.harnessId}
+                          harnessId={selectedEntry.harnessId}
                           kind="launcher"
                           label="Launcher"
-                          field={entry.launcher}
+                          field={selectedEntry.launcher}
                           placeholder="/path/to/npx"
-                          onCommit={(p) => handleCommitPath(entry.harnessId, "launcher", p)}
-                          onReset={() => handleResetPath(entry.harnessId, "launcher")}
+                          onCommit={(p) => handleCommitPath(selectedEntry.harnessId, "launcher", p)}
+                          onReset={() => handleResetPath(selectedEntry.harnessId, "launcher")}
                         />
                         <p className="mt-1 pl-[108px] text-xs text-muted-foreground">
-                          {getLauncherHint(entry.harnessId)} The {entry.displayName} binary above is only
-                          used for detection and version; the launcher is what starts the agent.
+                          {getLauncherHint(selectedEntry.harnessId)} The {selectedEntry.displayName} binary above
+                          is only used for detection and version; the launcher is what starts the agent.
                         </p>
                       </div>
                     </details>
                   )}
-                </div>
 
-                <footer className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
-                  <div>{footer}</div>
-                  {entry.detected && (
-                    <div className="mt-0.5">
-                      Authentication: {auth?.state ?? "unavailable"}
-                    </div>
-                  )}
-                </footer>
-              </CardContent>
-            </Card>
-          );
-        })}
+                  <div className="border-t border-border pt-2.5 text-muted-foreground">
+                    <div>{selectedFooter}</div>
+                    {selectedEntry.detected && (
+                      <div className="mt-0.5">
+                        Authentication: {selectedAuth?.state ?? "unavailable"}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </details>
+            </div>
+          </CardContent>
+        </Card>
       </div>
     </section>
   );

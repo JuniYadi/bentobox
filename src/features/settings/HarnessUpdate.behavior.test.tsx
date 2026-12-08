@@ -61,12 +61,14 @@ test("[ADR-0055.D1] an opted-in check shows the version change and Update runs t
 
 test("[ADR-0055.D2] a harness that was not found offers Install with npm preselected, and unknown ones offer nothing", async () => {
   const { node, root, calls } = await mount({}, { codex: { update: false, options: [npm, bun] } });
+  await act(async () => { node.querySelector<HTMLButtonElement>('button[aria-label="Select codex"]')!.click(); });
   expect(node.textContent).toContain("npm install -g @openai/codex@latest");
   expect((node.querySelector('input[name="manager-codex"][type="radio"]:checked') as HTMLInputElement | null)).not.toBeNull();
-  expect(node.querySelector('[aria-label="Install agy"]')).toBeNull();
   await act(async () => { (node.querySelector('input[name="manager-codex"]:not(:checked)') as HTMLInputElement).click(); });
   await act(async () => { Array.from(node.querySelectorAll("button")).find((b) => b.textContent === "Install")!.click(); });
   expect(calls).toContainEqual(["harness_install_run", { harnessId: "codex", manager: "bun" }]);
+  await act(async () => { node.querySelector<HTMLButtonElement>('button[aria-label="Select agy"]')!.click(); });
+  expect(node.querySelector('[aria-label="Install agy"]')).toBeNull();
   await cleanup(root, node);
 });
 

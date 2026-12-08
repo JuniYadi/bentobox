@@ -244,17 +244,14 @@ describe("[ADR-0025.D1] HarnessesSection rendering and behavior", () => {
     expect(html).toContain("OpenCode");
     expect(html).toContain("pi");
 
-    // Statuses
+    // Statuses in rail & default selected detail
     expect(html).toContain("Detected");
     expect(html).toContain("Not found");
     expect(html).toContain("Detected · not runnable");
 
-    // Launcher disclosure only for claude (launcher !== null), not for opencode or pi
+    // Launcher disclosure for selected wrapped adapter (claude)
     expect(html).toContain("Advanced · adapter launcher");
     expect(html).toContain("Runs @agentclientprotocol/claude-agent-acp");
-
-    // Native transport note for pi
-    expect(html).toContain("pi uses a native process transport, which BentoBox cannot run yet");
   });
 
   test("reset button is disabled unless override is set", () => {
