@@ -188,6 +188,30 @@ test("[ADR-0070.D3] the turn rail follows the visible turn and navigates", async
   } finally { restore(); }
 });
 
+test("[ADR-0070.D3] the anchor spacer eases out when a turn finishes, unless the reader scrolled up", async () => {
+  const restore = mockScrollerLayout();
+  try {
+    const many = (count: number) => Array.from({ length: count }, (_, i) => i % 2 === 0 ? timelineMessage(i + 1, `question ${i}`) : agentReply(i + 1, `reply ${i}`));
+    await renderTurn([runningMain], many(4), true);
+    const scroll = container.querySelector<HTMLElement>("#chat")!;
+    Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 1000 });
+    const spacer = container.querySelector<HTMLElement>("[data-message-scroller-spacer]")!;
+    await act(async () => { scroll.scrollTop = 1000; scroll.dispatchEvent(new Event("scroll")); });
+    await frame();
+    await renderTurn([timelineMain], many(4), false);
+    expect(spacer.style.transition).toContain("height");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
+    expect(spacer.style.transition).toBe("");
+
+    await renderTurn([runningMain], many(4), false);
+    await act(async () => { scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -50, bubbles: true })); scroll.scrollTop = 300; scroll.dispatchEvent(new Event("scroll")); });
+    await frame();
+    await renderTurn([timelineMain], many(4), false);
+    expect(spacer.style.transition).toBe("");
+  } finally { restore(); }
+});
+
 test("[ADR-0034.D1][ADR-0058.D1] streaming does not move a reader who scrolled up, and Jump to latest reflects it", async () => {
   const restore = mockScrollerLayout();
   try {
