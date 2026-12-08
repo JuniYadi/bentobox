@@ -3,6 +3,23 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.3.0] - 2026-12-09
+
+### Features
+
+- **ADR-0078**: first-class Git operations UI and backend ([#121](https://github.com/JuniYadi/bentobox/pull/121))
+- **ADR-0077**: master-detail layout and progressive disclosure for harnesses settings ([#116](https://github.com/JuniYadi/bentobox/pull/116))
+- **ADR-0076**: center-pane tabs for chats, editable files and git diffs ([#115](https://github.com/JuniYadi/bentobox/pull/115))
+
+### Bug Fixes
+
+- **ADR-0076**: keep prompt editor focused when materializing a draft session ([#122](https://github.com/JuniYadi/bentobox/pull/122))
+- **ADR-0027**: preserve newlines in permission operations and omit diff notice for non-edit tools ([#120](https://github.com/JuniYadi/bentobox/pull/120))
+- **ADR-0073**: keep Reasoning above ToolActivity with a single Stop button ([#119](https://github.com/JuniYadi/bentobox/pull/119))
+- **ADR-0057**: preview 4 rows on finish, allow running expand, unwrap long commands ([#118](https://github.com/JuniYadi/bentobox/pull/118))
+- **ADR-0018**: switch harness cleanly from review task ([#117](https://github.com/JuniYadi/bentobox/pull/117))
+- **ADR-0058**: anchor the final answer only when taller than the viewport ([#114](https://github.com/JuniYadi/bentobox/pull/114))
+
 ## [0.2.0] - 2026-12-08
 
 ### Features
