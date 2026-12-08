@@ -38,7 +38,7 @@ function button(text: string): HTMLButtonElement {
 
 describe("[ADR-0016.D2] session composer", () => {
   test("retains the supplied draft and makes unavailable execution explicit", () => {
-    const html = renderToStaticMarkup(<TooltipProvider><Chat session={null} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Investigate issue #42" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+    const html = renderToStaticMarkup(<TooltipProvider><Chat session={null} draft plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="Investigate issue #42" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
     // Draft text lives in the CodeMirror editor (client-only); App.test covers draft retention via promptValue.
     expect(html).toContain("disabled");
     expect(html).toContain("Select an ACP harness to run this goal.");

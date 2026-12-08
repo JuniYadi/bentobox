@@ -45,7 +45,7 @@ test("[ADR-0054.D1] write and preview are one seamless editor that preserves the
   document.body.append(container);
   root = createRoot(container);
   await act(async () => {
-    root!.render(<TooltipProvider><Chat session={null} plan={null} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={draft} onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+    root!.render(<TooltipProvider><Chat session={null} draft plan={null} events={[]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt={draft} onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
   });
   const labels = [...container.querySelectorAll("button")].map((item) => item.textContent);
   expect(labels).not.toContain("Write");
@@ -528,7 +528,7 @@ test("[ADR-0052.D6] attachment controls require a session or draft; Attach files
   const render = (draft: boolean) => <TooltipProvider><Chat session={null} draft={draft} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} onAttach={(paths) => picked.push(paths)} error={null} loading={false} /></TooltipProvider>;
   try {
     await act(async () => { root!.render(render(false)); });
-    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.disabled).toBe(true);
+    expect(container.querySelector('button[aria-label="Attach files"]')).toBeNull();
     await act(async () => { root!.render(render(true)); });
     const button = container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!;
     expect(button.disabled).toBe(false);
@@ -558,10 +558,11 @@ test("[ADR-0052.D6] an empty project ignores dropped files until a draft is open
   const drop = async () => { await act(async () => { callbacks.get(listeners.get("tauri://drag-drop")!)!({ payload: { paths: ["/repo/file.pdf"], position: { x: 10, y: 10 } } }); }); };
   try {
     await act(async () => { root!.render(render(false)); });
-    container.querySelector<HTMLFormElement>('form[data-feature="CHAT2-4"]')!.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 100, height: 100 });
+    expect(container.querySelector('form[data-feature="CHAT2-4"]')).toBeNull();
     await drop();
     expect(attached).toEqual([]);
     await act(async () => { root!.render(render(true)); });
+    container.querySelector<HTMLFormElement>('form[data-feature="CHAT2-4"]')!.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 100, height: 100 });
     await drop();
     expect(attached).toEqual([["/repo/file.pdf"]]);
   } finally {
@@ -1011,4 +1012,12 @@ test("[ADR-0070.D2] Copy returns the full reply and expansion survives a remount
     if (scrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", scrollHeight);
     if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else Reflect.deleteProperty(navigator, "clipboard");
   }
+});
+
+test("[ADR-0052.D1] without a session or draft there is no composer, only the New session empty state", async () => {
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root!.render(<TooltipProvider><Chat session={null} plan={null} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
+  expect(container.querySelector('form[data-feature="CHAT2-4"]')).toBeNull();
+  expect(container.textContent).toContain("Belum ada session aktif");
+  expect([...container.querySelectorAll("button")].some((b) => b.textContent === "New session")).toBe(true);
 });

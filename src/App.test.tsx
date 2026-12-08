@@ -626,7 +626,7 @@ test("[ADR-0052.D1] settings discards an empty draft", async () => {
   await click([...container.querySelectorAll("button")].find((element) => element.textContent?.includes("Settings")));
   await click(container.querySelector('button[aria-label="Close settings"]'));
   expect(calls).not.toContain("session_create");
-  expect(container.textContent).toContain("No session selected");
+  expect(container.textContent).toContain("Belum ada session aktif");
 });
 
 test("[ADR-0052.D1] leaving an empty draft does not create or restore it", async () => {
