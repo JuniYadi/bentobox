@@ -6,6 +6,7 @@ import { changeTotals, formatLines, type ChangedFile } from "./changes";
  * End-of-turn list of changed files in a File Tree style: one 28px row per path with +A −D, each expanding to its numbered diff.
  * @adr ADR-0053.D2
  * @adr ADR-0059.D2
+ * @adr ADR-0076.D4
  */
 export function ChangedFiles({ files }: { files: ChangedFile[] }) {
   if (files.length === 0) return null;
@@ -18,6 +19,7 @@ export function ChangedFiles({ files }: { files: ChangedFile[] }) {
       {files.map((file) => <li key={file.path}>
         <details>
           <summary className="flex min-h-7 cursor-pointer items-center gap-2 rounded px-1 hover:bg-surface-elevated"><span className="min-w-0 flex-1 truncate" title={file.path}>{file.path}</span><span className="shrink-0">{formatLines(file.additions, file.deletions)}</span></summary>
+          <button type="button" className="ml-1 rounded border px-1.5 py-0.5 text-[11px] hover:bg-surface-elevated" onClick={() => window.dispatchEvent(new CustomEvent("bentobox-open-diff", { detail: file.path }))}>Open diff in tab</button>
           {file.diffUnavailable && !file.diff
             ? <p className="px-1 italic">Diff unavailable</p>
             : file.diff

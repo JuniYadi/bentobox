@@ -3,7 +3,7 @@ import { CommandPalette } from "./features/session/CommandPalette";
 import { sessionArchive, sessionDelete, sessionRename } from "./features/session/api";
 import { projectRemove } from "./features/project/api";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { ChevronRight, PanelRight, Search } from "lucide-react";
 import { Skeleton } from "./components/ui/skeleton";
 import { Button } from "./components/ui/button";
@@ -16,8 +16,11 @@ import { defaultShortcuts, formatShortcut, isMacPlatform, resizedFraction, short
 import { ProjectTree } from "./components/layout/ProjectTree";
 import { CollapsedSidebarRail, SidebarActions } from "./components/layout/Shell";
 import { RightPanel } from "./components/layout/RightPanel";
+import { CenterTabStrip } from "./features/tabs/CenterTabStrip";
+import { FileEditorTab } from "./features/tabs/FileEditorTab";
+import { centerTabsReducer, fileTab, loadCenterTabs, saveCenterTabs, sessionTab, type CenterTab } from "./features/tabs/tabs";
 import { StatusBar } from "./components/layout/StatusBar";
-import { addProjectFromPicker, projectTree, projectUnassignedSessions, type Project, type ProjectSession } from "./features/project/api";
+import { addProjectFromPicker, projectTree, projectUnassignedSessions, sessionGlyph, type Project, type ProjectSession } from "./features/project/api";
 import { Onboarding } from "./features/project/Onboarding";
 import { approvePlan, cancelPlan, createSession, getPlan, listSessions, planGoal, rejectPlan, sessionSetConcise, sessionSetModel, sessionSetEffort, sessionSetTeam, sessionSetHarness, setSessionWorktree, spawnSubAgent, startDirectRun, type ForkedSession } from "./features/session/api";
 import { buildOneTaskPlan, buildSubAgentTask, getComposerHarnessOptions, parsePlanCommand, orchestrationReady, primaryTasks, queuedOnlyPlan, resolveSendRoute, routeTarget, routingNote, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute, type ResolvedSendRoute } from "./features/session/composer";
@@ -353,6 +356,65 @@ export default function App() {
   }, []);
   const activeSessionProjectId = projects.find((project) => (tree[project.id] ?? []).some((item) => item.id === activeSessionId))?.id ?? null;
   const activeProject = draft?.project ?? projects.find((project) => project.id === activeSessionProjectId);
+
+  // Center-pane tabs: open chats and files. @adr ADR-0076.D1 @adr ADR-0076.D2 @adr ADR-0076.D5
+  const [centerTabs, dispatchTabs] = useReducer(centerTabsReducer, undefined, loadCenterTabs);
+  const [dirtyFiles, setDirtyFiles] = useState<ReadonlySet<string>>(new Set());
+  const [diffRequests, setDiffRequests] = useState<Record<string, number>>({});
+  const centerTabsRef = useRef(centerTabs);
+  centerTabsRef.current = centerTabs;
+  const activeCenterTab = centerTabs.tabs.find((tab) => tab.id === centerTabs.activeId) ?? null;
+  const fileActive = view.kind === "main" && activeCenterTab?.type === "file" && draft === null;
+  useEffect(() => { saveCenterTabs(centerTabs); }, [centerTabs.tabs]);
+  useEffect(() => { if (activeSessionId !== null) dispatchTabs({ type: "open", tab: sessionTab(activeSessionId) }); }, [activeSessionId]);
+  useEffect(() => {
+    if (loading || initialLoadError) return;
+    dispatchTabs({ type: "prune", sessionIds: new Set([...Object.values(tree).flat(), ...unassigned].map((item) => item.id)) });
+  }, [loading, initialLoadError, tree, unassigned]);
+  const sessionItem = (id: number) => unassigned.find((item) => item.id === id) ?? Object.values(tree).flat().find((item) => item.id === id);
+  const centerTabInfo = (tab: CenterTab) => {
+    if (tab.type === "file") return { title: tab.path.split("/").pop() ?? tab.path };
+    const item = sessionItem(tab.sessionId);
+    return { title: item?.title ?? `Session ${tab.sessionId}`, glyph: item && tab.sessionId !== activeSessionId ? sessionGlyph(item) : undefined };
+  };
+  const selectCenterTab = (tab: CenterTab) => {
+    if (tab.type === "session") {
+      if (activeSessionIdRef.current !== tab.sessionId) { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(tab.sessionId); }
+      setView({ kind: "main" });
+    } else { discardDraft(); setView({ kind: "main" }); }
+    dispatchTabs({ type: "activate", id: tab.id });
+  };
+  const closeCenterTab = (tab: CenterTab) => {
+    if (tab.type === "file" && dirtyFiles.has(tab.id) && !window.confirm(`Discard unsaved changes to ${tab.path}?`)) return;
+    const current = centerTabsRef.current;
+    const next = centerTabsReducer(current, { type: "close", id: tab.id });
+    dispatchTabs({ type: "close", id: tab.id });
+    if (tab.type === "file") {
+      setDirtyFiles((value) => { const copy = new Set(value); copy.delete(tab.id); return copy; });
+      setDiffRequests((value) => { const { [tab.id]: _gone, ...rest } = value; return rest; });
+      if (current.activeId !== tab.id) return;
+    } else if (tab.sessionId !== activeSessionIdRef.current && current.activeId !== tab.id) return;
+    const target = next.tabs.find((candidate) => candidate.id === next.activeId);
+    if (target?.type === "session") { if (activeSessionIdRef.current !== target.sessionId) { discardDraft(); setActiveSessionId(target.sessionId); } }
+    else if (tab.type === "session") { discardDraft(); setActiveSessionId(null); }
+  };
+  const openFileTab = useCallback((root: string, path: string, diff = false) => {
+    const tab = fileTab(root, path);
+    dispatchTabs({ type: "open", tab });
+    if (diff) setDiffRequests((value) => ({ ...value, [tab.id]: (value[tab.id] ?? 0) + 1 }));
+    setView({ kind: "main" });
+  }, []);
+  const activeRoot = activeProject?.rootPath;
+  useEffect(() => {
+    if (!activeRoot) return;
+    const open = (event: Event) => {
+      const raw = String((event as CustomEvent<string>).detail ?? "").replace(/^\.\//, "");
+      const path = raw.startsWith(`${activeRoot.replace(/\/$/, "")}/`) ? raw.slice(activeRoot.replace(/\/$/, "").length + 1) : raw;
+      if (path && !path.startsWith("/") && !path.split("/").includes("..")) openFileTab(activeRoot, path, true);
+    };
+    window.addEventListener("bentobox-open-diff", open);
+    return () => window.removeEventListener("bentobox-open-diff", open);
+  }, [activeRoot, openFileTab]);
   const chatScrollRef = useRef<HTMLElement>(null);
   const activePlan = plan?.session_id === activeSessionId ? plan : null;
   const promptDisabled = (!activeSession && !draft) || !sendState({ text: "prompt", harness: selectedHarness ?? (activeSession?.team || /(?:^|\s)@\S+/.test(prompt) ? "route" : null), plan: activePlan }).enabled || primaryTasks(activePlan).some((task) => task.status === "running");
@@ -1233,27 +1295,29 @@ export default function App() {
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
             <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <img src="/bentobox.svg" alt="" aria-hidden="true" className="size-6 shrink-0" /> : <><div className="flex h-8 items-center gap-2 px-1"><img src="/bentobox.svg" alt="" aria-hidden="true" className="size-6 shrink-0" /><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions {hint("search")}</Button></>}</SidebarHeader>
-            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (draftRef.current && draftRef.current.project.id !== id) discardDraft(); if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onSearch={() => setPaletteOpen(true)} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => { if (open && draftRef.current && draftRef.current.project.id !== id) discardDraft(); setExpanded((value) => ({ ...value, [id]: open })); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); }} onCreateSession={(project) => createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
+            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (draftRef.current && draftRef.current.project.id !== id) discardDraft(); if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onSearch={() => setPaletteOpen(true)} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} creatingSession={creatingSession} onAddProject={() => void addProject()} onToggleProject={(id, open) => { if (open && draftRef.current && draftRef.current.project.id !== id) discardDraft(); setExpanded((value) => ({ ...value, [id]: open })); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onCreateSession={(project) => createNewSession(project)} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} />)}</SidebarContent>
             <SidebarFooter className="border-t p-2"><SidebarActions collapsed={leftCollapsed} teams={teams} settingsShortcut={hint("settings")} sidebarShortcut={hint("left")} helpShortcut={hint("shortcuts")} onTeams={openTeamSettings} onSettings={openHarnessSettings} onHelp={() => setShortcutsOpen(true)} onToggleSidebar={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }} /></SidebarFooter>
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, ensureCatalog: (id) => { void fetchCatalog(id); }, onSelectTeam: (id) => void handleSelectTeam(id) }}>
           <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+            {view.kind !== "settings" && <CenterTabStrip state={draft ? { ...centerTabs, activeId: null } : centerTabs} info={centerTabInfo} dirty={dirtyFiles} onSelect={selectCenterTab} onClose={closeCenterTab} />}
             {view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; setHarnessesAttempt((attempt) => attempt + 1); setModelCatalogs({}); }} />
               : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div>
               : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} harnessesError={harnessesError} onRetryHarnesses={() => setHarnessesAttempt((attempt) => attempt + 1)} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} />
               : view.kind === "worktree-diff" && activeSessionId === view.sessionId ? <WorktreeDiffView repoPath={view.repoPath} sessionId={view.sessionId} taskId={view.taskId} baseBranch={view.baseBranch} onBack={() => { focusWorktreeOnReturn.current = true; setView({ kind: "main" }); }} />
               : view.kind === "agent" && activeSession && activePlan && activeTask ? <div className="relative flex min-h-0 flex-1"><AgentDetailView session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} onBack={() => setView({ kind: "main" })} /><Button type="button" variant="ghost" size="icon" className="absolute right-4 top-2 size-7" aria-label={agentRightCollapsed ? "Show agent inspector" : "Hide agent inspector"} aria-expanded={!agentRightCollapsed} onClick={() => setAgentRightCollapsed((collapsed) => !collapsed)}><PanelRight className="size-4" /></Button></div>
-              : <>
+              : <div className={fileActive ? "hidden" : "contents"}>
                 <TopBar session={activeSession} plan={activePlan} project={activeProject} harnesses={detectedHarnesses} teams={teams} collapsed={effectiveRightCollapsed} shortcutHint={hint("right")} onToggle={() => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); }} onNotice={setNotice} onUpdateClick={updates.available ? updates.openDialog : undefined} refreshToken={worktreeRefreshToken} onViewDiff={(taskId, baseBranch) => { if (activeSession && baseBranch) setView({ kind: "worktree-diff", sessionId: activeSession.id, repoPath: activeProject?.rootPath ?? activeSession.workspacePath, taskId, baseBranch }); }} />
                 {notice && <div role="status" className="flex items-center justify-between border-b bg-muted/60 px-4 py-1.5 text-xs text-foreground"><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice(null)} className="ml-2 text-muted-foreground hover:text-foreground">✕</button></div>}
                 <Chat projectPath={activeProject?.rootPath} draft={draft !== null} draftSelection={draftSelection} shortcutHint={hint("shortcuts")} projectId={activeProject?.id} attachments={attachments} onBeginAttach={beginAttachment} onDetachAttachment={(path) => setConversation((current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }))} openPickerSignal={openPickerSignal} onPickerSignalHandled={() => setOpenPickerSignal(0)} session={activeSession} plan={activePlan} planLoading={activeSessionId !== null && planLoadingSessionId === activeSessionId} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} scrollRef={chatScrollRef} nonGit={activeProject?.isGit === false} busy={activeSessionId !== null && (submitting.has(activeSessionId) || approvingSessionId === activeSessionId)} stoppingTaskId={stoppingTaskId} onStop={(taskId) => void stopChatTask(taskId)} onStopAgents={(ids) => void stopChatTasks(ids)} onApprove={(revision) => void approveCurrentPlan(revision)} onDismiss={() => void dismissCurrentPlan()} onPlanChange={setPlan} handoffSessions={sessions.filter((item) => item.id !== activeSessionId).map(({ id, title }) => ({ id, title }))} onSubmitHandoff={submitHandoff} onForked={handleForked} onOpenAgent={(taskId) => { setAgentRightCollapsed(false); setView({ kind: "agent", taskId }); }} prompt={prompt} onPromptChange={setPrompt} onToggleWorktree={toggleWorktree} onToggleConcise={toggleConcise} onCreateSession={() => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); }} error={error} loading={loading} harnesses={detectedHarnesses} selectedHarness={selectedHarness} pickerCatalogs={modelCatalogs} onSelectPicker={handlePickerSelection} onProbePicker={(id, refresh) => void fetchCatalog(id, refresh)} onPickerSettings={openPickerSettings} modelCatalog={selectedHarness ? modelCatalogs[selectedHarness] : undefined} onSend={() => void handleSend()} permissionsInFlight={permissionsInFlight} onPermission={(taskId, requestId, decision) => void respondToPermission(taskId, requestId, decision)} onMode={(taskId, modeId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSetMode(sessionId, taskId, modeId).catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not change mode: ${String(reason)}`); }); } }} onCompact={(taskId) => { if (activeSession) { const sessionId = activeSession.id; void runnerSend(sessionId, taskId, "/compact").catch((reason) => { if (activeSessionIdRef.current === sessionId) setError(`Could not compact the context: ${String(reason)}`); }); } }} />
-              </>}
+              </div>}
+            {centerTabs.tabs.map((tab) => tab.type === "file" ? <div key={tab.id} hidden={!fileActive || centerTabs.activeId !== tab.id} className={fileActive && centerTabs.activeId === tab.id ? "flex min-h-0 flex-1 flex-col" : undefined}><FileEditorTab root={tab.root} path={tab.path} diffRequest={diffRequests[tab.id]} onDirtyChange={(dirty) => setDirtyFiles((value) => value.has(tab.id) === dirty ? value : (() => { const copy = new Set(value); if (dirty) copy.add(tab.id); else copy.delete(tab.id); return copy; })())} /></div> : null)}
           </main>
           </RoutingContext.Provider>
           {view.kind !== "settings" && view.kind !== "worktree-diff" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           {view.kind === "agent" && <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : null}</div>}</>}
-          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel visible={view.kind === "main" && !rightCollapsed} projectSessionIds={activeProject ? tree[activeProject.id]?.map((session) => session.id) : undefined} events={events} turnRunning={activeSessionId !== null && (submitting.has(activeSessionId) || primaryTasks(activePlan).some((task) => task.status === "running"))} projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
+          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel visible={view.kind === "main" && !rightCollapsed} onOpenFile={(path) => { if (activeProject) openFileTab(activeProject.rootPath, path); }} projectSessionIds={activeProject ? tree[activeProject.id]?.map((session) => session.id) : undefined} events={events} turnRunning={activeSessionId !== null && (submitting.has(activeSessionId) || primaryTasks(activePlan).some((task) => task.status === "running"))} projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
         </SidebarProvider>
         <StatusBar selectedSessionId={activeSessionId} />
         {worktreeBaseDialog}

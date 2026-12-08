@@ -1485,6 +1485,54 @@ fn preview_returns_text_truncates_and_flags_binary() { // [ADR-0060.D1]
 }
 
 #[test]
+fn editable_read_and_save_round_trip_and_detect_outside_changes() { // [ADR-0076.D3]
+    let repo = Repo::new();
+    let first = files::read_editable_at(&repo.0, "tracked.txt").unwrap();
+    assert_eq!((first.content.as_str(), first.binary, first.too_large), ("clean\n", false, false));
+    let saved = files::write_file_at(&repo.0, "tracked.txt", "edited\n", Some(first.modified_ms)).unwrap();
+    assert_eq!(fs::read_to_string(repo.0.join("tracked.txt")).unwrap(), "edited\n");
+    assert_eq!(files::read_editable_at(&repo.0, "tracked.txt").unwrap().modified_ms, saved);
+    // A stale expected time refuses to overwrite and leaves the file alone.
+    let error = files::write_file_at(&repo.0, "tracked.txt", "lost\n", Some(saved.wrapping_sub(5_000))).unwrap_err();
+    assert!(error.starts_with("conflict:"), "{error}");
+    assert_eq!(fs::read_to_string(repo.0.join("tracked.txt")).unwrap(), "edited\n");
+    // No expected time (the user chose to overwrite) always writes.
+    files::write_file_at(&repo.0, "tracked.txt", "forced\n", None).unwrap();
+    assert_eq!(fs::read_to_string(repo.0.join("tracked.txt")).unwrap(), "forced\n");
+}
+
+#[test]
+fn editable_rejects_binary_large_and_outside_paths() { // [ADR-0076.D3]
+    let repo = Repo::new();
+    fs::write(repo.0.join("bin.dat"), [0u8, 159, 146, 150]).unwrap();
+    assert!(files::read_editable_at(&repo.0, "bin.dat").unwrap().binary);
+    fs::write(repo.0.join("big.txt"), "x".repeat(2 * 1024 * 1024 + 1)).unwrap();
+    assert!(files::read_editable_at(&repo.0, "big.txt").unwrap().too_large);
+    assert!(files::write_file_at(&repo.0, "../escape.txt", "x", None).is_err());
+    assert!(files::write_file_at(&repo.0, "/etc/hosts", "x", None).is_err());
+    assert!(files::write_file_at(&repo.0, "missing.txt", "x", None).is_err(), "save never creates files");
+    assert!(!repo.0.parent().unwrap().join("escape.txt").exists());
+    #[cfg(unix)]
+    {
+        let outside = repo.0.parent().unwrap().join("outside.txt");
+        fs::write(&outside, "keep").unwrap();
+        std::os::unix::fs::symlink(&outside, repo.0.join("link.txt")).unwrap();
+        assert!(files::write_file_at(&repo.0, "link.txt", "x", None).is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+    }
+}
+
+#[test]
+fn head_content_returns_committed_text_or_none() { // [ADR-0076.D4]
+    let repo = Repo::new();
+    fs::write(repo.0.join("tracked.txt"), "changed\n").unwrap();
+    assert_eq!(files::head_content_at(&repo.0, "tracked.txt").unwrap().as_deref(), Some("clean\n"));
+    fs::write(repo.0.join("new.txt"), "n").unwrap();
+    assert_eq!(files::head_content_at(&repo.0, "new.txt").unwrap(), None);
+    assert!(files::head_content_at(&repo.0, "../x").is_err());
+}
+
+#[test]
 fn search_files_ranks_name_prefix_first_and_skips_ignored() { // [ADR-0067.D3]
     let repo = Repo::new();
     fs::write(repo.0.join(".gitignore"), "secret.log\n").unwrap();

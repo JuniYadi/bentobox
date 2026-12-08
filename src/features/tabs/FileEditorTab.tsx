@@ -1,0 +1,187 @@
+import * as React from "react";
+import { EditorState, type Extension } from "@codemirror/state";
+import { EditorView, keymap, lineNumbers } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { javascript } from "@codemirror/lang-javascript";
+import { css } from "@codemirror/lang-css";
+import { html } from "@codemirror/lang-html";
+import { markdown } from "@codemirror/lang-markdown";
+import { MergeView } from "@codemirror/merge";
+import { tags } from "@lezer/highlight";
+import { readFileEditable, readFileHead, writeFile } from "../files/api";
+
+const highlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.operatorKeyword, tags.definitionKeyword, tags.controlKeyword, tags.moduleKeyword], fontWeight: "600" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--muted-foreground)", fontStyle: "italic" },
+  { tag: [tags.string, tags.regexp, tags.number, tags.bool, tags.null], color: "var(--muted-foreground)" },
+  { tag: [tags.heading, tags.strong], fontWeight: "700" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+]);
+
+const theme = EditorView.theme({
+  "&": { height: "100%", backgroundColor: "transparent", color: "inherit" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)", fontSize: "0.8125rem", lineHeight: "1.55", overflow: "auto" },
+  ".cm-content": { caretColor: "currentColor" },
+  ".cm-gutters": { backgroundColor: "transparent", color: "var(--muted-foreground)", border: "none" },
+  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "transparent" },
+  ".cm-mergeView": { height: "100%", overflow: "auto" },
+});
+
+/** @adr ADR-0076.D3 */
+export function languageFor(path: string): Extension[] {
+  switch (path.split("/").pop()?.split(".").pop()?.toLowerCase()) {
+    case "ts": case "tsx": return [javascript({ jsx: true, typescript: true })];
+    case "js": case "jsx": case "mjs": case "cjs": return [javascript({ jsx: true })];
+    case "css": return [css()];
+    case "html": case "htm": return [html()];
+    case "md": case "markdown": return [markdown()];
+    default: return [];
+  }
+}
+
+type Load = { status: "loading" } | { status: "error"; message: string } | { status: "binary" } | { status: "large" } | { status: "ready" };
+type Mode = "edit" | "diff";
+
+export interface FileEditorTabProps {
+  root: string;
+  path: string;
+  /** Called when the file has (or no longer has) unsaved changes. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Increases to ask the tab to show the diff against HEAD. */
+  diffRequest?: number;
+}
+
+/**
+ * A center-pane file tab: edit and save a text file, or compare it with HEAD.
+ * @adr ADR-0076.D3
+ * @adr ADR-0076.D4
+ */
+export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: FileEditorTabProps) {
+  const host = React.useRef<HTMLDivElement>(null);
+  const editor = React.useRef<EditorView | null>(null);
+  const merge = React.useRef<MergeView | null>(null);
+  const text = React.useRef("");
+  const saved = React.useRef({ content: "", modifiedMs: 0 });
+  const [load, setLoad] = React.useState<Load>({ status: "loading" });
+  const [mode, setMode] = React.useState<Mode>("edit");
+  const [head, setHead] = React.useState<{ status: "loading" } | { status: "ready"; text: string | null } | { status: "error"; message: string }>({ status: "loading" });
+  const [dirty, setDirty] = React.useState(false);
+  const [conflict, setConflict] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const dirtyCallback = React.useRef(onDirtyChange);
+  dirtyCallback.current = onDirtyChange;
+  const generation = React.useRef(0);
+
+  const setDirtyState = React.useCallback((value: boolean) => { setDirty(value); dirtyCallback.current?.(value); }, []);
+  const track = React.useCallback((doc: string) => { text.current = doc; setDirtyState(doc !== saved.current.content); }, [setDirtyState]);
+
+  const reload = React.useCallback(async () => {
+    const mine = ++generation.current;
+    setLoad({ status: "loading" }); setConflict(false); setNotice(null);
+    try {
+      const file = await readFileEditable(root, path);
+      if (mine !== generation.current) return;
+      if (file.binary) { setLoad({ status: "binary" }); return; }
+      if (file.tooLarge) { setLoad({ status: "large" }); return; }
+      saved.current = { content: file.content, modifiedMs: file.modifiedMs };
+      text.current = file.content;
+      setDirtyState(false);
+      setLoad({ status: "ready" });
+    } catch (reason) {
+      if (mine === generation.current) setLoad({ status: "error", message: String(reason) });
+    }
+  }, [root, path, setDirtyState]);
+
+  React.useEffect(() => { void reload(); return () => { generation.current++; }; }, [reload]);
+
+  const save = React.useCallback(async (force = false) => {
+    if (text.current === saved.current.content && !force) return;
+    const content = text.current;
+    setSaving(true); setNotice(null);
+    try {
+      const modifiedMs = await writeFile(root, path, content, force ? null : saved.current.modifiedMs);
+      saved.current = { content, modifiedMs };
+      setConflict(false);
+      setDirtyState(text.current !== content);
+      window.dispatchEvent(new CustomEvent("bentobox-refresh-file-previews", { detail: root }));
+    } catch (reason) {
+      const message = String(reason);
+      if (message.replace(/^Error: /, "").startsWith("conflict:")) setConflict(true);
+      else setNotice(`Could not save: ${message}`);
+    } finally { setSaving(false); }
+  }, [root, path, setDirtyState]);
+  const saveRef = React.useRef(save);
+  saveRef.current = save;
+
+  // Ask for the diff (e.g. from an agent's changed-files list).
+  React.useEffect(() => { if (diffRequest > 0) setMode("diff"); }, [diffRequest]);
+
+  // The committed version is fetched whenever the diff is shown.
+  React.useEffect(() => {
+    if (mode !== "diff" || load.status !== "ready") return;
+    let current = true;
+    setHead({ status: "loading" });
+    readFileHead(root, path).then((value) => { if (current) setHead({ status: "ready", text: value }); }, (reason) => { if (current) setHead({ status: "error", message: String(reason) }); });
+    return () => { current = false; };
+  }, [mode, load.status, root, path]);
+
+  React.useEffect(() => {
+    const parent = host.current;
+    if (!parent || load.status !== "ready") return;
+    const shared: Extension[] = [
+      lineNumbers(), history(), syntaxHighlighting(highlight), theme, ...languageFor(path),
+      keymap.of([{ key: "Mod-s", run: () => { void saveRef.current(); return true; } }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
+      EditorView.updateListener.of((update) => { if (update.docChanged) track(update.state.doc.toString()); }),
+    ];
+    if (mode === "edit") {
+      const view = new EditorView({ parent, state: EditorState.create({ doc: text.current, extensions: shared }) });
+      editor.current = view;
+      return () => { view.destroy(); editor.current = null; };
+    }
+    if (head.status !== "ready") return;
+    const readOnly = [EditorState.readOnly.of(true), EditorView.editable.of(false), theme, ...languageFor(path), syntaxHighlighting(highlight)];
+    const view = new MergeView({ parent, a: { doc: head.text ?? "", extensions: readOnly }, b: { doc: text.current, extensions: shared }, highlightChanges: true, gutter: true });
+    merge.current = view;
+    return () => { view.destroy(); merge.current = null; };
+  }, [load.status, mode, head, path, track]);
+
+  const toggle = (next: Mode) => {
+    if (next === mode) return;
+    if (editor.current) text.current = editor.current.state.doc.toString();
+    if (merge.current) text.current = merge.current.b.state.doc.toString();
+    setMode(next);
+  };
+
+  const name = path.split("/").pop() ?? path;
+  const body = load.status === "loading" ? <p role="status" className="p-4 text-sm text-muted-foreground">Loading {name}…</p>
+    : load.status === "error" ? <p role="alert" className="p-4 text-sm text-destructive">Could not open {path}: {load.message}</p>
+    : load.status === "binary" ? <p className="p-4 text-sm text-muted-foreground">{name} is a binary or non-UTF-8 file and cannot be edited here.</p>
+    : load.status === "large" ? <p className="p-4 text-sm text-muted-foreground">{name} is larger than 2 MiB and cannot be edited here.</p>
+    : mode === "diff" && head.status === "loading" ? <p role="status" className="p-4 text-sm text-muted-foreground">Loading the committed version…</p>
+    : mode === "diff" && head.status === "error" ? <p role="alert" className="p-4 text-sm text-destructive">Could not read the committed version: {head.message}</p>
+    : null;
+
+  return <section aria-label={`File ${path}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs">
+      <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={path}>{path}{dirty && <span aria-label="Unsaved changes" className="ml-1 text-foreground">●</span>}</span>
+      {load.status === "ready" && <>
+        <div role="group" aria-label="File view" className="flex overflow-hidden rounded border">
+          <button type="button" aria-pressed={mode === "edit"} className={`px-2 py-0.5 ${mode === "edit" ? "bg-accent text-accent-foreground" : "text-muted-foreground"}`} onClick={() => toggle("edit")}>Edit</button>
+          <button type="button" aria-pressed={mode === "diff"} className={`px-2 py-0.5 ${mode === "diff" ? "bg-accent text-accent-foreground" : "text-muted-foreground"}`} onClick={() => toggle("diff")}>Diff</button>
+        </div>
+        <button type="button" disabled={!dirty || saving} className="rounded border px-2 py-0.5 disabled:opacity-50" onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
+      </>}
+    </div>
+    {conflict && <div role="alert" className="flex items-center gap-2 border-b bg-muted/60 px-3 py-1.5 text-xs">
+      <span className="flex-1">This file changed on disk since you opened it.</span>
+      <button type="button" className="rounded border px-2 py-0.5" onClick={() => void save(true)}>Overwrite</button>
+      <button type="button" className="rounded border px-2 py-0.5" onClick={() => void reload()}>Discard mine and reload</button>
+    </div>}
+    {notice && <p role="alert" className="border-b px-3 py-1.5 text-xs text-destructive">{notice}</p>}
+    {body}
+    <div ref={host} data-testid="file-editor-host" className={`min-h-0 flex-1 overflow-hidden ${load.status === "ready" && !body ? "" : "hidden"}`} />
+  </section>;
+}

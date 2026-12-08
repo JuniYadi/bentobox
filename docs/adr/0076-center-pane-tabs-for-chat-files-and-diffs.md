@@ -1,0 +1,63 @@
+---
+adr: ADR-0076
+decisions:
+  D1:
+    title: The center pane has a tab strip where each open chat session is a tab, switchable by click and keyboard, and closing a tab does not delete the session
+    state: accepted
+    paths: ["src/features/tabs/**"]
+    protected: false
+    use_cases: []
+    supersedes: []
+  D2:
+    title: Opening a file preview from the file tree or a chat reference opens it as a center-pane tab instead of in the right panel
+    state: accepted
+    paths: ["src/features/tabs/**", "src/components/layout/RightPanel.tsx"]
+    protected: false
+    use_cases: []
+    supersedes: []
+  D3:
+    title: A file tab is editable and saves to disk, shows a dirty indicator, and warns before overwriting a file that changed on disk
+    state: accepted
+    paths: ["src/features/tabs/**", "src/features/files/api.ts", "src-tauri/src/workspace/files.rs", "src-tauri/src/workspace/mod.rs"]
+    protected: false
+    use_cases: []
+    supersedes: []
+  D4:
+    title: A file tab can toggle to a git diff against HEAD, and an agent edit can open its diff as a tab
+    state: accepted
+    paths: ["src/features/tabs/**", "src/features/session/ChangedFiles.tsx", "src/features/files/api.ts", "src-tauri/src/workspace/files.rs", "src-tauri/src/workspace/mod.rs"]
+    protected: false
+    use_cases: []
+    supersedes: []
+  D5:
+    title: Open tabs are remembered across restarts, a background chat tab shows its status dot (running, needs approval, failed), and tabs beyond the visible width are reachable from an overflow menu
+    state: accepted
+    paths: ["src/features/tabs/**"]
+    protected: false
+    use_cases: []
+    supersedes: []
+---
+
+# ADR-0076: Center-pane tabs for chat, files and diffs
+
+## Context
+Chat lives in the center pane, but file preview lives in the right panel. The preview is read-only (editing means opening VS Code), there is no git diff, and the right panel is narrow. The sidebar also fills up with sessions. ADR-0068 and ADR-0074 already made the right panel a tab host for tools; documents (chats, files, diffs) belong in one larger place.
+
+## Decision
+D1: A tab strip sits above the center pane. Each open session is a tab. The sidebar remains the session history and only opens tabs; closing a tab keeps the session. Shortcuts: `Cmd+1..9`, `Ctrl+Tab`, `Cmd+W`.
+D2: File previews open as center tabs, not in the right panel. The right panel keeps tools (Terminal, SSH, GitHub, files tree).
+D3: File tabs use CodeMirror 6 (already used by the composer, ADR-0054). `Cmd+S` writes the file through a Rust command that rejects paths outside the project. A save over a newer on-disk version asks first.
+D4: A file tab toggles Edit / Diff. Diff compares the working copy to HEAD with `@codemirror/merge`. When an agent edits a file, its card offers "Open diff".
+D5: The list of open tabs is stored (localStorage) and restored; the active tab is whatever session the app opens. A chat in a background tab keeps running in the runner and shows its status dot. An overflow menu lists every tab.
+
+## Suggested order
+Each step ships as its own PR; steps 1–5 were built together in the first PR.
+1. D1 — tab strip, chat sessions as tabs (the architectural change).
+2. D2 — file previews as tabs.
+3. D3 — editable file tabs with save.
+4. D4 — git diff and agent-edit diffs.
+5. D5 — persistence, unread dot, overflow. (Persistence of step 1 may land early if restarts feel broken.)
+6. Later, optional: split view (chat beside a file).
+
+## Consequences
+The center pane gains a tab model that the right panel does not share, so there are two tab systems until a shared component is extracted. Writing files from the UI needs path validation and conflict handling in Rust. Opening a file hands it to the center pane; the right panel keeps its own legacy file tabs only when no center opener is given. Tests must prove: closing a tab keeps its session, a background chat keeps receiving events, a save writes the expected bytes, and an out-of-project path is rejected.

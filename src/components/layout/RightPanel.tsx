@@ -14,6 +14,7 @@ import { closeTerminalSession } from "../../features/terminal/sessions";
 import { loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "../../features/right-panel/tabs";
 
 /** @adr ADR-0016.D2 */
+/** @adr ADR-0076.D2 */
 export interface RightPanelProps {
   collapsed?: boolean;
   visible?: boolean;
@@ -25,6 +26,8 @@ export interface RightPanelProps {
   events?: DbEvent[] | null;
   turnRunning?: boolean;
   onReveal?: () => void;
+  /** Opens a project file. When set, files open as center-pane tabs instead of right-panel tabs. @adr ADR-0076.D2 */
+  onOpenFile?: (path: string) => void;
   onUseAsPrompt?: (prompt: string) => void;
   promptDisabled?: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
@@ -37,7 +40,7 @@ export function RightPanel(props: RightPanelProps) {
   if (props.projectId !== undefined && props.projectSessionIds === undefined) return <aside aria-label="Loading project tabs" />;
   return <ProjectRightPanel key={String(props.projectId ?? props.projectPath ?? "no-project")} {...props} />;
 }
-function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout }: RightPanelProps) {
+function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout }: RightPanelProps) {
   const key = String(projectId ?? projectPath ?? "no-project");
   const [state, dispatch] = React.useReducer(rightPanelReducer, undefined, () => loadRightPanelTabs(key, projectSessionIds ?? (sessionId === null ? [] : [sessionId])));
   const [statuses, setStatuses] = React.useState<Record<string, TabStatus>>({});
@@ -52,7 +55,9 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     previousTabs.current = state.tabs;
   }, [state.tabs]);
   const reveal = React.useRef(onReveal); reveal.current = onReveal;
+  const centerOpen = React.useRef(onOpenFile); centerOpen.current = onOpenFile;
   const openFile = React.useCallback((path: string, pin = false) => {
+    if (centerOpen.current) { centerOpen.current(path); return; }
     dispatch({ type: "open", tab: { id: `file:${path}`, type: "file", params: { path }, preview: !pin } });
     reveal.current?.();
   }, []);

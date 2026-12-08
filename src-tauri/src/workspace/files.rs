@@ -1,6 +1,8 @@
 // @adr ADR-0060.D1
 // @adr ADR-0060.D3
 // @adr ADR-0067.D3
+// @adr ADR-0076.D3
+// @adr ADR-0076.D4
 use serde::Serialize;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -199,4 +201,72 @@ pub(super) fn search_files_at(root: &Path, query: &str, limit: usize) -> Result<
     ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.len().cmp(&b.1.len())).then_with(|| a.1.cmp(&b.1)));
     ranked.truncate(limit.min(50));
     Ok(ranked.into_iter().map(|(_, path)| path).collect())
+}
+
+/// A whole text file for editing, with the modification time used to detect outside changes.
+/// @adr ADR-0076.D3
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditableFile {
+    pub content: String,
+    pub modified_ms: u64,
+    pub binary: bool,
+    /// Too large to edit safely; `content` is then empty.
+    pub too_large: bool,
+}
+
+const EDIT_LIMIT: u64 = 2 * 1024 * 1024;
+
+fn modified_ms(meta: &std::fs::Metadata) -> u64 {
+    meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Read a whole UTF-8 text file up to 2 MiB. Binary, non-UTF-8 and larger files are reported, not returned.
+/// @adr ADR-0076.D3
+pub(super) fn read_editable_at(root: &Path, rel: &str) -> Result<EditableFile, String> {
+    let path = resolve_inside(root, rel)?;
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if !meta.is_file() { return Err("not a regular file".into()); }
+    let modified = modified_ms(&meta);
+    if meta.len() > EDIT_LIMIT { return Ok(EditableFile { content: String::new(), modified_ms: modified, binary: false, too_large: true }); }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    match String::from_utf8(bytes) {
+        Ok(content) if !content.contains('\0') => Ok(EditableFile { content, modified_ms: modified, binary: false, too_large: false }),
+        _ => Ok(EditableFile { content: String::new(), modified_ms: modified, binary: true, too_large: false }),
+    }
+}
+
+/// Overwrite an existing file under `root`. When `expected_modified_ms` is set and the file has changed since,
+/// nothing is written and the error starts with `conflict:` so the UI can ask before overwriting.
+/// @adr ADR-0076.D3
+pub(super) fn write_file_at(root: &Path, rel: &str, content: &str, expected_modified_ms: Option<u64>) -> Result<u64, String> {
+    if content.len() as u64 > EDIT_LIMIT { return Err("file is too large to save from the editor".into()); }
+    let path = resolve_inside(root, rel)?;
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if !meta.is_file() { return Err("not a regular file".into()); }
+    if let Some(expected) = expected_modified_ms {
+        if modified_ms(&meta) != expected { return Err("conflict: the file changed on disk".into()); }
+    }
+    // Write beside the target and rename, so a failed write cannot leave a half-written file.
+    let tmp = path.with_extension(format!("bentobox-save-{}", std::process::id()));
+    std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
+    if let Err(error) = std::fs::set_permissions(&tmp, meta.permissions()).and_then(|_| std::fs::rename(&tmp, &path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.to_string());
+    }
+    std::fs::metadata(&path).map(|m| modified_ms(&m)).map_err(|e| e.to_string())
+}
+
+/// The file's content at HEAD, or None when it is untracked, the repo has no commits, or this is not a repository.
+/// @adr ADR-0076.D4
+pub(super) fn head_content_at(root: &Path, rel: &str) -> Result<Option<String>, String> {
+    let path = resolve_inside(root, rel)?;
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let relative = path.strip_prefix(&root).map_err(|_| "path escapes the project root".to_string())?;
+    let spec = format!("HEAD:./{}", relative.to_string_lossy());
+    let output = Command::new("git").current_dir(&root).args(["show", &spec])
+        .env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| e.to_string())?;
+    if !output.status.success() || output.stdout.len() as u64 > EDIT_LIMIT { return Ok(None); }
+    Ok(String::from_utf8(output.stdout).ok())
 }

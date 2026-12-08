@@ -232,6 +232,16 @@ describe("FilesPanel", () => {
 });
 
 describe("RightPanel", () => {
+  test("[ADR-0076.D2] with a center-pane opener, the Files tab hands files over instead of opening right-panel tabs", async () => {
+    const opened: string[] = [];
+    await act(async () => { root.render(<RightPanel projectPath="/repo" sessionId={1} onOpenFile={(path) => opened.push(path)} />); }); await settle();
+    const button = (text: string) => [...container.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+    await click(container.querySelector('button[aria-label="New tab"]')!); await click(button("Files"));
+    await click(row("README.md")!); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 275)); }); await settle();
+    expect(opened).toEqual(["README.md"]);
+    expect([...container.querySelectorAll('[role="tab"]')].some((tab) => tab.textContent === "README.md")).toBe(false);
+  });
+
   test("[ADR-0068.D1] [ADR-0068.D2] [ADR-0068.D6] picker opens files, previews replace and pinned tabs persist", async () => {
     const base = handler!;
     handler = (command, args) => command === "read_file_preview" && args?.relPath === "README.md" ? { size: 30, binary: false, truncated: false, content: "# Hello\n<script>bad()</script>" } : base(command, args);
