@@ -35,7 +35,7 @@ import { Markdown } from "../../components/markdown/Markdown";
 import { Message, MessageContent } from "../../components/ui/message";
 import { Bubble, BubbleContent } from "../../components/ui/bubble";
 import { Marker, MarkerContent } from "../../components/ui/marker";
-import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "../../components/ui/message-scroller";
+import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport, useMessageScroller, useMessageScrollerScrollable } from "../../components/ui/message-scroller";
 import { AnswerAnchor } from "./AnswerAnchor";
 import { Confirmation, ConfirmationActions, ConfirmationDescription, ConfirmationHeader, ConfirmationNote, ConfirmationState, ConfirmationTitle } from "../../components/chat/confirmation";
 import { BranchChip } from "./BranchChip";
@@ -235,6 +235,24 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan, root }: {
 /** @adr ADR-0049.D3 */
 /** @adr ADR-0054.D1 */
 /** @adr ADR-0052.D6 */
+/** Drop the anchor spacer once a turn finishes so no big blank area stays below the reply. */
+function SpacerReset({ running }: { running: boolean }) {
+  const { scrollToEnd } = useMessageScroller();
+  const { end } = useMessageScrollerScrollable();
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    const finished = wasRunning.current && !running;
+    wasRunning.current = running;
+    if (!finished || end) return;
+    // Ease the spacer out so the reply settles instead of jumping.
+    const spacer = document.querySelector<HTMLElement>("#chat [data-message-scroller-spacer]");
+    if (spacer) spacer.style.transition = "height 300ms ease-out";
+    requestAnimationFrame(() => scrollToEnd({ behavior: "auto" }));
+    window.setTimeout(() => { if (spacer) spacer.style.transition = ""; }, 400);
+  }, [running, end, scrollToEnd]);
+  return null;
+}
+
 export function Chat({
   session,
   draft: isDraft = false,
@@ -647,6 +665,7 @@ export function Chat({
     <div ref={chatWrapperRef} className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 flex-1">
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+    <SpacerReset running={task?.status === "running"} />
     <MessageScroller className="min-w-0 flex-1">
     <MessageScrollerViewport ref={effectiveScrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
       <MessageScrollerContent className="mx-auto w-full gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
