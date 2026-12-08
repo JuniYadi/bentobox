@@ -179,6 +179,7 @@ fn project_settings_roundtrip() { // [ADR-0038.D3]
         team: Some("Core".to_string()),
         worktree: true,
         source_branch: Some(" origin/develop ".to_string()),
+        github_account: Some(" work-acct ".to_string()),
     };
     store.project_settings_set(1, &update).unwrap();
 
@@ -190,6 +191,8 @@ fn project_settings_roundtrip() { // [ADR-0038.D3]
     assert!(saved.worktree);
     assert_eq!(saved.source_branch.as_deref(), Some("origin/develop")); // [ADR-0065.D1]
     assert_eq!(store.project_source_branch(1).unwrap().as_deref(), Some("origin/develop"));
+    assert_eq!(saved.github_account.as_deref(), Some("work-acct")); // [ADR-0075.D1]
+    assert!(store.project_settings_set(1, &ProjectSettings { github_account: Some("../evil".into()), ..ProjectSettings::default() }).is_err()); // [ADR-0075.D1]
     assert!(store.project_settings_set(1, &ProjectSettings { source_branch: Some("--evil".into()), ..ProjectSettings::default() }).is_err());
     store.project_settings_set(1, &ProjectSettings { source_branch: Some("  ".into()), ..ProjectSettings::default() }).unwrap();
     assert_eq!(store.project_source_branch(1).unwrap(), None);

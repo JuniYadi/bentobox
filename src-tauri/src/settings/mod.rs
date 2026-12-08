@@ -34,6 +34,7 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "github.default_state", value_type: SettingType::String },
     SettingDef { key: "github.assigned_to_me", value_type: SettingType::Boolean },
     SettingDef { key: "github.default_repository", value_type: SettingType::String },
+    SettingDef { key: "github.default_account", value_type: SettingType::String },
     SettingDef { key: "harness.claude.enabled", value_type: SettingType::Boolean },
     SettingDef { key: "harness.codex.enabled", value_type: SettingType::Boolean },
     SettingDef { key: "harness.omp.enabled", value_type: SettingType::Boolean },
@@ -208,6 +209,7 @@ impl Store {
             "general.theme" => matches!(value.as_str(), Some("system" | "dark" | "light")),
             "github.default_state" => matches!(value.as_str(), Some("open" | "closed" | "all")),
             "github.default_repository" => value.as_str().is_some_and(|s| s.is_empty() || s.len() <= 160 && s.split_once('/').is_some_and(|(owner, repo)| owner.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) && !repo.is_empty() && !matches!(repo, "." | "..") && owner.bytes().chain(repo.bytes()).all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))),
+            "github.default_account" => value.as_str().is_some_and(|s| s.is_empty() || crate::github::account::validate_login(s).is_ok()),
             "general.font_size" => matches!(value.as_str(), Some("small" | "medium" | "large")),
             "general.project_folder" => value.as_str().is_some_and(|s| !s.contains('\0') && s.len() <= 4096),
             key if key.starts_with("harness.") && key.ends_with(".effort") => {
@@ -311,6 +313,9 @@ pub struct ProjectSettings {
     /// Branch new task worktrees start from; `None` means origin/main. @adr ADR-0065.D1
     #[serde(default)]
     pub source_branch: Option<String>,
+    /// Logged-in `gh` account this project runs as; `None` uses the BentoBox default. @adr ADR-0075.D1
+    #[serde(default)]
+    pub github_account: Option<String>,
 }
 
 impl Store {
@@ -318,7 +323,7 @@ impl Store {
         let conn = self.connection()?;
         let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)", [project_id], |row| row.get(0)).map_err(|e| e.to_string())?;
         if !exists { return Err("project not found".into()); }
-        conn.query_row("SELECT harness, model, effort, team, worktree, source_branch FROM project_settings WHERE project_id = ?1", [project_id], |row| Ok(ProjectSettings { harness: row.get(0)?, model: row.get(1)?, effort: row.get(2)?, team: row.get(3)?, worktree: row.get(4)?, source_branch: row.get(5)? })).optional().map_err(|e| e.to_string())
+        conn.query_row("SELECT harness, model, effort, team, worktree, source_branch, github_account FROM project_settings WHERE project_id = ?1", [project_id], |row| Ok(ProjectSettings { harness: row.get(0)?, model: row.get(1)?, effort: row.get(2)?, team: row.get(3)?, worktree: row.get(4)?, source_branch: row.get(5)?, github_account: row.get(6)? })).optional().map_err(|e| e.to_string())
     }
 
     /// The project's configured worktree Source branch, if any.
@@ -353,7 +358,9 @@ impl Store {
         }
         let source_branch = settings.source_branch.as_deref().map(str::trim).filter(|value| !value.is_empty());
         if let Some(branch) = source_branch { crate::workspace::validate_source_branch(branch)?; }
-        conn.execute("INSERT INTO project_settings (project_id, harness, model, effort, team, worktree, source_branch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(project_id) DO UPDATE SET harness=excluded.harness, model=excluded.model, effort=excluded.effort, team=excluded.team, worktree=excluded.worktree, source_branch=excluded.source_branch", params![project_id, settings.harness, settings.model, settings.effort, settings.team, settings.worktree, source_branch]).map_err(|e| e.to_string())?;
+        let github_account = settings.github_account.as_deref().map(str::trim).filter(|value| !value.is_empty());
+        if let Some(login) = github_account { crate::github::account::validate_login(login)?; }
+        conn.execute("INSERT INTO project_settings (project_id, harness, model, effort, team, worktree, source_branch, github_account) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(project_id) DO UPDATE SET harness=excluded.harness, model=excluded.model, effort=excluded.effort, team=excluded.team, worktree=excluded.worktree, source_branch=excluded.source_branch, github_account=excluded.github_account", params![project_id, settings.harness, settings.model, settings.effort, settings.team, settings.worktree, source_branch, github_account]).map_err(|e| e.to_string())?;
         Ok(())
     }
 }

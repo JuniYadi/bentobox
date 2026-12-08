@@ -53,6 +53,7 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
   const [section, setSection] = useState<Section>("Harnesses");
   const [github, setGithub] = useState<GhStatus | null>(null);
   const [githubError, setGithubError] = useState<string | null>(null);
+  const [defaultAccount, setDefaultAccount] = useState<string | null>(null);
   const contentRef = useRef<HTMLElement>(null);
   const sectionChanged = useRef(false);
   const [navigationError, setNavigationError] = useState<string | null>(null);
@@ -105,6 +106,12 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
     };
   }, [checkStatus]);
 
+  useEffect(() => {
+    let active = true;
+    void settingsGet("github.default_account").then((value) => { if (active) setDefaultAccount(typeof value === "string" && value ? value : null); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <header className="flex h-12 shrink-0 items-center justify-between border-b px-4">
@@ -133,7 +140,7 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
             {section === "Keybindings" && <KeybindingsSection />}
             {section === "Routing" && <RoutingSection />}
             {section === "Updates" && <UpdatesSection />}
-            {section === "GitHub" && <section><h2 className="mb-2 font-medium">Connection</h2><p className="mb-4 text-sm text-muted-foreground">BentoBox uses your existing GitHub CLI authentication.</p><Card className="shadow-none"><CardContent>{githubError ? <p role="alert">GitHub status unavailable: {githubError}</p> : github === null ? "Checking GitHub CLI…" : <><p>{github.installed ? "GitHub CLI detected" : "GitHub CLI unavailable"}</p><p className="text-sm text-muted-foreground">{github.message}</p>{!github.installed && <p className="text-sm text-muted-foreground">Install the GitHub CLI to use GitHub features.</p>}{github.installed && !github.authenticated && <p className="text-sm text-muted-foreground">Run <code>gh auth login</code> to sign in.</p>}{github.authenticated && github.username && <p className="text-sm text-muted-foreground">Signed in as {github.username}</p>}</>}</CardContent></Card></section>}
+            {section === "GitHub" && <section><h2 className="mb-2 font-medium">Connection</h2><p className="mb-4 text-sm text-muted-foreground">BentoBox uses your existing GitHub CLI authentication.</p><Card className="shadow-none"><CardContent>{githubError ? <p role="alert">GitHub status unavailable: {githubError}</p> : github === null ? "Checking GitHub CLI…" : <><p>{github.installed ? "GitHub CLI detected" : "GitHub CLI unavailable"}</p><p className="text-sm text-muted-foreground">{github.message}</p>{!github.installed && <p className="text-sm text-muted-foreground">Install the GitHub CLI to use GitHub features.</p>}{github.installed && !github.authenticated && <p className="text-sm text-muted-foreground">Run <code>gh auth login</code> to sign in.</p>}{github.authenticated && (github.accounts?.length ?? 0) > 0 && <div className="mt-3 grid gap-1"><p className="text-sm font-medium">Accounts</p>{github.accounts?.map((account) => <div key={account} className="flex items-center justify-between gap-2 text-sm"><span>{account}{account === github.username ? " (active in gh)" : ""}{account === defaultAccount ? " · default" : ""}</span>{account !== defaultAccount && <Button type="button" size="sm" variant="outline" aria-label={`Set ${account} as default`} onClick={() => void settingsSet("github.default_account", account).then(() => setDefaultAccount(account)).catch((cause) => setGithubError(String(cause)))}>Set as default</Button>}</div>)}{defaultAccount && !github.accounts?.includes(defaultAccount) && <p role="alert" className="text-sm text-destructive">Default account {defaultAccount} is no longer logged in to gh; the gh active account is used instead.</p>}<p className="text-xs text-muted-foreground">Projects without their own account use the default. Choose a project's account in its settings.</p></div>}</>}</CardContent></Card></section>}
             {section === "GitHub" && <GitHubPreferences available={github?.installed === true && !githubError} statusLoading={github === null && !githubError} onRecheck={async () => { setGithub(null); setGithubError(null); try { setGithub(await checkStatus()); } catch (cause) { setGithubError(cause instanceof Error ? cause.message : String(cause)); } }} />}
           </div>
         </main>

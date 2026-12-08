@@ -27,6 +27,8 @@ export interface ProjectSettings {
   worktree: boolean;
   /** Branch new task worktrees start from; null means origin/main. @adr ADR-0065.D1 */
   source_branch?: string | null;
+  /** Logged-in gh account this project runs as; null uses the BentoBox default. @adr ADR-0075.D1 */
+  github_account?: string | null;
 }
 
 /** @adr ADR-0038.D3 */
