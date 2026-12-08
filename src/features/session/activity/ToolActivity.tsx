@@ -2,7 +2,7 @@ import { useState, type ComponentProps } from "react";
 import { AlertCircleIcon, CheckIcon, Loader2Icon } from "lucide-react";
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { Terminal } from "@/components/chat/terminal";
-import { failuresFirst, isShellTool, truncateOutput, windowRows, type ActivityRow } from "./tools";
+import { failuresFirst, isShellTool, LABEL_PREVIEW_CHARS, truncateOutput, VISIBLE_PREVIEW_ROWS, windowRows, type ActivityRow } from "./tools";
 
 /** @adr ADR-0057.D1 */
 export interface ToolActivityProps {
@@ -50,10 +50,17 @@ function RowDetail({ row }: { row: ActivityRow }) {
 }
 
 /** @adr ADR-0057.D1 */
+export function hasRowDetail(row: ActivityRow): boolean {
+  if (row.kind !== "tool") return false;
+  const target = row.target?.trim() ?? "";
+  const shownTarget = row.label.slice(row.label.indexOf(" ") + 1);
+  return Boolean(row.output || (target && target !== shownTarget) || target.includes("\n") || target.length > LABEL_PREVIEW_CHARS);
+}
+
+/** @adr ADR-0057.D1 */
 export function ActivityRowLine({ row, expandable = false }: { row: ActivityRow; expandable?: boolean }) {
   const [open, setOpen] = useState(false);
-  const hasDetail = expandable && row.kind === "tool" && Boolean(row.output || (row.target && row.target.trim() !== row.label.slice(row.label.indexOf(" ") + 1)) || (row.target && row.target.includes("\n")));
-  if (!hasDetail) return <RowHead row={row} />;
+  if (!expandable || !hasRowDetail(row)) return <RowHead row={row} />;
   return (
     <TraceCollapsible open={open} onOpenChange={setOpen} data-activity-expandable>
       <TraceCollapsibleTrigger><RowHead row={row} /></TraceCollapsibleTrigger>
@@ -65,6 +72,7 @@ export function ActivityRowLine({ row, expandable = false }: { row: ActivityRow;
 /** @adr ADR-0057.D1 */
 export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, elapsedSeconds, defaultOpen = false, stopping = false, onStop }: ToolActivityProps) {
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const open = userOpen ?? defaultOpen;
   const elapsed = elapsedSeconds === null ? "" : ` · ${elapsedSeconds}s`;
 
@@ -79,13 +87,16 @@ export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, 
         </div>
         <Trace data-activity-list className="gap-1">
           {earlier > 0 && <span data-activity-earlier className="text-muted-foreground/70">{earlier} earlier {earlier === 1 ? "action" : "actions"}</span>}
-          {visible.map((row) => <ActivityRowLine key={row.key} row={row} />)}
+          {visible.map((row) => <ActivityRowLine key={row.key} row={row} expandable />)}
         </Trace>
       </div>
     );
   }
 
   const failedRows = rows.filter((row) => row.status === "error");
+  const ordered = failuresFirst(rows);
+  const hasMore = ordered.length > VISIBLE_PREVIEW_ROWS;
+  const displayed = showAll ? ordered : ordered.slice(0, VISIBLE_PREVIEW_ROWS);
   return (
     <TraceCollapsible data-feature="CHAT2-3" data-activity-state="finished" open={open} onOpenChange={setUserOpen} className="text-xs">
       <TraceCollapsibleTrigger>
@@ -95,12 +106,17 @@ export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, 
       </TraceCollapsibleTrigger>
       {!open && failedRows.length > 0 && (
         <Trace data-activity-failed className="mt-1 gap-1">
-          {failedRows.map((row) => <ActivityRowLine key={row.key} row={row} />)}
+          {failedRows.map((row) => <ActivityRowLine key={row.key} row={row} expandable />)}
         </Trace>
       )}
       <TraceCollapsibleContent forceMount>
         <Trace data-activity-list className="max-h-[60vh] gap-1 overflow-auto">
-          {failuresFirst(rows).map((row) => <ActivityRowLine key={row.key} row={row} expandable />)}
+          {displayed.map((row) => <ActivityRowLine key={row.key} row={row} expandable />)}
+          {hasMore && (
+            <button type="button" data-activity-show-all className="w-fit text-left text-muted-foreground underline hover:text-foreground" onClick={() => setShowAll((current) => !current)}>
+              {showAll ? "Show fewer" : `Show all ${ordered.length}`}
+            </button>
+          )}
         </Trace>
       </TraceCollapsibleContent>
     </TraceCollapsible>

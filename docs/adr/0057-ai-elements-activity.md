@@ -4,7 +4,7 @@ decisions:
   D1:
     title: Tool activity renders with shadcn Trace and Tool, shows only the last few actions while running, and collapses to a summary when the turn ends
     state: accepted
-    paths: ["src-tauri/src/runner/events.rs", "src/features/session/ChatView.tsx", "src/components/ui/trace.tsx", "src/features/session/activity/tools.ts", "src/features/session/activity/ToolActivity.tsx", "src/styles/globals.css"]
+    paths: ["src-tauri/src/runner/events.rs", "src/features/session/ChatView.tsx", "src/components/ui/trace.tsx", "src/components/chat/terminal.tsx", "src/features/session/activity/tools.ts", "src/features/session/activity/ToolActivity.tsx", "src/styles/globals.css"]
     protected: false
     use_cases: []
     supersedes: ["ADR-0053.D1"]
@@ -26,10 +26,10 @@ A long agent turn (for example 38 tool calls) renders one `[OK] Bash · ok` row 
 ## Decision
 
 D1: Replace the hand-built tool log with shadcn **Trace** (rows) and **Tool** (per-call detail), installed into `src/components/ui` and adapted to `DbEvent`.
-- Running: show the last 4 actions in a fixed-height card, older ones summarized as "N earlier actions", with one status line (`Working · 1m 23s · 38 tools`). Each row has a real label (the command's first line, the file path, or the tool description), not the bare tool name.
+- Running: show the last 4 actions in a fixed-height card, older ones summarized as "N earlier actions", with one status line (`Working · 1m 23s · 38 tools`). Each row has a real label (the command's first line, the file path, or the tool description), not the bare tool name, and is expandable while running to inspect its full command and live output.
 - Rows use `status="running"` (shimmer) and `status="error"`; completed rows have no status and render muted. Success has no color.
-- Finished: collapse to one `TraceCollapsible` summary (`Ran 38 tools · 1 failed · 182s`). A failed call stays visible in the collapsed state.
-- Expanded: the full list in a scroll area capped at about 60vh, failures first, each row expandable to its command and truncated output with "show more".
+- Finished: collapse to one `TraceCollapsible` summary (`Ran 38 tools · 1 failed · 182s`). A failed call stays visible (and expandable) in the collapsed state.
+- Expanded: show a 4-row preview (failures first) with a "Show all N" / "Show fewer" toggle for the full list in a scroll area capped at about 60vh, each row expandable to its full unwrapped command and truncated output with "show more".
 - When the turn ends the chat scrolls to the start of the answer, not the bottom of the log, unless the user scrolled up.
 - Every event stays in the data; only rendering is windowed.
 - Supersedes ADR-0053.D1's retro activity line (marching stripes, ASCII spinner, `[OK]`/`[!!]` prefixes). ADR-0053's Stop button on the in-progress line is kept. Refines ADR-0034.D3 and ADR-0012.D8.
