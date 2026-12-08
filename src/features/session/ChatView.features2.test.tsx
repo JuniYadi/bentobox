@@ -150,7 +150,7 @@ test("[ADR-0034.D1] dismissible error banner and retry action appear on failure"
 });
 
 /** Lay the scroller out in a fake geometry: viewport 200px tall, one 300px row per item. */
-function mockScrollerLayout() {
+function mockScrollerLayout(itemHeight = 300) {
   const original = HTMLElement.prototype.getBoundingClientRect;
   const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 0, width: 0, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -158,7 +158,7 @@ function mockScrollerLayout() {
     if (this.id === "chat") return rect(0, 200);
     if (this.dataset.messageId && viewport) {
       const index = [...this.parentElement!.children].indexOf(this);
-      return rect(index * 300 - viewport.scrollTop, 300);
+      return rect(index * itemHeight - viewport.scrollTop, itemHeight);
     }
     return original.call(this);
   };
@@ -946,6 +946,23 @@ test("[ADR-0058.D1] when a turn finishes the viewport anchors at the start of th
     await frame();
     // The answer is the second item (index 1) at 300px; it must be the scroll target.
     expect(calls).toContain(300);
+  } finally { restore(); }
+});
+
+test("[ADR-0058.D1] a short final answer follows the end instead of anchoring, leaving no blank area", async () => {
+  const restore = mockScrollerLayout(100);
+  try {
+    const prompt = timelineMessage(1, "Run tools");
+    await renderTurn([runningMain], [prompt, toolEvent(2, { status: "in_progress" })], true);
+    const scroll = container.querySelector<HTMLElement>("#chat")!;
+    const calls: number[] = [];
+    scroll.scrollTo = ((options: ScrollToOptions) => { calls.push(options.top ?? -1); }) as typeof scroll.scrollTo;
+    await frame();
+    calls.length = 0;
+    await renderTurn([timelineMain], [prompt, toolEvent(2, { status: "completed" }), agentReply(4, "All done")], false);
+    await frame();
+    // Anchoring would target the answer's top (100px); a short answer must not.
+    expect(calls).not.toContain(100);
   } finally { restore(); }
 });
 
