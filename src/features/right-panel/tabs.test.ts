@@ -32,3 +32,16 @@ test("[ADR-0068.D3] merges all project session tabs once and restores order per 
   localStorage.setItem("bentobox:rightpanel:tabs:c", JSON.stringify({ tabs: [{ type: "removed" }] }));
   expect(loadRightPanelTabs("c", []).tabs[0]?.type).toBe("github-list");
 });
+
+import { describe as describeTerminal, expect as expectTerminal, test as testTerminal } from "bun:test";
+import { rightPanelReducer as reduceTerminal, emptyRightPanel as emptyTerminal } from "./tabs";
+/** @adr ADR-0074.D3 */
+describeTerminal("terminal tabs", () => {
+  testTerminal("each terminal tab is distinct and closing removes it", () => {
+    let state = reduceTerminal(emptyTerminal, { type: "open", tab: { id: "term:a", type: "terminal", params: { ssh: false } } });
+    state = reduceTerminal(state, { type: "open", tab: { id: "term:b", type: "terminal", params: { ssh: true } } });
+    expectTerminal(state.tabs).toHaveLength(2);
+    state = reduceTerminal(state, { type: "close", id: "term:b" });
+    expectTerminal(state.tabs.map((tab) => tab.id)).toEqual(["term:a"]);
+  });
+});

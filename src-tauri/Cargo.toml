@@ -33,6 +33,7 @@ tauri-plugin-autostart = "2.7.0"
 # @adr ADR-0039.D1
 # Registered only under debug_assertions in lib.rs; pinned with Tauri 2.12.
 tauri-plugin-mcp-bridge = "=0.13.2"
+portable-pty = "0.9.0"
 
 # @adr ADR-0030.D4
 [target.'cfg(unix)'.dependencies]

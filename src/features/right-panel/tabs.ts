@@ -2,6 +2,7 @@
 export type RightPanelTab =
   | { id: string; type: "github-list" | "files"; params: Record<string, never> }
   | { id: string; type: "issue" | "pr"; params: { number: number } }
+  | { id: string; type: "terminal"; params: { ssh: boolean } }
   | { id: string; type: "file"; params: { path: string }; preview?: boolean };
 
 export interface RightPanelState { tabs: RightPanelTab[]; activeId: string | null }
@@ -58,6 +59,7 @@ export function loadRightPanelTabs(project: string, sessionIds: readonly number[
         if (type === "list" || type === "github-list") tab = { id: "list", type: "github-list", params: {} };
         else if (type === "files") tab = { id: "files", type: "files", params: {} };
         else if ((type === "issue" || type === "pr") && typeof params.number === "number" && Number.isInteger(params.number) && params.number > 0) tab = { id: `${type}:${params.number}`, type, params: { number: params.number } };
+        else if (type === "terminal" && typeof entry.id === "string" && entry.id.startsWith("term:")) tab = { id: entry.id, type: "terminal", params: { ssh: params.ssh === true } };
         else if (type === "file" && typeof params.path === "string" && params.path) tab = { id: `file:${params.path}`, type, params: { path: params.path }, preview: entry.preview === true };
         if (tab) state = rightPanelReducer(state, { type: "open", tab, background: true });
       }

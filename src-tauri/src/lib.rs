@@ -14,6 +14,7 @@ pub mod session;
 pub mod settings;
 pub mod runner;
 pub mod teams;
+pub mod terminal;
 #[cfg(unix)]
 pub mod shell_env;
 
@@ -44,6 +45,7 @@ pub fn run() {
             runner.recover().map_err(std::io::Error::other)?;
             app.manage(runner);
             app.manage(store);
+            app.manage(terminal::Terminals::default());
             #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
@@ -63,6 +65,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             greet,
+            terminal::terminal_ssh_hosts,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
             agent::list_detected_harnesses,
             attachments::attachment_stats,
             agent::agent_list_models,
@@ -178,6 +185,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<runner::Runner>().shutdown();
+                app.state::<terminal::Terminals>().shutdown();
             }
         });
 }
