@@ -10,6 +10,7 @@ import type { Plan, PlanTask, Session } from "../session/types";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
+import { escapeDiffControls, escapePathControls, permissionDiffUnavailableMessage, sanitizeOperationText } from "../session/permission";
 import { Skeleton } from "../../components/ui/skeleton";
 import { StopDialog } from "./StopDialog";
 import {
@@ -440,8 +441,8 @@ export function AgentDetailView({
               const diffs = Array.isArray(payload.proposed_diffs) ? payload.proposed_diffs.flatMap((item) =>
                 item && typeof item === "object" && !Array.isArray(item) && typeof item.path === "string" && typeof item.diff === "string"
                   ? [{ path: item.path, diff: item.diff, pathEscaped: item.path_escaped === true, lineEndingsIncomplete: item.line_endings_incomplete === true }] : []) : [];
-              const escapeDiffControls = (text: string) => text.replace(/[\\\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-              const escapePathControls = (text: string) => text.replace(/[\\\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => c === "\\" ? "\\\\" : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+              const hasDiff = diffs.some((diff) => diff.diff !== "Diff unavailable: size limit exceeded");
+              const diffMessage = hasDiff ? null : permissionDiffUnavailableMessage(payload, diffs);
               const pending = isPermissionPending(taskEvents(allEvents, task), requestId, task.status);
               const canAllow = payload.can_allow !== false;
               const canDeny = payload.can_deny !== false;
@@ -458,7 +459,7 @@ export function AgentDetailView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <span className="size-2 rounded-full bg-warning" />
-                      <span>{escapePathControls(operation)}</span>
+                      <span className="whitespace-pre-wrap break-words">{sanitizeOperationText(operation)}</span>
                       {target && <span className="font-mono text-muted-foreground">{escapePathControls(target)}</span>}
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -491,12 +492,12 @@ export function AgentDetailView({
                   {diffs.some((diff) => diff.lineEndingsIncomplete) && <p className="text-muted-foreground">Preview incomplete: line endings or the final newline are not represented exactly.</p>}
                   {diffs.some((diff) => diff.pathEscaped || escapePathControls(diff.path) !== diff.path || escapeDiffControls(diff.diff) !== diff.diff) && <p className="text-muted-foreground">Special characters in the preview are shown using escapes.</p>}
                   {diffs.length > 0 && <p className="text-muted-foreground">{diffs.some((diff) => diff.path.includes("[REDACTED]") || diff.diff.includes("[REDACTED]")) ? "Preview contains redacted content and cannot be fully reviewed here." : "Preview content may be redacted and cannot necessarily be fully reviewed here."} Inspect the original proposed changes before allowing.</p>}
-                  {diffs.some((diff) => diff.diff !== "Diff unavailable: size limit exceeded") ? (
+                  {hasDiff ? (
                     <details>
                       <summary className="cursor-pointer">View diff</summary>
                       {diffs.map((diff, index) => <div key={index} className="mt-2"><strong>{diff.pathEscaped ? diff.path : escapePathControls(diff.path)}</strong><pre className="max-h-64 overflow-auto whitespace-pre font-mono">{escapeDiffControls(diff.diff)}</pre></div>)}
                     </details>
-                  ) : <p className="text-muted-foreground">{diffs.length ? "Proposed diff unavailable: size limit exceeded." : payload.proposed_diffs_truncated === true ? "No proposed diff could be displayed." : payload.proposed_diffs_unavailable === true ? "Proposed diff unavailable: the permission request did not include content." : "No proposed diff provided by the agent."}</p>}
+                  ) : diffMessage && <p className="text-muted-foreground">{diffMessage}</p>}
                   <div className="flex flex-col gap-1 text-xs text-muted-foreground">
                     {!pending && (
                       <>

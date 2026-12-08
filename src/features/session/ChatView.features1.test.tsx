@@ -254,6 +254,25 @@ test("[ADR-0027.D3] proposed permission diffs disclose only supplied content wit
   expect(answers).toEqual(["t1:r1:allow", "t1:r2:deny"]);
 });
 
+test("[ADR-0027.D3] execute permission requests preserve newlines and omit diff-unavailable notes", async () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Run", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r5", tool_kind: "execute", operation: "git push && gh pr create --body \"## Summary\n- \\'ToolActivity\\'\"\u202e" }, created_at: "2026-11-28" },
+  ];
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>));
+  const card = container.querySelector<HTMLElement>('[aria-label="Pending permission"]')!;
+  expect(card.textContent).toContain("git push && gh pr create --body \"## Summary\n- \\'ToolActivity\\'\"\\u202e");
+  expect(card.textContent).not.toContain("\\u000a");
+  expect(card.textContent).not.toContain("\\\\'");
+  expect(card.textContent).not.toContain("Proposed diff unavailable");
+  expect(card.textContent).not.toContain("No proposed diff provided by the agent.");
+});
+
 async function renderActivityToggle(handlers: { get: () => unknown; set: (args: unknown) => unknown }) {
   const calls: Array<{ cmd: string; args: unknown }> = [];
   Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async (cmd: string, args: unknown) => {
