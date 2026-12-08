@@ -50,7 +50,9 @@ async function mount(onChanged?: () => void) {
 test("[ADR-0033.D1] cards include all supported adapters and only probe detected authentication", async () => {
   const { node, root, probes } = await mount();
   for (const entry of entries) expect(node.textContent).toContain(entry.displayName);
-  expect(node.textContent).toContain("Native process"); expect(node.textContent).toContain("Not found");
+  expect(node.textContent).toContain("Not found");
+  await act(async () => { node.querySelector<HTMLButtonElement>('button[aria-label="Select pi"]')!.click(); });
+  expect(node.textContent).toContain("Native process");
   expect(node.querySelector('input[aria-label="Model ID for pi"]')!.closest("fieldset")!.disabled).toBe(true);
   expect(probes).not.toContain("opencode"); expect(probes).toContain("claude");
   await act(async () => root.unmount()); node.remove();
@@ -58,11 +60,16 @@ test("[ADR-0033.D1] cards include all supported adapters and only probe detected
 
 test("[ADR-0033.D3] launcher controls are disclosed only for wrapped adapters", async () => {
   const { node, root } = await mount();
-  const disclosures = Array.from(node.querySelectorAll("details")).filter((item) => item.querySelector("summary")?.textContent?.includes("adapter launcher")); expect(disclosures).toHaveLength(2);
-  expect(disclosures.every((item) => !item.open)).toBe(true);
-  await act(async () => { disclosures[0].querySelector("summary")!.click(); });
-  expect(disclosures[0].open).toBe(true);
-  expect(disclosures[0].textContent).toContain("Launcher");
+  const findLauncherDisclosure = () =>
+    Array.from(node.querySelectorAll("details")).find((item) => item.querySelector("summary")?.textContent?.includes("adapter launcher"));
+  const claudeDisclosure = findLauncherDisclosure()!;
+  expect(claudeDisclosure).toBeTruthy();
+  expect(claudeDisclosure.open).toBe(false);
+  await act(async () => { claudeDisclosure.querySelector("summary")!.click(); });
+  expect(claudeDisclosure.open).toBe(true);
+  expect(claudeDisclosure.textContent).toContain("Launcher");
+  await act(async () => { node.querySelector<HTMLButtonElement>('button[aria-label="Select opencode"]')!.click(); });
+  expect(findLauncherDisclosure()).toBeUndefined();
   await act(async () => root.unmount()); node.remove();
 });
 
@@ -195,6 +202,7 @@ test("[ADR-0045.D4] an advertised effort becomes a storable default and model de
     if (command === "settings_set") { writes.push(args); return null; }
     throw new Error(`Unexpected command ${command}`);
   };
+  await act(async () => { node.querySelector<HTMLButtonElement>('button[aria-label="Select agy"]')!.click(); });
   const card = node.querySelector('input[aria-label="Model ID for agy"]')!.closest("fieldset")!;
   const listModels = Array.from(card.querySelectorAll("button")).find((button) => button.textContent === "List models")!;
   await act(async () => { listModels.click(); });
@@ -214,7 +222,29 @@ test("[ADR-0045.D4] a stored per-model effort above high is accepted on load", a
   };
   const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
   await act(async () => { root.render(<Section />); });
+  await act(async () => { node.querySelector<HTMLButtonElement>('button[aria-label="Select agy"]')!.click(); });
   expect(node.textContent).toContain("gemini-4-neon-low: xhigh");
   expect(node.textContent).not.toContain("Invalid model effort preferences");
+  await act(async () => root.unmount()); node.remove();
+});
+
+test("[ADR-0077.D1] master-detail rail switches the active harness detail pane", async () => {
+  const { node, root } = await mount();
+  expect(node.querySelector('button[aria-label="Select claude"]')?.getAttribute("aria-pressed")).toBe("true");
+  expect(node.querySelector('select[aria-label="Default effort for claude"]')).not.toBeNull();
+  expect(node.querySelector('select[aria-label="Default effort for codex"]')).toBeNull();
+  await act(async () => { node.querySelector<HTMLButtonElement>('button[aria-label="Select codex"]')!.click(); });
+  expect(node.querySelector('button[aria-label="Select codex"]')?.getAttribute("aria-pressed")).toBe("true");
+  expect(node.querySelector('select[aria-label="Default effort for codex"]')).not.toBeNull();
+  await act(async () => root.unmount()); node.remove();
+});
+
+test("[ADR-0077.D2] models and connection disclosures start collapsed by default", async () => {
+  const { node, root } = await mount();
+  const details = Array.from(node.querySelectorAll("details"));
+  const modelsDetails = details.find((d) => d.querySelector("summary")?.textContent?.includes("Models & per-model effort"));
+  const connectionDetails = details.find((d) => d.querySelector("summary")?.textContent?.includes("Connection & paths"));
+  expect(modelsDetails?.open).toBe(false);
+  expect(connectionDetails?.open).toBe(false);
   await act(async () => root.unmount()); node.remove();
 });
