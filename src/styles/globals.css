@@ -19,6 +19,108 @@
   --color-accent-fg: #fafafa;
 }
 
+:root[data-theme="tokyo-night"] {
+  --color-bg: #1a1b26;
+  --color-surface: #16161e;
+  --color-surface-elevated: #24283b;
+  --color-border: #292e42;
+  --color-input: #3b4261;
+  --color-ring: #7aa2f7;
+  --color-fg: #c0caf5;
+  --color-fg-muted: #828bb8;
+  --color-accent: #7aa2f7;
+  --color-accent-fg: #15161e;
+  --color-success: #9ece6a;
+  --color-warning: #e0af68;
+  --color-danger: #f7768e;
+  --color-merged: #bb9af7;
+}
+
+:root[data-theme="catppuccin-mocha"] {
+  --color-bg: #1e1e2e;
+  --color-surface: #181825;
+  --color-surface-elevated: #313244;
+  --color-border: #45475a;
+  --color-input: #585b70;
+  --color-ring: #cba6f7;
+  --color-fg: #cdd6f4;
+  --color-fg-muted: #a6adc8;
+  --color-accent: #cba6f7;
+  --color-accent-fg: #11111b;
+  --color-success: #a6e3a1;
+  --color-warning: #f9e2af;
+  --color-danger: #f38ba8;
+  --color-merged: #cba6f7;
+}
+
+:root[data-theme="catppuccin-latte"] {
+  --color-bg: #eff1f5;
+  --color-surface: #e6e9ef;
+  --color-surface-elevated: #dce0e8;
+  --color-border: #ccd0da;
+  --color-input: #bcc0cc;
+  --color-ring: #8839ef;
+  --color-fg: #4c4f69;
+  --color-fg-muted: #6c6f85;
+  --color-accent: #8839ef;
+  --color-accent-fg: #eff1f5;
+  --color-success: #40a02b;
+  --color-warning: #df8e1d;
+  --color-danger: #d20f39;
+  --color-merged: #8839ef;
+}
+
+:root[data-theme="nord"] {
+  --color-bg: #2e3440;
+  --color-surface: #272c36;
+  --color-surface-elevated: #3b4252;
+  --color-border: #434c5e;
+  --color-input: #4c566a;
+  --color-ring: #88c0d0;
+  --color-fg: #eceff4;
+  --color-fg-muted: #d8dee9;
+  --color-accent: #88c0d0;
+  --color-accent-fg: #2e3440;
+  --color-success: #a3be8c;
+  --color-warning: #ebcb8b;
+  --color-danger: #bf616a;
+  --color-merged: #b48ead;
+}
+
+:root[data-theme="rose-pine"] {
+  --color-bg: #191724;
+  --color-surface: #1f1d2e;
+  --color-surface-elevated: #26233a;
+  --color-border: #403d52;
+  --color-input: #524f67;
+  --color-ring: #ebbcba;
+  --color-fg: #e0def4;
+  --color-fg-muted: #908caa;
+  --color-accent: #ebbcba;
+  --color-accent-fg: #191724;
+  --color-success: #9ccfd8;
+  --color-warning: #f6c177;
+  --color-danger: #eb6f92;
+  --color-merged: #c4a7e7;
+}
+
+:root[data-theme="gruvbox"] {
+  --color-bg: #282828;
+  --color-surface: #1d2021;
+  --color-surface-elevated: #3c3836;
+  --color-border: #504945;
+  --color-input: #665c54;
+  --color-ring: #d79921;
+  --color-fg: #ebdbb2;
+  --color-fg-muted: #a89984;
+  --color-accent: #fabd2f;
+  --color-accent-fg: #282828;
+  --color-success: #b8bb26;
+  --color-warning: #fabd2f;
+  --color-danger: #fb4934;
+  --color-merged: #d3869b;
+}
+
 @layer base {
   /* Native scrollbars must stay visible on the dark theme (ADR-0064.D1). */
   :root { color-scheme: light; }
