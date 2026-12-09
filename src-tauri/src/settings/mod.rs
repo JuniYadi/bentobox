@@ -206,7 +206,20 @@ impl Store {
             "routing.unavailable_action" => matches!(value.as_str(), Some("ask" | "fallback")),
             "settings.section" => matches!(value.as_str(), Some("General" | "Harnesses" | "Teams" | "Updates" | "GitHub" | "Worktrees" | "Keybindings" | "Routing")),
             "keyboard.bindings" => value.as_str().is_some_and(|raw| valid_keybindings(raw, cfg!(target_os = "macos"))),
-            "general.theme" => matches!(value.as_str(), Some("system" | "dark" | "light")),
+            "general.theme" => matches!(
+                value.as_str(),
+                Some(
+                    "system"
+                        | "dark"
+                        | "light"
+                        | "tokyo-night"
+                        | "catppuccin-mocha"
+                        | "catppuccin-latte"
+                        | "nord"
+                        | "rose-pine"
+                        | "gruvbox"
+                )
+            ),
             "github.default_state" => matches!(value.as_str(), Some("open" | "closed" | "all")),
             "github.default_repository" => value.as_str().is_some_and(|s| s.is_empty() || s.len() <= 160 && s.split_once('/').is_some_and(|(owner, repo)| owner.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) && !repo.is_empty() && !matches!(repo, "." | "..") && owner.bytes().chain(repo.bytes()).all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))),
             "github.default_account" => value.as_str().is_some_and(|s| s.is_empty() || crate::github::account::validate_login(s).is_ok()),
