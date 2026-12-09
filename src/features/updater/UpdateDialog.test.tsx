@@ -21,7 +21,7 @@ beforeAll(async () => { ({ createRoot } = await import("react-dom/client")); });
 afterEach(() => { downloads = 0; running = 0; ipc.handler = async () => null; });
 afterAll(() => GlobalRegistrator.unregister());
 
-const update = { version: "0.2.0", currentVersion: "0.0.5", body: "Fixes\n- one", downloadAndInstall: async () => { downloads++; } } as unknown as Update;
+const update = { version: "0.2.0", currentVersion: "0.0.5", body: "## Fixes\n- **one** fix\n- two", downloadAndInstall: async () => { downloads++; } } as unknown as Update;
 
 async function mount(props: { error?: string | null } = {}) {
   ipc.handler = async (command) => { if (command === "runner_running_count") return running; throw new Error(`Unexpected command ${command}`); };
@@ -38,10 +38,15 @@ async function mount(props: { error?: string | null } = {}) {
 const button = (label: string) => Array.from(document.body.querySelectorAll("button")).find((item) => item.textContent === label)!;
 
 describe("[ADR-0013.D6] UpdateDialog", () => {
-  test("shows the versions and release notes with the three choices", async () => {
+  test("shows the versions and markdown release notes with the three choices", async () => {
     const view = await mount();
     expect(document.body.textContent).toContain("Version 0.2.0 is available (you have 0.0.5).");
-    expect(document.body.textContent).toContain("Fixes\n- one");
+    const markdown = document.body.querySelector("article.markdown");
+    expect(markdown).not.toBeNull();
+    expect(markdown?.querySelector("h2")?.textContent).toBe("Fixes");
+    expect(Array.from(markdown?.querySelectorAll("li") ?? []).map((item) => item.textContent)).toEqual(["one fix", "two"]);
+    expect(markdown?.querySelector("strong")?.textContent).toBe("one");
+    expect(markdown?.parentElement?.className).toContain("overflow-y-auto");
     for (const label of ["Install and restart", "Later", "Skip this version"]) expect(button(label)).toBeDefined();
     await act(async () => { button("Later").click(); });
     await act(async () => { button("Skip this version").click(); });

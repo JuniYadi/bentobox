@@ -144,4 +144,31 @@ describe("[ADR-0013.D6] background update check", () => {
     root = createRoot(node);
     await act(async () => { root.render(<Probe />); });
   });
+
+  test("[ADR-0013.D6] schedules the remaining time when last check was under 24h ago", async () => {
+    settings["general.update_last_check"] = String(NOW - 23 * HOUR);
+    await launch();
+    expect(checks).toBe(0);
+    await launch(HOUR);
+    expect(checks).toBe(1);
+  });
+
+  test("rechecks on window focus once 24h has elapsed", async () => {
+    await launch();
+    expect(checks).toBe(1);
+    setSystemTime(NOW + 25 * HOUR);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await flush();
+    expect(checks).toBe(2);
+  });
+
+  test("checkNow triggers an immediate check and opens the dialog when an update is available", async () => {
+    checkResult = update("0.2.0");
+    let result: unknown;
+    await act(async () => { result = await hook.checkNow(); });
+    expect(checks).toBe(1);
+    expect(result).toEqual({ status: "available", version: "0.2.0" });
+    expect(hook.dialogOpen).toBe(true);
+    expect(writes.some(([key]) => key === "general.update_last_check")).toBe(true);
+  });
 });
