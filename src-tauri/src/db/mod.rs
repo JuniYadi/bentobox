@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 19;
+const LATEST_SCHEMA_VERSION: i64 = 20;
 
 /// Picks the sqlite path: env override, else dev or release file name.
 pub fn resolve_db_path(data_dir: &Path, debug: bool, env_override: Option<&str>) -> PathBuf {
@@ -243,6 +243,38 @@ impl Store {
             let has_column: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_settings') WHERE name = 'github_account')", [], |row| row.get(0)).map_err(|e| e.to_string())?;
             if !has_column { tx.execute_batch("ALTER TABLE project_settings ADD COLUMN github_account TEXT;").map_err(|e| e.to_string())?; }
             tx.execute_batch("PRAGMA user_version = 19;").map_err(|e| e.to_string())?;
+        }
+        if version < 20 {
+            // @adr ADR-0079.D2
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS permission_rules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scope TEXT NOT NULL CHECK(scope IN ('user', 'project')),
+                    project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+                    decision TEXT NOT NULL CHECK(decision IN ('allow', 'deny')),
+                    command_prefix TEXT NOT NULL,
+                    display_command TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    CHECK((scope = 'user' AND project_id IS NULL) OR (scope = 'project' AND project_id IS NOT NULL))
+                );
+                CREATE INDEX IF NOT EXISTS idx_permission_rules_scope ON permission_rules(scope, project_id);
+                CREATE TABLE IF NOT EXISTS permission_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL,
+                    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+                    task_id TEXT NOT NULL,
+                    harness TEXT NOT NULL,
+                    command TEXT,
+                    operation TEXT NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('allow', 'deny', 'allow_always', 'cancelled')),
+                    source TEXT NOT NULL CHECK(source IN ('manual', 'rule')),
+                    scope TEXT CHECK(scope IN ('user', 'project') OR scope IS NULL),
+                    rule_id INTEGER REFERENCES permission_rules(id) ON DELETE SET NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_permission_history_created ON permission_history(id DESC);
+                PRAGMA user_version = 20;"
+            ).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))

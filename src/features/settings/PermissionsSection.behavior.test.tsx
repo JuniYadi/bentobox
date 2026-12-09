@@ -1,0 +1,130 @@
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act } from "react";
+import type { createRoot as CreateRoot } from "react-dom/client";
+import type { PermissionHistoryEntry, PermissionRule } from "./api";
+import type { PermissionsSection as SectionType } from "./PermissionsSection";
+import { ipc } from "./test-ipc";
+
+GlobalRegistrator.register();
+let Section: typeof SectionType;
+let createRoot: typeof CreateRoot;
+
+beforeAll(async () => {
+  ({ createRoot } = await import("react-dom/client"));
+  ({ PermissionsSection: Section } = await import("./PermissionsSection"));
+});
+afterEach(() => {
+  ipc.handler = async () => null;
+});
+afterAll(() => GlobalRegistrator.unregister());
+
+test("[ADR-0079.D4] PermissionsSection loads rules and history, adds/removes rules, and clears history", async () => {
+  let rules: PermissionRule[] = [
+    {
+      id: 1,
+      scope: "project",
+      project_id: 10,
+      project_name: "bentobox",
+      decision: "allow",
+      command_prefix: ["gh", "issue", "create"],
+      display_command: "gh issue create",
+      created_at: "2026-12-09T00:00:00Z",
+    },
+  ];
+  let history: PermissionHistoryEntry[] = [
+    {
+      id: 1,
+      session_id: 1,
+      project_id: 10,
+      project_name: "bentobox",
+      task_id: "t1",
+      harness: "codex",
+      command: "gh issue create --title test",
+      operation: "Run gh",
+      decision: "allow",
+      source: "rule",
+      scope: "project",
+      rule_id: 1,
+      created_at: "2026-12-09T00:00:00Z",
+    },
+  ];
+  const calls: Array<{ command: string; args: unknown }> = [];
+
+  ipc.handler = async (command, args) => {
+    calls.push({ command, args });
+    switch (command) {
+      case "permission_rules_list":
+        return rules;
+      case "permission_history_list":
+        return history;
+      case "project_list":
+        return [{ id: 10, name: "bentobox", root_path: "/tmp/bentobox", created_at: "2026-12-09" }];
+      case "permission_rule_add": {
+        const created: PermissionRule = {
+          id: 2,
+          scope: args?.scope === "project" ? "project" : "user",
+          project_id: typeof args?.projectId === "number" ? args.projectId : null,
+          project_name: null,
+          decision: args?.decision === "deny" ? "deny" : "allow",
+          command_prefix: ["git", "status"],
+          display_command: "git status",
+          created_at: "2026-12-09T00:01:00Z",
+        };
+        rules = [created, ...rules];
+        return created;
+      }
+      case "permission_rule_delete":
+        rules = rules.filter((r) => r.id !== Number(args?.id));
+        return null;
+      case "permission_history_clear":
+        history = [];
+        return null;
+      default:
+        return null;
+    }
+  };
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+
+  await act(async () => {
+    root.render(<Section />);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(container.textContent).toContain("gh issue create");
+  expect(container.textContent).toContain("gh issue create --title test");
+
+  const input = container.querySelector('input[aria-label="Command prefix"]') as HTMLInputElement;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, "git status");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  const form = container.querySelector("form")!;
+  await act(async () => {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(container.textContent).toContain("git status");
+
+  const removeBtn = container.querySelector('button[aria-label="Remove rule gh issue create"]') as HTMLButtonElement;
+  await act(async () => {
+    removeBtn.click();
+  });
+  expect(calls.some((c) => c.command === "permission_rule_delete")).toBe(true);
+
+  const clearBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Clear history")) as HTMLButtonElement;
+  await act(async () => {
+    clearBtn.click();
+  });
+  expect(calls.some((c) => c.command === "permission_history_clear")).toBe(true);
+  expect(container.textContent).toContain("No permission decisions recorded yet.");
+
+  act(() => root.unmount());
+  container.remove();
+});

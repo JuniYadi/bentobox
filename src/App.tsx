@@ -1047,7 +1047,7 @@ export default function App() {
       setError(failures.length ? failures.join("\n") : null);
     } finally { stoppingRef.current = false; setStoppingTaskId(null); setStopCandidate(null); }
   }
-  async function respondToPermission(taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always") {
+  async function respondToPermission(taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always" | "allow_always_project" | "allow_always_user") {
     if (!activeSession) return;
     const key = `${activeSession.id}:${taskId}:${requestId}`;
     if (permissionRequests.current.has(key)) return;

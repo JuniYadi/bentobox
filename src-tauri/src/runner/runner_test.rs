@@ -540,7 +540,7 @@ fn response_waiting_on_supersession_cannot_approve() {
     let mut pending = control.pending.lock().unwrap();
     pending.insert("request".into(), PendingPermission {
         allow: Some(PermissionOptionId::new("yes")), deny: None, allow_always: None,
-        tool_id: "tool".into(), content: Some(content), answer,
+        tool_id: "tool".into(), content: Some(content), meta: Default::default(), answer,
     });
     std::thread::scope(|scope| {
         let (started, ready) = std::sync::mpsc::channel();
@@ -1741,8 +1741,8 @@ fn stop_answers_all_pending_permissions_even_if_event_storage_fails() {
         let (second_tx, second_rx) = oneshot::channel();
         {
             let mut pending = control.pending.lock().unwrap();
-            pending.insert("first".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id: "first".into(), content: None, answer: first_tx });
-            pending.insert("second".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id: "second".into(), content: None, answer: second_tx });
+            pending.insert("first".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id: "first".into(), content: None, meta: Default::default(), answer: first_tx });
+            pending.insert("second".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id: "second".into(), content: None, meta: Default::default(), answer: second_tx });
         }
         runner.store.connection().unwrap().execute_batch("PRAGMA query_only = ON;").unwrap();
         assert!(runner.stop(session_id, "task").is_err());
@@ -1760,7 +1760,7 @@ fn unanswered_permission_does_not_leave_a_buffered_change() { // [ADR-0027.D3]
     let (tx, rx) = oneshot::channel();
     drop(rx);
     control.pending.lock().unwrap().insert("request".into(), PendingPermission {
-        allow: Some(PermissionOptionId::new("yes")), deny: None, allow_always: None, tool_id, content: None, answer: tx,
+        allow: Some(PermissionOptionId::new("yes")), deny: None, allow_always: None, tool_id, content: None, meta: Default::default(), answer: tx,
     });
     assert_eq!(runner.respond(session, "task", "request", "allow").unwrap_err(), "agent no longer awaits permission");
     let mut fields = ToolCallUpdateFields::default();
@@ -1777,7 +1777,7 @@ fn stop_clears_cancelled_permission_proposal() { // [ADR-0027.D3]
     control.events.lock().unwrap().proposed_diffs(&tool_id, &[ToolCallContent::Diff(Diff::new("file", "new\n"))]);
     let (tx, mut rx) = oneshot::channel();
     control.pending.lock().unwrap().insert("request".into(), PendingPermission {
-        allow: None, deny: None, allow_always: None, tool_id, content: None, answer: tx,
+        allow: None, deny: None, allow_always: None, tool_id, content: None, meta: Default::default(), answer: tx,
     });
     runner.stop(session, "task").unwrap();
     assert_eq!(rx.try_recv().unwrap(), RequestPermissionOutcome::Cancelled);
@@ -1797,8 +1797,8 @@ fn denying_one_overlapping_permission_keeps_the_other_proposal() { // [ADR-0027.
     let (second_tx, _second_rx) = oneshot::channel();
     {
         let mut pending = control.pending.lock().unwrap();
-        pending.insert("first".into(), PendingPermission { allow: None, deny: Some(PermissionOptionId::new("no")), allow_always: None, tool_id: tool_id.clone(), content: None, answer: first_tx });
-        pending.insert("second".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id, content: None, answer: second_tx });
+        pending.insert("first".into(), PendingPermission { allow: None, deny: Some(PermissionOptionId::new("no")), allow_always: None, tool_id: tool_id.clone(), content: None, meta: Default::default(), answer: first_tx });
+        pending.insert("second".into(), PendingPermission { allow: None, deny: None, allow_always: None, tool_id, content: None, meta: Default::default(), answer: second_tx });
     }
     runner.respond(session, "task", "first", "deny").unwrap();
     assert!(first_rx.try_recv().is_ok());

@@ -11,11 +11,12 @@ import { WorktreesSection } from "./WorktreesSection";
 import { KeybindingsSection } from "./KeybindingsSection";
 import { GitHubPreferences } from "./GitHubPreferences";
 import { RoutingSection } from "./RoutingSection";
+import { PermissionsSection } from "./PermissionsSection";
 import { CustomHarnesses } from "./CustomHarnesses";
 
 /** @adr ADR-0030.D1 */
 /** @adr ADR-0016.D5 */
-export const settingsSections = ["General", "Harnesses", "Teams", "Routing", "Updates", "GitHub", "Worktrees", "Keybindings"] as const;
+export const settingsSections = ["General", "Harnesses", "Teams", "Routing", "Permissions", "Updates", "GitHub", "Worktrees", "Keybindings"] as const;
 
 type Section = (typeof settingsSections)[number];
 
@@ -24,6 +25,7 @@ const SECTION_DESCRIPTIONS: Record<Section, string> = {
   Harnesses: "Agent CLIs BentoBox can start. Detection runs on the login-shell PATH; set a path when a binary lives elsewhere.",
   Teams: "Configure roles and ordered model fallbacks for your agents.",
   Routing: "Set routing and approval preferences for your agents.",
+  Permissions: "Manage saved command permission rules and review approval/denial history.",
   Updates: "Manage application updates.",
   GitHub: "Connect your workflow using the GitHub CLI.",
   Worktrees: "Control isolated working directories and cleanup.",
@@ -139,6 +141,7 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
             {section === "Worktrees" && <WorktreesSection />}
             {section === "Keybindings" && <KeybindingsSection />}
             {section === "Routing" && <RoutingSection />}
+            {section === "Permissions" && <PermissionsSection />}
             {section === "Updates" && <UpdatesSection />}
             {section === "GitHub" && <section><h2 className="mb-2 font-medium">Connection</h2><p className="mb-4 text-sm text-muted-foreground">BentoBox uses your existing GitHub CLI authentication.</p><Card className="shadow-none"><CardContent>{githubError ? <p role="alert">GitHub status unavailable: {githubError}</p> : github === null ? "Checking GitHub CLI…" : <><p>{github.installed ? "GitHub CLI detected" : "GitHub CLI unavailable"}</p><p className="text-sm text-muted-foreground">{github.message}</p>{!github.installed && <p className="text-sm text-muted-foreground">Install the GitHub CLI to use GitHub features.</p>}{github.installed && !github.authenticated && <p className="text-sm text-muted-foreground">Run <code>gh auth login</code> to sign in.</p>}{github.authenticated && (github.accounts?.length ?? 0) > 0 && <div className="mt-3 grid gap-1"><p className="text-sm font-medium">Accounts</p>{github.accounts?.map((account) => <div key={account} className="flex items-center justify-between gap-2 text-sm"><span>{account}{account === github.username ? " (active in gh)" : ""}{account === defaultAccount ? " · default" : ""}</span>{account !== defaultAccount && <Button type="button" size="sm" variant="outline" aria-label={`Set ${account} as default`} onClick={() => void settingsSet("github.default_account", account).then(() => setDefaultAccount(account)).catch((cause) => setGithubError(String(cause)))}>Set as default</Button>}</div>)}{defaultAccount && !github.accounts?.includes(defaultAccount) && <p role="alert" className="text-sm text-destructive">Default account {defaultAccount} is no longer logged in to gh; the gh active account is used instead.</p>}<p className="text-xs text-muted-foreground">Projects without their own account use the default. Choose a project's account in its settings.</p></div>}</>}</CardContent></Card></section>}
             {section === "GitHub" && <GitHubPreferences available={github?.installed === true && !githubError} statusLoading={github === null && !githubError} onRecheck={async () => { setGithub(null); setGithubError(null); try { setGithub(await checkStatus()); } catch (cause) { setGithubError(cause instanceof Error ? cause.message : String(cause)); } }} />}

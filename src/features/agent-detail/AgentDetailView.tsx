@@ -84,7 +84,7 @@ export function AgentDetailView({
   const canSteer = task.status === "running" || task.status === "review";
   const canStop = canSteer || task.status === "queued";
 
-  async function handleRespondPermission(requestId: string, decision: "allow" | "deny" | "allow_always") {
+  async function handleRespondPermission(requestId: string, decision: "allow" | "deny" | "allow_always" | "allow_always_project" | "allow_always_user") {
     if (pendingPermissions.current.has(requestId)) return;
     pendingPermissions.current.add(requestId);
     setActionError(null);
@@ -485,7 +485,23 @@ export function AgentDetailView({
                       >
                         Allow
                       </Button>
-                      {pending && payload.allow_always === true && <Button type="button" size="sm" disabled={permissionBusy} onClick={() => void handleRespondPermission(requestId, "allow_always")}>Always allow</Button>}
+                      {(() => {
+                        const commandPrefix = Array.isArray(payload.command_prefix) ? payload.command_prefix.filter((t): t is string => typeof t === "string" && t.length > 0) : [];
+                        const hasPrefix = commandPrefix.length > 0;
+                        const prefixLabel = commandPrefix.join(" ");
+                        if (pending && hasPrefix && canAllow) {
+                          return (
+                            <>
+                              {payload.has_project === true && <Button type="button" size="sm" variant="outline" disabled={permissionBusy} title={`Always allow "${prefixLabel}" for this project`} onClick={() => void handleRespondPermission(requestId, "allow_always_project")}>Always allow (Project)</Button>}
+                              <Button type="button" size="sm" variant="outline" disabled={permissionBusy} title={`Always allow "${prefixLabel}" across all projects`} onClick={() => void handleRespondPermission(requestId, "allow_always_user")}>Always allow (User)</Button>
+                            </>
+                          );
+                        }
+                        if (pending && payload.allow_always === true) {
+                          return <Button type="button" size="sm" disabled={permissionBusy} onClick={() => void handleRespondPermission(requestId, "allow_always")}>Always allow</Button>;
+                        }
+                        return null;
+                      })()}
                     </div>
                   </div>
                   {payload.proposed_diffs_truncated === true && <p className="text-muted-foreground">Preview incomplete: some proposed changes were omitted due to size limits.</p>}

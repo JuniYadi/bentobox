@@ -47,8 +47,12 @@ export function runnerStop(sessionId: number, taskId: string): Promise<void> {
   return request;
 }
 
+/** @adr ADR-0079.D3 */
+export type PermissionDecision = "allow" | "deny" | "allow_always" | "allow_always_project" | "allow_always_user";
+
 /** @adr ADR-0018.D3 */
-export function runnerRespondPermission(sessionId: number, taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always"): Promise<void> {
+/** @adr ADR-0079.D3 */
+export function runnerRespondPermission(sessionId: number, taskId: string, requestId: string, decision: PermissionDecision): Promise<void> {
   return invoke("runner_respond_permission", { sessionId, taskId, requestId, decision });
 }
 

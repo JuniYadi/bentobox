@@ -92,7 +92,7 @@ export interface ChatProps {
   /** Project root used for the branch chip and `@` file suggestions. @adr ADR-0067.D3 */
   projectPath?: string;
   projectId?: number;
-  onPermission?: (taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always") => void;
+  onPermission?: (taskId: string, requestId: string, decision: "allow" | "deny" | "allow_always" | "allow_always_project" | "allow_always_user") => void;
   permissionsInFlight?: ReadonlySet<string>;
   onMode?: (taskId: string, modeId: string) => void;
   stoppingTaskId?: string | null;
@@ -846,6 +846,9 @@ export function Chat({
         const targetText = typeof payload.target === "string" ? escapePathControls(payload.target) : null;
         const descriptionText = [operationText, targetText].filter((v): v is string => v !== null).join(" ") || "Operation requested";
         const diffMessage = hasDiff ? null : permissionDiffUnavailableMessage(payload, diffs);
+        const commandPrefix = Array.isArray(payload.command_prefix) ? payload.command_prefix.filter((t): t is string => typeof t === "string" && t.length > 0) : [];
+        const hasCommandPrefix = commandPrefix.length > 0;
+        const prefixLabel = commandPrefix.join(" ");
         return (
           <Confirmation key={event.id} aria-label="Pending permission" data-feature="CHAT2-6">
             <ConfirmationHeader>
@@ -878,7 +881,17 @@ export function Chat({
               <Button type="button" size="sm" className="h-7 px-3 text-xs bg-primary text-primary-foreground hover:bg-primary/90" disabled={locked || payload.can_allow === false} onClick={() => onPermission?.(itemTask.id, requestId, "allow")}>
                 Allow
               </Button>
-              {payload.allow_always === true && (
+              {hasCommandPrefix && payload.can_allow !== false && payload.has_project === true && (
+                <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={locked} title={`Always allow "${prefixLabel}" for this project`} onClick={() => onPermission?.(itemTask.id, requestId, "allow_always_project")}>
+                  Always allow (Project)
+                </Button>
+              )}
+              {hasCommandPrefix && payload.can_allow !== false && (
+                <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={locked} title={`Always allow "${prefixLabel}" across all projects`} onClick={() => onPermission?.(itemTask.id, requestId, "allow_always_user")}>
+                  Always allow (User)
+                </Button>
+              )}
+              {!hasCommandPrefix && payload.allow_always === true && (
                 <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={locked} onClick={() => onPermission?.(itemTask.id, requestId, "allow_always")}>
                   Always allow
                 </Button>

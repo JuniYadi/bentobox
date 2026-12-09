@@ -40,3 +40,57 @@ export function projectSettingsGet(projectId: number): Promise<ProjectSettings |
 export function projectSettingsSet(projectId: number, settings: ProjectSettings): Promise<void> {
   return invoke("project_settings_set", { projectId, settings });
 }
+
+/** @adr ADR-0079.D4 */
+export interface PermissionRule {
+  id: number;
+  scope: "user" | "project";
+  project_id: number | null;
+  project_name: string | null;
+  decision: "allow" | "deny";
+  command_prefix: string[];
+  display_command: string;
+  created_at: string;
+}
+
+/** @adr ADR-0079.D4 */
+export interface PermissionHistoryEntry {
+  id: number;
+  session_id: number | null;
+  project_id: number | null;
+  project_name: string | null;
+  task_id: string;
+  harness: string;
+  command: string | null;
+  operation: string;
+  decision: "allow" | "deny" | "allow_always" | "cancelled";
+  source: "manual" | "rule";
+  scope: "user" | "project" | null;
+  rule_id: number | null;
+  created_at: string;
+}
+
+/** @adr ADR-0079.D4 */
+export function permissionRulesList(): Promise<PermissionRule[]> {
+  return invoke("permission_rules_list");
+}
+
+/** @adr ADR-0079.D4 */
+export function permissionRuleAdd(scope: "user" | "project", projectId: number | null, decision: "allow" | "deny", command: string): Promise<PermissionRule> {
+  return invoke("permission_rule_add", { scope, projectId, decision, command });
+}
+
+/** @adr ADR-0079.D4 */
+export function permissionRuleDelete(id: number): Promise<void> {
+  return invoke("permission_rule_delete", { id });
+}
+
+/** @adr ADR-0079.D4 */
+export function permissionHistoryList(limit = 100): Promise<PermissionHistoryEntry[]> {
+  return invoke("permission_history_list", { limit });
+}
+
+/** @adr ADR-0079.D4 */
+export function permissionHistoryClear(): Promise<void> {
+  return invoke("permission_history_clear");
+}

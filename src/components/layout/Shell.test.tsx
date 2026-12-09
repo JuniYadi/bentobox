@@ -144,7 +144,7 @@ describe("[ADR-0016.D3] plan in the shell", () => {
       { id: 2, session_id: 1, task_id: null, kind: "session_modes", payload: { plan_task_id: "t1", available: [{ id: "auto", name: "Automatic" }, { id: "default", name: "Default" }], current: "auto" }, created_at: "2026-11-28" },
     ];
     const onMode = mock((_taskId: string, _modeId: string) => {});
-    const onPermission = mock((_taskId: string, _requestId: string, _decision: "allow" | "deny" | "allow_always") => {});
+    const onPermission = mock((_taskId: string, _requestId: string, _decision: "allow" | "deny" | "allow_always" | "allow_always_project" | "allow_always_user") => {});
     await renderChat(<Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} onMode={onMode} onPermission={onPermission} />);
     await React.act(async () => { button("Mode: Automatic").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     const defaultModeItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === "Default");
@@ -335,7 +335,7 @@ test("[ADR-0018.D4] keeps agent replies on opposite sides of a user message sepa
 test("[ADR-0018.D2] running and review chats offer Stop, Send and pending permission controls", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const onStop = mock((_taskId: string) => {});
-  const onPermission = mock((_taskId: string, _requestId: string, _decision: "allow" | "deny" | "allow_always") => {});
+  const onPermission = mock((_taskId: string, _requestId: string, _decision: "allow" | "deny" | "allow_always" | "allow_always_project" | "allow_always_user") => {});
   const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r1" }, created_at: "2026-11-28" }];
   for (const status of ["running", "review", "completed"] as const) {
     const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status };
