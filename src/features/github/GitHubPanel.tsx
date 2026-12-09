@@ -109,16 +109,26 @@ function formatRelativeTime(dateStr?: string): string {
 }
 
 /** @adr ADR-0068.D5 */
-function GitHubRefreshHeader({ updatedAt, refreshing, onRefresh }: { updatedAt: number | null; refreshing: boolean; onRefresh: () => void }) {
+function GitHubRefreshHeader({ projectPath, updatedAt, refreshing, onRefresh }: { projectPath?: string; updatedAt: number | null; refreshing: boolean; onRefresh: () => void }) {
   const [, tick] = useState(0);
+  const [repoName, setRepoName] = useState<string | null>(null);
   useEffect(() => { const timer = window.setInterval(() => tick((n) => n + 1), 60_000); return () => window.clearInterval(timer); }, []);
+  useEffect(() => {
+    if (!projectPath) { setRepoName(null); return; }
+    let active = true;
+    void getGitHubRepoName(projectPath).then((name) => { if (active) setRepoName(name || null); }).catch(() => { if (active) setRepoName(null); });
+    return () => { active = false; };
+  }, [projectPath]);
   const minutes = updatedAt === null ? null : Math.max(0, Math.floor((Date.now() - updatedAt) / 60_000));
   const age = minutes === null ? "" : minutes === 0 ? "Updated just now" : minutes === 1 ? "Updated 1 min ago" : `Updated ${minutes} min ago`;
-  return <div className="flex h-9 shrink-0 items-center justify-end gap-2 border-b px-2 text-xs text-muted-foreground">
-    <span>{age}</span>
-    <button type="button" aria-label="Refresh GitHub" title="Refresh GitHub" disabled={refreshing} aria-busy={refreshing} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" onClick={onRefresh}>
-      <RefreshCw className={`size-3.5${refreshing ? " animate-spin" : ""}`} />
-    </button>
+  return <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2 text-xs text-muted-foreground">
+    {repoName ? <span className="min-w-0 truncate font-medium text-foreground/80" title={repoName}>{repoName}</span> : <span />}
+    <div className="flex shrink-0 items-center gap-2">
+      <span>{age}</span>
+      <button type="button" aria-label="Refresh GitHub" title="Refresh GitHub" disabled={refreshing} aria-busy={refreshing} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" onClick={onRefresh}>
+        <RefreshCw className={`size-3.5${refreshing ? " animate-spin" : ""}`} />
+      </button>
+    </div>
   </div>;
 }
 
@@ -356,7 +366,7 @@ export function GitHubListTab({ projectPath, activeItemId, active, onOpenItem, c
 
   return (
     <section onKeyDown={handleKeyDown} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-          <GitHubRefreshHeader updatedAt={updatedAt} refreshing={refreshing} onRefresh={handleRetry} />
+          <GitHubRefreshHeader projectPath={projectPath} updatedAt={updatedAt} refreshing={refreshing} onRefresh={handleRetry} />
           <div className="grid gap-2 p-3">
             <form onSubmit={handleSearchSubmit}>
               <label className="flex h-8 items-center gap-2 rounded-md border bg-background px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
@@ -513,8 +523,8 @@ export function GitHubListTab({ projectPath, activeItemId, active, onOpenItem, c
                           }`}
                           title={item.state}
                         />
+                        <span className="shrink-0 tabular-nums text-muted-foreground">#{item.number}</span>
                         <span className="min-w-0 flex-1 truncate text-xs text-foreground">{item.title}</span>
-                        <span className="text-muted-foreground">#{item.number}</span>
                         {item.author && (
                           <span className="text-muted-foreground">
                             {getAuthorLogin(item.author)} · {formatRelativeTime(item.createdAt)}
@@ -841,7 +851,7 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
 
   return (
     <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <GitHubRefreshHeader updatedAt={updatedAt} refreshing={refreshing} onRefresh={() => void loadDetail(true)} />
+      <GitHubRefreshHeader projectPath={projectPath} updatedAt={updatedAt} refreshing={refreshing} onRefresh={() => void loadDetail(true)} />
       {refreshError && <p className="px-4 pt-2 text-xs text-muted-foreground">Couldn't refresh</p>}
       {error && <div role="alert" className="mx-4 mt-3 shrink-0 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive">{error}</div>}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 text-xs">

@@ -91,6 +91,12 @@ describe("GitHub panel behavior", () => {
     await act(async () => { jest.advanceTimersByTime(180_000); });
     expect(container.textContent).toContain("Updated 3 min ago");
   });
+  test("[ADR-0068.D5] refresh header shows repo name on the left with full tooltip", async () => {
+    await render();
+    const repoLabel = container.querySelector<HTMLElement>('[title="a/b"]');
+    expect(repoLabel?.textContent).toBe("a/b");
+    expect(repoLabel?.className).toContain("truncate");
+  });
   test("[ADR-0068.D5] Command-R forces item refresh while the tab strip is focused", async () => {
     let count = 0;
     detailRequest = async () => { count++; return detail; };
