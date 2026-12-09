@@ -70,6 +70,57 @@
   --color-merged: #8839ef;
 }
 
+:root[data-theme="rose-pine-dawn"] {
+  --color-bg: #faf4ed;
+  --color-surface: #fffaf3;
+  --color-surface-elevated: #f2e9e1;
+  --color-border: #dfdad9;
+  --color-input: #cecacd;
+  --color-ring: #d7827e;
+  --color-fg: #575279;
+  --color-fg-muted: #797593;
+  --color-accent: #d7827e;
+  --color-accent-fg: #faf4ed;
+  --color-success: #286983;
+  --color-warning: #ea9d34;
+  --color-danger: #b4637a;
+  --color-merged: #907aa9;
+}
+
+:root[data-theme="tokyo-day"] {
+  --color-bg: #e1e2e7;
+  --color-surface: #d5d6db;
+  --color-surface-elevated: #c8cad4;
+  --color-border: #b4b6c4;
+  --color-input: #9699a8;
+  --color-ring: #2e7de9;
+  --color-fg: #3760bf;
+  --color-fg-muted: #6172b0;
+  --color-accent: #2e7de9;
+  --color-accent-fg: #e1e2e7;
+  --color-success: #587539;
+  --color-warning: #8c6c3e;
+  --color-danger: #f52a65;
+  --color-merged: #9854f1;
+}
+
+:root[data-theme="gruvbox-light"] {
+  --color-bg: #fbf1c7;
+  --color-surface: #f2e5bc;
+  --color-surface-elevated: #ebdbb2;
+  --color-border: #d5c4a1;
+  --color-input: #bdae93;
+  --color-ring: #b57614;
+  --color-fg: #3c3836;
+  --color-fg-muted: #665c54;
+  --color-accent: #b57614;
+  --color-accent-fg: #fbf1c7;
+  --color-success: #79740e;
+  --color-warning: #b57614;
+  --color-danger: #9d0006;
+  --color-merged: #8f3f71;
+}
+
 :root[data-theme="nord"] {
   --color-bg: #2e3440;
   --color-surface: #272c36;

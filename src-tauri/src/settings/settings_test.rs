@@ -63,7 +63,7 @@ fn layout_settings_roundtrip() {
 #[test]
 fn general_theme_accepts_curated_presets() {
     let store = Store::open(":memory:").unwrap();
-    for theme in ["system", "dark", "light", "tokyo-night", "catppuccin-mocha", "catppuccin-latte", "nord", "rose-pine", "gruvbox"] {
+    for theme in ["system", "dark", "light", "tokyo-night", "catppuccin-mocha", "catppuccin-latte", "rose-pine-dawn", "tokyo-day", "gruvbox-light", "nord", "rose-pine", "gruvbox"] {
         store.setting_set_with(REGISTRY, "general.theme", &json!(theme)).unwrap();
         assert_eq!(store.setting_get_with(REGISTRY, "general.theme").unwrap(), Some(json!(theme)));
     }

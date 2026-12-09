@@ -88,14 +88,60 @@ export function GeneralSection() {
     {loadError && <p role="alert">Could not load preferences: {loadError}</p>}
     {!loaded && !loading && <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry loading preferences</Button>}
     <fieldset disabled={loading || !loaded} className="space-y-6">
-    <label className="flex items-center justify-between gap-4">Theme
-      <select aria-label="Theme" disabled={loading} value={theme} onChange={(event) => void saveTheme(event.target.value)} className="rounded border bg-background px-2 py-1">
-        <option value="system">System</option>
-        {THEME_OPTIONS.map((option) => (
-          <option key={option.id} value={option.id}>{option.label}</option>
-        ))}
-      </select>
-    </label>
+    <div className="space-y-3" role="group" aria-label="Theme">
+      <div className="flex items-center justify-between gap-4">
+        <span>Theme</span>
+        <button
+          type="button"
+          disabled={loading}
+          aria-pressed={theme === "system"}
+          data-theme-option="system"
+          onClick={() => void saveTheme("system")}
+          className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${theme === "system" ? "border-ring bg-muted text-foreground" : "bg-background text-muted-foreground hover:text-foreground"}`}
+        >
+          <span className="inline-flex items-center">
+            <span className="h-2.5 w-2.5 rounded-full border border-border bg-[#ffffff]" />
+            <span className="-ml-1 h-2.5 w-2.5 rounded-full border border-border bg-[#09090b]" />
+          </span>
+          System
+        </button>
+      </div>
+      {(["light", "dark"] as const).map((scheme) => (
+        <div key={scheme} className="space-y-1.5">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{scheme}</div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {THEME_OPTIONS.filter((option) => option.scheme === scheme).map((option) => {
+              const active = theme === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  disabled={loading}
+                  aria-pressed={active}
+                  data-theme-option={option.id}
+                  onClick={() => void saveTheme(option.id)}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${active ? "border-ring bg-muted text-foreground ring-1 ring-ring" : "bg-card text-foreground hover:bg-muted/50"}`}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-medium leading-tight">{option.label}</div>
+                    <div className="mt-0.5 text-[11px] capitalize leading-tight text-muted-foreground">{option.scheme}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center" aria-hidden="true">
+                    {option.swatches.map((color, idx) => (
+                      <span
+                        key={idx}
+                        className={`h-3 w-3 rounded-full border border-black/20 dark:border-white/20 ${idx > 0 ? "-ml-1" : ""}`}
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
     <label className="flex items-center justify-between gap-4">Font size <select disabled={loading} value={fontSize} onChange={(event) => void saveFontSize(event.target.value)} className="rounded border bg-background px-2 py-1"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
     <label className="block"><input type="checkbox" checked={launchAtLogin} disabled={loading || !autostartAvailable} onChange={(event) => void saveAutostart(event.target.checked)} /> Launch at login</label>
     <div><p>Default project folder</p><div className="flex gap-2"><Input aria-label="Default project folder" value={projectFolder} readOnly /><Button disabled={loading} variant="outline" onClick={() => void browseProjectFolder()}>Browse</Button></div></div>
