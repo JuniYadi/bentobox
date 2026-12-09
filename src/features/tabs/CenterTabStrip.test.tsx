@@ -93,3 +93,20 @@ test("[ADR-0076.D1] right-clicking a tab opens a context menu with close options
   await act(async () => items[1]!.click());
   expect(closedOthers).toEqual(["session:1"]);
 });
+
+test("[ADR-0076.D1] center tabs can be reordered via drag-and-drop and accept file drops from the right panel", async () => {
+  const { startTabDrag } = await import("./useTabStripScroll");
+  const moved: Array<[number, number]> = [];
+  const droppedFromRight: Array<{ tabId: string; path: string; toIndex?: number }> = [];
+  const tabs = { tabs: [sessionTab(1), sessionTab(2)], activeId: "session:1" };
+  await act(async () => root.render(<CenterTabStrip state={tabs} info={(tab) => ({ title: tab.id })} dirty={new Set()} onSelect={() => {}} onClose={() => {}} onMove={(from, to) => moved.push([from, to])} onDropFromRight={(payload, toIndex) => droppedFromRight.push({ ...payload, toIndex })} shortcutsEnabled={false} />));
+
+  const tabEls = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].map((el) => el.parentElement!);
+  await act(async () => { tabEls[0]!.dispatchEvent(new Event("dragstart", { bubbles: true })); });
+  await act(async () => { tabEls[1]!.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true })); });
+  expect(moved).toEqual([[0, 1]]);
+
+  startTabDrag({ dataTransfer: undefined } as unknown as React.DragEvent, { source: "right", index: 0, tabId: "file:src/a.ts", type: "file", path: "src/a.ts" });
+  await act(async () => { tabEls[0]!.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true })); });
+  expect(droppedFromRight).toEqual([{ tabId: "file:src/a.ts", path: "src/a.ts", toIndex: 0 }]);
+});

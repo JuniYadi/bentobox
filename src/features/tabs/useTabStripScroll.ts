@@ -68,3 +68,39 @@ export function useDismissMenu(open: boolean, setOpen: (open: boolean) => void, 
     };
   }, [open, setOpen, containerRef]);
 }
+
+const TAB_DRAG_MIME = "application/x-bentobox-tab";
+
+export interface TabDragPayload {
+  source: "center" | "right";
+  index: number;
+  tabId: string;
+  type: string;
+  root?: string;
+  path?: string;
+}
+
+let activeTabDrag: TabDragPayload | null = null;
+
+/** Starts a tab drag and writes payload to both dataTransfer and in-memory fallback. @adr ADR-0076.D1 */
+export function startTabDrag(event: React.DragEvent, payload: TabDragPayload): void {
+  activeTabDrag = payload;
+  try {
+    event.dataTransfer?.setData(TAB_DRAG_MIME, JSON.stringify(payload));
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  } catch { /* dataTransfer may be read-only in synthetic test events */ }
+}
+
+/** Reads the active tab drag payload from dataTransfer or in-memory fallback. @adr ADR-0076.D1 */
+export function readTabDrag(event: React.DragEvent): TabDragPayload | null {
+  try {
+    const raw = event.dataTransfer?.getData(TAB_DRAG_MIME);
+    if (raw) return JSON.parse(raw) as TabDragPayload;
+  } catch { /* ignore invalid JSON */ }
+  return activeTabDrag;
+}
+
+/** Clears the in-memory drag payload on drag end or drop. @adr ADR-0076.D1 */
+export function clearTabDrag(): void {
+  activeTabDrag = null;
+}

@@ -3,7 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, File, MessageSquare, Plus, X } 
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../../components/ui/context-menu";
 import type { SessionGlyph } from "../project/api";
 import type { CenterTab, CenterTabsState } from "./tabs";
-import { useDismissMenu, useTabStripScroll } from "./useTabStripScroll";
+import { clearTabDrag, readTabDrag, startTabDrag, useDismissMenu, useTabStripScroll } from "./useTabStripScroll";
 
 export interface CenterTabInfo { title: string; glyph?: SessionGlyph }
 
@@ -20,7 +20,7 @@ const glyphColor: Partial<Record<SessionGlyph, string>> = { running: "bg-success
  * @adr ADR-0076.D6
  * @adr ADR-0076.D8
  */
-export function CenterTabStrip({ state, info, dirty, onSelect, onClose, onCloseOthers, onCloseRight, onCloseAll, projects = [], creatingSession = false, onNewSession, draft = null, shortcutsEnabled = true }: {
+export function CenterTabStrip({ state, info, dirty, onSelect, onClose, onCloseOthers, onCloseRight, onCloseAll, onMove, onDropFromRight, projects = [], creatingSession = false, onNewSession, draft = null, shortcutsEnabled = true }: {
   state: CenterTabsState;
   info: (tab: CenterTab) => CenterTabInfo;
   dirty: ReadonlySet<string>;
@@ -29,6 +29,8 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, onCloseO
   onCloseOthers?: (tab: CenterTab) => void;
   onCloseRight?: (tab: CenterTab) => void;
   onCloseAll?: () => void;
+  onMove?: (from: number, to: number) => void;
+  onDropFromRight?: (payload: { tabId: string; path: string }, toIndex?: number) => void;
   /** Projects a new session can start in; the + button is shown when there is at least one. @adr ADR-0076.D6 */
   projects?: ReadonlyArray<{ id: number; name: string }>;
   creatingSession?: boolean;
@@ -39,6 +41,7 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, onCloseO
 }) {
   const [overflow, setOverflow] = React.useState(false);
   const [projectMenu, setProjectMenu] = React.useState(false);
+  const [drop, setDrop] = React.useState<number | null>(null);
   const projectMenuRef = React.useRef<HTMLDivElement>(null);
   const overflowMenuRef = React.useRef<HTMLDivElement>(null);
   useDismissMenu(projectMenu, setProjectMenu, projectMenuRef);
@@ -77,7 +80,7 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, onCloseO
   if (state.tabs.length === 0 && !canCreate && !draft) return null;
   return <div data-region="center-tabs" className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
     {canScrollLeft && <button type="button" aria-label="Scroll tabs left" className="grid size-6 shrink-0 place-items-center rounded hover:bg-accent" onClick={() => scrollBy(-160)}><ChevronLeft className="size-3.5" /></button>}
-    <div ref={listRef} role="tablist" aria-label="Open tabs" onScroll={onScroll} onWheel={onWheel} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={listRef} role="tablist" aria-label="Open tabs" onScroll={onScroll} onWheel={onWheel} onDragOver={(event) => { const payload = readTabDrag(event); if (payload?.source === "right" && payload.type === "file" && onDropFromRight) event.preventDefault(); }} onDrop={(event) => { const payload = readTabDrag(event); if (payload?.source === "right" && payload.type === "file" && payload.path) { event.preventDefault(); setDrop(null); clearTabDrag(); onDropFromRight?.({ tabId: payload.tabId, path: payload.path }); } }} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {state.tabs.map((tab, index) => {
         const { title, glyph } = info(tab);
         const active = state.activeId === tab.id;
@@ -86,9 +89,9 @@ export function CenterTabStrip({ state, info, dirty, onSelect, onClose, onCloseO
         const tone = unsaved ? (active ? "border-warning bg-warning/25 text-foreground" : "border-warning/60 bg-warning/15 text-foreground") : active ? "border-border bg-accent text-accent-foreground" : "border-transparent text-muted-foreground hover:bg-accent/50";
         return <ContextMenu key={tab.id}>
           <ContextMenuTrigger asChild>
-            <div ref={(node) => { if (node) refs.current.set(tab.id, node); else refs.current.delete(tab.id); }} data-unsaved={unsaved ? "true" : undefined} title={unsaved ? unsavedHint : undefined} className={`group flex h-7 max-w-36 shrink-0 items-center rounded-md border px-1 text-xs ${tone}`}>
+            <div ref={(node) => { if (node) refs.current.set(tab.id, node); else refs.current.delete(tab.id); }} draggable onDragStart={(event) => startTabDrag(event, tab.type === "file" ? { source: "center", index, tabId: tab.id, type: "file", root: tab.root, path: tab.path } : { source: "center", index, tabId: tab.id, type: "session" })} onDragOver={(event) => { const payload = readTabDrag(event); if (!payload) return; if (payload.source === "center" || (payload.source === "right" && payload.type === "file" && onDropFromRight)) { event.preventDefault(); setDrop(index); } }} onDragLeave={() => setDrop(null)} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const payload = readTabDrag(event); setDrop(null); clearTabDrag(); if (!payload) return; if (payload.source === "center") onMove?.(payload.index, index); else if (payload.source === "right" && payload.type === "file" && payload.path) onDropFromRight?.({ tabId: payload.tabId, path: payload.path }, index); }} onDragEnd={() => { clearTabDrag(); setDrop(null); }} data-unsaved={unsaved ? "true" : undefined} title={unsaved ? unsavedHint : undefined} className={`group flex h-7 max-w-36 shrink-0 items-center rounded-md border px-1 text-xs ${drop === index ? "border-primary" : tone}`}>
               {tab.type === "file" ? <File aria-hidden="true" className="size-3 shrink-0" /> : <MessageSquare aria-hidden="true" className="size-3 shrink-0" />}
-              <button type="button" role="tab" aria-selected={active} title={unsaved ? unsavedHint : tab.type === "file" ? tab.path : title} className="min-w-0 flex-1 truncate px-1 text-left" onClick={() => onSelect(tab)} onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(tab); } }}>{title}</button>
+              <button type="button" role="tab" aria-selected={active} title={unsaved ? unsavedHint : tab.type === "file" ? tab.path : title} className="min-w-0 flex-1 truncate px-1 text-left" onClick={() => onSelect(tab)} onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(tab); } }} onKeyDown={(event) => { if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) { event.preventDefault(); onMove?.(index, Math.max(0, Math.min(state.tabs.length - 1, index + (event.key === "ArrowLeft" ? -1 : 1)))); } }}>{title}</button>
               {label && glyph && <span role="img" aria-label={label} title={label} className={`mr-0.5 size-1.5 shrink-0 rounded-full ${glyphColor[glyph]}`} />}
               {unsaved && <span className="sr-only">Unsaved changes</span>}
               <button type="button" aria-label={`Close ${title}`} className="shrink-0 rounded p-0.5 opacity-60 hover:opacity-100" onClick={() => onClose(tab)}><X className="size-3" /></button>

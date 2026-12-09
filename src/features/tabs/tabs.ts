@@ -13,6 +13,7 @@ export type CenterTabsAction =
   | { type: "close-others"; id: string }
   | { type: "close-right"; id: string }
   | { type: "close-all" }
+  | { type: "move"; from: number; to: number }
   | { type: "prune"; sessionIds: ReadonlySet<number> };
 
 /** @adr ADR-0076.D1 */
@@ -51,6 +52,13 @@ export function centerTabsReducer(state: CenterTabsState, action: CenterTabsActi
       return { tabs, activeId };
     }
     case "close-all": return state.tabs.length === 0 ? state : emptyCenterTabs;
+    case "move": {
+      if (action.from < 0 || action.to < 0 || action.from >= state.tabs.length || action.to >= state.tabs.length || action.from === action.to) return state;
+      const tabs = [...state.tabs];
+      const [tab] = tabs.splice(action.from, 1);
+      tabs.splice(action.to, 0, tab);
+      return { ...state, tabs };
+    }
     case "prune": {
       const tabs = state.tabs.filter((tab) => tab.type !== "session" || action.sessionIds.has(tab.sessionId));
       if (tabs.length === state.tabs.length) return state;
