@@ -58,6 +58,32 @@ pub(crate) struct EventWriter {
 const TARGET_LIMIT: usize = 2048;
 const RAW_INPUT_TARGET_KEYS: [&str; 7] = ["command", "file_path", "path", "pattern", "url", "query", "description"];
 
+const RAW_OUTPUT_TEXT_KEYS: [&str; 6] = ["output", "text", "content", "message", "aggregated_output", "formatted_output"];
+
+/// Extracts human-readable output from an ACP `rawOutput` payload (a string, a `{output|text|stdout|stderr}` wrapper, or a fallback JSON value).
+fn extract_raw_output(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        Value::Object(map) => {
+            if let Some(text) = RAW_OUTPUT_TEXT_KEYS.iter().find_map(|key| map.get(*key).and_then(Value::as_str)) {
+                return Some(text.to_owned());
+            }
+            let stdout = map.get("stdout").and_then(Value::as_str);
+            let stderr = map.get("stderr").and_then(Value::as_str);
+            if stdout.is_some() || stderr.is_some() {
+                let parts: Vec<&str> = [stdout, stderr].into_iter().flatten().filter(|s| !s.is_empty()).collect();
+                return Some(parts.join("\n"));
+            }
+            if map.values().all(Value::is_null) {
+                return None;
+            }
+            Some(value.to_string())
+        }
+        other => Some(other.to_string()),
+    }
+}
+
 /// What a tool call acts on: its first location, else the main field of its raw input (a Bash command, a file, a pattern), else a title that says more than the tool name.
 /// @adr ADR-0057.D1
 fn tool_target(fields: &Value) -> Option<String> {
@@ -299,10 +325,9 @@ impl EventWriter {
         if let Some(started) = fields.get("started_at_ms") { payload["started_at_ms"] = started.clone(); }
         if let Some(finished) = fields.get("finished_at_ms") { payload["finished_at_ms"] = finished.clone(); }
         if let Some(target) = tool_target(fields) { payload["target"] = json!(target); }
-        let output = fields.get("rawOutput").filter(|output| !output.is_null()).map(|output| match output {
-            Value::String(text) => text.clone(),
-            other => other.to_string(),
-        }).or_else(|| fields.get("content").and_then(Value::as_array).and_then(|items| items.iter().find_map(|item| item.get("content").and_then(|content| content.get("text")).and_then(Value::as_str).map(str::to_owned))));
+        let output = fields.get("rawOutput")
+            .and_then(extract_raw_output)
+            .or_else(|| fields.get("content").and_then(Value::as_array).and_then(|items| items.iter().find_map(|item| item.get("content").and_then(|content| content.get("text")).and_then(Value::as_str).map(str::to_owned))));
         if let Some(output) = output { payload["output"] = json!(output); }
         if let Some(parent) = fields.get("parent_tool_call_id").and_then(Value::as_str) {
             payload["parent_tool_call_id"] = json!(parent);

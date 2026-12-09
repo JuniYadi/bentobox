@@ -563,3 +563,44 @@ fn tool_events_carry_a_target_from_raw_input_title_or_location() { // [ADR-0057.
     assert!(long_target.as_str().unwrap().len() <= 2048);
     assert!(long_target.as_str().unwrap().starts_with("éé"));
 }
+
+#[test]
+fn tool_events_unwrap_structured_raw_output() { // [ADR-0057.D1]
+    use agent_client_protocol::v1::schema::{ContentBlock, TextContent, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task".into(), Arc::new(|_, _| {}));
+
+    let mut wrapped = ToolCall::new(ToolCallId::new("wrapped"), "run_command");
+    wrapped.status = ToolCallStatus::Completed;
+    wrapped.raw_output = Some(json!({"output": "Command exited with code 0.\n\nCommand output:\nOn branch main\r\n"}));
+    writer.update(SessionUpdate::ToolCall(wrapped)).unwrap();
+
+    let mut streams = ToolCall::new(ToolCallId::new("streams"), "Bash");
+    streams.status = ToolCallStatus::Completed;
+    streams.raw_output = Some(json!({"stdout": "out", "stderr": "err"}));
+    writer.update(SessionUpdate::ToolCall(streams)).unwrap();
+
+    let mut plain = ToolCall::new(ToolCallId::new("plain"), "Read");
+    plain.status = ToolCallStatus::Completed;
+    plain.raw_output = Some(json!("file contents"));
+    writer.update(SessionUpdate::ToolCall(plain)).unwrap();
+
+    let mut fallback = ToolCall::new(ToolCallId::new("fallback"), "Read");
+    fallback.status = ToolCallStatus::Completed;
+    fallback.raw_output = Some(json!({"output": null}));
+    fallback.content = vec![ToolCallContent::Content(agent_client_protocol::v1::schema::Content::new(ContentBlock::Text(TextContent::new("from content"))))];
+    writer.update(SessionUpdate::ToolCall(fallback)).unwrap();
+
+    let mut other = ToolCallUpdate::new(ToolCallId::new("other"), ToolCallUpdateFields::new().status(ToolCallStatus::Completed).raw_output(json!({"exit_code": 0})));
+    other.fields.title = Some("Custom".into());
+    writer.update(SessionUpdate::ToolCallUpdate(other)).unwrap();
+
+    let events = store.events(session_id, 0, 100).unwrap();
+    let output = |id: &str| events.iter().filter(|event| event.payload["tool_call_id"] == id).last().unwrap().payload.get("output").cloned();
+    assert_eq!(output("wrapped"), Some(json!("Command exited with code 0.\n\nCommand output:\nOn branch main\r\n")));
+    assert_eq!(output("streams"), Some(json!("out\nerr")));
+    assert_eq!(output("plain"), Some(json!("file contents")));
+    assert_eq!(output("fallback"), Some(json!("from content")));
+    assert_eq!(output("other"), Some(json!("{\"exit_code\":0}")));
+}
