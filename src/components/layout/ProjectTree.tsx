@@ -2,7 +2,7 @@ import { Check, ChevronDown, ChevronRight, Plus, TriangleAlert } from "lucide-re
 import { SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { sessionGlyph, type Project, type ProjectSession } from "../../features/project/api";
 import { Skeleton } from "../ui/skeleton";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ContextMenu } from "radix-ui";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
@@ -34,6 +34,7 @@ export interface ProjectTreeProps {
   onArchiveSession?: (id: number, archived: boolean) => void;
   onDeleteSession?: (item: ProjectSession) => void;
   onRemoveProject?: (project: Project) => void;
+  onReorderProjects?: (projectIds: number[]) => void;
 }
 
 /** @adr ADR-0052.D5 */
@@ -74,9 +75,22 @@ export function ProjectTree(props: ProjectTreeProps) {
   </SidebarGroup>;
 }
 
-function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, onToggleProject, onSelectSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject }: ProjectTreeProps) {
+function reorderProjectIds(ids: number[], fromId: number, toId: number): number[] | null {
+  const fromIndex = ids.indexOf(fromId);
+  const toIndex = ids.indexOf(toId);
+  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return null;
+  const next = [...ids];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, onToggleProject, onSelectSession, onRenameSession, onArchiveSession, onDeleteSession, onRemoveProject, onReorderProjects }: ProjectTreeProps) {
   const [showArchived, setShowArchived] = useState(false);
+  const [dropTargetId, setDropTargetId] = useState<number | null>(null);
+  const draggedId = useRef<number | null>(null);
   const search = filter.toLowerCase();
+  const canReorder = !search && Boolean(onReorderProjects);
   const matches = projects.filter((project) => (project.name + " " + (sessionsByProject[project.id] ?? []).map((session) => session.title).join(" ")).toLowerCase().includes(search));
   return <SidebarGroupContent>
       {loading && <div aria-busy="true" aria-label="Loading project tree" className="space-y-3 px-2 py-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="ml-4 h-4 w-4/5" /><Skeleton className="ml-4 h-4 w-3/5" /></div>}
@@ -86,7 +100,7 @@ function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = 
         const isOpen = expanded[project.id] ?? true;
         return <SidebarMenu key={project.id}>
           <SidebarMenuItem>
-            <ContextMenu.Root><ContextMenu.Trigger asChild><div className="flex items-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" onClick={() => onToggleProject(project.id, !isOpen)}><SidebarMenuButton data-project-id={project.id} className="min-w-0 flex-1" aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span>{project.name}</span>{project.branch && <span className="ml-auto truncate text-xs text-muted-foreground">{project.branch}</span>}{!isOpen && sessions.length > 0 && <span className="text-xs text-muted-foreground" aria-label={`${sessions.length} sessions`}>{sessions.length}</span>}</SidebarMenuButton>{!project.isGit && <SidebarStatusMark label={nonGitWarning} className="grid size-7 shrink-0 place-items-center"><TriangleAlert aria-hidden="true" className="size-4 text-warning" /></SidebarStatusMark>}</div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
+            <ContextMenu.Root><ContextMenu.Trigger asChild><div draggable={canReorder} onDragStart={(event) => { if (!canReorder) return; draggedId.current = project.id; event.dataTransfer?.setData?.("text/plain", String(project.id)); if (event.dataTransfer) event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (!canReorder || draggedId.current === null || draggedId.current === project.id) return; event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "move"; setDropTargetId(project.id); }} onDragLeave={() => { if (dropTargetId === project.id) setDropTargetId(null); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const fromId = draggedId.current; draggedId.current = null; setDropTargetId(null); if (!canReorder || fromId === null || fromId === project.id) return; const next = reorderProjectIds(projects.map((item) => item.id), fromId, project.id); if (next) onReorderProjects?.(next); }} onDragEnd={() => { draggedId.current = null; setDropTargetId(null); }} className={`flex items-center rounded-md border hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${dropTargetId === project.id ? "border-primary bg-sidebar-accent/50" : "border-transparent"}`} onClick={() => onToggleProject(project.id, !isOpen)}><SidebarMenuButton data-project-id={project.id} className="min-w-0 flex-1" aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span>{project.name}</span>{project.branch && <span className="ml-auto truncate text-xs text-muted-foreground">{project.branch}</span>}{!isOpen && sessions.length > 0 && <span className="text-xs text-muted-foreground" aria-label={`${sessions.length} sessions`}>{sessions.length}</span>}</SidebarMenuButton>{!project.isGit && <SidebarStatusMark label={nonGitWarning} className="grid size-7 shrink-0 place-items-center"><TriangleAlert aria-hidden="true" className="size-4 text-warning" /></SidebarStatusMark>}</div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
             {isOpen && <ul className="my-0.5 mb-1.5 ml-[17px] border-l border-border pl-2">
               {sessions.map((item) => <SidebarMenuItem key={item.id}><SessionRow item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onDelete={onDeleteSession} /></SidebarMenuItem>)}
             </ul>}

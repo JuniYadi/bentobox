@@ -54,3 +54,29 @@ test("[ADR-0027.D1] selecting a project session opens that session", async () =>
   await act(async () => root.unmount());
   container.remove();
 });
+
+test("dragging a project onto another project invokes onReorderProjects with the new order", async () => {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  const reordered: number[][] = [];
+  const projects = [
+    { id: 1, name: "Alpha", rootPath: "/alpha", isGit: true, createdAt: "" },
+    { id: 2, name: "Beta", rootPath: "/beta", isGit: true, createdAt: "" },
+    { id: 3, name: "Gamma", rootPath: "/gamma", isGit: true, createdAt: "" },
+  ];
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={projects} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onReorderProjects={(ids) => reordered.push(ids)} /></SidebarProvider>));
+  const row1 = container.querySelector('[data-project-id="1"]')!.parentElement!;
+  const row3 = container.querySelector('[data-project-id="3"]')!.parentElement!;
+  expect(row1.getAttribute("draggable")).toBe("true");
+  await act(async () => {
+    row1.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    row3.dispatchEvent(new Event("dragover", { bubbles: true, cancelable: true }));
+    row3.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+  });
+  expect(reordered).toEqual([[2, 3, 1]]);
+
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={projects} sessionsByProject={{}} activeSessionId={null} filter="alp" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onReorderProjects={(ids) => reordered.push(ids)} /></SidebarProvider>));
+  expect(container.querySelector('[data-project-id="1"]')!.parentElement!.getAttribute("draggable")).toBe("false");
+  await act(async () => root.unmount());
+  container.remove();
+});

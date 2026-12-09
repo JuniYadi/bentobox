@@ -80,7 +80,7 @@ impl Store {
     pub(crate) fn add_project(&self, name: &str, root_path: &str) -> Result<Project, String> {
         let project = {
             let conn = self.connection()?;
-            conn.execute("INSERT INTO projects (name, root_path) VALUES (?1, ?2) ON CONFLICT(root_path) DO NOTHING", params![name, root_path]).map_err(|e| e.to_string())?;
+            conn.execute("INSERT INTO projects (name, root_path, position) VALUES (?1, ?2, COALESCE((SELECT MAX(position) + 1 FROM projects), 0)) ON CONFLICT(root_path) DO NOTHING", params![name, root_path]).map_err(|e| e.to_string())?;
             conn.query_row("SELECT id, name, root_path, created_at FROM projects WHERE root_path = ?1", [root_path], project_row).map_err(|e| e.to_string())?
         };
         Ok(project_with_git_status(project))
@@ -92,7 +92,7 @@ impl Store {
     pub(crate) fn list_projects(&self) -> Result<Vec<Project>, String> {
         let projects = {
             let conn = self.connection()?;
-            let mut stmt = conn.prepare("SELECT id, name, root_path, created_at FROM projects ORDER BY name COLLATE NOCASE, id").map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare("SELECT id, name, root_path, created_at FROM projects ORDER BY position ASC, name COLLATE NOCASE, id").map_err(|e| e.to_string())?;
             let rows = stmt.query_map([], project_row).map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
             rows
         };
@@ -142,7 +142,7 @@ impl Store {
     pub(crate) fn project_tree(&self) -> Result<Vec<ProjectTreeEntry>, String> {
         let projects = {
             let conn = self.connection()?;
-            let mut stmt = conn.prepare("SELECT project.id, project.name, project.root_path, project.created_at, s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan, s.archived FROM projects project LEFT JOIN sessions s ON s.project_id = project.id LEFT JOIN session_plans p ON p.session_id = s.id ORDER BY project.name COLLATE NOCASE, project.id, s.id DESC").map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare("SELECT project.id, project.name, project.root_path, project.created_at, s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan, s.archived FROM projects project LEFT JOIN sessions s ON s.project_id = project.id LEFT JOIN session_plans p ON p.session_id = s.id ORDER BY project.position ASC, project.name COLLATE NOCASE, project.id, s.id DESC").map_err(|e| e.to_string())?;
             let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
             let mut projects: Vec<(ProjectRow, Vec<ProjectSession>)> = Vec::new();
             while let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -153,6 +153,15 @@ impl Store {
             projects
         };
         Ok(projects.into_iter().map(|(project, sessions)| ProjectTreeEntry { project: project_with_git_status(project), sessions }).collect())
+    }
+
+    pub(crate) fn reorder_projects(&self, project_ids: &[i64]) -> Result<(), String> {
+        let mut conn = self.connection()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for (index, id) in project_ids.iter().enumerate() {
+            tx.execute("UPDATE projects SET position = ?1 WHERE id = ?2", params![index as i64, id]).map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
     }
 }
 
@@ -221,6 +230,12 @@ pub async fn project_unassigned_sessions(store: State<'_, Store>) -> Result<Vec<
 pub async fn project_tree(store: State<'_, Store>) -> Result<Vec<ProjectTreeEntry>, String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || store.project_tree()).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_reorder(store: State<'_, Store>, project_ids: Vec<i64>) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.reorder_projects(&project_ids)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

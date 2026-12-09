@@ -89,3 +89,8 @@ export function projectUnassignedSessions(): Promise<ProjectSession[]> {
 export function projectTree(): Promise<ProjectTreeEntry[]> {
   return invoke("project_tree");
 }
+
+/** @adr ADR-0016.D2 */
+export function projectReorder(projectIds: number[]): Promise<void> {
+  return invoke("project_reorder", { projectIds });
+}
