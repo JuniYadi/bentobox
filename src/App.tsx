@@ -233,12 +233,15 @@ export default function App() {
   useLayoutEffect(() => {
     if (view.kind === "main" && focusComposerOnReturn.current) {
       focusComposerOnReturn.current = false;
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus());
+      requestAnimationFrame(() => {
+        const editor = document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content');
+        if (editor && document.activeElement !== editor && !editor.contains(document.activeElement)) editor.focus({ preventScroll: true });
+      });
     } else if (view.kind === "main" && focusWorktreeOnReturn.current) {
       focusWorktreeOnReturn.current = false;
       (document.querySelector<HTMLButtonElement>("#worktree-button") ?? document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content'))?.focus();
     }
-  }, [view.kind]);
+  }, [view.kind, activeSessionId]);
   function openPickerSettings() {
     window.history.replaceState(null, "", "#harnesses");
     setReopenPickerOnReturn(true);
@@ -372,7 +375,9 @@ export default function App() {
   useEffect(() => { if (activeSessionId !== null) dispatchTabs({ type: "open", tab: sessionTab(activeSessionId) }); }, [activeSessionId]);
   useEffect(() => {
     if (loading || initialLoadError) return;
-    dispatchTabs({ type: "prune", sessionIds: new Set([...Object.values(tree).flat(), ...unassigned].filter((item) => !item.archived).map((item) => item.id)) });
+    const sessionIds = new Set([...Object.values(tree).flat(), ...unassigned].filter((item) => !item.archived).map((item) => item.id));
+    if (activeSessionIdRef.current !== null) sessionIds.add(activeSessionIdRef.current);
+    dispatchTabs({ type: "prune", sessionIds });
   }, [loading, initialLoadError, tree, unassigned]);
   const sessionItem = (id: number) => unassigned.find((item) => item.id === id) ?? Object.values(tree).flat().find((item) => item.id === id);
   const centerTabInfo = (tab: CenterTab) => {
@@ -861,6 +866,8 @@ export default function App() {
     const current = draftRef.current;
     if (!current) return Promise.resolve(null);
     if (current.flight) return current.flight;
+    const promptEditorAtStart = document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content');
+    const hadComposerFocusAtStart = Boolean(promptEditorAtStart && (document.activeElement === promptEditorAtStart || promptEditorAtStart.contains(document.activeElement)));
     const flight = (async () => {
       try {
         const { project } = current;
@@ -892,6 +899,11 @@ export default function App() {
         composers.current.delete(draftOwner);
         setConversation((state) => nextStateAfterCreate(state, session));
         if (draftRef.current === current) {
+          const promptEditor = document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content');
+          const active = document.activeElement;
+          const composerHasFocus = Boolean(promptEditor && (active === promptEditor || promptEditor.contains(active)));
+          const focusLostToBody = hadComposerFocusAtStart && (!active || active === document.body || active === document.documentElement);
+          if (composerHasFocus || focusLostToBody) focusComposerOnReturn.current = true;
           draftRef.current = null; setDraft(null); setDraftSelection(null);
           activeSessionIdRef.current = session.id; setActiveSessionId(session.id);
           dispatchTabs({ type: "open", tab: sessionTab(session.id) });
@@ -1351,7 +1363,7 @@ export default function App() {
           {view.kind === "agent" && <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : null}</div>}</>}
           <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel visible={view.kind === "main" && !rightCollapsed} onOpenFile={(path) => { if (activeProject) openFileTab(activeProject.rootPath, path); }} onMoveCenterFileToRight={(tabId) => { const target = centerTabsRef.current.tabs.find((t) => t.id === tabId); return target ? closeCenterTab(target) : false; }} projectSessionIds={activeProject ? tree[activeProject.id]?.map((session) => session.id) : undefined} events={events} turnRunning={activeSessionId !== null && (submitting.has(activeSessionId) || primaryTasks(activePlan).some((task) => task.status === "running"))} projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} /></div>
         </SidebarProvider>
-        <StatusBar selectedSessionId={activeSessionId} />
+        <StatusBar />
         {worktreeBaseDialog}
         <Toaster />
         <UpdateDialog update={updates.available} open={updates.dialogOpen} installing={updates.installing} progress={updates.progress} error={updates.installError} onInstall={() => void updates.install()} onLater={updates.later} onSkip={updates.skip} />

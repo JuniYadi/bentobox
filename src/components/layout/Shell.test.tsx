@@ -233,10 +233,11 @@ describe("[ADR-0016.D1] frame button dimensions", () => {
 });
 
 describe("[ADR-0016.D2] session telemetry", () => {
-  test("does not invent usage for an unselected session", () => {
-    const html = renderToStaticMarkup(<TooltipProvider><StatusBar selectedSessionId={null} /></TooltipProvider>);
+  test("does not render session usage or context in the status bar", () => {
+    const html = renderToStaticMarkup(<TooltipProvider><StatusBar /></TooltipProvider>);
     expect(html).not.toContain("1,840 tokens");
-    expect(html).toContain("No session");
+    expect(html).not.toContain("Context");
+    expect(html).not.toContain("Session usage");
   });
 });
   test("[ADR-0016.D2] collapses identical quota states into a single indicator", () => {
