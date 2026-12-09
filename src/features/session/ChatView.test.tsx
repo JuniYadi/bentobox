@@ -13,6 +13,16 @@ test("[ADR-0026.D1] all choices for an in-flight permission are disabled", () =>
   for (const label of ["Deny", "Allow", "Always allow"]) expect(html).toMatch(new RegExp(`<button[^>]*disabled[^>]*>${label}</button>`));
 });
 
+test("[ADR-0079.D3] permission prompt offers scoped Always allow buttons when command_prefix is present without AllowAlways", () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r1", operation: "Run gh", allow_always: false, command_prefix: ["gh", "issue", "create"], has_project: true }, created_at: "2026-12-09" }];
+  const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+  expect(html).toContain("Always allow (Project)");
+  expect(html).toContain("Always allow (User)");
+});
+
 test("[ADR-0026.D1] an undelivered queued message is visible in chat", () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "failed" as const };

@@ -24,6 +24,8 @@ mod events;
 mod orchestrator;
 // @adr ADR-0012.D9
 mod orchestration;
+// @adr ADR-0079.D2
+pub mod permissions;
 use crate::{agent, db::Store, session::{self, Plan, PlanTask}, workspace};
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, LineDirection, schema::ProtocolVersion};
 use agent_client_protocol::v1::{
@@ -56,12 +58,22 @@ const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
 
 type TaskKey = (i64, String);
 
+#[derive(Default)]
+struct PermissionMeta {
+    harness: String,
+    operation: String,
+    raw_command: Option<String>,
+    command_prefix: Option<Vec<String>>,
+    project_id: Option<i64>,
+}
+
 struct PendingPermission {
     allow: Option<PermissionOptionId>,
     deny: Option<PermissionOptionId>,
     allow_always: Option<PermissionOptionId>,
     tool_id: String,
     content: Option<serde_json::Value>,
+    meta: PermissionMeta,
     answer: oneshot::Sender<RequestPermissionOutcome>,
 }
 
@@ -706,15 +718,47 @@ impl Runner {
         let mut pending = control.pending.lock().map_err(|_| "permission lock poisoned")?;
         let permission = pending.get(request_id).ok_or("permission request is not pending")?;
         let option = match decision {
-            "allow" => permission.allow.clone(),
+            "allow" | "allow_always_project" | "allow_always_user" => permission.allow.clone(),
             "deny" => permission.deny.clone(),
             "allow_always" => permission.allow_always.clone(),
-            _ => return Err("decision must be allow, deny, or allow_always".into()),
+            _ => return Err("decision must be allow, deny, allow_always, allow_always_project, or allow_always_user".into()),
         }.ok_or("decision was not offered")?;
+
+        let (saved_rule, scope_label, resolved_decision) = match decision {
+            "allow_always_project" => {
+                let project_id = permission.meta.project_id.ok_or("session has no project for project-scoped rule")?;
+                let prefix = permission.meta.command_prefix.as_deref().ok_or("command cannot be saved as a permission rule")?;
+                let rule = self.store.add_permission_rule("project", Some(project_id), "allow", prefix)?;
+                (Some(rule.id), Some("project"), "allow_always")
+            }
+            "allow_always_user" => {
+                let prefix = permission.meta.command_prefix.as_deref().ok_or("command cannot be saved as a permission rule")?;
+                let rule = self.store.add_permission_rule("user", None, "allow", prefix)?;
+                (Some(rule.id), Some("user"), "allow_always")
+            }
+            "allow" => (None, None, "allow"),
+            "deny" => (None, None, "deny"),
+            "allow_always" => (None, None, "allow_always"),
+            _ => unreachable!(),
+        };
+
+        let _ = self.store.record_permission_history(permissions::NewPermissionHistory {
+            session_id: Some(session_id),
+            project_id: permission.meta.project_id,
+            task_id,
+            harness: &permission.meta.harness,
+            command: permission.meta.raw_command.as_deref(),
+            operation: &permission.meta.operation,
+            decision: resolved_decision,
+            source: "manual",
+            scope: scope_label,
+            rule_id: saved_rule,
+        });
+
         {
             let mut events = control.events.lock().map_err(|_| "event lock poisoned")?;
-            events.append("permission_resolved", json!({"request_id": request_id, "decision": decision}))?;
-            if decision == "deny" && !pending.iter().any(|(id, other)| id != request_id && other.tool_id == permission.tool_id) {
+            events.append("permission_resolved", json!({"request_id": request_id, "decision": resolved_decision}))?;
+            if resolved_decision == "deny" && !pending.iter().any(|(id, other)| id != request_id && other.tool_id == permission.tool_id) {
                 events.discard_diffs(&permission.tool_id);
             }
         }
@@ -1441,6 +1485,19 @@ impl Runner {
                         let (diffs, truncated) = if let Some(content) = request.tool_call.fields.content.as_deref() {
                             worker_control.events.lock().map_err(|_| "event lock poisoned")?.proposed_diffs(&tool_id, content)
                         } else { (Vec::new(), false) };
+                        let raw_command = permissions::extract_raw_command(request.tool_call.fields.raw_input.as_ref());
+                        let parsed_tokens = raw_command.as_deref().and_then(permissions::parse_simple_command);
+                        let command_prefix = parsed_tokens.as_deref().map(permissions::derive_command_prefix).filter(|p| !p.is_empty());
+                        let project_id = worker_runner.store.session_project_id(session_id).ok().flatten();
+                        let matched_rule = if !*worker_control.stop.borrow() && !terminal && !superseded.load(Ordering::Relaxed) {
+                            parsed_tokens.as_deref().and_then(|tokens| worker_runner.store.match_permission_rule(project_id, tokens).ok().flatten())
+                        } else {
+                            None
+                        };
+                        let auto_decision = matched_rule.as_ref().and_then(|rule| {
+                            let option = if rule.decision == "allow" { allow.clone() } else { deny.clone() };
+                            option.map(|opt| (rule, opt))
+                        });
                         {
                             let mut queued = worker_queued.lock().map_err(|_| "queued permission lock poisoned")?;
                             let mut pending = worker_control.pending.lock().map_err(|_| "permission lock poisoned")?;
@@ -1453,13 +1510,48 @@ impl Runner {
                             let expects_diff = matches!(request.tool_call.fields.kind, None | Some(agent_client_protocol::v1::schema::ToolKind::Edit | agent_client_protocol::v1::schema::ToolKind::Delete | agent_client_protocol::v1::schema::ToolKind::Move));
                             if request.tool_call.fields.content.is_none() && expects_diff { payload["proposed_diffs_unavailable"] = json!(true); }
                             if let Some(target) = target { payload["target"] = json!(target); }
+                            if let Some(prefix) = &command_prefix { payload["command_prefix"] = json!(prefix); }
+                            if let Some(cmd) = &raw_command { payload["command"] = json!(cmd); }
+                            if project_id.is_some() { payload["has_project"] = json!(true); }
                             events.append("permission_request", payload)?;
                             if *worker_control.stop.borrow() || terminal || superseded.load(Ordering::Relaxed) {
                                 if !pending.values().any(|permission| permission.tool_id == tool_id) { events.discard_diffs(&tool_id); }
                                 events.append("permission_resolved", json!({"request_id": request_id, "decision": "cancelled"}))?;
                                 let _ = tx.send(RequestPermissionOutcome::Cancelled);
+                            } else if let Some((rule, option)) = auto_decision {
+                                if rule.decision == "deny" && !pending.values().any(|permission| permission.tool_id == tool_id) {
+                                    events.discard_diffs(&tool_id);
+                                }
+                                events.append("permission_resolved", json!({"request_id": request_id, "decision": rule.decision, "auto": true, "rule_id": rule.id}))?;
+                                let _ = worker_runner.store.record_permission_history(permissions::NewPermissionHistory {
+                                    session_id: Some(session_id),
+                                    project_id,
+                                    task_id: &worker_task_id,
+                                    harness: &worker_harness,
+                                    command: raw_command.as_deref(),
+                                    operation: &operation,
+                                    decision: &rule.decision,
+                                    source: "rule",
+                                    scope: Some(&rule.scope),
+                                    rule_id: Some(rule.id),
+                                });
+                                let _ = tx.send(RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option)));
                             } else {
-                                pending.insert(request_id.clone(), PendingPermission { allow, deny, allow_always, tool_id, content, answer: tx });
+                                pending.insert(request_id.clone(), PendingPermission {
+                                    allow,
+                                    deny,
+                                    allow_always,
+                                    tool_id,
+                                    content,
+                                    meta: PermissionMeta {
+                                        harness: worker_harness.clone(),
+                                        operation,
+                                        raw_command,
+                                        command_prefix,
+                                        project_id,
+                                    },
+                                    answer: tx,
+                                });
                                 should_notify = true;
                             }
                             queued.retain(|entry| !Arc::ptr_eq(&entry.superseded, &superseded));
