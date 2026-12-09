@@ -49,3 +49,26 @@ test("[ADR-0052.D4] footer caps team rows, marks the default and exposes action 
   expect(actions[actions.length - 1]).toBe("help");
   await act(async () => root.unmount()); container.remove();
 });
+
+test("renders update icon on the settings row and reflects update availability", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { TooltipProvider } = await import("../ui/tooltip");
+  const { SidebarActions } = await import("./Shell");
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  let updateClicks = 0;
+  const base = { teams: [], settingsShortcut: "⌘,", sidebarShortcut: "⌘B", helpShortcut: "⌘/", onTeams: () => {}, onSettings: () => {}, onHelp: () => {}, onToggleSidebar: () => {}, onUpdate: () => { updateClicks++; } };
+  await act(async () => root.render(<TooltipProvider><SidebarActions {...base} collapsed={false} /></TooltipProvider>));
+  const checkBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Check for updates"]')!;
+  expect(checkBtn).not.toBeNull();
+  await act(async () => checkBtn.click());
+  expect(updateClicks).toBe(1);
+
+  await act(async () => root.render(<TooltipProvider><SidebarActions {...base} collapsed updateAvailable updateVersion="0.4.0" /></TooltipProvider>));
+  const availBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Update available"]')!;
+  expect(availBtn).not.toBeNull();
+  await act(async () => availBtn.focus());
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Update available (v0.4.0)");
+  await act(async () => availBtn.blur());
+  await act(async () => root.unmount()); container.remove();
+});

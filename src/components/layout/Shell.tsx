@@ -1,4 +1,4 @@
-import { CircleHelp, PanelLeft, Search, Settings2, TriangleAlert, Users } from "lucide-react";
+import { ArrowDownToLine, CircleHelp, PanelLeft, RefreshCw, Search, Settings2, TriangleAlert, Users } from "lucide-react";
 import { sessionGlyph, type Project, type ProjectSession } from "../../features/project/api";
 import { Button } from "../ui/button";
 import type { Team } from "../../features/teams/api";
@@ -40,7 +40,7 @@ export function CollapsedSidebarRail({ projects, sessionsByProject, unassignedSe
 }
 
 /** @adr ADR-0052.D4 */
-export function SidebarActions({ collapsed, teams, settingsShortcut, sidebarShortcut, helpShortcut, onTeams, onSettings, onHelp, onToggleSidebar }: {
+export function SidebarActions({ collapsed, teams, settingsShortcut, sidebarShortcut, helpShortcut, onTeams, onSettings, onHelp, onToggleSidebar, onUpdate, updateAvailable = false, updateVersion, checkingUpdate = false }: {
   collapsed: boolean;
   teams: Team[];
   settingsShortcut: string;
@@ -50,8 +50,15 @@ export function SidebarActions({ collapsed, teams, settingsShortcut, sidebarShor
   onSettings: () => void;
   onHelp: () => void;
   onToggleSidebar: () => void;
+  onUpdate?: () => void;
+  updateAvailable?: boolean;
+  updateVersion?: string;
+  checkingUpdate?: boolean;
 }) {
   const toggleLabel = `${collapsed ? "Expand" : "Collapse"} sidebar ${sidebarShortcut}`;
+  const updateLabel = updateAvailable
+    ? `Update available${updateVersion ? ` (v${updateVersion})` : ""}`
+    : checkingUpdate ? "Checking for updates…" : "Check for updates";
   return <>
     {!collapsed && <div>
       <div className="flex h-7 items-center justify-between px-2 text-xs text-muted-foreground"><span>Teams</span><Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="size-7" aria-label="Manage teams" onClick={onTeams}><Users /></Button></TooltipTrigger><TooltipContent>Manage teams</TooltipContent></Tooltip></div>
@@ -59,6 +66,17 @@ export function SidebarActions({ collapsed, teams, settingsShortcut, sidebarShor
     </div>}
     <div className={collapsed ? "flex flex-col items-center gap-1" : "flex items-center gap-1"}>
       <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size={collapsed ? "icon" : "default"} className={collapsed ? "size-9" : "h-8 min-w-0 flex-1 justify-start px-2 font-normal"} aria-label="Settings" onClick={onSettings}><Settings2 />{!collapsed && <span>Settings</span>}</Button></TooltipTrigger><TooltipContent>Settings {settingsShortcut}</TooltipContent></Tooltip>
+      {onUpdate && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" className="relative size-9 shrink-0" aria-label={updateAvailable ? "Update available" : "Check for updates"} disabled={checkingUpdate} onClick={onUpdate}>
+              {updateAvailable ? <ArrowDownToLine /> : <RefreshCw className={checkingUpdate ? "animate-spin" : undefined} />}
+              {updateAvailable && <span aria-hidden="true" className="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary" />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{updateLabel}</TooltipContent>
+        </Tooltip>
+      )}
       <DropdownMenu><Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="size-9" aria-label="Help"><CircleHelp /></Button></DropdownMenuTrigger></TooltipTrigger><TooltipContent>Help {helpShortcut}</TooltipContent></Tooltip><DropdownMenuContent side="top"><DropdownMenuItem onSelect={onHelp}>Keyboard shortcuts</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
       <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="size-9" aria-label={toggleLabel} onClick={onToggleSidebar}><PanelLeft /></Button></TooltipTrigger><TooltipContent>{toggleLabel}</TooltipContent></Tooltip>
     </div>

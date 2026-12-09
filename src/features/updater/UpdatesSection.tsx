@@ -1,5 +1,6 @@
 import type { Update } from "@tauri-apps/plugin-updater";
 import { useEffect, useState } from "react";
+import { Markdown } from "../../components/markdown/Markdown";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Progress } from "../../components/ui/progress";
@@ -15,16 +16,24 @@ type State =
   | { phase: "installing"; progress: DownloadProgress }
   | { phase: "error"; during: "check" | "install"; message: string };
 
+function formatLastCheck(stored: unknown): string | null {
+  if (typeof stored !== "string") return null;
+  const at = /^\d+$/.test(stored) ? Number(stored) : Date.parse(stored);
+  return Number.isFinite(at) ? new Date(at).toLocaleString() : null;
+}
+
 /** @adr ADR-0013.D4 */
 export function UpdatesSection() {
   const [state, setState] = useState<State>({ phase: "idle" });
   const [auto, setAuto] = useState(true);
   const [autoError, setAutoError] = useState<string | null>(null);
+  const [lastCheck, setLastCheck] = useState<string | null>(null);
   const busy = state.phase === "checking" || state.phase === "installing";
 
   useEffect(() => {
     let active = true;
     settingsGet("general.auto_check_updates").then((value) => { if (active && value === false) setAuto(false); }).catch(() => {});
+    settingsGet("general.update_last_check").then((value) => { if (active) setLastCheck(formatLastCheck(value)); }).catch(() => {});
     return () => { active = false; };
   }, []);
 
@@ -37,6 +46,9 @@ export function UpdatesSection() {
     setState({ phase: "checking" });
     try {
       const result = await checkForUpdate();
+      const now = String(Date.now());
+      await settingsSet("general.update_last_check", now).catch(() => {});
+      setLastCheck(formatLastCheck(now));
       setState(result.status === "available" ? { phase: "available", update: result.update } : { phase: "current" });
     } catch (error) {
       setState({ phase: "error", during: "check", message: error instanceof Error ? error.message : String(error) });
@@ -70,7 +82,12 @@ export function UpdatesSection() {
             {state.phase === "available" && `Version ${state.update.version} is available (you have ${state.update.currentVersion}).`}
             {state.phase === "installing" && (percent === null ? "Downloading update…" : `Downloading update… ${percent}%`)}
             {state.phase === "error" && (state.during === "check" ? "The update check failed." : "The update did not install.")}</p>
-          {state.phase === "available" && state.update.body && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{state.update.body}</p>}
+          {lastCheck && <p className="text-xs text-muted-foreground">Last checked: {lastCheck}</p>}
+          {state.phase === "available" && state.update.body && (
+            <div className="max-h-96 overflow-y-auto rounded-md border bg-muted/30 p-3 text-sm text-foreground">
+              <Markdown source={state.update.body} />
+            </div>
+          )}
           {state.phase === "installing" && percent !== null && <Progress value={percent} aria-label="Update download progress" />}
           {state.phase === "error" && <p role="alert" className="text-sm text-muted-foreground">{state.message}</p>}
           <div className="flex gap-2">
