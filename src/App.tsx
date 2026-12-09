@@ -47,6 +47,7 @@ import { handoffDispatch } from "./features/session/api";
 import type { HandoffSelection } from "./features/handoff/HandoffModal";
 import { UpdateDialog } from "./features/updater/UpdateDialog";
 import { toast } from "sonner";
+import { applyTheme } from "./features/settings/themes";
 import { Toaster } from "./components/ui/sonner";
 import { useWorktreeBase } from "./features/workspace/useWorktreeBase";
 import { useBackgroundUpdateCheck } from "./features/updater/useBackgroundUpdateCheck";
@@ -340,7 +341,7 @@ export default function App() {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     let preference = "system";
     let active = true;
-    const apply = () => { document.documentElement.dataset.theme = preference === "system" ? (media.matches ? "dark" : "light") : preference; };
+    const apply = () => applyTheme(preference, media.matches);
     const changed = (event: Event) => { preference = (event as CustomEvent<string>).detail; apply(); };
     apply();
     void settingsGet("general.theme").then((value) => { if (active && typeof value === "string") { preference = value; apply(); } }).catch(() => {});

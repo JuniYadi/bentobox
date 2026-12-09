@@ -85,6 +85,9 @@ test("[ADR-0030.D3] General does not offer an activity default that has no consu
   const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
   await act(async () => { root.render(<Section />); });
   expect(node.textContent).not.toContain("Show activity by default");
-  expect(node.querySelector('select[aria-label="Theme"]')).not.toBeNull();
+  const select = node.querySelector<HTMLSelectElement>('select[aria-label="Theme"]');
+  expect(select).not.toBeNull();
+  const values = Array.from(select!.options).map((option) => option.value);
+  expect(values).toEqual(["system", "dark", "light", "tokyo-night", "catppuccin-mocha", "catppuccin-latte", "nord", "rose-pine", "gruvbox"]);
   await act(async () => root.unmount()); node.remove();
 });

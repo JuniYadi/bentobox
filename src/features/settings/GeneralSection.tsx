@@ -4,6 +4,7 @@ import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { settingsGetAll, settingsSet } from "./api";
+import { THEME_OPTIONS } from "./themes";
 
 /** @adr ADR-0030.D3 */
 export function GeneralSection() {
@@ -89,7 +90,10 @@ export function GeneralSection() {
     <fieldset disabled={loading || !loaded} className="space-y-6">
     <label className="flex items-center justify-between gap-4">Theme
       <select aria-label="Theme" disabled={loading} value={theme} onChange={(event) => void saveTheme(event.target.value)} className="rounded border bg-background px-2 py-1">
-        <option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option>
+        <option value="system">System</option>
+        {THEME_OPTIONS.map((option) => (
+          <option key={option.id} value={option.id}>{option.label}</option>
+        ))}
       </select>
     </label>
     <label className="flex items-center justify-between gap-4">Font size <select disabled={loading} value={fontSize} onChange={(event) => void saveFontSize(event.target.value)} className="rounded border bg-background px-2 py-1"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>

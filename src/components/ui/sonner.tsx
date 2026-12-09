@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
+import { themeScheme } from "../../features/settings/themes"
 
 function currentTheme(): "light" | "dark" {
-  return document.documentElement.dataset.theme === "light" ? "light" : "dark"
+  return themeScheme(document.documentElement.dataset.theme)
 }
 
 /** Toaster that follows the app theme (`data-theme` on the root element). @adr ADR-0065.D2 */
