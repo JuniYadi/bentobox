@@ -125,3 +125,11 @@ fn unknown_manager_for_an_installed_harness_recommends_nothing() {
     assert!(options.update);
     assert!(options.options.iter().all(|o| !o.recommended));
 }
+
+// [ADR-0055.D2] The pi harness uses @earendil-works/pi-coding-agent with --ignore-scripts on npm.
+#[test]
+fn pi_install_command_uses_earendil_package_and_ignore_scripts() {
+    let options = options_with(source("pi").unwrap(), None, OsStr::new(""));
+    let npm = options.options.iter().find(|o| o.manager == Manager::Npm).unwrap();
+    assert_eq!(npm.command, "npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest");
+}

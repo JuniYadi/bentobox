@@ -22,17 +22,18 @@ const SETTING: &str = "harness.update_check";
 pub(crate) struct Source {
     id: &'static str,
     package: &'static str,
+    ignore_scripts: bool,
     brew_cask: Option<&'static str>,
     native_update: Option<&'static [&'static str]>,
 }
 
 /// Adapters without an entry (agy, custom harnesses) have no update state and no install command.
 static SOURCES: &[Source] = &[
-    Source { id: "claude", package: "@anthropic-ai/claude-code", brew_cask: Some("claude-code"), native_update: Some(&["update"]) },
-    Source { id: "codex", package: "@openai/codex", brew_cask: Some("codex"), native_update: None },
-    Source { id: "omp", package: "@oh-my-pi/pi-coding-agent", brew_cask: None, native_update: None },
-    Source { id: "pi", package: "@mariozechner/pi-coding-agent", brew_cask: None, native_update: None },
-    Source { id: "opencode", package: "opencode-ai", brew_cask: None, native_update: Some(&["upgrade"]) },
+    Source { id: "claude", package: "@anthropic-ai/claude-code", ignore_scripts: false, brew_cask: Some("claude-code"), native_update: Some(&["update"]) },
+    Source { id: "codex", package: "@openai/codex", ignore_scripts: false, brew_cask: Some("codex"), native_update: None },
+    Source { id: "omp", package: "@oh-my-pi/pi-coding-agent", ignore_scripts: false, brew_cask: None, native_update: None },
+    Source { id: "pi", package: "@earendil-works/pi-coding-agent", ignore_scripts: true, brew_cask: None, native_update: None },
+    Source { id: "opencode", package: "opencode-ai", ignore_scripts: false, brew_cask: None, native_update: Some(&["upgrade"]) },
 ];
 
 fn source(id: &str) -> Option<&'static Source> { SOURCES.iter().find(|s| s.id == id) }
@@ -73,11 +74,18 @@ pub(crate) fn detect_manager(executable: &Path, source: &Source) -> Option<Manag
 
 struct Plan { program: PathBuf, args: Vec<String> }
 
+fn npm_args(source: &Source) -> Vec<String> {
+    let mut args = vec!["install".into(), "-g".into()];
+    if source.ignore_scripts { args.push("--ignore-scripts".into()); }
+    args.push(format!("{}@latest", source.package));
+    args
+}
+
 fn plan(source: &Source, manager: Manager, update: bool, executable: Option<&Path>, path: &OsStr) -> Option<Plan> {
     let tool = |name: &str| agent::find_executable(name, path);
     let strings = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     match manager {
-        Manager::Npm => Some(Plan { program: tool("npm")?, args: vec!["install".into(), "-g".into(), format!("{}@latest", source.package)] }),
+        Manager::Npm => Some(Plan { program: tool("npm")?, args: npm_args(source) }),
         Manager::Bun => Some(Plan { program: tool("bun")?, args: vec!["add".into(), "-g".into(), format!("{}@latest", source.package)] }),
         Manager::Brew => {
             let cask = source.brew_cask?;
@@ -194,7 +202,7 @@ pub(crate) fn options_with(source: &Source, executable: Option<&Path>, path: &Os
 
 fn display_unavailable(source: &Source, manager: Manager, update: bool) -> Option<String> {
     match manager {
-        Manager::Npm => Some(format!("npm install -g {}@latest", source.package)),
+        Manager::Npm => Some(format!("npm {}", npm_args(source).join(" "))),
         Manager::Bun => Some(format!("bun add -g {}@latest", source.package)),
         Manager::Brew => source.brew_cask.map(|cask| format!("brew {} --cask {cask}", if update { "upgrade" } else { "install" })),
         Manager::Native => None,
