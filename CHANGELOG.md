@@ -3,6 +3,24 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.4.0] - 2026-12-09
+
+### Features
+
+- **ADR-0076**: support center tab reordering and cross-pane file tab drag-and-drop ([#133](https://github.com/JuniYadi/bentobox/pull/133))
+- **ADR-0030**: add compact 10-theme picker cards with 5 light and 5 dark presets ([#132](https://github.com/JuniYadi/bentobox/pull/132))
+- **ADR-0030**: add curated theme presets (Tokyo Night, Catppuccin, Nord, Rose Pine, Gruvbox) ([#130](https://github.com/JuniYadi/bentobox/pull/130))
+- **ADR-0079**: add client-side ACP permission rules, scoped Always Allow, and history ([#128](https://github.com/JuniYadi/bentobox/pull/128))
+- **ADR-0068**: show repo name in GitHub refresh header and lead rows with item ID ([#126](https://github.com/JuniYadi/bentobox/pull/126))
+
+### Bug Fixes
+
+- **ADR-0030**: allow curated theme presets in backend settings validation ([#131](https://github.com/JuniYadi/bentobox/pull/131))
+- **ADR-0076**: add tab context menu, overflow scrolling, compact width, and archive cleanup ([#129](https://github.com/JuniYadi/bentobox/pull/129))
+- **ADR-0055**: update pi harness package and npm --ignore-scripts flag ([#127](https://github.com/JuniYadi/bentobox/pull/127))
+- **ADR-0013**: fix 24h update check scheduling, render markdown changelog, and add sidebar update icon ([#125](https://github.com/JuniYadi/bentobox/pull/125))
+- **ADR-0057**: unwrap structured rawOutput in tool_call events ([#124](https://github.com/JuniYadi/bentobox/pull/124))
+
 ## [0.3.0] - 2026-12-09
 
 ### Features
