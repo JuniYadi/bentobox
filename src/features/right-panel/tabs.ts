@@ -10,6 +10,9 @@ export type RightPanelAction =
   | { type: "open"; tab: RightPanelTab; background?: boolean }
   | { type: "activate"; id: string }
   | { type: "close"; id: string }
+  | { type: "close-others"; id: string }
+  | { type: "close-right"; id: string }
+  | { type: "close-all" }
   | { type: "move"; from: number; to: number }
   | { type: "pin"; id: string };
 
@@ -34,6 +37,19 @@ export function rightPanelReducer(state: RightPanelState, action: RightPanelActi
       const tabs = state.tabs.filter((tab) => tab.id !== action.id);
       return { tabs, activeId: state.activeId === action.id ? (tabs[index] ?? tabs[index - 1])?.id ?? null : state.activeId };
     }
+    case "close-others": {
+      const target = state.tabs.find((tab) => tab.id === action.id);
+      if (!target || state.tabs.length <= 1) return state;
+      return { tabs: [target], activeId: target.id };
+    }
+    case "close-right": {
+      const index = state.tabs.findIndex((tab) => tab.id === action.id);
+      if (index < 0 || index >= state.tabs.length - 1) return state;
+      const tabs = state.tabs.slice(0, index + 1);
+      const activeId = tabs.some((tab) => tab.id === state.activeId) ? state.activeId : action.id;
+      return { tabs, activeId };
+    }
+    case "close-all": return state.tabs.length === 0 ? state : emptyRightPanel;
     case "move": {
       if (action.from < 0 || action.to < 0 || action.from >= state.tabs.length || action.to >= state.tabs.length || action.from === action.to) return state;
       const tabs = [...state.tabs];

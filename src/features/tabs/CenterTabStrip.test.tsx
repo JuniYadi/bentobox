@@ -75,3 +75,21 @@ test("[ADR-0076.D8] an open draft shows as a selected New session tab that can b
   await act(async () => (container.querySelector('button[aria-label="Discard new session"]') as HTMLElement).click());
   expect(closed).toBe(1);
 });
+
+test("[ADR-0076.D1] right-clicking a tab opens a context menu with close options and tabs use compact max-w-36 width", async () => {
+  const closed: string[] = [];
+  const closedOthers: string[] = [];
+  const closedRight: string[] = [];
+  let closedAll = 0;
+  const tabs = { tabs: [sessionTab(1), sessionTab(2), sessionTab(3)], activeId: "session:1" };
+  await act(async () => root.render(<CenterTabStrip state={tabs} info={(tab) => ({ title: tab.id })} dirty={new Set()} onSelect={() => {}} onClose={(tab) => closed.push(tab.id)} onCloseOthers={(tab) => closedOthers.push(tab.id)} onCloseRight={(tab) => closedRight.push(tab.id)} onCloseAll={() => { closedAll++; }} shortcutsEnabled={false} />));
+  const firstTabEl = container.querySelector('[role="tab"]')?.parentElement;
+  expect(firstTabEl?.className).toContain("max-w-36");
+  await act(async () => {
+    container.querySelector('[role="tab"]')?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+  });
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.map((item) => item.textContent)).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs"]);
+  await act(async () => items[1]!.click());
+  expect(closedOthers).toEqual(["session:1"]);
+});

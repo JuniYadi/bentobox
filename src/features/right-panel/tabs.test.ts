@@ -16,6 +16,20 @@ describe("[ADR-0068.D1] [ADR-0068.D2] right panel tabs", () => {
     state = rightPanelReducer(state, { type: "close", id: "file:c" });
     expect(state.activeId).toBe("file:b");
   });
+
+  test("batch close actions: close-others, close-right, and close-all", () => {
+    let state = rightPanelReducer(emptyRightPanel, { type: "open", tab: file("a", false) });
+    state = rightPanelReducer(state, { type: "open", tab: file("b", false) });
+    state = rightPanelReducer(state, { type: "open", tab: file("c", false) });
+    state = rightPanelReducer(state, { type: "close-right", id: "file:b" });
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["file:a", "file:b"]);
+    expect(state.activeId).toBe("file:b");
+    state = rightPanelReducer(state, { type: "close-others", id: "file:a" });
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["file:a"]);
+    expect(state.activeId).toBe("file:a");
+    state = rightPanelReducer(state, { type: "close-all" });
+    expect(state).toEqual(emptyRightPanel);
+  });
 });
 
 test("[ADR-0068.D3] merges all project session tabs once and restores order per project", () => {

@@ -39,6 +39,19 @@ describe("[ADR-0076.D1] center tabs", () => {
     expect(state.tabs.map((tab) => tab.id)).toEqual(["session:1", "file:/p\na.ts"]);
     expect(state.activeId).toBe("file:/p\na.ts");
   });
+
+  test("batch close actions: close-others, close-right, and close-all", () => {
+    let state = emptyCenterTabs;
+    for (const id of [1, 2, 3, 4]) state = centerTabsReducer(state, { type: "open", tab: sessionTab(id) });
+    state = centerTabsReducer(state, { type: "close-right", id: "session:2" });
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["session:1", "session:2"]);
+    expect(state.activeId).toBe("session:2");
+    state = centerTabsReducer(state, { type: "close-others", id: "session:1" });
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["session:1"]);
+    expect(state.activeId).toBe("session:1");
+    state = centerTabsReducer(state, { type: "close-all" });
+    expect(state).toEqual(emptyCenterTabs);
+  });
 });
 
 describe("[ADR-0076.D2] file tabs", () => {
