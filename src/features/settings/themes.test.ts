@@ -10,6 +10,8 @@ describe("curated themes", () => {
   afterAll(() => GlobalRegistrator.unregister());
 
   test("every non-default theme option has a matching data-theme rule in globals.css", () => {
+    expect(THEME_OPTIONS.filter((o) => o.scheme === "light")).toHaveLength(5);
+    expect(THEME_OPTIONS.filter((o) => o.scheme === "dark")).toHaveLength(5);
     for (const option of THEME_OPTIONS) {
       if (option.id === "dark") continue;
       expect(css).toContain(`:root[data-theme="${option.id}"]`);

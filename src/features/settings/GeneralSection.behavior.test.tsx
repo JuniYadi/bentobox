@@ -26,8 +26,8 @@ test("[ADR-0030.D3] theme is saved before being applied and the update channel i
   const changed = (event: Event) => { applied = (event as CustomEvent<string>).detail; };
   window.addEventListener("bentobox-theme", changed);
   await act(async () => { root.render(<Section />); });
-  const theme = node.querySelector('select[aria-label="Theme"]') as HTMLSelectElement;
-  await act(async () => { theme.value = "light"; theme.dispatchEvent(new Event("change", { bubbles: true })); });
+  const lightTheme = node.querySelector<HTMLButtonElement>('button[data-theme-option="light"]')!;
+  await act(async () => { lightTheme.click(); });
   expect(writes).toContainEqual(["general.theme", "light"]); expect(applied).toBe("light");
   const update = Array.from(node.querySelectorAll("select")).find((item) => Array.from(item.options).some((option) => option.value === "beta"))!;
   await act(async () => { update.value = "beta"; update.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -46,10 +46,10 @@ test("[ADR-0030.D3] a failed preferences load cannot overwrite saved values and 
   };
   const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
   await act(async () => { root.render(<Section />); });
-  const theme = node.querySelector<HTMLSelectElement>('select[aria-label="Theme"]')!;
-  expect(theme.closest("fieldset")!.disabled).toBe(true); expect(node.textContent).toContain("preferences unavailable");
+  const lightTheme = node.querySelector<HTMLButtonElement>('button[data-theme-option="light"]')!;
+  expect(lightTheme.closest("fieldset")!.disabled).toBe(true); expect(node.textContent).toContain("preferences unavailable");
   await act(async () => { Array.from(node.querySelectorAll("button")).find((button) => button.textContent === "Retry loading preferences")!.click(); });
-  expect(theme.closest("fieldset")!.disabled).toBe(false); expect(theme.value).toBe("light");
+  expect(lightTheme.closest("fieldset")!.disabled).toBe(false); expect(lightTheme.getAttribute("aria-pressed")).toBe("true");
   expect(node.querySelector<HTMLInputElement>('input[aria-label="Editor command"]')!.value).toBe("code");
   expect(node.textContent).not.toContain("preferences unavailable"); expect(writes).toEqual([]);
   await act(async () => root.unmount()); node.remove();
@@ -85,9 +85,7 @@ test("[ADR-0030.D3] General does not offer an activity default that has no consu
   const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
   await act(async () => { root.render(<Section />); });
   expect(node.textContent).not.toContain("Show activity by default");
-  const select = node.querySelector<HTMLSelectElement>('select[aria-label="Theme"]');
-  expect(select).not.toBeNull();
-  const values = Array.from(select!.options).map((option) => option.value);
-  expect(values).toEqual(["system", "dark", "light", "tokyo-night", "catppuccin-mocha", "catppuccin-latte", "nord", "rose-pine", "gruvbox"]);
+  const options = Array.from(node.querySelectorAll<HTMLButtonElement>('button[data-theme-option]')).map((btn) => btn.dataset.themeOption);
+  expect(options).toEqual(["system", "light", "catppuccin-latte", "rose-pine-dawn", "tokyo-day", "gruvbox-light", "dark", "tokyo-night", "catppuccin-mocha", "nord", "gruvbox"]);
   await act(async () => root.unmount()); node.remove();
 });
