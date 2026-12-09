@@ -371,7 +371,7 @@ export default function App() {
   useEffect(() => { if (activeSessionId !== null) dispatchTabs({ type: "open", tab: sessionTab(activeSessionId) }); }, [activeSessionId]);
   useEffect(() => {
     if (loading || initialLoadError) return;
-    dispatchTabs({ type: "prune", sessionIds: new Set([...Object.values(tree).flat(), ...unassigned].map((item) => item.id)) });
+    dispatchTabs({ type: "prune", sessionIds: new Set([...Object.values(tree).flat(), ...unassigned].filter((item) => !item.archived).map((item) => item.id)) });
   }, [loading, initialLoadError, tree, unassigned]);
   const sessionItem = (id: number) => unassigned.find((item) => item.id === id) ?? Object.values(tree).flat().find((item) => item.id === id);
   const centerTabInfo = (tab: CenterTab) => {
@@ -399,6 +399,24 @@ export default function App() {
     const target = next.tabs.find((candidate) => candidate.id === next.activeId);
     if (target?.type === "session") { if (activeSessionIdRef.current !== target.sessionId) { discardDraft(); setActiveSessionId(target.sessionId); } }
     else if (tab.type === "session") { discardDraft(); setActiveSessionId(null); }
+  };
+  const closeCenterBatch = (action: { type: "close-others"; id: string } | { type: "close-right"; id: string } | { type: "close-all" }) => {
+    const current = centerTabsRef.current;
+    const next = centerTabsReducer(current, action);
+    if (next === current) return;
+    const kept = new Set(next.tabs.map((tab) => tab.id));
+    const closing = current.tabs.filter((tab) => !kept.has(tab.id));
+    const dirtyClosing = closing.filter((tab) => tab.type === "file" && dirtyFiles.has(tab.id));
+    if (dirtyClosing.length > 0 && !window.confirm(`Discard unsaved changes to ${dirtyClosing.length === 1 && dirtyClosing[0].type === "file" ? dirtyClosing[0].path : `${dirtyClosing.length} files`}?`)) return;
+    dispatchTabs(action);
+    const closedFiles = closing.filter((tab) => tab.type === "file");
+    if (closedFiles.length > 0) {
+      setDirtyFiles((value) => { const copy = new Set(value); for (const file of closedFiles) copy.delete(file.id); return copy; });
+      setDiffRequests((value) => { const copy = { ...value }; for (const file of closedFiles) delete copy[file.id]; return copy; });
+    }
+    const target = next.tabs.find((candidate) => candidate.id === next.activeId);
+    if (target?.type === "session") { if (activeSessionIdRef.current !== target.sessionId) { discardDraft(); setActiveSessionId(target.sessionId); } }
+    else if (activeSessionIdRef.current !== null && !kept.has(sessionTab(activeSessionIdRef.current).id)) { discardDraft(); setActiveSessionId(null); }
   };
   const openFileTab = useCallback((root: string, path: string, diff = false) => {
     const tab = fileTab(root, path);
@@ -949,7 +967,7 @@ export default function App() {
     catch (reason) { setError(`Could not rename session: ${String(reason)}`); }
   }
   async function archiveSession(id: number, archived: boolean) {
-    try { await sessionArchive(id, archived); await reloadProjects(); if (archived && activeSessionIdRef.current === id) setActiveSessionId(null); setError(null); }
+    try { await sessionArchive(id, archived); if (archived) closeCenterTab(sessionTab(id)); await reloadProjects(); setError(null); }
     catch (reason) { setError(`Could not archive session: ${String(reason)}`); }
   }
   async function confirmRemove() {
@@ -1305,7 +1323,7 @@ export default function App() {
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, ensureCatalog: (id) => { void fetchCatalog(id); }, onSelectTeam: (id) => void handleSelectTeam(id) }}>
           <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-            {view.kind !== "settings" && <CenterTabStrip state={draft ? { ...centerTabs, activeId: null } : centerTabs} info={centerTabInfo} dirty={dirtyFiles} onSelect={selectCenterTab} onClose={closeCenterTab} projects={projects} creatingSession={creatingSession} draft={draft ? { projectName: draft.project.name, onClose: () => { discardDraft(); const last = centerTabsRef.current.tabs[centerTabsRef.current.tabs.length - 1]; if (last) selectCenterTab(last); } } : null} onNewSession={(projectId) => { const project = projects.find((item) => item.id === projectId); if (project) { setView({ kind: "main" }); createNewSession(project); } }} />}
+            {view.kind !== "settings" && <CenterTabStrip state={draft ? { ...centerTabs, activeId: null } : centerTabs} info={centerTabInfo} dirty={dirtyFiles} onSelect={selectCenterTab} onClose={closeCenterTab} onCloseOthers={(tab) => closeCenterBatch({ type: "close-others", id: tab.id })} onCloseRight={(tab) => closeCenterBatch({ type: "close-right", id: tab.id })} onCloseAll={() => closeCenterBatch({ type: "close-all" })} projects={projects} creatingSession={creatingSession} draft={draft ? { projectName: draft.project.name, onClose: () => { discardDraft(); const last = centerTabsRef.current.tabs[centerTabsRef.current.tabs.length - 1]; if (last) selectCenterTab(last); } } : null} onNewSession={(projectId) => { const project = projects.find((item) => item.id === projectId); if (project) { setView({ kind: "main" }); createNewSession(project); } }} />}
             {view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; setHarnessesAttempt((attempt) => attempt + 1); setModelCatalogs({}); }} />
               : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div>
               : !loading && projects.length === 0 && activeSessionId === null ? <Onboarding harnesses={detectedHarnesses} loading={harnessesLoading} harnessesError={harnessesError} onRetryHarnesses={() => setHarnessesAttempt((attempt) => attempt + 1)} adding={addingProject} error={error} onAddProject={() => void addProject()} onSettings={openHarnessSettings} />

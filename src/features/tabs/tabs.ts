@@ -10,6 +10,9 @@ export type CenterTabsAction =
   | { type: "open"; tab: CenterTab }
   | { type: "activate"; id: string }
   | { type: "close"; id: string }
+  | { type: "close-others"; id: string }
+  | { type: "close-right"; id: string }
+  | { type: "close-all" }
   | { type: "prune"; sessionIds: ReadonlySet<number> };
 
 /** @adr ADR-0076.D1 */
@@ -35,6 +38,19 @@ export function centerTabsReducer(state: CenterTabsState, action: CenterTabsActi
       const tabs = state.tabs.filter((tab) => tab.id !== action.id);
       return { tabs, activeId: state.activeId === action.id ? neighbour(tabs, index) : state.activeId };
     }
+    case "close-others": {
+      const target = state.tabs.find((tab) => tab.id === action.id);
+      if (!target || state.tabs.length <= 1) return state;
+      return { tabs: [target], activeId: target.id };
+    }
+    case "close-right": {
+      const index = state.tabs.findIndex((tab) => tab.id === action.id);
+      if (index < 0 || index >= state.tabs.length - 1) return state;
+      const tabs = state.tabs.slice(0, index + 1);
+      const activeId = tabs.some((tab) => tab.id === state.activeId) ? state.activeId : action.id;
+      return { tabs, activeId };
+    }
+    case "close-all": return state.tabs.length === 0 ? state : emptyCenterTabs;
     case "prune": {
       const tabs = state.tabs.filter((tab) => tab.type !== "session" || action.sessionIds.has(tab.sessionId));
       if (tabs.length === state.tabs.length) return state;
