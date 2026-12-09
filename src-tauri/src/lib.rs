@@ -103,6 +103,7 @@ pub fn run() {
             project::project_sessions,
             project::project_unassigned_sessions,
             project::project_tree,
+            project::project_reorder,
             settings::settings_get_all,
             settings::settings_get,
             settings::settings_set,

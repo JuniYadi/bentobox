@@ -276,6 +276,21 @@ impl Store {
                 PRAGMA user_version = 20;"
             ).map_err(|e| e.to_string())?;
         }
+        if version < 21 {
+            let has_column: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name = 'position')", [], |row| row.get(0)).map_err(|e| e.to_string())?;
+            if !has_column {
+                tx.execute_batch(
+                    "ALTER TABLE projects ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+                     WITH ordered AS (
+                         SELECT id, ROW_NUMBER() OVER (ORDER BY name COLLATE NOCASE, id) - 1 AS pos
+                         FROM projects
+                     )
+                     UPDATE projects
+                     SET position = (SELECT pos FROM ordered WHERE ordered.id = projects.id);"
+                ).map_err(|e| e.to_string())?;
+            }
+            tx.execute_batch("PRAGMA user_version = 21;").map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))
     }

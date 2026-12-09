@@ -358,3 +358,24 @@ fn removal_allows_settled_direct_run_with_finished_sub_agents() {
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn reorder_projects_persists_custom_order() {
+    let root = temp();
+    let p1_dir = root.join("zeta");
+    let p2_dir = root.join("alpha");
+    let p3_dir = root.join("middle");
+    std::fs::create_dir_all(&p1_dir).unwrap();
+    std::fs::create_dir_all(&p2_dir).unwrap();
+    std::fs::create_dir_all(&p3_dir).unwrap();
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let p1 = store.add_project("zeta", p1_dir.to_str().unwrap()).unwrap();
+    let p2 = store.add_project("alpha", p2_dir.to_str().unwrap()).unwrap();
+    let p3 = store.add_project("middle", p3_dir.to_str().unwrap()).unwrap();
+    assert_eq!(store.list_projects().unwrap().iter().map(|p| p.id).collect::<Vec<_>>(), vec![p1.id, p2.id, p3.id]);
+    store.reorder_projects(&[p3.id, p1.id, p2.id]).unwrap();
+    assert_eq!(store.list_projects().unwrap().iter().map(|p| p.id).collect::<Vec<_>>(), vec![p3.id, p1.id, p2.id]);
+    assert_eq!(store.project_tree().unwrap().iter().map(|e| e.project.id).collect::<Vec<_>>(), vec![p3.id, p1.id, p2.id]);
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
