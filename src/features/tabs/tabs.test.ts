@@ -52,6 +52,14 @@ describe("[ADR-0076.D1] center tabs", () => {
     state = centerTabsReducer(state, { type: "close-all" });
     expect(state).toEqual(emptyCenterTabs);
   });
+
+  test("moving a tab reorders tabs without changing activeId", () => {
+    let state = emptyCenterTabs;
+    for (const id of [1, 2, 3]) state = centerTabsReducer(state, { type: "open", tab: sessionTab(id) });
+    state = centerTabsReducer(state, { type: "move", from: 2, to: 0 });
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["session:3", "session:1", "session:2"]);
+    expect(state.activeId).toBe("session:3");
+  });
 });
 
 describe("[ADR-0076.D2] file tabs", () => {

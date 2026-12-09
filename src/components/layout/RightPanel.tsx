@@ -33,6 +33,7 @@ export interface RightPanelProps {
   promptDisabled?: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
   onBranchCheckout?: () => Promise<void> | void;
+  onMoveCenterFileToRight?: (tabId: string, root: string, path: string) => boolean;
 }
 
 /** @adr ADR-0068.D1 @adr ADR-0068.D3 */
@@ -41,7 +42,7 @@ export function RightPanel(props: RightPanelProps) {
   if (props.projectId !== undefined && props.projectSessionIds === undefined) return <aside aria-label="Loading project tabs" />;
   return <ProjectRightPanel key={String(props.projectId ?? props.projectPath ?? "no-project")} {...props} />;
 }
-function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout }: RightPanelProps) {
+function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout, onMoveCenterFileToRight }: RightPanelProps) {
   const key = String(projectId ?? projectPath ?? "no-project");
   const [state, dispatch] = React.useReducer(rightPanelReducer, undefined, () => loadRightPanelTabs(key, projectSessionIds ?? (sessionId === null ? [] : [sessionId])));
   const [statuses, setStatuses] = React.useState<Record<string, TabStatus>>({});
@@ -91,6 +92,14 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     window.addEventListener("bentobox-open-git", onOpenGit);
     return () => window.removeEventListener("bentobox-open-git", onOpenGit);
   }, []);
+  React.useEffect(() => {
+    const onCloseTab = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (id) dispatch({ type: "close", id });
+    };
+    window.addEventListener("bentobox-close-right-tab", onCloseTab);
+    return () => window.removeEventListener("bentobox-close-right-tab", onCloseTab);
+  }, []);
   const registry = createTabRegistry((tab: RightPanelTab) => {
     const active = visible && state.activeId === tab.id;
     if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
@@ -103,7 +112,18 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "w" && state.activeId) { event.preventDefault(); dispatch({ type: "close", id: state.activeId }); }
     if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "r") { const button = event.currentTarget.querySelector<HTMLButtonElement>('[role="tabpanel"]:not([hidden]) button[aria-label="Refresh GitHub"], [role="tabpanel"]:not([hidden]) button[aria-label="Refresh preview"]'); if (button) { event.preventDefault(); button.click(); } }
   }} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l">
-    <TabStrip statuses={statuses} state={state} dispatch={dispatch} registry={registry} openType={(type) => {
+    <TabStrip statuses={statuses} state={state} dispatch={dispatch} registry={registry} onDropFromCenter={({ tabId, root, path }, toIndex) => {
+      if (projectPath && root !== projectPath) return;
+      if (onMoveCenterFileToRight && !onMoveCenterFileToRight(tabId, root, path)) return;
+      const id = `file:${path}`;
+      const existingIndex = state.tabs.findIndex((t) => t.id === id);
+      dispatch({ type: "open", tab: { id, type: "file", params: { path }, preview: false } });
+      if (toIndex !== undefined) {
+        const from = existingIndex >= 0 ? existingIndex : state.tabs.length;
+        if (from !== toIndex) dispatch({ type: "move", from, to: toIndex });
+      }
+      reveal.current?.();
+    }} openType={(type) => {
       if (type === "files") dispatch({ type: "open", tab: { id: "files", type: "files", params: {} } });
       else if (type === "git") dispatch({ type: "open", tab: { id: "git", type: "git", params: {} } });
       else if (type === "terminal" || type === "ssh") dispatch({ type: "open", tab: { id: `term:${crypto.randomUUID()}`, type: "terminal", params: { ssh: type === "ssh" } } });
