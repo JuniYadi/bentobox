@@ -223,3 +223,24 @@ test("[ADR-0076.D8] materializing a draft after a file tab does not hide the cha
     { title: "New session", selected: true },
   ]);
 });
+
+test("[ADR-0076.D8] materializing a draft restores prompt editor focus if lost during transition", async () => {
+  await mount();
+  await openSession(1);
+
+  await click(container.querySelector<HTMLButtonElement>('[data-region="center-tabs"] button[aria-label="New session"]'));
+  const projectChoice = [...container.querySelectorAll('[data-region="center-tabs"] [role="menuitem"]')].find((item) => item.textContent === "Project");
+  await click(projectChoice!);
+
+  const editor = promptElement(container) as HTMLElement;
+  editor.focus();
+  expect(document.activeElement).toBe(editor);
+
+  await act(async () => {
+    setPrompt(container, "a");
+    editor.blur();
+  });
+  await settle();
+
+  expect(document.activeElement).toBe(editor);
+});

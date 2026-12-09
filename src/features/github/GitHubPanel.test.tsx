@@ -91,7 +91,7 @@ describe("[ADR-0016.D2] status bar presentation", () => {
     expect(source).toContain('detail: state.reason');
     expect(source).toContain('status: "unavailable"');
     expect(source).not.toContain("quota 0");
-    const html = renderToStaticMarkup(<StatusBar selectedSessionId={null} />);
-    expect(html).toContain("No session");
+    const html = renderToStaticMarkup(<StatusBar />);
+    expect(html).toContain("Loading quota…");
   });
 });
