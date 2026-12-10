@@ -501,7 +501,10 @@ test("[ADR-0012.D9] the routing note names every target and is split off the cha
   const note = routingNote(routes);
   expect(note).toContain("`codex/gpt-6:high`");
   expect(note).toContain("`team:cheap`");
+  expect(note).toContain("gather any needed context/data");
+  expect(note).toContain("hand off to another model or harness");
   expect(splitRoutingNote(`review this${note}`)).toEqual({ text: "review this", targets: ["codex/gpt-6:high", "team:cheap"] });
+  expect(splitRoutingNote("review this\n\n[BentoBox routing note] The user asked for this work to be done by: `codex/gpt-6:high`. Start one sub-agent per target.")).toEqual({ text: "review this", targets: ["codex/gpt-6:high"] });
   expect(splitRoutingNote("plain")).toEqual({ text: "plain", targets: [] });
 });
 
