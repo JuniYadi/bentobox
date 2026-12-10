@@ -2056,6 +2056,17 @@ pub fn runner_stop(runner: State<'_, Runner>, session_id: i64, task_id: String) 
 /// @adr ADR-0013.D4
 #[tauri::command]
 pub fn runner_running_count(runner: State<'_, Runner>) -> Result<usize, String> { runner.running_count() }
+
+#[tauri::command]
+pub fn notify_runnable_command(
+    app: tauri::AppHandle,
+    session_id: i64,
+    title: String,
+    command: String,
+    only_when_unfocused: bool,
+) {
+    notify::dispatch_runnable_command(app, session_id, title, command, only_when_unfocused);
+}
 /// @adr ADR-0030.D2
 #[tauri::command]
 pub fn runner_running_team_status(runner: State<'_, Runner>) -> Result<TeamRuntimeSnapshot, String> { runner.running_team_status() }

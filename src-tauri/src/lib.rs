@@ -208,6 +208,7 @@ pub fn run() {
             session::session_set_effort,
             session::session_set_team,
             runner::runner_running_count,
+            runner::notify_runnable_command,
             runner::runner_running_team_status,
             teams::teams_list,
             teams::teams_upsert,

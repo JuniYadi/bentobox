@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { runCommandInSession, stripAnsi } from "./run";
+import { extractFirstShellCommand, runCommandInSession, stripAnsi } from "./run";
+
+describe("extractFirstShellCommand", () => {
+  test("extracts first line of shell fence and ignores non-shell fences", () => {
+    expect(extractFirstShellCommand("Run this:\n```bash\nbun test\necho done\n```")).toBe("bun test");
+    expect(extractFirstShellCommand("```ts\nconst x = 1;\n```")).toBeNull();
+  });
+});
 
 describe("stripAnsi", () => {
   test("removes CSI, OSC, and carriage returns", () => {

@@ -8,6 +8,15 @@ export interface TerminalRunResult {
 }
 
 const MAX_CAPTURE_CHARS = 32_000;
+const SHELL_FENCE_RE = /```(?:sh|bash|zsh|shell|fish|console|terminal)\r?\n([\s\S]*?)```/i;
+
+/** @adr ADR-0074.D1 */
+export function extractFirstShellCommand(markdown: string): string | null {
+  const match = SHELL_FENCE_RE.exec(markdown);
+  if (!match) return null;
+  const firstLine = match[1].trim().split(/\r?\n/)[0]?.trim() ?? "";
+  return firstLine ? (firstLine.length > 120 ? `${firstLine.slice(0, 117)}...` : firstLine) : null;
+}
 
 /** @adr ADR-0074.D1 */
 export function stripAnsi(input: string): string {

@@ -47,6 +47,11 @@ export function runnerStop(sessionId: number, taskId: string): Promise<void> {
   return request;
 }
 
+/** @adr ADR-0037.D6 */
+export function notifyRunnableCommand(sessionId: number, title: string, command: string, onlyWhenUnfocused: boolean): Promise<void> {
+  return invoke<void>("notify_runnable_command", { sessionId, title, command, onlyWhenUnfocused }).catch(() => {});
+}
+
 /** @adr ADR-0079.D3 */
 export type PermissionDecision = "allow" | "deny" | "allow_always" | "allow_always_project" | "allow_always_user";
 
