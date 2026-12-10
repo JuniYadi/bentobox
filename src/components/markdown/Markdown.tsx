@@ -28,15 +28,31 @@ function openLink(href?: string) {
   void routeGitHubLink(href).then((handled) => (handled ? undefined : openUrl(href))).catch(() => {});
 }
 
+function stripFileLineSuffix(value: string): string {
+  return value.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/i, "");
+}
+
+function withFileReferences(children: ReactNode, onOpenLink: ((href: string) => boolean) | undefined): ReactNode {
+  if (typeof children === "string") return fileReferences(children, onOpenLink, 0);
+  if (Array.isArray(children)) return children.map((child, index) => (typeof child === "string" ? fileReferences(child, onOpenLink, index) : child));
+  return children;
+}
+
 /** @adr ADR-0034.D2 */
 export function Markdown({ source, onOpenLink }: { source: string; onOpenLink?: (href: string) => boolean }) {
   return <article className="markdown break-words"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]} components={{
-    p: ({ children }) => <p>{Array.isArray(children) ? children.map((child, index) => typeof child === "string" ? fileReferences(child, onOpenLink, index) : child) : typeof children === "string" ? fileReferences(children, onOpenLink, 0) : children}</p>,
+    p: ({ children }) => <p>{withFileReferences(children, onOpenLink)}</p>,
+    li: ({ children }) => <li>{withFileReferences(children, onOpenLink)}</li>,
+    blockquote: ({ children }) => <blockquote>{withFileReferences(children, onOpenLink)}</blockquote>,
+    td: ({ children }) => <td>{withFileReferences(children, onOpenLink)}</td>,
+    th: ({ children }) => <th>{withFileReferences(children, onOpenLink)}</th>,
+    strong: ({ children }) => <strong>{withFileReferences(children, onOpenLink)}</strong>,
+    em: ({ children }) => <em>{withFileReferences(children, onOpenLink)}</em>,
     a: ({ href, children }) => <a href={href} onClick={(event) => { event.preventDefault(); if (!href || !onOpenLink?.(href)) openLink(href); }} onAuxClick={(event) => { event.preventDefault(); if (!href || !onOpenLink?.(href)) openLink(href); }} className="text-primary underline">{children}</a>,
     code: ({ children, className }) => {
       const text = String(children ?? "");
-      const path = text.replace(/^@/, "");
-      return !className && /^[\w./-]+\.[\w-]+$/.test(path) ? <code><button type="button" onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{children}</button></code> : <code className={className}>{children}</code>;
+      const path = stripFileLineSuffix(text.replace(/^@/, ""));
+      return !className && /^[\w./-]+\.[\w-]+$/.test(path) ? <code><button type="button" className="cursor-pointer underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground" onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{children}</button></code> : <code className={className}>{children}</code>;
     },
     pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
     img: () => null,
@@ -45,16 +61,17 @@ export function Markdown({ source, onOpenLink }: { source: string; onOpenLink?: 
 
 /** @adr ADR-0068.D6 */
 function fileReferences(text: string, onOpenLink: ((href: string) => boolean) | undefined, key: number): ReactNode {
-  const pattern = /\b(?:[\w.-]+\/)*[\w-]+\.[\w-]+\b/g;
+  const pattern = /\b(?:[\w.-]+\/)*[\w-]+\.[\w-]+(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?\b/g;
   const parts: ReactNode[] = [];
   let position = 0;
   for (const match of text.matchAll(pattern)) {
     const index = match.index;
-    const path = match[0];
+    const raw = match[0];
+    const path = stripFileLineSuffix(raw);
     if (!path.includes("/") && !/\.(?:md|markdown|mdx|txt|ts|tsx|js|jsx|json|rs|toml|yaml|yml|css|html|py|sh|go|c|h|cpp)$/i.test(path)) continue;
     parts.push(text.slice(position, index));
-    parts.push(<button type="button" className="underline" key={`${key}:${index}`} onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{path}</button>);
-    position = index + path.length;
+    parts.push(<button type="button" className="cursor-pointer underline" key={`${key}:${index}`} onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{raw}</button>);
+    position = index + raw.length;
   }
   parts.push(text.slice(position));
   return parts;
