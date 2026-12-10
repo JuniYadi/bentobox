@@ -71,3 +71,4 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0081](./0081-pr-merge-session-archive-and-url-github-links.md) | Auto-Archive Session on PR Merge and URL-Based GitHub Link Routing | Accepted |
 | [0082](./0082-command-palette-spotlight-and-flows.md) | Spotlight-Style Command Palette and Multi-Step Flows | Accepted |
 | [0083](./0083-per-harness-concurrency-and-visible-queue.md) | Per-harness concurrency and a queue that is never silent | Accepted |
+| [0084](./0084-local-usage-ledger-and-model-pricing-cache.md) | Local Usage Ledger and Model Pricing Cache | Accepted |

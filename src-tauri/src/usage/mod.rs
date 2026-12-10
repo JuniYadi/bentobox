@@ -1,4 +1,6 @@
 // @adr ADR-0002.D1
+// @adr ADR-0084.D1
+// @adr ADR-0084.D4
 use crate::{agent::CapabilityRegistry, db::Store};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -213,6 +215,35 @@ pub async fn get_session_usage(app: AppHandle, session_id: i64) -> Result<Sessio
 #[tauri::command]
 pub async fn get_account_quota(harness_id: String) -> Result<AccountQuota, String> {
     quota(harness_id)
+}
+
+/// Token counts from one `session/prompt` result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TurnUsage { pub input: u64, pub output: u64, pub cache_read: u64, pub cache_write: u64, pub thought: u64, pub total: u64 }
+
+/// The counts a prompt result carries; `None` when the agent sent no `usage`, which writes nothing.
+pub(crate) fn turn_usage(usage: Option<&agent_client_protocol::v1::schema::Usage>) -> Option<TurnUsage> {
+    usage.map(|u| TurnUsage { input: u.input_tokens, output: u.output_tokens, cache_read: u.cached_read_tokens.unwrap_or(0), cache_write: u.cached_write_tokens.unwrap_or(0), thought: u.thought_tokens.unwrap_or(0), total: u.total_tokens })
+}
+
+/// Appends the turn to the usage ledger, priced from the models.dev cache when the model is known. A turn that cannot be
+/// priced is still recorded, with no estimate. `index` is `None` when no price data could be loaded at all.
+pub(crate) fn record_turn(store: &Store, index: Option<&crate::pricing::PriceIndex>, session_id: i64, harness: &str, model: Option<String>, usage: TurnUsage) -> Result<i64, String> {
+    // The agent's cost is cumulative per session; this turn carries what is new since the last ledger row.
+    let reported = store.session_reported_cost(session_id).ok().and_then(|(latest, recorded)| latest.map(|total| (total - recorded).max(0.0)));
+    let price = match (index, model.as_deref()) { (Some(index), Some(model)) => index.resolve(harness, model), _ => None };
+    let entry = crate::db::LedgerEntry {
+        session_id: Some(session_id), task_id: None, harness: harness.to_owned(), model,
+        input: usage.input, output: usage.output, cache_read: usage.cache_read, cache_write: usage.cache_write, thought: usage.thought, total: usage.total,
+        cost_reported: reported.filter(|cost| *cost > 0.0),
+    };
+    store.ledger_record(&entry, price.as_ref())
+}
+
+#[tauri::command]
+pub async fn get_usage_ledger(app: AppHandle, from: String, to: String, bucket: String, group_by: String) -> Result<Vec<crate::db::LedgerRow>, String> {
+    let (bucket, group) = (crate::db::Bucket::parse(&bucket)?, crate::db::GroupBy::parse(&group_by)?);
+    tauri::async_runtime::spawn_blocking(move || app.state::<Store>().ledger_aggregate(&from, &to, bucket, group)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

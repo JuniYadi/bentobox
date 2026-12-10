@@ -5,11 +5,11 @@ import { SettingsView, settingsSections } from "./SettingsView";
 
 describe("[ADR-0016.D5] settings view", () => {
   test("[ADR-0030.D1] navigation exposes the supported settings sections", () => {
-    expect([...settingsSections]).toEqual(["General", "Harnesses", "Teams", "Routing", "Permissions", "Updates", "GitHub", "Worktrees", "Keybindings"]);
+    expect([...settingsSections]).toEqual(["General", "Harnesses", "Teams", "Routing", "Permissions", "Usage", "Updates", "GitHub", "Worktrees", "Keybindings"]);
     const html = renderToStaticMarkup(<SettingsView onClose={() => {}} />);
     const nav = html.match(/<nav\b[^>]*>[\s\S]*?<\/nav>/)?.[0];
     expect(nav).toBeDefined();
-    expect(nav?.match(/<button\b/g)).toHaveLength(9);
+    expect(nav?.match(/<button\b/g)).toHaveLength(10);
     for (const section of settingsSections) expect(nav).toContain(`>${section}</button>`);
     expect(html).toContain("Agent CLIs BentoBox can start.");
     expect(html).toContain("Back to session");

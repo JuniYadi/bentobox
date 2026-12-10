@@ -9,6 +9,7 @@ pub mod github;
 pub mod auth;
 pub mod workspace;
 pub mod usage;
+pub mod pricing;
 pub mod handoff;
 pub mod session;
 pub mod settings;
@@ -128,6 +129,8 @@ pub fn run() {
             runner.recover().map_err(std::io::Error::other)?;
             app.manage(runner);
             app.manage(store);
+            pricing::set_data_dir(data_dir.clone());
+            pricing::spawn_background(app.handle().clone());
             app.manage(terminal::Terminals::default());
             #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             {
@@ -235,6 +238,9 @@ pub fn run() {
             usage::record_session_usage,
             usage::get_session_usage,
             usage::get_account_quota,
+            usage::get_usage_ledger,
+            pricing::pricing_status,
+            pricing::pricing_refresh,
             db::db_capability,
             session::session_search,
             session::session_rename,

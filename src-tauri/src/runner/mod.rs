@@ -2022,6 +2022,16 @@ impl Runner {
                     let (done, flushed) = oneshot::channel();
                     let _ = foreground_events.send(Incoming::Flush(done));
                     let _ = flushed.await;
+                    // @adr ADR-0084.D1: one ledger row per turn that reports usage; a result without it writes nothing.
+                    if let Some(turn) = crate::usage::turn_usage(response.usage.as_ref()) {
+                        let store = capability_store.clone();
+                        let harness = harness.clone();
+                        let _ = tauri::async_runtime::spawn_blocking(move || {
+                            let model = store.latest_model_hint(session_id).ok().flatten().or_else(|| store.session_model(session_id).ok().flatten());
+                            let index = crate::pricing::default_index(&store);
+                            if let Err(error) = crate::usage::record_turn(&store, index.as_deref(), session_id, &harness, model, turn) { log::warn!("usage ledger write failed: {error}"); }
+                        }).await;
+                    }
                     match response.stop_reason {
                         StopReason::EndTurn => {
                             let reviewed = session::transition_at_revision(&capability_store, session_id, &task_id_clone, "review", foreground.revision).is_ok();
