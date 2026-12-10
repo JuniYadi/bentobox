@@ -15,7 +15,9 @@ import type { TabStatus } from "../../features/github/tabTone";
 import { TabStrip } from "../../features/right-panel/TabStrip";
 import { createTabRegistry } from "../../features/right-panel/registry";
 import { TerminalTab } from "../../features/terminal/TerminalTab";
-import { closeTerminalSession } from "../../features/terminal/sessions";
+import { closeTerminalSession, getTerminalSession } from "../../features/terminal/sessions";
+import { runCommandInSession } from "../../features/terminal/run";
+import { registerTerminalRunHandler } from "../../features/terminal/runner";
 import { loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "../../features/right-panel/tabs";
 
 /** @adr ADR-0016.D2 */
@@ -57,11 +59,22 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
   React.useEffect(() => { saveRightPanelTabs(key, state); }, [key, state]);
   // Terminals outlive project switches (the panel remounts); only closing the tab kills them.
   const previousTabs = React.useRef(state.tabs);
+  const tabsRef = React.useRef(state.tabs);
+  tabsRef.current = state.tabs;
   React.useEffect(() => {
     for (const tab of previousTabs.current) if (tab.type === "terminal" && !state.tabs.some((next) => next.id === tab.id)) closeTerminalSession(tab.id);
     previousTabs.current = state.tabs;
   }, [state.tabs]);
   const reveal = React.useRef(onReveal); reveal.current = onReveal;
+  React.useEffect(() => registerTerminalRunHandler(async (command, cwd) => {
+    const existing = tabsRef.current.find((tab) => tab.type === "terminal" && !tab.params.ssh);
+    const id = existing ? existing.id : `term:${crypto.randomUUID()}`;
+    const targetCwd = cwd ?? projectPath;
+    dispatch({ type: "open", tab: { id, type: "terminal", params: { ssh: false } } });
+    reveal.current?.();
+    const session = getTerminalSession(id, targetCwd, null);
+    return runCommandInSession(session, command, { cwd: targetCwd });
+  }), [projectPath]);
   const centerOpen = React.useRef(onOpenFile); centerOpen.current = onOpenFile;
   const openFile = React.useCallback((path: string, pin = false) => {
     if (centerOpen.current) { centerOpen.current(path); return; }

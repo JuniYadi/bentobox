@@ -29,7 +29,8 @@ import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { appendAttachments, reviewAttachments, type AttachmentStat } from "./features/session/attachments";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
 import { agentCachedModels, agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
-import { onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerAllowSubagentTargets, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
+import { notifyRunnableCommand, onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerAllowSubagentTargets, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
+import { extractFirstShellCommand } from "./features/terminal/run";
 import type { DbEvent } from "../src-tauri/src/db/api";
 import { dbEvents } from "../src-tauri/src/db/api";
 import { SettingsView } from "./features/settings/SettingsView";
@@ -173,6 +174,29 @@ export default function App() {
     setError(null);
   }
   const activeSessionIdRef = useRef(activeSessionId);
+  const latestAgentMessageRef = useRef(new Map<number, { id: number; text: string }>());
+  const notifiedRunnableEventsRef = useRef(new Set<number>());
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const maybeNotifyRunnableCommand = (sessionId: number, batch: DbEvent[]) => {
+    let finished = false;
+    for (const event of batch) {
+      const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload : null;
+      if (event.kind === "agent_message" && payload && typeof payload.parent_tool_call_id !== "string" && typeof payload.text === "string") {
+        latestAgentMessageRef.current.set(sessionId, { id: event.id, text: payload.text });
+      } else if (event.kind === "task_state" && payload && (payload.status === "review" || payload.status === "completed")) {
+        finished = true;
+      }
+    }
+    if (!finished) return;
+    const latest = latestAgentMessageRef.current.get(sessionId);
+    if (!latest || notifiedRunnableEventsRef.current.has(latest.id)) return;
+    const command = extractFirstShellCommand(latest.text);
+    if (!command) return;
+    notifiedRunnableEventsRef.current.add(latest.id);
+    const sessionTitle = sessionsRef.current.find((item) => item.id === sessionId)?.title ?? `Session ${sessionId}`;
+    void notifyRunnableCommand(sessionId, sessionTitle, command, sessionId === activeSessionIdRef.current);
+  };
   const forkLoadGeneration = useRef(0);
   if (activeSessionIdRef.current !== activeSessionId) forkLoadGeneration.current++;
   activeSessionIdRef.current = activeSessionId;
@@ -626,6 +650,7 @@ export default function App() {
             }
             if (result.events.some((event) => treeStatusKinds[event.kind] && !current.some((existing) => existing.id === event.id))) requestTreeRefresh.current();
             if (result.events.some((event) => event.kind === "user_message" && !current.some((existing) => existing.id === event.id))) void reloadProjects().catch(() => {});
+            maybeNotifyRunnableCommand(sessionId, result.events);
             setEvents((latest) => mergeEvents(latest ?? [], result.events).events);
             setEventsTruncated(result.truncated);
             setEventsError(null);
@@ -694,6 +719,7 @@ export default function App() {
           while (after < range.to) {
             const events = await dbEvents(sessionId, after, 500);
             if (!events.length) break;
+            maybeNotifyRunnableCommand(sessionId, events);
             if (events.some((event) => treeStatusKinds[event.kind])) refresh = true;
             const next = events[events.length - 1].id;
             if (next <= after) break;

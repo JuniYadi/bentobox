@@ -47,6 +47,69 @@ pub(super) fn dispatch(app: tauri::AppHandle, runner: Runner, session_id: i64, t
     tauri::async_runtime::spawn_blocking(move || send(context, &harness, &operation));
 }
 
+fn focus_session(app: &tauri::AppHandle, session_id: i64) {
+    if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = window.show().and_then(|_| window.unminimize()).and_then(|_| window.set_focus()) {
+            eprintln!("Could not focus BentoBox: {error}");
+        }
+        if let Err(error) = app.emit("navigate_session", session_id) {
+            eprintln!("Could not navigate to session: {error}");
+        }
+    }
+}
+
+pub(super) fn dispatch_runnable_command(
+    app: tauri::AppHandle,
+    session_id: i64,
+    title: String,
+    command: String,
+    only_when_unfocused: bool,
+) {
+    if only_when_unfocused {
+        let focused = match app.get_webview_window("main").map(|window| window.is_focused()) {
+            Some(Ok(focused)) => focused,
+            Some(Err(error)) => { eprintln!("Could not determine window focus: {error}"); return; }
+            None => { eprintln!("Could not notify: main window not found"); return; }
+        };
+        if focused { return; }
+    }
+    tauri::async_runtime::spawn_blocking(move || send_command_notice(app, session_id, &title, &command));
+}
+
+#[cfg(target_os = "macos")]
+fn send_command_notice(app: tauri::AppHandle, session_id: i64, title: &str, command: &str) {
+    use mac_notification_sys::{Notification, NotificationResponse, send_notification};
+    static APPLICATION: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    if let Err(error) = APPLICATION.get_or_init(|| mac_notification_sys::set_application(&app.config().identifier).map_err(|error| error.to_string())) {
+        eprintln!("Could not set notification application: {error}");
+        return;
+    }
+    let mut options = Notification::new();
+    options.wait_for_click(true);
+    match send_notification("Command ready to run", Some(title), command, Some(&options)) {
+        Ok(NotificationResponse::Click) => focus_session(&app, session_id),
+        Ok(_) => {},
+        Err(error) => eprintln!("Could not send command notification: {error}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn send_command_notice(app: tauri::AppHandle, session_id: i64, title: &str, command: &str) {
+    let mut notification = notify_rust::Notification::new();
+    notification.appname("BentoBox").summary("Command ready to run").body(&linux_body(title, command)).action("default", "Open");
+    match notification.show() {
+        Ok(handle) => handle.wait_for_action(|_| focus_session(&app, session_id)),
+        Err(error) => eprintln!("Could not send command notification: {error}"),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn send_command_notice(app: tauri::AppHandle, session_id: i64, title: &str, command: &str) {
+    let mut toast = tauri_winrt_notification::Toast::new("com.juniyadi.bentobox").title("Command ready to run").text1(title).text2(command).add_button("Open", "open");
+    toast = toast.on_activated(move |_| { focus_session(&app, session_id); Ok(()) });
+    if let Err(error) = toast.show() { eprintln!("Could not send command notification: {error}"); }
+}
+
 #[cfg(target_os = "macos")]
 fn send(context: Context, harness: &str, operation: &str) {
     use mac_notification_sys::{MainButton, Notification, NotificationResponse, send_notification};
