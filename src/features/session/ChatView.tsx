@@ -21,7 +21,7 @@ import { changedFiles } from "./changes";
 import { SubAgentCard } from "../agent-detail";
 import { HandoffModal, type HandoffSelection } from "../handoff/HandoffModal";
 import { revisePlan, forkFromBranch, attachmentStats, type ForkedSession } from "./api";
-import { partitionChatTimeline, taskEvents } from "../agent-detail/timeline";
+import { partitionChatTimeline, slotWait, taskEvents, waitReason } from "../agent-detail/timeline";
 import type { DetectedHarness, EffortCatalog, ModelCatalog, ModelOption } from "../agent/api";
 import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
 import type { Plan, PlanTask, Session } from "./types";
@@ -815,6 +815,25 @@ export function Chat({
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
           )}
           {task && plan?.tasks_started && (task.status === "running" || task.status === "queued") && !hasLiveActivity && (() => {
+            // ADR-0083.D2: a task waiting for a slot shows its message and why it waits, never a silent "Thinking…".
+            const wait = slotWait(events ?? [], task);
+            const reason = waitReason(wait, task);
+            if (reason) return <>
+              {wait?.pendingText && <Message align="end"><MessageContent>
+                <Bubble variant="secondary" align="end" data-chat-role="user" data-pending="true" className="*:data-[slot=bubble-content]:bg-surface-elevated/70 opacity-80">
+                  <BubbleContent><Markdown source={splitRoutingNote(wait.pendingText).text} /></BubbleContent>
+                </Bubble>
+              </MessageContent></Message>}
+              <div role="status" data-chat-role="slot-wait" className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-sm">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-foreground">{reason}</p>
+                  {wait && <p className="text-meta text-muted-foreground">Your message is kept and sent automatically. Raise the {wait.harness} concurrency in Settings → Harnesses to run more at once.</p>}
+                </div>
+                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>
+                  {stoppingTaskId === task.id ? "Stopping…" : "Stop"}
+                </Button>
+              </div>
+            </>;
             const lastUser = Math.max(0, ...(events ?? []).filter((item) => item.kind === "user_message").map((item) => item.id));
             const turnThoughts = (events ?? []).filter((item) => item.id > lastUser && item.kind === "agent_thought");
             const thoughts = thoughtText(turnThoughts);
