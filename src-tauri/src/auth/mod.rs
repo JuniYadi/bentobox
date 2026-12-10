@@ -46,7 +46,14 @@ fn read_bounded(mut stream: impl Read) -> std::io::Result<Vec<u8>> {
 }
 
 fn run_bounded(command: &mut Command, timeout: Duration) -> Option<ProbeResult> {
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    let started = Instant::now();
+    let mut child = match command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            crate::log_command_outcome(command, started.elapsed(), None, Some(&e.to_string()));
+            return None;
+        }
+    };
     let stdout = child.stdout.take()?;
     let stderr = child.stderr.take()?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(2);
@@ -63,10 +70,16 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Option<ProbeResult> 
                     let (is_stdout, output) = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
                     if is_stdout { stdout = Some(output.ok()?); } else { stderr = Some(output.ok()?); }
                 }
+                crate::log_command_outcome(command, started.elapsed(), status.code(), None);
                 return Some(ProbeResult { code: status.code(), stdout: stdout?, stderr: stderr? });
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                crate::log_command_outcome(command, started.elapsed(), None, Some("auth probe timed out"));
+                return None;
+            }
         }
     }
 }

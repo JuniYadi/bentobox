@@ -342,6 +342,25 @@ fn text_redaction_covers_credentials_in_common_formats() {
     assert!(redact_text("Authorization: Token abc123\nnext line").contains("next line"));
 }
 
+// [ADR-0005.D1] Diagnostic log sanitization masks OS usernames and secrets while bounding length.
+#[test]
+fn sanitize_log_text_masks_usernames_secrets_and_bounds_length() {
+    let mac = sanitize_log_text("running /Users/alice/projects/repo with token=ghp_1234567890abcdef");
+    assert!(!mac.contains("alice"), "leaked mac username in {mac}");
+    assert!(!mac.contains("ghp_1234567890abcdef"), "leaked token in {mac}");
+    assert!(mac.contains("[USER]") || mac.contains("~"));
+    assert!(mac.contains("[REDACTED]"));
+
+    let win = sanitize_log_text(r"C:\Users\Bob\AppData\Local\gh.exe Bearer secret123");
+    assert!(!win.contains("Bob"), "leaked windows username in {win}");
+    assert!(!win.contains("secret123"), "leaked bearer token in {win}");
+
+    let long = "a".repeat(2000);
+    let bounded = sanitize_log_text(&long);
+    assert!(bounded.len() <= 1027);
+    assert!(bounded.ends_with("..."));
+}
+
 // [ADR-0005.D1] Secret keys are redacted without discarding usage counters.
 #[test]
 fn sensitive_keys_and_token_usage_counters_are_distinguished() {

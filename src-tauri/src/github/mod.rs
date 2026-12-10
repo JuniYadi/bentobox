@@ -32,8 +32,16 @@ fn read_bounded(mut reader: impl Read) -> Result<Vec<u8>, String> {
 }
 
 fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, String> {
-    let mut child = command.env("GH_PROMPT_DISABLED", "1").stdin(Stdio::null())
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let started = Instant::now();
+    let mut child = match command.env("GH_PROMPT_DISABLED", "1").stdin(Stdio::null())
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            let msg = e.to_string();
+            crate::log_command_outcome(command, started.elapsed(), None, Some(&msg));
+            return Err(msg);
+        }
+    };
     let stdout = child.stdout.take().ok_or("missing stdout")?;
     let stderr = child.stderr.take().ok_or("missing stderr")?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(2);
@@ -47,14 +55,30 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, Strin
                 let mut stdout = None;
                 let mut stderr = None;
                 for _ in 0..2 {
-                    let (is_stdout, result) = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| "GitHub CLI timed out")?;
+                    let (is_stdout, result) = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| {
+                        crate::log_command_outcome(command, started.elapsed(), status.code(), Some("GitHub CLI timed out"));
+                        "GitHub CLI timed out"
+                    })?;
                     let data = result?;
                     if is_stdout { stdout = Some(data); } else { stderr = Some(data); }
                 }
-                return Ok(Output { status, stdout: stdout.unwrap_or_default(), stderr: stderr.unwrap_or_default() });
+                let stderr_bytes = stderr.unwrap_or_default();
+                let stderr_note = if status.success() {
+                    None
+                } else {
+                    Some(String::from_utf8_lossy(&stderr_bytes).into_owned())
+                };
+                crate::log_command_outcome(command, started.elapsed(), status.code(), stderr_note.as_deref().filter(|s| !s.trim().is_empty()));
+                return Ok(Output { status, stdout: stdout.unwrap_or_default(), stderr: stderr_bytes });
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            result => { let _ = child.kill(); let _ = child.wait(); return Err(match result { Err(e) => e.to_string(), _ => "GitHub CLI timed out".into() }); }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let msg = match result { Err(e) => e.to_string(), _ => "GitHub CLI timed out".into() };
+                crate::log_command_outcome(command, started.elapsed(), None, Some(&msg));
+                return Err(msg);
+            }
         }
     }
 }
