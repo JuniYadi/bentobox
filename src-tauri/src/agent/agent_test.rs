@@ -477,3 +477,32 @@ fn cached_models_expire_after_24_hours_and_skip_detection_when_fresh() {
     let forced = tauri::async_runtime::block_on(list_models_with(store, "missing-harness".into(), true, Duration::from_millis(10), Some(OsString::new()))).unwrap();
     assert_eq!(forced.status, "unavailable");
 }
+
+#[test]
+// [ADR-0021.D1] Expired ready/unadvertised catalogs stay visible at startup so models never vanish after the TTL.
+fn startup_cache_keeps_expired_ready_and_unadvertised_catalogs() {
+    let store = Store::open(":memory:").unwrap();
+    let old = now_secs() - MODEL_CACHE_TTL_SECS - 60;
+    let ready = ModelCatalog { cached_at: Some(old), models: vec![ModelOption { id: "m".into(), name: "Model".into() }], current_model: None, effort: None, status: "ready".into(), note: None };
+    let unadvertised = ModelCatalog { cached_at: Some(old), models: Vec::new(), current_model: None, effort: None, status: "unadvertised".into(), note: None };
+    write_cached_model_catalog(&store, "stale-ready", Some("1"), &ready);
+    write_cached_model_catalog(&store, "stale-unadvertised", Some("1"), &unadvertised);
+    let visible = visible_cached_catalogs(&store).unwrap();
+    assert!(!cache_is_fresh(&visible["stale-ready"]));
+    assert_eq!(visible["stale-ready"].models, ready.models);
+    assert_eq!(visible["stale-unadvertised"].status, "unadvertised");
+}
+
+#[test]
+// [ADR-0021.D1] Invalidated entries and non-usable statuses are never surfaced from the startup cache.
+fn startup_cache_respects_invalidation_and_status() {
+    let store = Store::open(":memory:").unwrap();
+    let catalog = ModelCatalog { cached_at: Some(1), models: vec![ModelOption { id: "m".into(), name: "Model".into() }], current_model: None, effort: None, status: "ready".into(), note: None };
+    write_cached_model_catalog(&store, "gone", Some("1"), &catalog);
+    store.set_capability("acp_models_v2:broken:1", &serde_json::to_value(ModelCatalog { status: "timeout".into(), models: Vec::new(), ..catalog.clone() }).unwrap()).unwrap();
+    assert!(visible_cached_catalogs(&store).unwrap().contains_key("gone"));
+    store.connection().unwrap().execute("DELETE FROM capability_cache WHERE key LIKE 'acp_models_v2:gone:%'", []).unwrap();
+    let visible = visible_cached_catalogs(&store).unwrap();
+    assert!(!visible.contains_key("gone"));
+    assert!(!visible.contains_key("broken"));
+}

@@ -277,7 +277,15 @@ fn cache_is_fresh(catalog: &ModelCatalog) -> bool {
 
 #[tauri::command]
 pub fn agent_cached_models(store: State<'_, Store>) -> Result<HashMap<String, ModelCatalog>, String> {
-    Ok(cached_catalogs(store.inner())?.into_iter().filter(|(_, catalog)| cache_is_fresh(catalog)).collect())
+    visible_cached_catalogs(store.inner())
+}
+
+/// Catalogs worth showing at startup. Expired `ready`/`unadvertised` catalogs stay visible (the frontend refreshes them
+/// in the background) so models never vanish just because the 24h TTL elapsed; invalidated entries are already gone
+/// because cache keys embed the binary version and writes are gated on the generation counter.
+/// @adr ADR-0021.D1
+fn visible_cached_catalogs(store: &Store) -> Result<HashMap<String, ModelCatalog>, String> {
+    Ok(cached_catalogs(store)?.into_iter().filter(|(_, catalog)| catalog.status == "ready" || catalog.status == "unadvertised").collect())
 }
 
 struct FlightGuard {
