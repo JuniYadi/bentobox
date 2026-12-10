@@ -171,3 +171,10 @@ fn terminal_launcher_reports_immediate_failure() {
     command.arg("terminal_launcher_reports_immediate_failure").env(FAIL, "1");
     assert!(launch_terminal(&mut command).is_err());
 }
+
+#[test]
+fn background_command_uses_non_interactive_program() {
+    // [ADR-0004.D1]
+    let command = crate::background_command("git");
+    assert_eq!(command.get_program(), "git");
+}

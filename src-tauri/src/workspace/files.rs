@@ -6,7 +6,7 @@
 use serde::Serialize;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const ENTRY_LIMIT: usize = 5_000;
@@ -66,7 +66,7 @@ pub(super) fn resolve_inside(root: &Path, rel: &str) -> Result<PathBuf, String> 
 fn ignored_names(dir: &Path, names: &[String]) -> std::collections::HashSet<String> {
     let mut ignored = std::collections::HashSet::new();
     if names.is_empty() { return ignored; }
-    let Ok(mut child) = Command::new("git").current_dir(dir)
+    let Ok(mut child) = crate::background_command("git").current_dir(dir)
         .args(["check-ignore", "-z", "--stdin"])
         .env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return ignored };
@@ -147,7 +147,7 @@ const SEARCH_CANDIDATE_LIMIT: usize = 50_000;
 
 // Tracked plus untracked non-ignored files, or None when this is not a repository or git is unavailable.
 fn git_listed_files(root: &Path) -> Option<Vec<String>> {
-    let mut child = Command::new("git").current_dir(root)
+    let mut child = crate::background_command("git").current_dir(root)
         .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
         .env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
@@ -264,7 +264,7 @@ pub(super) fn head_content_at(root: &Path, rel: &str) -> Result<Option<String>, 
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let relative = path.strip_prefix(&root).map_err(|_| "path escapes the project root".to_string())?;
     let spec = format!("HEAD:./{}", relative.to_string_lossy());
-    let output = Command::new("git").current_dir(&root).args(["show", &spec])
+    let output = crate::background_command("git").current_dir(&root).args(["show", &spec])
         .env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| e.to_string())?;
     if !output.status.success() || output.stdout.len() as u64 > EDIT_LIMIT { return Ok(None); }

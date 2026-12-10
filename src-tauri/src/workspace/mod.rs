@@ -15,7 +15,7 @@ pub(crate) mod source;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,7 +62,7 @@ struct GitExecResult {
 }
 
 fn git_exec(repo: &Path, args: &[&str]) -> Result<GitExecResult, String> {
-    let mut child = Command::new("git")
+    let mut child = crate::background_command("git")
         .current_dir(repo)
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -937,7 +937,7 @@ pub(crate) fn validate_editor_path(store: &Store, path_str: &str) -> Result<Path
 pub(crate) fn launch_editor_for_path(store: &Store, path_str: &str) -> Result<(), String> {
     let canonical_path = validate_editor_path(store, path_str)?;
     let (program, base_args) = resolve_editor(store).ok_or("no editor configured")?;
-    let mut cmd = Command::new(&program);
+    let mut cmd = crate::background_command(&program);
     cmd.args(&base_args);
     cmd.arg(&canonical_path);
     let mut child = cmd.spawn().map_err(|e| format!("failed to launch editor {program}: {e}"))?;

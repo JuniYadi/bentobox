@@ -2,7 +2,7 @@
 use super::{validate_branch, WorktreeDiffSummary};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const DIFF_OUTPUT_LIMIT: usize = 512 * 1024;
@@ -25,7 +25,7 @@ fn diff_git(worktree: &Path, args: &[&str], limit: usize) -> Result<(Vec<u8>, bo
         }
         Ok((result, truncated))
     }
-    let mut child = Command::new("git").current_dir(worktree)
+    let mut child = crate::background_command("git").current_dir(worktree)
         .args(["-c", "core.quotepath=false", "-c", "color.ui=false"]).args(args)
         .env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())

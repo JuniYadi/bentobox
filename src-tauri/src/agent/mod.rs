@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::State;
@@ -760,7 +760,7 @@ pub fn probe_version(executable: &Path) -> Option<String> {
 }
 
 pub fn probe_version_result(executable: &Path) -> Result<Option<String>, String> {
-    let mut child = Command::new(executable)
+    let mut child = crate::background_command(executable)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
