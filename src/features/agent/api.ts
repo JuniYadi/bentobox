@@ -73,3 +73,33 @@ export function agentListModels(harness: string, refresh?: boolean): Promise<Mod
 export function agentCachedModels(): Promise<Record<string, ModelCatalog>> {
   return invoke("agent_cached_models");
 }
+
+/** Mirrors the backend `MODEL_CACHE_TTL_SECS` (24h). @adr ADR-0021.D1 */
+export const MODEL_CACHE_TTL_SECS = 24 * 60 * 60;
+
+/** True for a usable (`ready`/`unadvertised`) catalog whose cache entry has expired or has no timestamp. @adr ADR-0021.D1 */
+export function isCatalogStale(catalog: ModelCatalog, nowMs: number = Date.now()): boolean {
+  if (catalog.status !== "ready" && catalog.status !== "unadvertised") return false;
+  return catalog.cachedAt == null || nowMs / 1000 - catalog.cachedAt >= MODEL_CACHE_TTL_SECS;
+}
+
+/**
+ * Detected runnable ACP harnesses that need a background probe: no catalog yet, or an expired usable one.
+ * Catalogs in other states (loading, error, auth_required, ...) are left alone so a failing harness is not retried in a loop.
+ * @adr ADR-0021.D1
+ */
+export function harnessesNeedingCatalogRefresh(
+  harnesses: DetectedHarness[],
+  catalogs: Record<string, ModelCatalog | "loading" | "error">,
+  nowMs: number = Date.now(),
+): { harnessId: string; refresh: boolean }[] {
+  const out: { harnessId: string; refresh: boolean }[] = [];
+  for (const harness of harnesses) {
+    if (!harness.runnable || harness.capabilities.transport.toLowerCase() !== "acp") continue;
+    const harnessId = harness.capabilities.harness_id;
+    const catalog = catalogs[harnessId];
+    if (catalog === undefined) out.push({ harnessId, refresh: false });
+    else if (typeof catalog === "object" && isCatalogStale(catalog, nowMs)) out.push({ harnessId, refresh: true });
+  }
+  return out;
+}

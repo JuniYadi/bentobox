@@ -28,7 +28,7 @@ import { buildOneTaskPlan, buildSubAgentTask, getComposerHarnessOptions, parsePl
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { appendAttachments, reviewAttachments, type AttachmentStat } from "./features/session/attachments";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
-import { agentCachedModels, agentListModels, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
+import { agentCachedModels, agentListModels, harnessesNeedingCatalogRefresh, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
 import { notifyRunnableCommand, onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerAllowSubagentTargets, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
 import { extractFirstShellCommand } from "./features/terminal/run";
 import type { DbEvent } from "../src-tauri/src/db/api";
@@ -308,6 +308,10 @@ export default function App() {
   const [selectedHarness, setSelectedHarness] = useState<string | null>(null);
   const catalogGeneration = useRef(0);
   const catalogRequests = useRef<Record<string, number>>({});
+  const catalogRefreshRunning = useRef(false);
+  const catalogRefreshAttempts = useRef<Record<string, { generation: number; at: number }>>({});
+  const [cachedCatalogsLoaded, setCachedCatalogsLoaded] = useState(false);
+  const [catalogRefreshTick, setCatalogRefreshTick] = useState(0);
   const catalogInFlight = useRef<Record<string, { generation: number; promise: Promise<ModelCatalog | "error"> }>>({});
   const [modelCatalogs, setModelCatalogs] = useState<Record<string, ModelCatalog | "loading" | "error">>({});
   const [teams, setTeams] = useState<Team[]>([]);
@@ -537,18 +541,20 @@ export default function App() {
     void teamsList().then((items) => { if (!cancelled) setTeams(items); }).catch((reason) => { if (!cancelled) setError(`Could not load teams: ${String(reason)}`); });
     return () => { cancelled = true; };
   }, [view.kind]);
-  const fetchCatalog = useCallback((harnessId: string, refresh = false): Promise<ModelCatalog | "error"> => {
+  // `silent` refreshes keep the current catalog visible (no "loading") and never replace it with a failed probe.
+  const fetchCatalog = useCallback((harnessId: string, refresh = false, silent = false): Promise<ModelCatalog | "error"> => {
     const generation = catalogGeneration.current;
     const pending = catalogInFlight.current[harnessId];
-    if (!refresh && pending?.generation === generation) return pending.promise;
+    if (pending?.generation === generation && (!refresh || silent)) return pending.promise;
     const request = (catalogRequests.current[harnessId] ?? 0) + 1;
     catalogRequests.current[harnessId] = request;
-    setModelCatalogs((prev) => ({ ...prev, [harnessId]: "loading" }));
+    if (!silent) setModelCatalogs((prev) => ({ ...prev, [harnessId]: "loading" }));
+    const current = () => generation === catalogGeneration.current && catalogRequests.current[harnessId] === request;
     const promise = agentListModels(harnessId, refresh).then((catalog) => {
-      if (generation === catalogGeneration.current && catalogRequests.current[harnessId] === request) setModelCatalogs((prev) => ({ ...prev, [harnessId]: catalog }));
+      if (current() && (!silent || catalog.status === "ready" || catalog.status === "unadvertised")) setModelCatalogs((prev) => ({ ...prev, [harnessId]: catalog }));
       return catalog;
     }, () => {
-      if (generation === catalogGeneration.current && catalogRequests.current[harnessId] === request) setModelCatalogs((prev) => ({ ...prev, [harnessId]: "error" }));
+      if (current() && !silent) setModelCatalogs((prev) => ({ ...prev, [harnessId]: "error" }));
       return "error" as const;
     }).finally(() => {
       if (catalogInFlight.current[harnessId]?.promise === promise) delete catalogInFlight.current[harnessId];
@@ -560,9 +566,35 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const generation = catalogGeneration.current;
-    void agentCachedModels().then((catalogs) => { if (!cancelled && generation === catalogGeneration.current) setModelCatalogs((current) => ({ ...catalogs, ...current })); }).catch(() => {});
+    void agentCachedModels().then((catalogs) => { if (!cancelled && generation === catalogGeneration.current) setModelCatalogs((current) => ({ ...catalogs, ...current })); }).catch(() => {}).finally(() => { if (!cancelled) setCachedCatalogsLoaded(true); });
     return () => { cancelled = true; };
   }, []);
+
+  // Background refresh: once cached catalogs are loaded, probe detected runnable ACP harnesses whose catalog is missing
+  // or older than the 24h TTL, one at a time so startup never spawns every harness at once. Re-checked hourly.
+  useEffect(() => {
+    const timer = window.setInterval(() => setCatalogRefreshTick((tick) => tick + 1), 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!cachedCatalogsLoaded || catalogRefreshRunning.current) return;
+    const generation = catalogGeneration.current;
+    const due = harnessesNeedingCatalogRefresh(detectedHarnesses, modelCatalogs).filter(({ harnessId }) => {
+      const last = catalogRefreshAttempts.current[harnessId];
+      return !last || last.generation !== generation || Date.now() - last.at > 30 * 60 * 1000;
+    });
+    if (due.length === 0) return;
+    catalogRefreshRunning.current = true;
+    void (async () => {
+      try {
+        for (const { harnessId, refresh } of due) {
+          if (generation !== catalogGeneration.current) break;
+          catalogRefreshAttempts.current[harnessId] = { generation, at: Date.now() };
+          await fetchCatalog(harnessId, refresh, refresh);
+        }
+      } finally { catalogRefreshRunning.current = false; setCatalogRefreshTick((tick) => tick + 1); }
+    })();
+  }, [cachedCatalogsLoaded, detectedHarnesses, modelCatalogs, catalogRefreshTick, fetchCatalog]);
 
   useEffect(() => {
     if (selectedHarness && !modelCatalogs[selectedHarness]) {
