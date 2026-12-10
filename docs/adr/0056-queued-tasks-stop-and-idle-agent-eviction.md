@@ -9,7 +9,8 @@ decisions:
     use_cases: []
   D2:
     title: Idle agents parked in review do not block queued work; the scheduler stops the longest-idle one to free a slot
-    state: accepted
+    state: superseded
+    superseded_by: ADR-0083.D1
     paths: ["src-tauri/src/runner/**", "src-tauri/src/session/**"]
     protected: false
     use_cases: []

@@ -413,3 +413,37 @@ export async function fetchIncrementalEvents(
   }
   return { events, truncated };
 }
+
+/** Why a started task has not begun work yet; null once its harness slot is reserved. @adr ADR-0083.D2 */
+export interface SlotWait {
+  harness: string;
+  running: number | null;
+  limit: number | null;
+  /** The message waiting to be sent, when the chat has no copy of it yet. */
+  pendingText: string | null;
+}
+
+/** Reads the latest `task_waiting` event of a task that has not finished. @adr ADR-0083.D2 */
+export function slotWait(events: DbEvent[], task: PlanTask): SlotWait | null {
+  if (task.status !== "running" && task.status !== "queued") return null;
+  const own = taskEvents(events, task);
+  const latest = [...own].reverse().find((event) => event.kind === "task_waiting");
+  const payload = latest?.payload && typeof latest.payload === "object" && !Array.isArray(latest.payload) ? latest.payload as Record<string, JsonValue> : null;
+  if (!payload || payload.waiting !== true) return null;
+  const hasMessage = own.some((event) => event.kind === "user_message");
+  return {
+    harness: typeof payload.harness === "string" && payload.harness ? payload.harness : task.harness,
+    running: typeof payload.running === "number" ? payload.running : null,
+    limit: typeof payload.limit === "number" ? payload.limit : null,
+    pendingText: !hasMessage && typeof payload.text === "string" && payload.text.trim() ? payload.text : null,
+  };
+}
+
+/** The sentence shown while a task waits, so a queue is never silent. @adr ADR-0083.D2 */
+export function waitReason(wait: SlotWait | null, task: PlanTask): string | null {
+  if (wait) {
+    const usage = wait.running !== null && wait.limit !== null ? `: ${wait.running} of ${wait.limit} running` : "";
+    return `Waiting for ${wait.harness}${usage}. It starts when a slot frees.`;
+  }
+  return task.status === "queued" ? "Waiting for earlier tasks to finish." : null;
+}

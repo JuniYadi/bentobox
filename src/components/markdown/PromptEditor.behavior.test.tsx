@@ -2,6 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 GlobalRegistrator.register({ url: "http://localhost/" });
 import { afterAll, expect, test } from "bun:test";
 import { act } from "react";
+import { EditorView } from "@codemirror/view";
 import { createRoot } from "react-dom/client";
 import { PromptEditor } from "./PromptEditor";
 import { promptValue, setPrompt } from "../../test-utils/prompt";
@@ -27,5 +28,18 @@ test("[ADR-0054.D1] live preview hides markdown marks off the caret line and rep
   await render("from parent");
   expect(promptValue(container)).toBe("from parent");
   expect(changes).toHaveLength(1);
+  await act(async () => root.unmount());
+});
+
+test("[ADR-0054.D1] draws its own caret layer so an empty placeholder editor never shows the native caret on the border", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<PromptEditor value="" placeholder="Describe the goal…" onChange={() => {}} onCaret={() => {}} onKey={() => false} />));
+  const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+  await act(async () => { view.focus(); });
+  expect(container.querySelector(".cm-selectionLayer")).not.toBeNull();
+  expect(container.querySelector(".cm-cursorLayer")).not.toBeNull();
+  expect(container.querySelector(".cm-placeholder")).not.toBeNull();
   await act(async () => root.unmount());
 });

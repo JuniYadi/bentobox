@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { Annotation, EditorState, Prec, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, keymap, placeholder as placeholderExt, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { Decoration, EditorView, drawSelection, ViewPlugin, keymap, placeholder as placeholderExt, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -74,6 +74,7 @@ const theme = EditorView.theme({
   ".cm-content": { minHeight: "4rem", padding: "0.5rem 0.75rem", caretColor: "currentColor" },
   ".cm-line": { padding: "0" },
   ".cm-placeholder": { opacity: "0.6" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "currentColor" },
 });
 
 export interface PromptEditorHandle {
@@ -123,6 +124,7 @@ export const PromptEditor = forwardRef<PromptEditorHandle, PromptEditorProps>(fu
         markdown({ base: markdownLanguage }),
         syntaxHighlighting(highlight),
         livePreview,
+        drawSelection(),
         EditorView.lineWrapping,
         theme,
         placeholderExt(latest.current.placeholder ?? ""),
