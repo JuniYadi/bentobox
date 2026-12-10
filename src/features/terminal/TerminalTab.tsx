@@ -37,6 +37,7 @@ function TerminalView({ id, cwd, host, active }: { id: string; cwd?: string; hos
     const observer = new ResizeObserver(fit); observer.observe(el);
     return () => { observer.disconnect(); sessionRef.current = null; };
   }, [id, cwd, host]);
-  React.useEffect(() => { if (active) requestAnimationFrame(() => { try { sessionRef.current?.fit.fit(); sessionRef.current?.term.focus(); } catch { /* ignore */ } }); }, [active]);
-  return <div ref={container} className="min-h-0 min-w-0 flex-1 p-1" />;
+  React.useEffect(() => { if (active) requestAnimationFrame(() => { try { sessionRef.current?.fit.fit(); } catch { /* ignore */ } }); }, [active]);
+  // Focus only follows an explicit click; mounting, switching or revealing the panel must not steal it from the prompt.
+  return <div ref={container} className="min-h-0 min-w-0 flex-1 p-1" onMouseDown={() => sessionRef.current?.term.focus()} />;
 }
