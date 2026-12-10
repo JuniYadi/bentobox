@@ -767,29 +767,54 @@ fn deny_is_forwarded_to_the_agent() {
 }
 
 #[test]
-fn approval_and_global_concurrency_gate_scheduling() {
-    // [ADR-0017.D1] Unapproved tasks cannot start and at most three run concurrently.
+fn approval_and_harness_limit_gate_scheduling_and_waiting_is_recorded() {
+    // [ADR-0017.D1] [ADR-0083.D1] [ADR-0083.D2] Unapproved tasks cannot start; the harness limit (not an app-wide cap)
+    // bounds live agents, and a task waiting for a slot records why until it gets one.
     tauri::async_runtime::block_on(async {
         let (mut runner, session_id, _, _, template) = setup();
         runner.registry.lock().unwrap().running.clear();
         runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
         runner.launch = Arc::new(|_| Some(launch("stop")));
-        let tasks = (0..4).map(|index| { let mut task = template.clone(); task.id = format!("task-{index}"); task }).collect();
+        let tasks = (0..4).map(|index| { let mut task = template.clone(); task.id = format!("task-{index}"); task.title = format!("message {index}"); task }).collect();
         session::propose(&runner.store, session_id, tasks).unwrap();
         assert!(runner.start(session_id).is_err());
         session::approve(&runner.store, session_id, 1).unwrap();
-        assert_eq!(runner.start(session_id).unwrap(), ["task-0", "task-1", "task-2"]);
+        assert_eq!(runner.start(session_id).unwrap(), ["task-0", "task-1", "task-2", "task-3"]);
         assert!(runner.start(session_id).unwrap().is_empty());
         wait_for(&runner.store, session_id, "permission_request", 3).await;
-        runner.stop(session_id, "task-0").unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let plan = runner.plan(session_id).unwrap().unwrap();
-                if plan.tasks[3].status == "running" { break; }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }).await.unwrap();
-        assert_eq!(runner.plan(session_id).unwrap().unwrap().tasks[0].status, "cancelled");
+        let waiting = wait_for(&runner.store, session_id, "task_waiting", 1).await;
+        let waiting = waiting.iter().find(|event| event.kind == "task_waiting").unwrap();
+        let waiter = waiting.payload["plan_task_id"].as_str().unwrap().to_owned();
+        assert_eq!(waiting.payload["waiting"], true);
+        assert_eq!(waiting.payload["harness"], "fake");
+        assert_eq!(waiting.payload["running"], 3);
+        assert_eq!(waiting.payload["limit"], 3);
+        assert_eq!(waiting.payload["text"], format!("message {}", &waiter["task-".len()..]));
+        let running = ["task-0", "task-1", "task-2", "task-3"].into_iter().find(|id| *id != waiter).unwrap();
+        runner.stop(session_id, running).unwrap();
+        wait_for(&runner.store, session_id, "permission_request", 4).await;
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        assert!(events.iter().any(|event| event.kind == "task_waiting" && event.payload["waiting"] == false && event.payload["plan_task_id"] == waiter.as_str()));
+        runner.shutdown();
+    });
+}
+
+#[test]
+fn harness_limit_above_three_runs_every_task_at_once() {
+    // [ADR-0083.D1] A harness set to 10 runs more than three agents at once; there is no app-wide cap.
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, _, _, mut template) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
+        runner.store.connection().unwrap().execute("INSERT INTO settings (key,value_type,value) VALUES ('harness.claude.concurrency','string','\"10\"')", []).unwrap();
+        runner.launch = Arc::new(|_| Some(launch("stop")));
+        template.harness = "claude".into();
+        let tasks = (0..5).map(|index| { let mut task = template.clone(); task.id = format!("task-{index}"); task }).collect();
+        session::propose(&runner.store, session_id, tasks).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        assert_eq!(runner.start(session_id).unwrap().len(), 5);
+        wait_for(&runner.store, session_id, "permission_request", 5).await;
+        assert!(!runner.store.events(session_id, 0, 1000).unwrap().iter().any(|event| event.kind == "task_waiting"), "no task waits below the harness limit");
         runner.shutdown();
     });
 }
@@ -2771,8 +2796,8 @@ fn recover_marks_orphaned_review_tasks_interrupted() {
 }
 
 #[test]
-fn idle_review_agent_is_evicted_for_queued_task_and_resumes_on_message() {
-    // [ADR-0056.D2] Idle review agents do not block queued work; the longest-idle one is stopped, stays in review, and resumes.
+fn idle_review_agent_is_evicted_for_waiting_task_and_resumes_on_message() {
+    // [ADR-0083.D1] A full harness stops its longest-idle agent for a waiting task; the evicted task stays in review and resumes.
     tauri::async_runtime::block_on(async {
         let (mut runner, session_id, _, _, template) = setup();
         runner.registry.lock().unwrap().running.clear();
@@ -2785,30 +2810,61 @@ fn idle_review_agent_is_evicted_for_queued_task_and_resumes_on_message() {
         }).collect();
         session::propose(&runner.store, session_id, tasks).unwrap();
         session::approve(&runner.store, session_id, 1).unwrap();
-        assert_eq!(runner.start(session_id).unwrap(), ["t-0", "t-1", "t-2"]);
-        tokio::time::timeout(Duration::from_secs(5), async { loop {
-            let plan = runner.plan(session_id).unwrap().unwrap();
-            if plan.tasks[0..3].iter().all(|t| t.status == "review") { break; }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }}).await.unwrap();
+        assert_eq!(runner.start(session_id).unwrap().len(), 4);
 
-        // The queued task triggers eviction of the longest-idle agent instead of waiting forever.
-        runner.start(session_id).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async { loop {
+        // The fourth agent waits for the harness, then evicts an idle one instead of waiting forever.
+        tokio::time::timeout(Duration::from_secs(10), async { loop {
             let plan = runner.plan(session_id).unwrap().unwrap();
-            if plan.tasks[3].status != "queued" { break; }
+            let evicted = runner.store.events(session_id, 0, 1000).unwrap().iter().any(|e| e.kind == "task_state" && e.payload["reason"] == "evicted_idle");
+            if evicted && plan.tasks.iter().all(|t| t.status == "review") { break; }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }}).await.unwrap();
-        let plan = runner.plan(session_id).unwrap().unwrap();
-        assert_eq!(plan.tasks[0].status, "review", "an evicted agent stays in review, not cancelled");
-        assert!(!runner.registry.lock().unwrap().running.contains_key(&(session_id, "t-0".to_string())));
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let evicted = events.iter().find(|e| e.kind == "task_state" && e.payload["reason"] == "evicted_idle").unwrap().payload["plan_task_id"].as_str().unwrap().to_owned();
+        assert!(!runner.registry.lock().unwrap().running.contains_key(&(session_id, evicted.clone())));
+        assert_eq!(events.iter().filter(|e| e.kind == "task_state" && e.payload["reason"] == "evicted_idle").count(), 1, "one waiting task evicts one agent");
 
         // A message to the evicted agent resumes it.
-        runner.send(session_id, "t-0", "continue".into()).unwrap();
+        runner.send(session_id, &evicted, "continue".into()).unwrap();
         let events = runner.store.events(session_id, 0, 1000).unwrap();
-        assert!(events.iter().any(|e| e.kind == "user_message" && e.payload["text"] == "continue" && e.payload["plan_task_id"] == "t-0"));
-        assert_ne!(runner.plan(session_id).unwrap().unwrap().tasks[0].status, "cancelled");
+        assert!(events.iter().any(|e| e.kind == "user_message" && e.payload["text"] == "continue" && e.payload["plan_task_id"] == evicted.as_str()));
+        assert_ne!(runner.plan(session_id).unwrap().unwrap().tasks.iter().find(|t| t.id == evicted).unwrap().status, "cancelled");
 
+        runner.shutdown();
+    });
+}
+
+#[test]
+fn full_harness_evicts_only_its_own_idle_agent() {
+    // [ADR-0083.D1] Eviction frees a slot on the waiting task's harness, never another harness's agent.
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, _, _, template) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
+        for id in ["claude", "codex"] {
+            runner.store.connection().unwrap().execute("INSERT INTO settings (key,value_type,value) VALUES (?1,'string','\"1\"')", [format!("harness.{id}.concurrency")]).unwrap();
+        }
+        runner.launch = Arc::new(|_| Some(launch("multi_turn")));
+        let tasks = [("other", "codex"), ("a", "claude"), ("b", "claude")].into_iter().map(|(id, harness)| {
+            let mut t = template.clone();
+            t.id = id.into();
+            t.harness = harness.into();
+            t
+        }).collect();
+        session::propose(&runner.store, session_id, tasks).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        runner.start(session_id).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async { loop {
+            let plan = runner.plan(session_id).unwrap().unwrap();
+            let evicted = runner.store.events(session_id, 0, 1000).unwrap().iter().any(|e| e.kind == "task_state" && e.payload["reason"] == "evicted_idle");
+            if evicted && plan.tasks.iter().all(|t| t.status == "review") { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }}).await.unwrap();
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        let evicted: Vec<_> = events.iter().filter(|e| e.kind == "task_state" && e.payload["reason"] == "evicted_idle").map(|e| e.payload["plan_task_id"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(evicted.len(), 1);
+        assert_ne!(evicted[0], "other", "the codex agent is never evicted for a claude task");
+        assert!(runner.registry.lock().unwrap().running.contains_key(&(session_id, "other".to_string())));
         runner.shutdown();
     });
 }

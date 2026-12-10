@@ -24,7 +24,9 @@ import {
   deriveTimer,
   disabledAgentControls,
   isPermissionPending,
+  slotWait,
   taskEvents,
+  waitReason,
 } from "./timeline";
 
 /** @adr ADR-0017.D2 */
@@ -79,8 +81,9 @@ export function AgentDetailView({
     : "project";
   const sessionTitle = session.title || `Session #${session.id}`;
   const agentLabel = `${task.harness || task.team} · ${task.title}`;
-  // ADR-0056.D3: a queued task says why it is waiting and can always be stopped.
-  const queuedReason = "Waiting for a free slot or the harness limit. Stop cancels it.";
+  // ADR-0056.D3 / ADR-0083.D2: a waiting task says why, with its harness usage, and can always be stopped.
+  const waitText = waitReason(slotWait(allEvents, task), task);
+  const queuedReason = waitText ? `${waitText} Stop cancels it.` : null;
   const canSteer = task.status === "running" || task.status === "review";
   const canStop = canSteer || task.status === "queued";
 
@@ -172,7 +175,7 @@ export function AgentDetailView({
             <span className="capitalize">{task.status}</span>
             {timer && <span className="font-mono text-muted-foreground">({timer})</span>}
           </span>
-          {task.status === "queued" && <span className="text-xs text-muted-foreground">{queuedReason}</span>}
+          {queuedReason && <span role="status" className="text-xs text-muted-foreground">{queuedReason}</span>}
 
           <div className="ml-auto flex items-center gap-2">
             <span className="text-xs text-muted-foreground">

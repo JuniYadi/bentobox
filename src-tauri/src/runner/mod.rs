@@ -50,7 +50,8 @@ use tauri::{Emitter, Manager, State};
 use tokio::sync::{mpsc, oneshot, watch};
 use tauri_plugin_updater::UpdaterExt;
 
-const MAX_RUNNING: usize = 3;
+/// Live agents per harness when `harness.<id>.concurrency` is unset, and for custom harnesses (ADR-0083.D1).
+const DEFAULT_HARNESS_LIMIT: usize = 3;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 const STOP_GRACE: Duration = Duration::from_secs(2);
 /// How long a sub-agent waits for its handoff brief before falling back (ADR-0049.D2).
@@ -247,23 +248,30 @@ struct Registry {
     sessions: HashSet<i64>,
     /// Sessions with an orchestrator call in flight; at most one per session.
     orchestrating: HashMap<i64, Arc<tokio::sync::Notify>>,
-    /// Idle agents stopped to free a slot for queued work; they stay in `review` and resume on the next message (ADR-0056.D2).
+    /// Idle agents stopped to free a harness slot for waiting work; they stay in `review` and resume on the next message (ADR-0083.D1).
     evicted: HashSet<TaskKey>,
     shutting_down: bool,
 }
 
+/// Live agents per harness, and which task holds each slot so a full harness can evict its own idle agent (ADR-0083.D1).
 #[derive(Default)]
-struct HarnessSlots { active: Mutex<HashMap<String, usize>>, changed: tokio::sync::Notify }
+struct HarnessSlots { active: Mutex<HashMap<String, usize>>, holders: Mutex<HashMap<TaskKey, String>>, changed: tokio::sync::Notify }
 
-struct HarnessPermit { slots: Arc<HarnessSlots>, id: String }
+struct HarnessPermit { slots: Arc<HarnessSlots>, id: String, holder: Option<TaskKey> }
 impl Drop for HarnessPermit {
     fn drop(&mut self) {
         if let Ok(mut active) = self.slots.active.lock() {
             if let Some(count) = active.get_mut(&self.id) { *count -= 1; }
         }
+        if let Some(holder) = &self.holder {
+            if let Ok(mut holders) = self.slots.holders.lock() { holders.remove(holder); }
+        }
         self.slots.changed.notify_waiters();
     }
 }
+
+/// The task waiting for a harness slot, so the wait is recorded in its event log (ADR-0083.D2).
+struct SlotWaiter<'a> { key: TaskKey, control: &'a Arc<TaskControl>, text: &'a str }
 
 enum Incoming {
     Update(SessionNotification),
@@ -404,17 +412,55 @@ impl Runner {
         Ok(())
     }
 
-    async fn reserve_harness(&self, id: &str, mut stop: watch::Receiver<bool>) -> Result<Option<HarnessPermit>, String> {
+    #[cfg(test)]
+    async fn reserve_harness(&self, id: &str, stop: watch::Receiver<bool>) -> Result<Option<HarnessPermit>, String> {
+        self.reserve_slot(id, stop, None).await
+    }
+
+    fn harness_limit(&self, id: &str) -> Result<usize, String> {
+        Ok(if matches!(id, "claude" | "codex" | "omp" | "opencode" | "pi" | "agy") {
+            self.store.setting_value(&format!("harness.{id}.concurrency"))?.and_then(|value| value.as_str().and_then(|s| s.parse::<usize>().ok())).filter(|n| *n > 0).unwrap_or(DEFAULT_HARNESS_LIMIT)
+        } else { DEFAULT_HARNESS_LIMIT })
+    }
+
+    /// Reserves a slot on the harness. A full harness first evicts its own longest-idle agent, one at a time,
+    /// and a waiting task records why it waits until the slot is reserved or the wait ends.
+    /// @adr ADR-0083.D1 @adr ADR-0083.D2
+    async fn reserve_slot(&self, id: &str, mut stop: watch::Receiver<bool>, waiter: Option<SlotWaiter<'_>>) -> Result<Option<HarnessPermit>, String> {
+        let mut announced = false;
+        let mut evicting: Option<TaskKey> = None;
+        let finish_wait = |announced: bool| {
+            if let (true, Some(waiter)) = (announced, waiter.as_ref()) {
+                if let Ok(events) = waiter.control.events.lock() { let _ = events.append("task_waiting", json!({"waiting": false, "harness": id})); }
+            }
+        };
         loop {
-            if *stop.borrow() { return Ok(None); }
-            let limit = if matches!(id, "claude" | "codex" | "omp" | "opencode" | "pi" | "agy") {
-                self.store.setting_value(&format!("harness.{id}.concurrency"))?.and_then(|value| value.as_str().and_then(|s| s.parse::<usize>().ok())).filter(|n| *n > 0).unwrap_or(MAX_RUNNING)
-            } else { MAX_RUNNING };
+            if *stop.borrow() { finish_wait(announced); return Ok(None); }
+            let limit = self.harness_limit(id)?;
             let notified = self.harness_slots.changed.notified();
-            {
+            let running = {
                 let mut active = self.harness_slots.active.lock().map_err(|_| "harness concurrency state unavailable")?;
                 let count = active.entry(id.to_owned()).or_insert(0);
-                if *count < limit { *count += 1; return Ok(Some(HarnessPermit { slots: self.harness_slots.clone(), id: id.to_owned() })); }
+                if *count < limit {
+                    *count += 1;
+                    let holder = waiter.as_ref().map(|waiter| waiter.key.clone());
+                    if let Some(key) = &holder {
+                        self.harness_slots.holders.lock().map_err(|_| "harness concurrency state unavailable")?.insert(key.clone(), id.to_owned());
+                    }
+                    drop(active);
+                    finish_wait(announced);
+                    return Ok(Some(HarnessPermit { slots: self.harness_slots.clone(), id: id.to_owned(), holder }));
+                }
+                *count
+            };
+            if let Some(waiter) = waiter.as_ref() {
+                if !announced {
+                    announced = true;
+                    let events = waiter.control.events.lock().map_err(|_| "event lock poisoned")?;
+                    events.append("task_waiting", json!({"waiting": true, "harness": id, "running": running, "limit": limit, "text": waiter.text}))?;
+                }
+                let pending = evicting.as_ref().is_some_and(|key| self.registry.lock().map(|registry| registry.running.contains_key(key)).unwrap_or(false));
+                if !pending { evicting = self.evict_idle(id, &waiter.key); }
             }
             tokio::select! { _ = notified => {}, _ = stop.changed() => {}, _ = tokio::time::sleep(Duration::from_secs(1)) => {} }
         }
@@ -468,11 +514,8 @@ impl Runner {
         let mut registered_notices = Vec::new();
         let result = (|| -> Result<Vec<String>, String> {
         let mut started = Vec::new();
+        // ADR-0083.D1: no app-wide cap; each started task reserves a slot on its harness before it launches.
         for task in plan.tasks.iter().filter(|task| task.status == "queued") {
-            if registry.running.len() >= MAX_RUNNING {
-                self.evict_idle(&mut registry, session_id, &plan);
-                break;
-            }
             if registry.running.keys().any(|(id, running_task)| *id == session_id && *running_task == task.id) { continue; }
             if task.dependencies.iter().any(|id| !plan.tasks.iter().any(|item| item.id == *id && item.status == "completed")) { continue; }
             session::transition_at_revision(&self.store, session_id, &task.id, "running", plan.revision)?;
@@ -512,26 +555,30 @@ impl Runner {
         result
     }
 
-    /// Stops the longest-idle agent parked in `review`, sub-agents before main agents, so a queued task can start.
-    /// Its task stays in `review` and resumes from the session transcript on the next message.
-    /// @adr ADR-0056.D2
-    fn evict_idle(&self, registry: &mut Registry, session_id: i64, current: &Plan) {
+    /// Stops the longest-idle agent of `harness` parked in `review`, sub-agents before main agents, so a waiting task
+    /// can take its slot. Its task stays in `review` and resumes from the session transcript on the next message.
+    /// Returns the evicted task, if any.
+    /// @adr ADR-0083.D1
+    fn evict_idle(&self, harness: &str, waiting: &TaskKey) -> Option<TaskKey> {
+        let holders: HashSet<TaskKey> = self.harness_slots.holders.lock().ok()?.iter().filter(|(key, id)| id.as_str() == harness && *key != waiting).map(|(key, _)| key.clone()).collect();
+        let mut registry = self.registry.lock().ok()?;
         let mut idle: Vec<(bool, std::time::Instant, TaskKey, Arc<TaskControl>)> = Vec::new();
         for (key, control) in registry.running.iter() {
-            if registry.evicted.contains(key) || *control.stop.borrow() { continue; }
-            let plan = if key.0 == session_id { Some(current.clone()) } else { self.plan(key.0).ok().flatten() };
-            let Some(task) = plan.and_then(|plan| plan.tasks.into_iter().find(|task| task.id == key.1)) else { continue; };
+            if !holders.contains(key) || registry.evicted.contains(key) || *control.stop.borrow() { continue; }
+            let Some(task) = self.plan(key.0).ok().flatten().and_then(|plan| plan.tasks.into_iter().find(|task| task.id == key.1)) else { continue; };
             if task.status != "review" { continue; }
             let since = control.turn_started.lock().ok().and_then(|turn| *turn).unwrap_or_else(std::time::Instant::now);
             idle.push((!session::is_sub_agent(&task), since, key.clone(), control.clone()));
         }
         idle.sort_by_key(|(is_main, since, _, _)| (*is_main, *since));
-        let Some((_, _, key, control)) = idle.into_iter().next() else { return; };
-        registry.evicted.insert(key);
+        let (_, _, key, control) = idle.into_iter().next()?;
+        registry.evicted.insert(key.clone());
+        drop(registry);
         control.preserve_worktree.store(true, Ordering::Relaxed);
         control.keep_worktree.store(true, Ordering::Relaxed);
         if let Ok(events) = control.events.lock() { let _ = events.append("task_state", json!({"status": "review", "reason": "evicted_idle"})); }
         let _ = Self::stop_control(&control);
+        Some(key)
     }
 
     fn control(&self, session_id: i64, task_id: &str) -> Result<Arc<TaskControl>, String> {
@@ -781,7 +828,7 @@ impl Runner {
         let control = match self.control(session_id, task_id) {
             Ok(control) => control,
             Err(error) => {
-                // An agent evicted while idle keeps status `review` with no process; the message resumes it (ADR-0056.D2).
+                // An agent evicted while idle keeps status `review` with no process; the message resumes it (ADR-0083.D1).
                 let idle = self.plan(session_id)?.is_some_and(|plan| plan.tasks.iter().any(|task| task.id == task_id && task.status == "review"));
                 if !idle { return Err(error); }
                 return self.resume_evicted(session_id, task_id, text, subagent_result);
@@ -838,7 +885,7 @@ impl Runner {
         }
     }
     /// Queues an idle task whose process was evicted; the new process continues from the session transcript.
-    /// @adr ADR-0056.D2
+    /// @adr ADR-0083.D1
     fn resume_evicted(&self, session_id: i64, task_id: &str, text: String, subagent_result: bool) -> Result<(), String> {
         if self.registry.lock().map_err(|_| "runner lock poisoned")?.evicted.contains(&(session_id, task_id.to_owned())) { return Err("task is stopping".into()); }
         session::transition(&self.store, session_id, task_id, "queued")?;
@@ -1063,7 +1110,7 @@ impl Runner {
     /// @adr ADR-0013.D4
     pub fn running_count(&self) -> Result<usize, String> {
         let (keys, orchestrating) = self.registry.lock().map(|registry| (registry.running.keys().cloned().collect::<Vec<_>>(), registry.orchestrating.len())).map_err(|_| "runner state is unavailable".to_string())?;
-        // Agents parked idle in `review` have no turn in flight and resume from the transcript, so a restart loses nothing (ADR-0056.D2).
+        // Agents parked idle in `review` have no turn in flight and resume from the transcript, so a restart loses nothing (ADR-0083.D1).
         let active = keys.iter().filter(|(session_id, task_id)| {
             let idle = self.plan(*session_id).ok().flatten().is_some_and(|plan| plan.tasks.iter().any(|task| task.id == *task_id && task.status == "review"));
             !idle
@@ -1192,7 +1239,8 @@ impl Runner {
         let Some(team) = team.filter(|key| !key.trim().is_empty()) else {
             let generation = agent::catalog_generation(&self.store, &task.harness)?;
             let Some(spec) = (self.launch)(&task.harness) else { return Err("harness is not runnable".into()); };
-            let Some(_permit) = self.reserve_harness(&task.harness, stop.clone()).await? else { return Ok(("cancelled", None)); };
+            let waiter = SlotWaiter { key: (session_id, task.id.clone()), control: &control, text: &task.title };
+            let Some(_permit) = self.reserve_slot(&task.harness, stop.clone(), Some(waiter)).await? else { return Ok(("cancelled", None)); };
             return self.execute_attempt(session_id, task, workspace_path, control, stop, spec, self.handshake_timeout, &mut None, false, generation).await;
         };
         let (team_id, team_name, chain) = self.store.team_route_for(&team)?.ok_or_else(|| format!("unknown team: {team}"))?;
@@ -1233,7 +1281,8 @@ impl Runner {
                 continue;
             }
             if *stop.borrow() { return Ok(("cancelled", None)); }
-            let Some(_permit) = self.reserve_harness(&step.harness, stop.clone()).await? else { return Ok(("cancelled", None)); };
+            let waiter = SlotWaiter { key: key.clone(), control: &control, text: &task.title };
+            let Some(_permit) = self.reserve_slot(&step.harness, stop.clone(), Some(waiter)).await? else { return Ok(("cancelled", None)); };
             self.team_status_update(&key, |status| status.active = Some(TeamStepStatus { step_index: index, step: step.clone(), reason: None }))?;
             if let Ok(events) = control.events.lock() { let _ = events.append("team_step", json!({"team_id": team_id, "team_name": team_name, "step_index": index, "step": step, "status": "active"})); }
             let before = control.events.lock().map_err(|_| "event lock poisoned")?.output_count();
@@ -1331,7 +1380,7 @@ impl Runner {
             if count < 500 { break; }
         }
         let follow_up_text = retry.as_ref().filter(|(_, initial)| !initial).map(|(text, _)| text.clone());
-        // A resumed (evicted) agent has a new process, so it needs the transcript like a fresh turn (ADR-0056.D2).
+        // A resumed (evicted) agent has a new process, so it needs the transcript like a fresh turn (ADR-0083.D1).
         let fresh_turn = follow_up_text.is_none() || resume;
         let is_single_task_chat = self.plan(session_id)?.map(|plan| plan.tasks.iter().filter(|task| !session::is_sub_agent(task)).count() == 1 && task.files.is_empty()).unwrap_or(false);
         let mut prompt = if let Some(text) = follow_up_text { text } else if let Some(envelope) = task.prompt.clone() { envelope } else if is_single_task_chat {
