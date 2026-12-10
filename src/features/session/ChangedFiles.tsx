@@ -1,4 +1,5 @@
 import { DiffBlock } from "../../components/agents/diff-block";
+import { routeFileLink } from "../files/links";
 import { numberDiff } from "../agent-detail/diff";
 import { changeTotals, formatLines, type ChangedFile } from "./changes";
 
@@ -19,7 +20,10 @@ export function ChangedFiles({ files }: { files: ChangedFile[] }) {
       {files.map((file) => <li key={file.path}>
         <details>
           <summary className="flex min-h-7 cursor-pointer items-center gap-2 rounded px-1 hover:bg-surface-elevated"><span className="min-w-0 flex-1 truncate" title={file.path}>{file.path}</span><span className="shrink-0">{formatLines(file.additions, file.deletions)}</span></summary>
-          <button type="button" className="ml-1 rounded border px-1.5 py-0.5 text-[11px] hover:bg-surface-elevated" onClick={() => window.dispatchEvent(new CustomEvent("bentobox-open-diff", { detail: file.path }))}>Open diff in tab</button>
+          <div className="ml-1 flex items-center gap-1.5">
+            <button type="button" className="rounded border px-1.5 py-0.5 text-[11px] hover:bg-surface-elevated" onClick={() => routeFileLink(file.path)}>Open file</button>
+            <button type="button" className="rounded border px-1.5 py-0.5 text-[11px] hover:bg-surface-elevated" onClick={() => window.dispatchEvent(new CustomEvent("bentobox-open-diff", { detail: file.path }))}>Open diff in tab</button>
+          </div>
           {file.diffUnavailable && !file.diff
             ? <p className="px-1 italic">Diff unavailable</p>
             : file.diff

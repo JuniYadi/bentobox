@@ -6,6 +6,7 @@ GlobalRegistrator.register();
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import("react-dom/client");
 const { ChangedFiles } = await import("./ChangedFiles");
+const { registerFileLinkHandler } = await import("../files/links");
 afterAll(() => GlobalRegistrator.unregister());
 
 test("[ADR-0076.D4] each changed file can be opened as a diff tab", async () => {
@@ -20,5 +21,13 @@ test("[ADR-0076.D4] each changed file can be opened as a diff tab", async () => 
   await act(async () => buttons[1].click());
   await act(async () => buttons[0].click());
   expect(opened).toEqual(["b.md", "src/a.ts"]);
+
+  const fileOpened: string[] = [];
+  const unregister = registerFileLinkHandler((path) => { fileOpened.push(path); return true; });
+  const fileButtons = [...container.querySelectorAll("button")].filter((item) => item.textContent === "Open file");
+  expect(fileButtons).toHaveLength(2);
+  await act(async () => fileButtons[0].click());
+  expect(fileOpened).toEqual(["src/a.ts"]);
+  unregister();
   await act(async () => root.unmount());
 });

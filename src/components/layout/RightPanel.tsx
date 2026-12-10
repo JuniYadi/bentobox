@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import { FilesPanel } from "../../features/files/FilesPanel";
+import { searchFiles } from "../../features/files/api";
 import { GitPanel } from "../../features/git/GitPanel";
 import { registerFileLinkHandler } from "../../features/files/links";
 import { GitHubItemTab, GitHubListTab } from "../../features/github/GitHubPanel";
@@ -71,10 +72,24 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     if (!projectPath) return false;
     let path: string;
     try { path = decodeURIComponent(input.split(/[?#]/)[0]); } catch { return false; }
+    if (path.startsWith("file://")) path = path.slice("file://".length);
+    path = path.replace(/:\d+(?::\d+)?$/, "");
     const root = projectPath.replace(/\/$/, "");
     if (path.startsWith(`${root}/`)) path = path.slice(root.length + 1);
-    if (!path || path.startsWith("/") || path.split("/").includes("..")) return false;
-    openFile(path.replace(/^\.\//, "")); return true;
+    const normalized = path.replace(/^\.\//, "");
+    if (!normalized || normalized.startsWith("/") || normalized.split("/").includes("..")) return false;
+    if (!normalized.includes("/")) {
+      void searchFiles(projectPath, normalized, 20)
+        .then((matches) => {
+          const list = Array.isArray(matches) ? matches : [];
+          if (list.includes(normalized)) { openFile(normalized); return; }
+          const exactName = list.filter((candidate) => candidate.split("/").pop() === normalized);
+          openFile(exactName.length === 1 ? exactName[0] : normalized);
+        })
+        .catch(() => { openFile(normalized); });
+      return true;
+    }
+    openFile(normalized); return true;
   }), [projectPath, openFile]);
   const [browserFallback, setBrowserFallback] = React.useState<{ url: string; label: string; error: string } | null>(null);
   React.useEffect(() => {
