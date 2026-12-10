@@ -1,7 +1,7 @@
-// @adr ADR-0083.D2
-// @adr ADR-0083.D3
+// @adr ADR-0084.D2
+// @adr ADR-0084.D3
 //! models.dev price cache: a raw JSON file next to the SQLite database, refreshed at most every 24 hours
-//! under a lock, with a gzipped snapshot built into the app as the fallback. See ADR-0083.
+//! under a lock, with a gzipped snapshot built into the app as the fallback. See ADR-0084.
 use crate::db::Store;
 use regex::Regex;
 use serde::Serialize;

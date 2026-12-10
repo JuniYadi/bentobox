@@ -74,7 +74,7 @@ export function getAccountQuota(harnessId: string): Promise<AccountQuota> {
   return invoke<AccountQuota>("get_account_quota", { harnessId });
 }
 
-/** @adr ADR-0083.D2 */
+/** @adr ADR-0084.D2 */
 export interface PricingStatus {
   state: "fresh" | "stale" | "refreshing" | "failed";
   source: "bundled" | "downloaded";
@@ -86,22 +86,22 @@ export interface PricingStatus {
   retry_at_ms: number | null;
 }
 
-/** @adr ADR-0083.D2 */
+/** @adr ADR-0084.D2 */
 export function getPricingStatus(): Promise<PricingStatus> {
   return invoke<PricingStatus>("pricing_status");
 }
 
-/** @adr ADR-0083.D2 */
+/** @adr ADR-0084.D2 */
 export function refreshPricing(): Promise<PricingStatus> {
   return invoke<PricingStatus>("pricing_refresh");
 }
 
-/** @adr ADR-0083.D4 */
+/** @adr ADR-0084.D4 */
 export type LedgerBucket = "day" | "week" | "month";
-/** @adr ADR-0083.D4 */
+/** @adr ADR-0084.D4 */
 export type LedgerGroup = "harness" | "model";
 
-/** @adr ADR-0083.D4 */
+/** @adr ADR-0084.D4 */
 export interface LedgerRow {
   bucket: string;
   group: string;
@@ -116,7 +116,7 @@ export interface LedgerRow {
   unpriced_turns: number;
 }
 
-/** @adr ADR-0083.D4 */
+/** @adr ADR-0084.D4 */
 export function getUsageLedger(from: string, to: string, bucket: LedgerBucket, groupBy: LedgerGroup): Promise<LedgerRow[]> {
   return invoke<LedgerRow[]>("get_usage_ledger", { from, to, bucket, groupBy });
 }

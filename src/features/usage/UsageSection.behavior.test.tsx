@@ -17,7 +17,7 @@ const status = (over: Record<string, unknown> = {}) => ({ state: "fresh", source
 const row = (over: Record<string, unknown> = {}) => ({ bucket: "2026-12-09", group: "claude", turns: 2, input: 2000, output: 200, cache_read: 5000, cache_write: 100, thought: 0, cost_reported: 0, cost_estimated: 0.009, unpriced_turns: 0, ...over });
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-test("[ADR-0083.D4] the dashboard lists ledger rows with a total, and changing the period or grouping asks the ledger again", async () => {
+test("[ADR-0084.D4] the dashboard lists ledger rows with a total, and changing the period or grouping asks the ledger again", async () => {
   const asked: Array<Record<string, unknown>> = [];
   ipc.handler = async (command, args) => {
     if (command === "pricing_status") return status();
@@ -35,7 +35,7 @@ test("[ADR-0083.D4] the dashboard lists ledger rows with a total, and changing t
   await act(async () => root.unmount()); node.remove();
 });
 
-test("[ADR-0083.D4] an empty ledger says so and a failed read is shown", async () => {
+test("[ADR-0084.D4] an empty ledger says so and a failed read is shown", async () => {
   let fail = false;
   ipc.handler = async (command) => {
     if (command === "pricing_status") return status();
@@ -52,7 +52,7 @@ test("[ADR-0083.D4] an empty ledger says so and a failed read is shown", async (
   await act(async () => root.unmount()); node.remove();
 });
 
-test("[ADR-0083.D2] Refresh now refreshes the prices, and a failed refresh keeps the old status and shows why", async () => {
+test("[ADR-0084.D2] Refresh now refreshes the prices, and a failed refresh keeps the old status and shows why", async () => {
   let refreshes = 0; const writes: Array<[unknown, unknown]> = [];
   ipc.handler = async (command, args) => {
     if (command === "pricing_status") return status({ state: "stale", source: "bundled", fetched_at_ms: null });

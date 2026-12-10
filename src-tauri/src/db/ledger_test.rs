@@ -17,7 +17,7 @@ fn count(store: &Store, table: &str) -> i64 {
     store.connection().unwrap().query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
 }
 
-// [ADR-0083.D1] Thought tokens are charged once, whether the harness's total counts them inside output (Antigravity) or on top (OpenCode).
+// [ADR-0084.D1] Thought tokens are charged once, whether the harness's total counts them inside output (Antigravity) or on top (OpenCode).
 #[test]
 fn billable_output_follows_the_harnesss_own_total() {
     let agy = LedgerEntry { input: 2296, output: 24, cache_read: 8703, cache_write: 0, thought: 21, total: 11023, ..entry("agy", None, 0, 0) };
@@ -28,7 +28,7 @@ fn billable_output_follows_the_harnesss_own_total() {
     assert_eq!(none.billable_output(), 5);
 }
 
-// [ADR-0083.D3] Price versions exist only for models that were used, are reused while the rates hold, and a new one is made when they change.
+// [ADR-0084.D3] Price versions exist only for models that were used, are reused while the rates hold, and a new one is made when they change.
 #[test]
 fn price_versions_are_made_only_for_used_models_and_only_on_change() {
     let store = store();
@@ -48,7 +48,7 @@ fn price_versions_are_made_only_for_used_models_and_only_on_change() {
     assert_eq!((version, estimate), (None, None), "an unknown price is empty, not zero");
 }
 
-// [ADR-0083.D4] The dashboard query buckets by day, week (Monday) or month, groups by harness or model, and counts unpriced turns.
+// [ADR-0084.D4] The dashboard query buckets by day, week (Monday) or month, groups by harness or model, and counts unpriced turns.
 #[test]
 fn aggregation_buckets_and_groups_the_ledger() {
     let store = store();

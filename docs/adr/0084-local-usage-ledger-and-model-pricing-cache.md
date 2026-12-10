@@ -1,5 +1,5 @@
 ---
-adr: ADR-0083
+adr: ADR-0084
 decisions:
   D1:
     title: Every ACP prompt turn that reports token usage is recorded in a local usage ledger
@@ -27,7 +27,7 @@ decisions:
     use_cases: []
 ---
 
-# ADR-0083: Local usage ledger and model pricing cache
+# ADR-0084: Local usage ledger and model pricing cache
 
 ## Context
 

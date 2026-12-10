@@ -1,6 +1,6 @@
-// @adr ADR-0083.D1
-// @adr ADR-0083.D3
-// @adr ADR-0083.D4
+// @adr ADR-0084.D1
+// @adr ADR-0084.D3
+// @adr ADR-0084.D4
 //! The usage ledger: one `usage_events` row per ACP prompt turn that reported token usage, priced with a
 //! `price_versions` row that exists only for models actually used.
 use super::Store;

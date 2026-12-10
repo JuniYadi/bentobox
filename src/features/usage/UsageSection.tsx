@@ -10,7 +10,7 @@ const BUCKETS: Array<{ id: LedgerBucket; label: string }> = [{ id: "day", label:
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Model prices from models.dev: where they come from, how old they are, and a manual refresh. @adr ADR-0083.D2 */
+/** Model prices from models.dev: where they come from, how old they are, and a manual refresh. @adr ADR-0084.D2 */
 function PricingCard() {
   const [status, setStatus] = useState<PricingStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +58,7 @@ function PricingCard() {
   );
 }
 
-/** Tokens and cost per day, week or month, by harness or model, read from the local ledger. @adr ADR-0083.D4 */
+/** Tokens and cost per day, week or month, by harness or model, read from the local ledger. @adr ADR-0084.D4 */
 function Dashboard() {
   const [days, setDays] = useState<number>(30);
   const [bucket, setBucket] = useState<LedgerBucket>("day");
@@ -133,8 +133,8 @@ function Dashboard() {
   );
 }
 
-/** @adr ADR-0083.D2 */
-/** @adr ADR-0083.D4 */
+/** @adr ADR-0084.D2 */
+/** @adr ADR-0084.D4 */
 export function UsageSection() {
   return (
     <>

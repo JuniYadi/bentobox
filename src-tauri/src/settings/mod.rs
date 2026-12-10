@@ -58,7 +58,7 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "general.auto_check_updates", value_type: SettingType::Boolean },
     SettingDef { key: "general.update_last_check", value_type: SettingType::String },
     SettingDef { key: "general.update_skipped_version", value_type: SettingType::String },
-    // @adr ADR-0083.D2
+    // @adr ADR-0084.D2
     SettingDef { key: "pricing.auto_refresh", value_type: SettingType::Boolean },
     SettingDef { key: "pricing.meta", value_type: SettingType::String },
     SettingDef { key: "pricing.state", value_type: SettingType::String },

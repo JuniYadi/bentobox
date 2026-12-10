@@ -144,7 +144,7 @@ fn record_rejects_invalid_metadata() {
 }
 
 // [ADR-0002.D1] No reported usage is distinguishable from a reported zero.
-// [ADR-0083.D1] A prompt result without `usage` writes nothing; one with it yields the counts, missing optional kinds as zero.
+// [ADR-0084.D1] A prompt result without `usage` writes nothing; one with it yields the counts, missing optional kinds as zero.
 #[test]
 fn a_prompt_result_without_usage_yields_no_turn() {
     assert_eq!(turn_usage(None), None);
@@ -152,7 +152,7 @@ fn a_prompt_result_without_usage_yields_no_turn() {
     assert_eq!(turn_usage(Some(&reported)), Some(TurnUsage { input: 94, output: 13, cache_read: 9728, cache_write: 0, thought: 7, total: 9842 }));
 }
 
-// [ADR-0083.D1] The agent's cumulative cost is split across turns: each row carries only what is new since the last one.
+// [ADR-0084.D1] The agent's cumulative cost is split across turns: each row carries only what is new since the last one.
 #[test]
 fn recorded_turns_carry_the_new_part_of_the_agents_cumulative_cost() {
     let (_dir, path) = temp_db();

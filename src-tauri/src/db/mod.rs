@@ -297,7 +297,7 @@ impl Store {
             tx.execute_batch("PRAGMA user_version = 21;").map_err(|e| e.to_string())?;
         }
         if version < 22 {
-            // @adr ADR-0083.D3
+            // @adr ADR-0084.D3
             // The ledger has no foreign key to sessions: usage history must outlive a deleted session.
             tx.execute_batch(
                 "CREATE TABLE IF NOT EXISTS price_versions (

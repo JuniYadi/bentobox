@@ -241,7 +241,7 @@ impl EventWriter {
             SessionUpdate::UsageUpdate(usage) => {
                 self.flush()?;
                 let mut snapshot = json!({"used": usage.used, "size": usage.size});
-                // @adr ADR-0083.D1: Claude names its real model here while its session model is an alias.
+                // @adr ADR-0084.D1: Claude names its real model here while its session model is an alias.
                 if let Some(model) = usage.meta.as_ref().and_then(|meta| meta.get("_claude/model")).and_then(Value::as_str) { snapshot["model"] = json!(model); }
                 // An omitted cost means "unchanged", so it is not written as null.
                 if let Some(cost) = usage.cost { snapshot["cost"] = json!(cost); }

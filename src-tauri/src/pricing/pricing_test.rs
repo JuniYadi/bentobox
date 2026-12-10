@@ -36,7 +36,7 @@ fn open(dir: &Path) -> Store { Store::open(dir.join("test.sqlite")).unwrap() }
 
 fn body(input: f64, etag: &str) -> Result<Fetched, String> { Ok(Fetched::Body { bytes: fixture(input), etag: Some(etag.into()) }) }
 
-// [ADR-0083.D3] A reported model name resolves to one price, or to none; it is never guessed.
+// [ADR-0084.D3] A reported model name resolves to one price, or to none; it is never guessed.
 #[test]
 fn model_names_resolve_to_one_price_or_none() {
     let index = PriceIndex::parse(&fixture(3.0), None).unwrap();
@@ -52,7 +52,7 @@ fn model_names_resolve_to_one_price_or_none() {
     assert_eq!(index.resolve("codex", "shared-model").unwrap().rates.input, 1.0, "the harness's own provider wins");
 }
 
-// [ADR-0083.D2] Anything that is not a models.dev document is refused.
+// [ADR-0084.D2] Anything that is not a models.dev document is refused.
 #[test]
 fn parsing_rejects_data_that_is_not_models_dev() {
     assert!(PriceIndex::parse(b"not json", None).is_err());
@@ -61,7 +61,7 @@ fn parsing_rejects_data_that_is_not_models_dev() {
     assert!(PriceIndex::parse(br#"{"a": {"models": {}}, "b": {"models": {}}}"#, None).is_err());
 }
 
-// [ADR-0083.D2] With no cache file the snapshot built into the app is used and labelled bundled.
+// [ADR-0084.D2] With no cache file the snapshot built into the app is used and labelled bundled.
 #[test]
 fn the_bundled_snapshot_is_used_without_a_cache() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -71,7 +71,7 @@ fn the_bundled_snapshot_is_used_without_a_cache() {
     assert!(status.models > 1000, "the snapshot holds the real catalogue");
 }
 
-// [ADR-0083.D2] A download is stored raw next to the database; within 24 hours nothing is fetched again, and a 304 only renews the time.
+// [ADR-0084.D2] A download is stored raw next to the database; within 24 hours nothing is fetched again, and a 304 only renews the time.
 #[test]
 fn a_refresh_stores_the_raw_file_and_is_not_due_again_for_a_day() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -92,7 +92,7 @@ fn a_refresh_stores_the_raw_file_and_is_not_due_again_for_a_day() {
     assert_eq!(status(&store, &dir, later).unwrap().fetched_at_ms, Some(later));
 }
 
-// [ADR-0083.D2] A corrupt or failed download leaves the previous cache in use and backs off before retrying; a forced refresh does not wait.
+// [ADR-0084.D2] A corrupt or failed download leaves the previous cache in use and backs off before retrying; a forced refresh does not wait.
 #[test]
 fn a_bad_download_keeps_the_old_cache_and_backs_off() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -114,7 +114,7 @@ fn a_bad_download_keeps_the_old_cache_and_backs_off() {
     finish(&store, &dir, later + 60_000, Err("offline".into())).unwrap_err();
 }
 
-// [ADR-0083.D2] A live lock refuses a second refresh; a lock left by a crash expires.
+// [ADR-0084.D2] A live lock refuses a second refresh; a lock left by a crash expires.
 #[test]
 fn the_refresh_lock_refuses_a_second_refresh_until_it_expires() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

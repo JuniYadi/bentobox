@@ -1,4 +1,4 @@
-// ADR-0083.D2: builds the gzipped models.dev snapshot that ships inside the app and is used
+// ADR-0084.D2: builds the gzipped models.dev snapshot that ships inside the app and is used
 // until the first successful refresh. Usage: bun scripts/fetch-models-dev.ts [--from file.json]
 import { gzipSync } from "node:zlib";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

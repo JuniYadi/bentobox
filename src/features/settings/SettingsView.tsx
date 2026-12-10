@@ -17,7 +17,7 @@ import { CustomHarnesses } from "./CustomHarnesses";
 
 /** @adr ADR-0030.D1 */
 /** @adr ADR-0016.D5 */
-/** @adr ADR-0083.D4 */
+/** @adr ADR-0084.D4 */
 export const settingsSections = ["General", "Harnesses", "Teams", "Routing", "Permissions", "Usage", "Updates", "GitHub", "Worktrees", "Keybindings"] as const;
 
 type Section = (typeof settingsSections)[number];

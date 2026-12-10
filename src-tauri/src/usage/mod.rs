@@ -1,6 +1,6 @@
 // @adr ADR-0002.D1
-// @adr ADR-0083.D1
-// @adr ADR-0083.D4
+// @adr ADR-0084.D1
+// @adr ADR-0084.D4
 use crate::{agent::CapabilityRegistry, db::Store};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};

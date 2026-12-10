@@ -1,6 +1,6 @@
 # ACP usage reporting by harness
 
-Probed 2026-12-10 by sending two one-line prompts in one ACP session over stdio to each harness (`session/prompt` twice, logging the result `usage` and every `usage_update`). Adapters were the ones BentoBox launches (`@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp`, `opencode acp`, `agy acp`). Related: ADR-0083, ADR-0002.
+Probed 2026-12-10 by sending two one-line prompts in one ACP session over stdio to each harness (`session/prompt` twice, logging the result `usage` and every `usage_update`). Adapters were the ones BentoBox launches (`@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp`, `opencode acp`, `agy acp`). Related: ADR-0084, ADR-0002.
 
 ## What the protocol offers
 
