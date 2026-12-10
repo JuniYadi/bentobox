@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::State;
@@ -109,7 +109,7 @@ static CACHE: std::sync::LazyLock<Cache> = std::sync::LazyLock::new(|| Mutex::ne
 
 fn fetch_latest(package: &str) -> Option<String> {
     let url = format!("https://registry.npmjs.org/{package}/latest");
-    let output = Command::new("curl").args(["-fsS", "--max-time", REQUEST_DEADLINE_SECS, "-H", "Accept: application/json", "-A", "bentobox", &url])
+    let output = crate::background_command("curl").args(["-fsS", "--max-time", REQUEST_DEADLINE_SECS, "-H", "Accept: application/json", "-A", "bentobox", &url])
         .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     if !output.status.success() { return None; }
     let body: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;

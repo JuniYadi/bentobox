@@ -128,7 +128,7 @@ fn parse_gh_accounts(text: &str) -> (Option<String>, Vec<String>) {
 }
 
 fn check_status() -> Result<GhStatus, String> {
-    let check_cmd = run_bounded(Command::new("gh").arg("--version"), GH_TIMEOUT);
+    let check_cmd = run_bounded(crate::background_command("gh").arg("--version"), GH_TIMEOUT);
     let _version_output = match check_cmd {
         Ok(out) if out.status.success() => out,
         Ok(_) => {
@@ -153,7 +153,7 @@ fn check_status() -> Result<GhStatus, String> {
         Err(e) => return Err(e),
     };
 
-    let auth_cmd = run_bounded(Command::new("gh").args(["auth", "status", "--hostname", "github.com"]), GH_TIMEOUT);
+    let auth_cmd = run_bounded(crate::background_command("gh").args(["auth", "status", "--hostname", "github.com"]), GH_TIMEOUT);
 
     match auth_cmd {
         Ok(out) => {
@@ -210,7 +210,7 @@ fn list_defaults(store: &Store) -> Result<ListDefaults, String> {
 }
 
 fn execute_gh_with_timeout(path: Option<&str>, args: &[String], timeout: Duration, env: &[(String, String)]) -> Result<Vec<u8>, String> {
-    let mut command = Command::new("gh");
+    let mut command = crate::background_command("gh");
     command.args(args).envs(env.iter().map(|(k, v)| (k, v)));
     if let Some(path) = path { command.current_dir(path); }
     let output = run_bounded(&mut command, timeout)?;
@@ -321,7 +321,7 @@ pub async fn gh_repo_name(store: State<'_, Store>, project_path: String) -> Resu
 pub async fn gh_workspace_status(project_path: String) -> Result<(String, bool), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let run = |args: &[&str]| -> Result<String, String> {
-            let mut command = Command::new("git");
+            let mut command = crate::background_command("git");
             command.current_dir(&project_path).args(args);
             let output = run_bounded(&mut command, GH_TIMEOUT)?;
             if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_string()); }

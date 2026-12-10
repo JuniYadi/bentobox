@@ -44,7 +44,7 @@ pub struct ProjectTreeEntry {
 /// @adr ADR-0019.D2
 pub(crate) fn is_git_repo(path: &Path) -> bool {
     let Ok(path) = path.canonicalize() else { return false; };
-    std::process::Command::new("git").arg("-C").arg(path).args(["rev-parse", "--show-toplevel"]).output().is_ok_and(|output| output.status.success())
+    crate::background_command("git").arg("-C").arg(path).args(["rev-parse", "--show-toplevel"]).output().is_ok_and(|output| output.status.success())
 }
 
 pub(crate) fn repository_root(path: &Path) -> Result<(String, String), String> {
@@ -61,7 +61,7 @@ fn project_directory(path: &Path, allow_non_git: bool) -> Result<(String, String
     let canonical = expanded.canonicalize().map_err(|e| format!("could not resolve project path: {e}"))?;
     if !canonical.is_dir() { return Err("project path must be a directory".into()); }
     if is_managed(&canonical) { return Err("cannot add a project inside a .bentobox-worktrees managed worktree".into()); }
-    let output = std::process::Command::new("git").args(["-C", canonical.to_str().ok_or("project path is not valid UTF-8")?, "rev-parse", "--show-toplevel"]).output().map_err(|e| format!("could not run git: {e}"))?;
+    let output = crate::background_command("git").args(["-C", canonical.to_str().ok_or("project path is not valid UTF-8")?, "rev-parse", "--show-toplevel"]).output().map_err(|e| format!("could not run git: {e}"))?;
     let root = if output.status.success() {
         let root = String::from_utf8(output.stdout).map_err(|e| e.to_string())?.trim().to_owned();
         Path::new(&root).canonicalize().map_err(|e| e.to_string())?
@@ -178,7 +178,7 @@ fn project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRow> {
 
 fn project_with_git_status(row: ProjectRow) -> Project {
     let is_git = is_git_repo(Path::new(&row.root_path));
-    let branch = if is_git { std::process::Command::new("git").arg("-C").arg(&row.root_path).args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output().ok().filter(|output| output.status.success()).and_then(|output| String::from_utf8(output.stdout).ok()).map(|branch| branch.trim().to_owned()).filter(|branch| !branch.is_empty()) } else { None };
+    let branch = if is_git { crate::background_command("git").arg("-C").arg(&row.root_path).args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output().ok().filter(|output| output.status.success()).and_then(|output| String::from_utf8(output.stdout).ok()).map(|branch| branch.trim().to_owned()).filter(|branch| !branch.is_empty()) } else { None };
     Project { id: row.id, name: row.name, root_path: row.root_path, is_git, branch, created_at: row.created_at }
 }
 

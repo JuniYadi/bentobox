@@ -91,7 +91,7 @@ pub(crate) fn status_with_path(
         "codex" => &["login", "status"],
         _ => unreachable!(),
     };
-    let Some(result) = run_bounded(&mut Command::new(harness.executable_path).args(args), timeout) else {
+    let Some(result) = run_bounded(&mut crate::background_command(harness.executable_path).args(args), timeout) else {
         return AuthStatus { state: AuthState::Unknown, auth_method: None };
     };
     let output = String::from_utf8_lossy(&result.stdout);

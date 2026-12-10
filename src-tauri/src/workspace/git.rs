@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -367,7 +367,7 @@ pub(crate) fn git_apply_hunk(
     if reverse {
         args.push("--reverse");
     }
-    let mut child = Command::new("git")
+    let mut child = crate::background_command("git")
         .current_dir(repo)
         .args(&args)
         .env("GIT_OPTIONAL_LOCKS", "0")
