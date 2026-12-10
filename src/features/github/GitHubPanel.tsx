@@ -53,6 +53,7 @@ import {
   githubTabsReducer,
   itemTabId,
   loadProjectGitHubTabs,
+  parseGitHubItemUrl,
   saveProjectGitHubTabs,
   type GitHubTab,
   type GitHubTabsState,
@@ -559,22 +560,31 @@ interface GitHubItemTabProps {
   active: boolean;
   tab: "issue" | "pr";
   selectedNumber: number;
+  selectedUrl?: string;
   onStatus: (status: TabStatus) => void;
   onUseAsPrompt?: (prompt: string) => void;
   promptDisabled: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
   onBranchCheckout?: () => Promise<void> | void;
+  onPrMerged?: (pr: { number: number; url?: string; headRefName?: string }) => void;
 }
 
-/** @adr ADR-0068.D4 @adr ADR-0068.D5 */
-export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStatus, onUseAsPrompt, promptDisabled, onStartSession, onBranchCheckout }: GitHubItemTabProps) {
-  const [detail, setDetail] = useState<GhItemDetail | null>(() => projectPath ? githubCache.get<GhItemDetail>(githubItemKey(projectPath, tab, selectedNumber))?.value ?? null : null);
-  const [detailLoading, setDetailLoading] = useState(() => !projectPath || !githubCache.get(githubItemKey(projectPath, tab, selectedNumber)));
+/** @adr ADR-0068.D4 @adr ADR-0068.D5 @adr ADR-0081.D1 @adr ADR-0081.D2 */
+export function GitHubItemTab({ projectPath, active, tab, selectedNumber, selectedUrl, onStatus, onUseAsPrompt, promptDisabled, onStartSession, onBranchCheckout, onPrMerged }: GitHubItemTabProps) {
+  const itemCacheKey = (path: string) => selectedUrl ? [path, tab, selectedUrl] as const : githubItemKey(path, tab, selectedNumber);
+  const diffCacheKey = (path: string) => selectedUrl ? [path, "pr-diff", selectedUrl] as const : githubDiffKey(path, selectedNumber);
+  const parsedUrl = selectedUrl ? parseGitHubItemUrl(selectedUrl) : null;
+  const targetRepo = parsedUrl ? `${parsedUrl.owner}/${parsedUrl.repo}` : undefined;
+  const [detail, setDetail] = useState<GhItemDetail | null>(() => projectPath ? githubCache.get<GhItemDetail>(itemCacheKey(projectPath))?.value ?? null : null);
+  const [detailLoading, setDetailLoading] = useState(() => !projectPath || !githubCache.get(itemCacheKey(projectPath)));
   const [detailError, setDetailError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState<number | null>(() => projectPath ? githubCache.get(githubItemKey(projectPath, tab, selectedNumber))?.updatedAt ?? null : null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(() => projectPath ? githubCache.get(itemCacheKey(projectPath))?.updatedAt ?? null : null);
   const detailRequestRef = useRef(0);
+  const previousStateRef = useRef<string | null>(detail?.state ?? null);
+  const onPrMergedRef = useRef(onPrMerged);
+  onPrMergedRef.current = onPrMerged;
   const [error, setError] = useState<string | null>(null);
 
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -586,42 +596,55 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
   const [checksOpen, setChecksOpen] = useState(false);
   const [mergeMethods, setMergeMethods] = useState<GhMergeMethods | null>(null);
   const [chosenMethod, setChosenMethod] = useState<GhMergeMethod>(() => loadMergeMethod() ?? "merge");
-  const [diffFiles, setDiffFiles] = useState<GhFileDiff[] | null>(() => projectPath && tab === "pr" ? githubCache.get<GhFileDiff[]>(githubDiffKey(projectPath, selectedNumber))?.value ?? null : null);
+  const [diffFiles, setDiffFiles] = useState<GhFileDiff[] | null>(() => projectPath && tab === "pr" ? githubCache.get<GhFileDiff[]>(diffCacheKey(projectPath))?.value ?? null : null);
+
+  useEffect(() => {
+    previousStateRef.current = null;
+  }, [projectPath, tab, selectedNumber, selectedUrl]);
 
   useEffect(() => {
     if (!projectPath || tab !== "pr") return;
     let active = true;
     setDirty(null);
-    void getGitHubWorkspaceStatus(projectPath).then(([, isDirty]) => { if (active) setDirty(isDirty); }).catch((err) => { if (active) setError(String(err)); });
-    void listWorktrees(projectPath, true).then((entries) => { if (active) setWorktrees(entries); }).catch((err) => { if (active) setError(String(err)); });
+    void getGitHubWorkspaceStatus(projectPath).then(([, isDirty]) => { if (active) setDirty(isDirty); }).catch(() => { if (active) setDirty(null); });
+    void listWorktrees(projectPath, true).then((entries) => { if (active) setWorktrees(entries); }).catch(() => { if (active) setWorktrees([]); });
     return () => { active = false; };
   }, [projectPath, tab, selectedNumber]);
 
   /** @adr ADR-0072.D2 */
   useEffect(() => {
-    setDiffFiles(projectPath && tab === "pr" ? githubCache.get<GhFileDiff[]>(githubDiffKey(projectPath, selectedNumber))?.value ?? null : null);
-  }, [projectPath, tab, selectedNumber]);
+    setDiffFiles(projectPath && tab === "pr" ? githubCache.get<GhFileDiff[]>(diffCacheKey(projectPath))?.value ?? null : null);
+  }, [projectPath, tab, selectedNumber, selectedUrl]);
 
   /** @adr ADR-0072.D2 Loads and caches the PR's per-file diff on first expand of the changed-files disclosure. */
   const loadDiff = () => {
     if (!projectPath || tab !== "pr") return;
-    void githubCache.refetch(githubDiffKey(projectPath, selectedNumber), () => getGitHubPrDiff(projectPath, selectedNumber)).then((result) => setDiffFiles(result.value)).catch(() => undefined);
+    void githubCache.refetch(diffCacheKey(projectPath), () => getGitHubPrDiff(projectPath, selectedNumber, selectedUrl)).then((result) => setDiffFiles(result.value)).catch(() => undefined);
   };
 
   /** @adr ADR-0068.D4 */
   const loadDetail = async (force = false) => {
     if (!projectPath) { setDetail(null); setDetailLoading(false); return; }
     const request = ++detailRequestRef.current;
-    const key = githubItemKey(projectPath, tab, selectedNumber);
+    const key = itemCacheKey(projectPath);
     const cached = githubCache.get<GhItemDetail>(key);
     if (cached) { setDetail(cached.value); setUpdatedAt(cached.updatedAt); } else setUpdatedAt(null);
     setDetailLoading(!cached);
     setRefreshing(true);
     setDetailError(null);
     try {
-      const result = await githubCache.refetch(key, () => getGitHubDetail(projectPath, tab, selectedNumber), { force });
+      const result = await githubCache.refetch(key, () => getGitHubDetail(projectPath, tab, selectedNumber, selectedUrl), { force });
       const d = result.value;
-      if (request === detailRequestRef.current) { setDetail(d); setUpdatedAt(result.updatedAt); setRefreshError(false); onStatus({ state: d.state, isDraft: d.isDraft, mergeable: d.mergeable }); }
+      if (request === detailRequestRef.current) {
+        if (tab === "pr" && previousStateRef.current !== null && previousStateRef.current.toUpperCase() !== "MERGED" && d.state.toUpperCase() === "MERGED") {
+          onPrMergedRef.current?.({ number: d.number, url: d.url, headRefName: d.headRefName });
+        }
+        previousStateRef.current = d.state;
+        setDetail(d);
+        setUpdatedAt(result.updatedAt);
+        setRefreshError(false);
+        onStatus({ state: d.state, isDraft: d.isDraft, mergeable: d.mergeable });
+      }
     } catch (err) {
       if (request === detailRequestRef.current) { if (cached) setRefreshError(true); else setDetailError(String(err)); }
     } finally {
@@ -634,18 +657,18 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
     const focus = () => { void loadDetail(); };
     window.addEventListener("focus", focus);
     return () => { detailRequestRef.current++; window.removeEventListener("focus", focus); };
-  }, [projectPath, tab, selectedNumber, active]);
+  }, [projectPath, tab, selectedNumber, selectedUrl, active]);
 
   const hasPendingChecks = tab === "pr" && !!detail?.statusCheckRollup?.some((check) => classifyGhCheck(check) === "pending");
   useEffect(() => {
     if (!active || !hasPendingChecks) return;
     const timer = window.setInterval(() => { if (!document.hidden) void loadDetail(true); }, 30_000);
     return () => window.clearInterval(timer);
-  }, [active, hasPendingChecks, projectPath, tab, selectedNumber]);
+  }, [active, hasPendingChecks, projectPath, tab, selectedNumber, selectedUrl]);
 
   const invalidateAfterAction = () => {
     if (!projectPath) return;
-    githubCache.invalidate(githubItemKey(projectPath, tab, selectedNumber));
+    githubCache.invalidate(itemCacheKey(projectPath));
     githubCache.invalidate([projectPath, "list"]);
     void loadDetail();
   };
@@ -729,7 +752,7 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
         setDirty(isDirty);
         if (isDirty) throw new Error("Cannot check out a branch while the working tree has uncommitted changes.");
       }
-      await executeGitHubItemAction(projectPath, tab, selectedItem.number, action);
+      await executeGitHubItemAction(projectPath, tab, selectedItem.number, action, selectedUrl);
       if (action === "checkout") {
         await onBranchCheckout?.();
         setActionSuccess("checkout");
@@ -748,9 +771,9 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
     if (!projectPath || tab !== "pr") return;
     let active = true;
     setMergeMethods(null);
-    void getGitHubMergeMethods(projectPath).then((methods) => { if (active) setMergeMethods(methods); }).catch(() => undefined);
+    void getGitHubMergeMethods(projectPath, targetRepo).then((methods) => { if (active) setMergeMethods(methods); }).catch(() => undefined);
     return () => { active = false; };
-  }, [projectPath, tab, selectedNumber]);
+  }, [projectPath, tab, selectedNumber, targetRepo]);
 
   /** @adr ADR-0043.D4 The remembered method, or the first allowed one when the repository disallows it. */
   const mergeMethod: GhMergeMethod = mergeMethods && !mergeMethods[MERGE_METHODS[chosenMethod].allowed]
@@ -758,14 +781,16 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, onStat
     : chosenMethod;
   const chooseMergeMethod = (method: GhMergeMethod) => { setChosenMethod(method); saveMergeMethod(method); setMergeOpen(false); };
 
-  /** @adr ADR-0043.D1 */
+  /** @adr ADR-0043.D1 @adr ADR-0081.D1 */
   const handleMerge = async () => {
     if (!projectPath || !selectedItem) return;
     setActionLoading("merge");
     setError(null);
     try {
-      await mergeGitHubPullRequest(projectPath, selectedItem.number, mergeMethod);
+      await mergeGitHubPullRequest(projectPath, selectedItem.number, mergeMethod, selectedUrl);
+      previousStateRef.current = "MERGED";
       setMergeOpen(false);
+      onPrMergedRef.current?.({ number: selectedItem.number, url: detail?.url ?? selectedItem.url ?? selectedUrl, headRefName: detail?.headRefName });
       invalidateAfterAction();
     } catch (err) {
       setError(String(err));

@@ -95,16 +95,17 @@ fn project_lists_do_not_override_the_project_repository() {
 #[test]
 fn merge_args_map_each_method_to_one_flag() {
     for (method, flag) in [("merge", "--merge"), ("squash", "--squash"), ("rebase", "--rebase")] {
-        assert_eq!(merge_args(7, method).unwrap(), ["pr", "merge", "7", flag]);
+        assert_eq!(merge_args("7", method).unwrap(), ["pr", "merge", "7", flag]);
     }
+    assert_eq!(merge_args("https://github.com/org/repo/pull/7", "squash").unwrap(), ["pr", "merge", "https://github.com/org/repo/pull/7", "--squash"]);
     for bad in ["", "Squash", "squash --admin", "--delete-branch"] {
-        assert_eq!(merge_args(7, bad).unwrap_err(), "Unsupported merge method");
+        assert_eq!(merge_args("7", bad).unwrap_err(), "Unsupported merge method");
     }
 }
 
 #[test]
 fn gh_merge_pr_rejects_unknown_method() {
-    assert_eq!(merge_args(1, "fast-forward").unwrap_err(), "Unsupported merge method");
+    assert_eq!(merge_args("1", "fast-forward").unwrap_err(), "Unsupported merge method");
 }
 
 // [ADR-0072.D2] A multi-file diff splits into one entry per file, keyed by the "b/" path.
