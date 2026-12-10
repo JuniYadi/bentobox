@@ -411,7 +411,7 @@ impl Store {
 }
 
 
-fn redact_text(text: &str) -> String {
+pub(crate) fn redact_text(text: &str) -> String {
     static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         [
         r"(?is)-----BEGIN [^\-\r\n]*PRIVATE KEY-----.*?-----END [^\-\r\n]*PRIVATE KEY-----",
@@ -438,6 +438,42 @@ r"(?i)(https?://)[^/@:\s]+:[^/@\s]+@([^/\s?#]+)",
             })
             .into_owned()
     })
+}
+
+/// Masks secrets, OS usernames/home directories, and bounds length for diagnostic log lines.
+/// @adr ADR-0005.D1
+pub(crate) fn sanitize_log_text(text: &str) -> String {
+    static PATH_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+        [
+            (r"(/Users/)[^/\s]+", "${1}[USER]"),
+            (r"(/home/)[^/\s]+", "${1}[USER]"),
+            (r"(?i)([A-Z]:\\Users\\)[^\\\s]+", "${1}[USER]"),
+        ]
+        .into_iter()
+        .map(|(pattern, replacement)| {
+            (Regex::new(pattern).expect("valid path redaction pattern"), replacement)
+        })
+        .collect()
+    });
+
+    let mut sanitized = redact_text(text);
+    for env_key in ["HOME", "USERPROFILE"] {
+        if let Ok(home) = std::env::var(env_key) {
+            if !home.is_empty() {
+                sanitized = sanitized.replace(&home, "~");
+            }
+        }
+    }
+    for (pattern, replacement) in PATH_PATTERNS.iter() {
+        sanitized = pattern.replace_all(&sanitized, *replacement).into_owned();
+    }
+    const MAX_LOG_LEN: usize = 1024;
+    if sanitized.chars().count() > MAX_LOG_LEN {
+        let truncated: String = sanitized.chars().take(MAX_LOG_LEN).collect();
+        format!("{truncated}...")
+    } else {
+        sanitized
+    }
 }
 
 pub(crate) fn redact_value(value: &mut Value) {

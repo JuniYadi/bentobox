@@ -26,14 +26,50 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 /// Creates a `Command` that suppresses flashing console windows for background
 /// subprocesses on Windows.
 pub(crate) fn background_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    let program_ref = program.as_ref();
+    log::debug!(
+        "command_prepare program={}",
+        db::sanitize_log_text(&program_ref.to_string_lossy())
+    );
     #[allow(unused_mut)]
-    let mut command = std::process::Command::new(program);
+    let mut command = std::process::Command::new(program_ref);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
     command
+}
+
+/// Logs a sanitized summary of a completed or failed subprocess invocation.
+pub(crate) fn log_command_outcome(
+    command: &std::process::Command,
+    elapsed: std::time::Duration,
+    code: Option<i32>,
+    error: Option<&str>,
+) {
+    let program = command.get_program().to_string_lossy();
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let summary = db::sanitize_log_text(&format!("{program} {}", args.join(" ")));
+    match error {
+        Some(err) => log::warn!(
+            "command_failed cmd=\"{summary}\" elapsed_ms={} err=\"{}\"",
+            elapsed.as_millis(),
+            db::sanitize_log_text(err)
+        ),
+        None if code == Some(0) => log::info!(
+            "command_ok cmd=\"{summary}\" code=0 elapsed_ms={}",
+            elapsed.as_millis()
+        ),
+        None => log::warn!(
+            "command_nonzero cmd=\"{summary}\" code={:?} elapsed_ms={}",
+            code,
+            elapsed.as_millis()
+        ),
+    }
 }
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -45,6 +81,37 @@ pub fn run() {
     #[cfg(unix)]
     shell_env::import_login_shell_path();
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .targets([
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                        file_name: None,
+                    }),
+                    #[cfg(debug_assertions)]
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                ])
+                .level(log::LevelFilter::Info)
+                .level_for(
+                    "bentobox_lib",
+                    if cfg!(debug_assertions) {
+                        log::LevelFilter::Debug
+                    } else {
+                        log::LevelFilter::Info
+                    },
+                )
+                .max_file_size(5_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
+                .format(|out, message, record| {
+                    let sanitized = db::sanitize_log_text(&message.to_string());
+                    out.finish(format_args!(
+                        "[{}][{}] {}",
+                        record.level(),
+                        record.target(),
+                        sanitized
+                    ))
+                })
+                .build(),
+        )
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
