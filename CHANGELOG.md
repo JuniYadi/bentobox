@@ -3,6 +3,24 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.5.0] - 2026-12-10
+
+### Features
+
+- **ADR-0012**: require context gathering and handoff guidance in routing note ([#146](https://github.com/JuniYadi/bentobox/pull/146))
+- **ADR-0037**: spotlight two-pane command palette and multi-step flows ([#145](https://github.com/JuniYadi/bentobox/pull/145))
+- **ADR-0074**: run chat shell code blocks in right-sidebar terminal and send output ([#144](https://github.com/JuniYadi/bentobox/pull/144))
+- **ADR-0005**: add masked diagnostic logging with tauri-plugin-log ([#143](https://github.com/JuniYadi/bentobox/pull/143))
+- **ADR-0081**: auto-archive session on PR merge and URL-based GitHub link routing ([#140](https://github.com/JuniYadi/bentobox/pull/140))
+- **ADR-0016**: support custom drag-and-drop project ordering ([#135](https://github.com/JuniYadi/bentobox/pull/135))
+
+### Bug Fixes
+
+- **ADR-0004**: set CREATE_NO_WINDOW on background commands ([#142](https://github.com/JuniYadi/bentobox/pull/142))
+- **ADR-0068**: improve file link opening and add Open file action ([#141](https://github.com/JuniYadi/bentobox/pull/141))
+- **ADR-0068**: place right panel + button inline with tabs ([#139](https://github.com/JuniYadi/bentobox/pull/139))
+- **ADR-0076**: preserve draft prompt focus and simplify status bar ([#136](https://github.com/JuniYadi/bentobox/pull/136))
+
 ## [0.4.0] - 2026-12-09
 
 ### Features
