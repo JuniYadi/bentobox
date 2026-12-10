@@ -1397,7 +1397,80 @@ export default function App() {
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{stopCandidate && stopCandidate.taskIds.length > 1 ? `Stop ${stopCandidate.taskIds.length} agents?` : "Stop this agent?"}</AlertDialogTitle><AlertDialogDescription>{stopCandidate && stopCandidate.taskIds.length > 1 ? "The current runs will stop. Completed work remains saved." : "The current run will stop. Completed work remains saved."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={stoppingTaskId !== null}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={stoppingTaskId !== null} onClick={() => void confirmStopChatTask()}>{stopCandidate && stopCandidate.taskIds.length > 1 ? "Stop agents" : "Stop agent"}</Button></AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
         <AlertDialog open={removeCandidate !== null} onOpenChange={(open) => { if (!open && !removing) setRemoveCandidate(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{removeCandidate?.kind === "session" ? `Delete session '${removeCandidate.item.title}'?` : `Remove project '${removeCandidate?.item.name}'?`}</AlertDialogTitle><AlertDialogDescription>{removeCandidate?.kind === "session" ? "This permanently deletes the session and its events." : "The project will be removed from BentoBox. Files on disk will not be deleted."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={removing} onClick={() => void confirmRemove()}>{removeCandidate?.kind === "session" ? "Delete" : "Remove"}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
-        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} actions={[{ label: "Add project", run: () => void addProject() }, ...(projects.length ? [{ label: "New session", run: () => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); } }] : []), ...(activeProject ? [{ label: "Git: Open Git Tab", run: () => window.dispatchEvent(new CustomEvent("bentobox-open-git", { detail: { view: "changes" } })) }, { label: "Git: Open Git Tree", run: () => window.dispatchEvent(new CustomEvent("bentobox-open-git", { detail: { view: "tree" } })) }, { label: "Git: Stage All", run: () => void gitStageAll(activeProject.rootPath).then(() => window.dispatchEvent(new Event("bentobox-branch-changed"))) }, { label: "Git: Fetch", run: () => void gitFetch(activeProject.rootPath).then(() => window.dispatchEvent(new Event("bentobox-branch-changed"))) }, { label: "Git: Pull", run: () => void gitPull(activeProject.rootPath, false).then(() => window.dispatchEvent(new Event("bentobox-branch-changed"))) }, { label: "Git: Push", run: () => void gitPush(activeProject.rootPath, false).then(() => window.dispatchEvent(new Event("bentobox-branch-changed"))) }] : []), { label: "Open settings", run: openHarnessSettings }, { label: "Keyboard shortcuts", run: () => setShortcutsOpen(true) }]} onSelect={(result) => { discardDraft(); if (result.projectId !== null) { setExpanded((value) => ({ ...value, [result.projectId!]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); } if (result.sessionId !== null) setActiveSessionId(result.sessionId); setView({ kind: "main" }); }} />
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          projects={projects}
+          activeProjectId={activeProject?.id ?? null}
+          sessions={projects.flatMap((project) =>
+            (tree[project.id] ?? []).map((summary) => {
+              const full = sessions.find((s) => s.id === summary.id);
+              return {
+                id: summary.id,
+                projectId: project.id,
+                projectName: project.name,
+                title: summary.title,
+                state: summary.state,
+                phase: summary.phase,
+                lastActivityAt: summary.lastActivityAt,
+                harness: full?.harness ?? null,
+                model: full?.model ?? null,
+                workspacePath: full?.workspacePath,
+                archived: Boolean((summary as { archived?: boolean }).archived),
+              };
+            })
+          )}
+          harnesses={detectedHarnesses.map((h) => ({ id: h.capabilities.harness_id, name: h.capabilities.display_name, runnable: h.runnable }))}
+          onAddProject={() => void addProject()}
+          onCreateSession={(project, harnessId) => {
+            const target = projects.find((p) => p.id === project.id);
+            if (!target) return;
+            createNewSession(target);
+            if (harnessId && draftRef.current?.project.id === target.id) {
+              const selection = { harness: harnessId, model: null, effort: null, effortExplicit: false };
+              draftRef.current.selection = selection;
+              setDraftSelection(selection);
+            }
+          }}
+          onCreateSessionWithPrompt={(project, promptText) => {
+            const target = projects.find((p) => p.id === project.id);
+            if (target) void createSessionWithPrompt(target, promptText.slice(0, 48) || "New session", promptText);
+          }}
+          onOpenInNewTab={(sessionId, projectId) => {
+            discardDraft();
+            setExpanded((value) => ({ ...value, [projectId]: true }));
+            setActiveSessionId(sessionId);
+            dispatchTabs({ type: "open", tab: sessionTab(sessionId) });
+            setView({ kind: "main" });
+          }}
+          onArchiveSession={(sessionId, archived) => void archiveSession(sessionId, archived)}
+          actions={[
+            { label: "Add project", group: "Project", description: "Pick a local folder to add as a project.", run: () => void addProject() },
+            ...(projects.length ? [{ label: "New session", group: "Session", description: "Start a new session in the active project.", run: () => { const project = activeProject ?? projects[0]; if (project) createNewSession(project); } }] : []),
+            ...(activeProject ? [
+              { label: "Git: Open Git Tab", group: "Git", description: "Open the Git changes panel.", run: () => window.dispatchEvent(new CustomEvent("bentobox-open-git", { detail: { view: "changes" } })) },
+              { label: "Git: Open Git Tree", group: "Git", description: "Open the Git branch tree.", run: () => window.dispatchEvent(new CustomEvent("bentobox-open-git", { detail: { view: "tree" } })) },
+              { label: "Git: Stage All", group: "Git", description: "Stage all working tree changes.", run: () => void gitStageAll(activeProject.rootPath).then(() => window.dispatchEvent(new Event("bentobox-branch-changed"))) },
+              { label: "Git: Fetch", group: "Git", description: "Fetch updates from remote.", run: () => void gitFetch(activeProject.rootPath).then(() => window.dispatchEvent(new Event("bentobox-branch-changed"))) },
+              { label: "Git: Pull", group: "Git", description: "Pull changes from remote.", run: () => void gitPull(activeProject.rootPath, false).then(() => window.dispatchEvent(new Event("bentobox-branch-changed"))) },
+              { label: "Git: Push", group: "Git", description: "Push local commits to remote.", run: () => void gitPush(activeProject.rootPath, false).then(() => window.dispatchEvent(new Event("bentobox-branch-changed"))) },
+            ] : []),
+            { label: "Toggle left sidebar", group: "App", description: "Show or hide the project sidebar.", run: () => { const next = !leftCollapsed; setLeftCollapsed(next); localStorage.setItem(storage.leftCollapsed, String(next)); } },
+            { label: "Toggle right panel", group: "App", description: "Show or hide the contextual right panel.", run: () => { const next = !rightCollapsed; setRightCollapsed(next); localStorage.setItem(storage.rightCollapsed, String(next)); } },
+            { label: "Open settings", group: "App", description: "Open BentoBox settings.", run: openHarnessSettings },
+            { label: "Keyboard shortcuts", group: "App", description: "View all keyboard shortcuts.", run: () => setShortcutsOpen(true) },
+          ]}
+          onSelect={(result) => {
+            discardDraft();
+            if (result.projectId !== null) {
+              setExpanded((value) => ({ ...value, [result.projectId!]: true }));
+              setLeftCollapsed(false);
+              localStorage.setItem(storage.leftCollapsed, "false");
+            }
+            if (result.sessionId !== null) setActiveSessionId(result.sessionId);
+            setView({ kind: "main" });
+          }}
+        />
         <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" /><Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg"><Dialog.Title className="text-lg font-semibold">Keyboard shortcuts</Dialog.Title><Dialog.Description className="sr-only">BentoBox keyboard shortcuts</Dialog.Description><ul className="my-4 space-y-2 text-sm">{shortcutRows.map(([label, key]) => <li key={label} className="flex justify-between"><span>{label}</span><kbd>{key}</kbd></li>)}<li className="flex justify-between"><span>Send message</span><kbd>Enter</kbd></li><li className="flex justify-between"><span>New line</span><kbd>Shift+Enter</kbd></li></ul><Dialog.Close asChild><Button variant="outline" aria-label="Close shortcuts">Close</Button></Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root>
       </div>
     </TooltipProvider>
