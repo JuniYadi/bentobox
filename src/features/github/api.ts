@@ -161,22 +161,22 @@ export function listGitHubPullRequests(projectPath?: string, query?: string, sta
   return invoke<GhPullRequest[]>("gh_list_prs", { projectPath, query, state, assigned });
 }
 
-/** @adr ADR-0036.D2 */
-export function getGitHubDetail(projectPath: string, kind: "issue" | "pr", number: number): Promise<GhItemDetail> {
-  return invoke<GhItemDetail>("gh_get_detail", { projectPath, kind, number });
+/** @adr ADR-0036.D2 @adr ADR-0081.D2 */
+export function getGitHubDetail(projectPath: string, kind: "issue" | "pr", number: number, url?: string): Promise<GhItemDetail> {
+  return invoke<GhItemDetail>("gh_get_detail", { projectPath, kind, number, ...(url ? { url } : {}) });
 }
 
-/** @adr ADR-0036.D3 */
-export function executeGitHubItemAction(projectPath: string, kind: "issue" | "pr", number: number, action: "checkout" | "ready" | "reopen"): Promise<void> {
-  return invoke<void>("gh_item_action", { projectPath, kind, number, action });
+/** @adr ADR-0036.D3 @adr ADR-0081.D2 */
+export function executeGitHubItemAction(projectPath: string, kind: "issue" | "pr", number: number, action: "checkout" | "ready" | "reopen", url?: string): Promise<void> {
+  return invoke<void>("gh_item_action", { projectPath, kind, number, action, ...(url ? { url } : {}) });
 }
 
 /** @adr ADR-0043.D1 */
 export type GhMergeMethod = "merge" | "squash" | "rebase";
 
-/** @adr ADR-0043.D1 */
-export function mergeGitHubPullRequest(projectPath: string, number: number, method: GhMergeMethod): Promise<void> {
-  return invoke<void>("gh_merge_pr", { projectPath, number, method });
+/** @adr ADR-0043.D1 @adr ADR-0081.D2 */
+export function mergeGitHubPullRequest(projectPath: string, number: number, method: GhMergeMethod, url?: string): Promise<void> {
+  return invoke<void>("gh_merge_pr", { projectPath, number, method, ...(url ? { url } : {}) });
 }
 
 /** @adr ADR-0043.D2 */
@@ -186,9 +186,9 @@ export interface GhMergeMethods {
   rebaseMergeAllowed: boolean;
 }
 
-/** @adr ADR-0043.D2 */
-export function getGitHubMergeMethods(projectPath: string): Promise<GhMergeMethods> {
-  return invoke<GhMergeMethods>("gh_repo_merge_methods", { projectPath });
+/** @adr ADR-0043.D2 @adr ADR-0081.D2 */
+export function getGitHubMergeMethods(projectPath: string, repo?: string): Promise<GhMergeMethods> {
+  return invoke<GhMergeMethods>("gh_repo_merge_methods", { projectPath, ...(repo ? { repo } : {}) });
 }
 
 /** @adr ADR-0036.D3 */
@@ -203,9 +203,9 @@ export interface GhFileDiff {
   unavailable: boolean;
 }
 
-/** @adr ADR-0072.D2 */
-export function getGitHubPrDiff(projectPath: string, number: number): Promise<GhFileDiff[]> {
-  return invoke<GhFileDiff[]>("gh_pr_diff", { projectPath, number });
+/** @adr ADR-0072.D2 @adr ADR-0081.D2 */
+export function getGitHubPrDiff(projectPath: string, number: number, url?: string): Promise<GhFileDiff[]> {
+  return invoke<GhFileDiff[]>("gh_pr_diff", { projectPath, number, ...(url ? { url } : {}) });
 }
 
 /** @adr ADR-0008.D1 */

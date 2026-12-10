@@ -236,13 +236,14 @@ fn list_items(defaults: &ListDefaults, store: &Store, kind: &str, path: Option<S
 }
 
 #[tauri::command]
-pub async fn gh_get_detail(store: State<'_, Store>, project_path: String, kind: String, number: u64) -> Result<serde_json::Value, String> {
+pub async fn gh_get_detail(store: State<'_, Store>, project_path: String, kind: String, number: u64, url: Option<String>) -> Result<serde_json::Value, String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let env = store.gh_env_for_path(Some(&project_path));
         if kind != "issue" && kind != "pr" { return Err("Invalid GitHub item type".into()); }
         let fields = if kind == "pr" { "number,title,state,author,body,labels,assignees,milestone,comments,createdAt,url,baseRefName,headRefName,isDraft,mergeable,reviewDecision,statusCheckRollup,files,additions,deletions" } else { "number,title,state,author,body,labels,assignees,milestone,comments,createdAt,url" };
-        let args = vec![kind, "view".into(), number.to_string(), "--json".into(), fields.into()];
+        let target = url.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string).unwrap_or_else(|| number.to_string());
+        let args = vec![kind, "view".into(), target, "--json".into(), fields.into()];
         serde_json::from_slice(&execute_gh(Some(&project_path), &args, &env)?).map_err(|e| format!("Failed to parse GitHub detail: {e}"))
     }).await.map_err(|e| e.to_string())?
 }
@@ -259,39 +260,49 @@ fn item_action_args(kind: &str, action: &str) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub async fn gh_item_action(store: State<'_, Store>, project_path: String, kind: String, number: u64, action: String) -> Result<(), String> {
+pub async fn gh_item_action(store: State<'_, Store>, project_path: String, kind: String, number: u64, action: String, url: Option<String>) -> Result<(), String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let env = store.gh_env_for_path(Some(&project_path));
         let args = item_action_args(&kind, &action)?;
         let mut args = args;
-        args.push(number.to_string());
+        let target = if action == "checkout" {
+            number.to_string()
+        } else {
+            url.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string).unwrap_or_else(|| number.to_string())
+        };
+        args.push(target);
         execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT, &env).map(|_| ())
     }).await.map_err(|e| e.to_string())?
 }
 
 /// `gh pr merge` arguments for one merge method. The set is closed so a bad value never reaches `gh`; no branch deletion, admin bypass or auto-merge.
-fn merge_args(number: u64, method: &str) -> Result<Vec<String>, String> {
+fn merge_args(target: &str, method: &str) -> Result<Vec<String>, String> {
     let flag = match method { "merge" => "--merge", "squash" => "--squash", "rebase" => "--rebase", _ => return Err("Unsupported merge method".into()) };
-    Ok(vec!["pr".into(), "merge".into(), number.to_string(), flag.into()])
+    Ok(vec!["pr".into(), "merge".into(), target.to_string(), flag.into()])
 }
 
 #[tauri::command]
-pub async fn gh_merge_pr(store: State<'_, Store>, project_path: String, number: u64, method: String) -> Result<(), String> {
+pub async fn gh_merge_pr(store: State<'_, Store>, project_path: String, number: u64, method: String, url: Option<String>) -> Result<(), String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let env = store.gh_env_for_path(Some(&project_path));
-        let args = merge_args(number, &method)?;
+        let target = url.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string).unwrap_or_else(|| number.to_string());
+        let args = merge_args(&target, &method)?;
         execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT, &env).map(|_| ())
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn gh_repo_merge_methods(store: State<'_, Store>, project_path: String) -> Result<serde_json::Value, String> {
+pub async fn gh_repo_merge_methods(store: State<'_, Store>, project_path: String, repo: Option<String>) -> Result<serde_json::Value, String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let env = store.gh_env_for_path(Some(&project_path));
-        let args: Vec<String> = ["repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed"].iter().map(|s| s.to_string()).collect();
+        let mut args: Vec<String> = vec!["repo".into(), "view".into()];
+        if let Some(target_repo) = repo.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            args.push(target_repo.to_string());
+        }
+        args.extend(["--json".into(), "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed".into()]);
         serde_json::from_slice(&execute_gh(Some(&project_path), &args, &env)?).map_err(|e| format!("Failed to parse merge methods: {e}"))
     }).await.map_err(|e| e.to_string())?
 }
@@ -364,11 +375,12 @@ fn split_pr_diff(raw: &str) -> Vec<GhFileDiff> {
 
 /// @adr ADR-0072.D2
 #[tauri::command]
-pub async fn gh_pr_diff(store: State<'_, Store>, project_path: String, number: u64) -> Result<Vec<GhFileDiff>, String> {
+pub async fn gh_pr_diff(store: State<'_, Store>, project_path: String, number: u64, url: Option<String>) -> Result<Vec<GhFileDiff>, String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let env = store.gh_env_for_path(Some(&project_path));
-        let args: Vec<String> = ["pr", "diff", &number.to_string()].iter().map(|s| s.to_string()).collect();
+        let target = url.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string).unwrap_or_else(|| number.to_string());
+        let args: Vec<String> = vec!["pr".into(), "diff".into(), target];
         let output = execute_gh(Some(&project_path), &args, &env)?;
         Ok(split_pr_diff(&String::from_utf8_lossy(&output)))
     }).await.map_err(|e| e.to_string())?

@@ -1,7 +1,7 @@
 /** @adr ADR-0068.D1 @adr ADR-0068.D2 */
 export type RightPanelTab =
   | { id: string; type: "github-list" | "files" | "git"; params: Record<string, never> }
-  | { id: string; type: "issue" | "pr"; params: { number: number } }
+  | { id: string; type: "issue" | "pr"; params: { number: number; url?: string } }
   | { id: string; type: "terminal"; params: { ssh: boolean } }
   | { id: string; type: "file"; params: { path: string }; preview?: boolean };
 

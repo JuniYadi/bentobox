@@ -3,13 +3,13 @@ adr: ADR-0081
 decisions:
   D1:
     title: Auto-archive a session when its associated pull request is merged, configurable via settings
-    state: proposed
+    state: accepted
     paths: ["src/features/github/GitHubPanel.tsx", "src/components/layout/RightPanel.tsx", "src/App.tsx", "src/features/session/api.ts", "src-tauri/src/session/mod.rs", "src-tauri/src/db/mod.rs"]
     protected: false
     use_cases: []
   D2:
     title: Route GitHub PR and issue links directly by URL via gh CLI without requiring projectPath to be a git repository, falling back to a browser-open confirmation modal on failure
-    state: proposed
+    state: accepted
     paths: ["src/components/layout/RightPanel.tsx", "src/features/github/GitHubPanel.tsx", "src/features/github/api.ts", "src/features/github/links.ts", "src/components/markdown/Markdown.tsx", "src-tauri/src/github/mod.rs"]
     protected: false
     use_cases: []

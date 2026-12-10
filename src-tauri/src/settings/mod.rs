@@ -35,6 +35,7 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "github.assigned_to_me", value_type: SettingType::Boolean },
     SettingDef { key: "github.default_repository", value_type: SettingType::String },
     SettingDef { key: "github.default_account", value_type: SettingType::String },
+    SettingDef { key: "github.auto_archive_on_merge", value_type: SettingType::Boolean },
     SettingDef { key: "harness.claude.enabled", value_type: SettingType::Boolean },
     SettingDef { key: "harness.codex.enabled", value_type: SettingType::Boolean },
     SettingDef { key: "harness.omp.enabled", value_type: SettingType::Boolean },

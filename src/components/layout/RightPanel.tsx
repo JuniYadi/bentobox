@@ -4,8 +4,11 @@ import { FilesPanel } from "../../features/files/FilesPanel";
 import { GitPanel } from "../../features/git/GitPanel";
 import { registerFileLinkHandler } from "../../features/files/links";
 import { GitHubItemTab, GitHubListTab } from "../../features/github/GitHubPanel";
-import { checkGitHubStatus, getGitHubRepoName } from "../../features/github/api";
+import { checkGitHubStatus, getGitHubDetail, openGitHubUrl } from "../../features/github/api";
+import { githubCache } from "../../features/github/cache";
 import { registerGitHubLinkHandler } from "../../features/github/links";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
+import { Button } from "../ui/button";
 import { settingsGetAll } from "../../features/settings/api";
 import type { TabStatus } from "../../features/github/tabTone";
 import { TabStrip } from "../../features/right-panel/TabStrip";
@@ -34,6 +37,7 @@ export interface RightPanelProps {
   onStartSession?: (title: string, promptText: string) => Promise<void>;
   onBranchCheckout?: () => Promise<void> | void;
   onMoveCenterFileToRight?: (tabId: string, root: string, path: string) => boolean;
+  onPrMerged?: (pr: { number: number; url?: string; headRefName?: string }) => void;
 }
 
 /** @adr ADR-0068.D1 @adr ADR-0068.D3 */
@@ -42,7 +46,7 @@ export function RightPanel(props: RightPanelProps) {
   if (props.projectId !== undefined && props.projectSessionIds === undefined) return <aside aria-label="Loading project tabs" />;
   return <ProjectRightPanel key={String(props.projectId ?? props.projectPath ?? "no-project")} {...props} />;
 }
-function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout, onMoveCenterFileToRight }: RightPanelProps) {
+function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout, onMoveCenterFileToRight, onPrMerged }: RightPanelProps) {
   const key = String(projectId ?? projectPath ?? "no-project");
   const [state, dispatch] = React.useReducer(rightPanelReducer, undefined, () => loadRightPanelTabs(key, projectSessionIds ?? (sessionId === null ? [] : [sessionId])));
   const [statuses, setStatuses] = React.useState<Record<string, TabStatus>>({});
@@ -72,15 +76,25 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     if (!path || path.startsWith("/") || path.split("/").includes("..")) return false;
     openFile(path.replace(/^\.\//, "")); return true;
   }), [projectPath, openFile]);
+  const [browserFallback, setBrowserFallback] = React.useState<{ url: string; label: string; error: string } | null>(null);
   React.useEffect(() => {
     if (!projectPath) return;
     return registerGitHubLinkHandler(async (link) => {
-      const repository = await getGitHubRepoName(projectPath);
-      if (repository.toLowerCase() !== `${link.owner}/${link.repo}`.toLowerCase()) return false;
-      dispatch({ type: "open", tab: { id: `${link.kind}:${link.number}`, type: link.kind, params: { number: link.number } } });
-      reveal.current?.(); return true;
+      const url = `https://github.com/${link.owner}/${link.repo}/${link.kind === "pr" ? "pull" : "issues"}/${link.number}`;
+      try {
+        const detail = await getGitHubDetail(projectPath, link.kind, link.number, url);
+        githubCache.set([projectPath, link.kind, url], detail);
+        const tabId = `${link.kind}:${link.number}`;
+        setStatus(tabId, { state: detail.state, isDraft: detail.isDraft, mergeable: detail.mergeable });
+        dispatch({ type: "open", tab: { id: tabId, type: link.kind, params: { number: link.number, url } } });
+        reveal.current?.();
+        return true;
+      } catch (err) {
+        setBrowserFallback({ url, label: `${link.owner}/${link.repo}#${link.number}`, error: err instanceof Error ? err.message : String(err) });
+        return true;
+      }
     });
-  }, [projectPath]);
+  }, [projectPath, setStatus]);
   const [gitInitialView, setGitInitialView] = React.useState<"changes" | "tree">("changes");
   React.useEffect(() => {
     const onOpenGit = (event: Event) => {
@@ -104,7 +118,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     const active = visible && state.activeId === tab.id;
     if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
     if (tab.type === "git") return <GitPanel projectPath={projectPath} active={active} initialView={gitInitialView} onBranchChanged={onBranchCheckout} />;
-    if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} onStatus={(status) => setStatus(tab.id, status)} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} />;
+    if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} selectedUrl={tab.params.url} onStatus={(status) => setStatus(tab.id, status)} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} onPrMerged={onPrMerged} />;
     if (tab.type === "terminal") return <TerminalTab id={tab.id} projectPath={projectPath} ssh={tab.params.ssh} active={active} />;
     return <FilesPanel projectPath={projectPath} sessionId={sessionId} events={events} turnRunning={turnRunning} active={active} filePath={tab.type === "file" ? tab.params.path : undefined} onOpenFile={openFile} onCloseFile={tab.type === "file" ? () => dispatch({ type: "close", id: tab.id }) : undefined} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} />;
   });
@@ -132,5 +146,19 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
       else { const input = window.prompt(type === "pr" ? "Pull request number" : "Issue number"); const number = Number(input); if (input && Number.isInteger(number) && number > 0) dispatch({ type: "open", tab: { id: `${type}:${number}`, type, params: { number } } }); }
     }} />
     {state.tabs.map((tab) => mounted.current.has(tab.id) ? <div key={tab.id} role="tabpanel" hidden={state.activeId !== tab.id} className={state.activeId === tab.id ? "flex min-h-0 min-w-0 flex-1 flex-col" : undefined}>{registry[tab.type].render(tab)}</div> : null)}
+    <AlertDialog open={browserFallback !== null} onOpenChange={(open) => { if (!open) setBrowserFallback(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Open {browserFallback?.label} in browser?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Could not load this GitHub link in BentoBox{browserFallback?.error ? `: ${browserFallback.error}` : "."}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <Button onClick={() => { const url = browserFallback?.url; setBrowserFallback(null); if (url) void openGitHubUrl(url); }}>Open in Browser</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </aside>;
 }
