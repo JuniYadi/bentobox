@@ -279,7 +279,7 @@ export function routeTarget(route: InlineRoute): string {
  * @adr ADR-0012.D9 */
 export function routingNote(routes: InlineRoute[]): string {
   const targets = routes.map((route) => `\`${routeTarget(route)}\``).join(", ");
-  return `\n\n[BentoBox routing note] The user asked for this work to be done by: ${targets}. Start one sub-agent per target with the spawn_subagent tool, giving it the request above. Follow it with subagent_status and read_subagent, steer or stop it if it is stuck or off track, and then summarize the result for the user.`;
+  return `\n\n[BentoBox routing note] The user tagged ${targets} for this task. Do not forward the raw message directly. First, gather any needed context/data, summarize what is relevant, and craft a clear, focused prompt for each target. Then assign the task with \`spawn_subagent\` and monitor it via \`subagent_status\` and \`read_subagent\`, steering it if it drifts. If a sub-agent fails, hits a limit, or stays stuck, stop it and prompt the user to hand off to another model or harness (with a recommendation). When it finishes, summarize the reply and respond to the user.`;
 }
 
 /** True once the task's agent was started with the orchestration tools (its latest session recorded `orchestration_ready`).
@@ -297,10 +297,10 @@ export function orchestrationReady(events: DbEvent[] | null | undefined, taskId:
 /** Splits the routing note off a recorded user message so the chat shows what the user typed plus the named targets.
  * @adr ADR-0012.D9 */
 export function splitRoutingNote(text: string): { text: string; targets: string[] } {
-  const marker = "\n\n[BentoBox routing note] The user asked for this work to be done by: ";
+  const marker = "\n\n[BentoBox routing note] ";
   const index = text.indexOf(marker);
   if (index < 0) return { text, targets: [] };
-  const rest = text.slice(index + marker.length);
-  const targets = [...(rest.split(". Start one sub-agent")[0] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+  const firstSentence = text.slice(index + marker.length).split(". ")[0] ?? "";
+  const targets = [...firstSentence.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
   return { text: text.slice(0, index), targets };
 }
