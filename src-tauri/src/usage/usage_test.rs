@@ -144,6 +144,36 @@ fn record_rejects_invalid_metadata() {
 }
 
 // [ADR-0002.D1] No reported usage is distinguishable from a reported zero.
+// [ADR-0083.D1] A prompt result without `usage` writes nothing; one with it yields the counts, missing optional kinds as zero.
+#[test]
+fn a_prompt_result_without_usage_yields_no_turn() {
+    assert_eq!(turn_usage(None), None);
+    let reported: agent_client_protocol::v1::schema::Usage = serde_json::from_value(json!({"inputTokens": 94, "outputTokens": 13, "totalTokens": 9842, "thoughtTokens": 7, "cachedReadTokens": 9728})).unwrap();
+    assert_eq!(turn_usage(Some(&reported)), Some(TurnUsage { input: 94, output: 13, cache_read: 9728, cache_write: 0, thought: 7, total: 9842 }));
+}
+
+// [ADR-0083.D1] The agent's cumulative cost is split across turns: each row carries only what is new since the last one.
+#[test]
+fn recorded_turns_carry_the_new_part_of_the_agents_cumulative_cost() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).unwrap();
+    let session = store.create_session("active").unwrap();
+    let turn = TurnUsage { input: 2, output: 4, cache_read: 9559, cache_write: 14226, thought: 0, total: 23791 };
+    store.append_event(session, None, "acp_usage_snapshot", json!({"used": 23791, "size": 1000000, "cost": {"amount": 0.05, "currency": "USD"}})).unwrap();
+    record_turn(&store, None, session, "claude", Some("sonnet".into()), turn).unwrap();
+    store.append_event(session, None, "acp_usage_snapshot", json!({"used": 28216, "size": 1000000, "cost": {"amount": 0.08, "currency": "USD"}})).unwrap();
+    record_turn(&store, None, session, "claude", Some("sonnet".into()), turn).unwrap();
+    record_turn(&store, None, session, "claude", Some("sonnet".into()), turn).unwrap();
+    let costs: Vec<Option<f64>> = {
+        let conn = store.connection().unwrap();
+        let mut statement = conn.prepare("SELECT cost_reported FROM usage_events ORDER BY id").unwrap();
+        statement.query_map([], |row| row.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    };
+    assert_eq!(costs.len(), 3);
+    assert!((costs[0].unwrap() - 0.05).abs() < 1e-9 && (costs[1].unwrap() - 0.03).abs() < 1e-9, "{costs:?}");
+    assert_eq!(costs[2], None, "a turn with nothing new carries no cost");
+}
+
 #[test]
 fn empty_usage_is_distinct_from_reported_zero() {
     let store = Store::open(":memory:").unwrap();

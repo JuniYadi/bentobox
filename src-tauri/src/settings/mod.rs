@@ -58,6 +58,10 @@ const REGISTRY: &[SettingDef] = &[
     SettingDef { key: "general.auto_check_updates", value_type: SettingType::Boolean },
     SettingDef { key: "general.update_last_check", value_type: SettingType::String },
     SettingDef { key: "general.update_skipped_version", value_type: SettingType::String },
+    // @adr ADR-0083.D2
+    SettingDef { key: "pricing.auto_refresh", value_type: SettingType::Boolean },
+    SettingDef { key: "pricing.meta", value_type: SettingType::String },
+    SettingDef { key: "pricing.state", value_type: SettingType::String },
     SettingDef { key: "harness.claude.concurrency", value_type: SettingType::String },
     SettingDef { key: "harness.codex.concurrency", value_type: SettingType::String },
     SettingDef { key: "harness.omp.concurrency", value_type: SettingType::String },
@@ -205,7 +209,7 @@ impl Store {
         let allowed = match key {
             "routing.default_effort" => matches!(value.as_str(), Some("low" | "medium" | "high")),
             "routing.unavailable_action" => matches!(value.as_str(), Some("ask" | "fallback")),
-            "settings.section" => matches!(value.as_str(), Some("General" | "Harnesses" | "Teams" | "Updates" | "GitHub" | "Worktrees" | "Keybindings" | "Routing")),
+            "settings.section" => matches!(value.as_str(), Some("General" | "Harnesses" | "Teams" | "Updates" | "GitHub" | "Worktrees" | "Keybindings" | "Routing" | "Usage")),
             "keyboard.bindings" => value.as_str().is_some_and(|raw| valid_keybindings(raw, cfg!(target_os = "macos"))),
             "general.theme" => matches!(
                 value.as_str(),

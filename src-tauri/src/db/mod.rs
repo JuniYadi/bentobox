@@ -18,7 +18,10 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 20;
+const LATEST_SCHEMA_VERSION: i64 = 22;
+
+mod ledger;
+pub use ledger::{Bucket, GroupBy, LedgerEntry, LedgerRow};
 
 /// Picks the sqlite path: env override, else dev or release file name.
 pub fn resolve_db_path(data_dir: &Path, debug: bool, env_override: Option<&str>) -> PathBuf {
@@ -278,7 +281,9 @@ impl Store {
         }
         if version < 21 {
             let has_column: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name = 'position')", [], |row| row.get(0)).map_err(|e| e.to_string())?;
-            if !has_column {
+            // A legacy database can predate the projects table; there is nothing to order then.
+            let has_table: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects')", [], |row| row.get(0)).map_err(|e| e.to_string())?;
+            if has_table && !has_column {
                 tx.execute_batch(
                     "ALTER TABLE projects ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
                      WITH ordered AS (
@@ -290,6 +295,49 @@ impl Store {
                 ).map_err(|e| e.to_string())?;
             }
             tx.execute_batch("PRAGMA user_version = 21;").map_err(|e| e.to_string())?;
+        }
+        if version < 22 {
+            // @adr ADR-0083.D3
+            // The ledger has no foreign key to sessions: usage history must outlive a deleted session.
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS price_versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider TEXT NOT NULL,
+                    model_id TEXT NOT NULL,
+                    canonical_id TEXT,
+                    rate_input REAL NOT NULL,
+                    rate_output REAL NOT NULL,
+                    rate_cache_read REAL NOT NULL,
+                    rate_cache_write REAL NOT NULL,
+                    context_limit INTEGER,
+                    source_sha256 TEXT NOT NULL,
+                    fetched_at_ms INTEGER,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_price_versions_model ON price_versions(provider, model_id, id DESC);
+                CREATE TABLE IF NOT EXISTS usage_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    session_id INTEGER,
+                    task_id INTEGER,
+                    harness TEXT NOT NULL,
+                    model TEXT,
+                    input_tokens INTEGER NOT NULL,
+                    output_tokens INTEGER NOT NULL,
+                    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+                    thought_tokens INTEGER NOT NULL DEFAULT 0,
+                    total_tokens INTEGER NOT NULL DEFAULT 0,
+                    billable_output_tokens INTEGER NOT NULL,
+                    price_version_id INTEGER REFERENCES price_versions(id),
+                    cost_estimated REAL,
+                    cost_reported REAL
+                );
+                CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at);
+                CREATE INDEX IF NOT EXISTS idx_usage_events_harness ON usage_events(harness, created_at);
+                CREATE INDEX IF NOT EXISTS idx_usage_events_model ON usage_events(model, created_at);
+                PRAGMA user_version = 22;"
+            ).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))
