@@ -1,4 +1,5 @@
 import { isValidElement, useState, type ReactNode } from "react";
+import { Check, Loader2, Play } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -6,18 +7,50 @@ import hljs from "highlight.js";
 import { routeGitHubLink } from "../../features/github/links";
 import { routeFileLink } from "../../features/files/links";
 
-function CodeBlock({ children }: { children?: ReactNode }) {
+const SHELL_LANGUAGES = new Set(["sh", "bash", "zsh", "shell", "fish", "console", "terminal"]);
+
+function CodeBlock({ children, onRunCommand }: { children?: ReactNode; onRunCommand?: (command: string) => Promise<void> | void }) {
   const [copyError, setCopyError] = useState(false);
+  const [runState, setRunState] = useState<"idle" | "running" | "sent">("idle");
+  const [runError, setRunError] = useState<string | null>(null);
   const code = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children.props : {};
   const source = String(code.children ?? "").replace(/\n$/, "");
   const language = /language-([^\s]+)/.exec(code.className ?? "")?.[1];
   const highlighted = language && hljs.getLanguage(language) ? hljs.highlight(source, { language }).value : null;
+  const runnable = Boolean(onRunCommand && language && SHELL_LANGUAGES.has(language.toLowerCase()) && source.trim());
+  const run = async () => {
+    if (!onRunCommand || runState === "running") return;
+    setRunState("running");
+    setRunError(null);
+    try {
+      await onRunCommand(source);
+      setRunState("sent");
+      setTimeout(() => setRunState((current) => (current === "sent" ? "idle" : current)), 2000);
+    } catch (error) {
+      setRunState("idle");
+      setRunError(error instanceof Error ? error.message : String(error));
+    }
+  };
   return <div className="my-3 overflow-hidden rounded-md border border-border">
     <div className="flex items-center justify-between bg-muted px-3 py-1 text-xs text-muted-foreground">
       <span>{language ?? "text"}</span>
-      <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(source); setCopyError(false); } catch { setCopyError(true); } }}>Copy</button>
+      <div className="flex items-center gap-2">
+        {runnable && (
+          <button
+            type="button"
+            disabled={runState === "running"}
+            onClick={() => void run()}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-foreground hover:bg-accent disabled:opacity-50"
+          >
+            {runState === "running" ? <Loader2 className="size-3 animate-spin" /> : runState === "sent" ? <Check className="size-3" /> : <Play className="size-3" />}
+            <span>{runState === "running" ? "Running…" : runState === "sent" ? "Sent" : "Run"}</span>
+          </button>
+        )}
+        <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(source); setCopyError(false); } catch { setCopyError(true); } }}>Copy</button>
+      </div>
     </div>
     {copyError && <span role="alert">Copy unavailable</span>}
+    {runError && <div role="alert" className="border-b border-border bg-destructive/10 px-3 py-1 text-xs text-destructive">{runError}</div>}
     <pre className="overflow-x-auto p-3"><code className={code.className}>{highlighted ? <span dangerouslySetInnerHTML={{ __html: highlighted }} /> : source}</code></pre>
   </div>;
 }
@@ -39,7 +72,7 @@ function withFileReferences(children: ReactNode, onOpenLink: ((href: string) => 
 }
 
 /** @adr ADR-0034.D2 */
-export function Markdown({ source, onOpenLink }: { source: string; onOpenLink?: (href: string) => boolean }) {
+export function Markdown({ source, onOpenLink, onRunCommand }: { source: string; onOpenLink?: (href: string) => boolean; onRunCommand?: (command: string) => Promise<void> | void }) {
   return <article className="markdown break-words"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]} components={{
     p: ({ children }) => <p>{withFileReferences(children, onOpenLink)}</p>,
     li: ({ children }) => <li>{withFileReferences(children, onOpenLink)}</li>,
@@ -54,7 +87,7 @@ export function Markdown({ source, onOpenLink }: { source: string; onOpenLink?: 
       const path = stripFileLineSuffix(text.replace(/^@/, ""));
       return !className && /^[\w./-]+\.[\w-]+$/.test(path) ? <code><button type="button" className="cursor-pointer underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground" onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{children}</button></code> : <code className={className}>{children}</code>;
     },
-    pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+    pre: ({ children }) => <CodeBlock onRunCommand={onRunCommand}>{children}</CodeBlock>,
     img: () => null,
   }}>{source}</ReactMarkdown></article>;
 }
