@@ -72,3 +72,6 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0082](./0082-command-palette-spotlight-and-flows.md) | Spotlight-Style Command Palette and Multi-Step Flows | Accepted |
 | [0083](./0083-per-harness-concurrency-and-visible-queue.md) | Per-harness concurrency and a queue that is never silent | Accepted |
 | [0084](./0084-local-usage-ledger-and-model-pricing-cache.md) | Local Usage Ledger and Model Pricing Cache | Accepted |
+| [0085](./0085-mcp-catalog-and-skills-across-harnesses.md) | MCP Catalog and Skills Across Harnesses | Proposed |
+| [0086](./0086-database-durability-and-storage.md) | Database Durability and Storage | Proposed |
+| [0087](./0087-open-log-folder.md) | Open Log Folder | Proposed |
