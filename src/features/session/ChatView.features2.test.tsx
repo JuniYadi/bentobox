@@ -315,6 +315,25 @@ test("[ADR-0034.D1] a rejected Retry shows the failure and re-enables the button
   } finally { Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
 });
 
+async function renderFailure(reason: string | undefined) {
+  const events: DbEvent[] = [retryEvents[0], { ...retryEvents[1], payload: { plan_task_id: "t1", status: "failed", ...(reason === undefined ? {} : { reason }) } }];
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => root!.render(<TooltipProvider><Chat session={retrySession} plan={retryPlan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>));
+  return container.querySelector("#error-message")?.textContent;
+}
+
+test("[ADR-0034.D1] the error banner shows the agent's failure reason", async () => {
+  expect(await renderFailure("ACP agent exited with status 1: invalid API key")).toBe("The last response failed: ACP agent exited with status 1: invalid API key");
+});
+
+test("[ADR-0034.D1] the error banner explains a failure from an app restart", async () => {
+  expect(await renderFailure("interrupted")).toBe("The last response was interrupted because BentoBox closed while it was running.");
+});
+
+test("[ADR-0034.D1] the error banner says when the failure has no recorded reason", async () => {
+  expect(await renderFailure(undefined)).toBe("The last response failed. No reason was recorded.");
+});
+
 test("[ADR-0034.D4] the route chip warns about an unknown harness, model, effort or team", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const harness = { capabilities: { harness_id: "omp", display_name: "Oh My Pi", executable: "omp", transport: "acp" as const, transport_args: [], binary_version: "1", models: null, effort_levels: null, features: { session_lifecycle: true, events: true, tool_permissions: true, cancellation: true, resume_history: null, usage_context: true }, known_limitations: [] }, executable_path: "/bin/omp", runnable: true, launch_note: null };
