@@ -459,6 +459,36 @@ impl Store {
 }
 
 
+/// `key=value` / `key: value` credentials. The key must start at a word boundary that is not
+/// inside a path (`portal/password.rs`), and the bare value stops at a backtick so Markdown
+/// code spans in agent prose survive.
+const KEY_VALUE_PATTERN: &str = r#"(?i)(?P<lead>^|[^a-z0-9_./-])(?P<key>[a-z0-9_.-]*(?:api[_-]?key|auth[_-]?key|auth[_-]?code|access[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|credential|authorization|cookie|set-cookie|bearer|signature)[a-z0-9_.-]*)(?P<sep>"?\s*[:=]\s*)(?P<value>"[^"]*"|'[^']*'|[^\s,;&`]+)"#;
+
+/// Keeps matches that only mention a credential word: placeholders (`password = NULL`),
+/// usage counters (`token_count: 12`) and `file.ext:line` references (`password.rs:52`).
+fn redact_key_value(caps: &regex::Captures) -> String {
+    static FILE_KEY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\.[a-z][a-z0-9]{0,5}$").expect("valid file key pattern"));
+    let lead = &caps["lead"];
+    let key = caps["key"].to_ascii_lowercase();
+    let sep = &caps["sep"];
+    let value = &caps["value"];
+    let placeholder = matches!(
+        value.to_ascii_lowercase().as_str(),
+        "null" | "none" | "nil" | "undefined" | "true" | "false"
+    );
+    let counter = key.ends_with("count") || key.ends_with("tokens");
+    let file_line = FILE_KEY.is_match(&key)
+        && sep.trim() == ":"
+        && sep.len() == 1
+        && value.starts_with(|c: char| c.is_ascii_digit());
+    if placeholder || counter || file_line {
+        caps[0].to_owned()
+    } else {
+        format!("{lead}[REDACTED]")
+    }
+}
+
 pub(crate) fn redact_text(text: &str) -> String {
     static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         [
@@ -468,7 +498,7 @@ pub(crate) fn redact_text(text: &str) -> String {
 r"(?i)(https?://)[^/@:\s]+:[^/@\s]+@([^/\s?#]+)",
         r"(?i)([?&])(?:key|sig|signature|token|access_token|refresh_token|api[_-]?key|password|secret|credential)=([^&#\s]+)",
         r#"(?i)(?:--[a-z0-9_.-]*(?:password|token|secret|key|credential)[a-z0-9_.-]*)(?:\s+|=)(?:"[^"]*"|'[^']*'|[^\s,;&]+)"#,
-        r#"(?i)[a-z0-9_.-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|credential|authorization|cookie|set-cookie|auth|session|bearer|signature)[a-z0-9_.-]*"?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&]+)"#,
+        KEY_VALUE_PATTERN,
         r"\b(?:gh[a-z]_[A-Za-z0-9_]{3,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|xox[a-z]-[A-Za-z0-9-]{8,}|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{8,})\b",
         r"\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?\b",
     ].iter().map(|pattern| Regex::new(pattern).expect("valid redaction pattern")).collect()
@@ -476,7 +506,9 @@ r"(?i)(https?://)[^/@:\s]+:[^/@\s]+@([^/\s?#]+)",
     PATTERNS.iter().fold(text.to_owned(), |text, pattern| {
         pattern
             .replace_all(&text, |caps: &regex::Captures| {
-                if pattern.as_str().contains("https?://") {
+                if pattern.as_str() == KEY_VALUE_PATTERN {
+                    redact_key_value(caps)
+                } else if pattern.as_str().contains("https?://") {
                     format!("{}[REDACTED]@{}", &caps[1], &caps[2])
                 } else if let Some(prefix) = caps.get(1) {
                     format!("{}[REDACTED]", prefix.as_str())
