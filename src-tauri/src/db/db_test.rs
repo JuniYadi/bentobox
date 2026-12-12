@@ -342,6 +342,35 @@ fn text_redaction_covers_credentials_in_common_formats() {
     assert!(redact_text("Authorization: Token abc123\nnext line").contains("next line"));
 }
 
+// [ADR-0005.D1] Ordinary prose, file paths and placeholders that merely mention credential words are kept intact.
+#[test]
+fn text_redaction_keeps_prose_that_only_mentions_credential_words() {
+    let untouched = [
+        "lihat `src/http/handlers/portal/password.rs:52`, dan auth/password_reset.rs:71`). Semua akun",
+        "Ricky punya `password = NULL` dan `provider = NULL`",
+        "Auth: lihat dokumen",
+        "author: Juni",
+        "session_id: 42",
+        "token.rs:10 handles refresh",
+        "the `token_count: 12` field",
+    ];
+    for text in untouched {
+        assert_eq!(redact_text(text), text, "prose was redacted");
+    }
+    let still_secret = [
+        ("app.password=hunter2", "hunter2"),
+        ("AUTH_KEY=abc123", "abc123"),
+        ("password: hunter2", "hunter2"),
+        ("`DB_PASSWORD=hunter2`", "hunter2"),
+        (r#"{"password": 123456}"#, "123456"),
+    ];
+    for (text, secret) in still_secret {
+        let redacted = redact_text(text);
+        assert!(!redacted.contains(secret), "leaked {secret} in {redacted}");
+    }
+    assert_eq!(redact_text("`DB_PASSWORD=hunter2`"), "`[REDACTED]`");
+}
+
 // [ADR-0005.D1] Diagnostic log sanitization masks OS usernames and secrets while bounding length.
 #[test]
 fn sanitize_log_text_masks_usernames_secrets_and_bounds_length() {
