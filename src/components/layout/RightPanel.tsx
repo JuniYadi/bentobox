@@ -18,10 +18,13 @@ import { TerminalTab } from "../../features/terminal/TerminalTab";
 import { closeTerminalSession, getTerminalSession } from "../../features/terminal/sessions";
 import { runCommandInSession } from "../../features/terminal/run";
 import { registerTerminalRunHandler } from "../../features/terminal/runner";
+import { Maximize2, Minimize2 } from "lucide-react";
+import { isMacPlatform } from "./keyboard";
+import { rightPanelTabIndex, rightPanelTabShortcutLabel } from "../../features/right-panel/layout";
 import { loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "../../features/right-panel/tabs";
 
 /** @adr ADR-0016.D2 */
-/** @adr ADR-0076.D2 */
+/** @adr ADR-0076.D2 @adr ADR-0061.D3 */
 export interface RightPanelProps {
   collapsed?: boolean;
   visible?: boolean;
@@ -41,15 +44,18 @@ export interface RightPanelProps {
   onBranchCheckout?: () => Promise<void> | void;
   onMoveCenterFileToRight?: (tabId: string, root: string, path: string) => boolean;
   onPrMerged?: (pr: { number: number; url?: string; headRefName?: string }) => void;
+  /** The panel fills the content area, hiding the chat. @adr ADR-0061.D3 */
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
 }
 
-/** @adr ADR-0068.D1 @adr ADR-0068.D3 */
+/** @adr ADR-0068.D1 @adr ADR-0068.D3 @adr ADR-0061.D3 */
 export function RightPanel(props: RightPanelProps) {
   if (props.collapsed) return null;
   if (props.projectId !== undefined && props.projectSessionIds === undefined) return <aside aria-label="Loading project tabs" />;
   return <ProjectRightPanel key={String(props.projectId ?? props.projectPath ?? "no-project")} {...props} />;
 }
-function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout, onMoveCenterFileToRight, onPrMerged }: RightPanelProps) {
+function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout, onMoveCenterFileToRight, onPrMerged, expanded = false, onToggleExpanded }: RightPanelProps) {
   const key = String(projectId ?? projectPath ?? "no-project");
   const [state, dispatch] = React.useReducer(rightPanelReducer, undefined, () => loadRightPanelTabs(key, projectSessionIds ?? (sessionId === null ? [] : [sessionId])));
   const [statuses, setStatuses] = React.useState<Record<string, TabStatus>>({});
@@ -142,6 +148,21 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     window.addEventListener("bentobox-close-right-tab", onCloseTab);
     return () => window.removeEventListener("bentobox-close-right-tab", onCloseTab);
   }, []);
+  const mac = isMacPlatform();
+  const latestTabs = React.useRef(state.tabs);
+  latestTabs.current = state.tabs;
+  React.useEffect(() => {
+    if (!visible) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const index = rightPanelTabIndex(event, mac, latestTabs.current.length);
+      if (index === null) return;
+      event.preventDefault();
+      dispatch({ type: "activate", id: latestTabs.current[index].id });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [visible, mac]);
   const registry = createTabRegistry((tab: RightPanelTab) => {
     const active = visible && state.activeId === tab.id;
     if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
@@ -154,7 +175,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "w" && state.activeId) { event.preventDefault(); dispatch({ type: "close", id: state.activeId }); }
     if (!event.defaultPrevented && event.metaKey && event.key.toLowerCase() === "r") { const button = event.currentTarget.querySelector<HTMLButtonElement>('[role="tabpanel"]:not([hidden]) button[aria-label="Refresh GitHub"], [role="tabpanel"]:not([hidden]) button[aria-label="Refresh preview"]'); if (button) { event.preventDefault(); button.click(); } }
   }} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l">
-    <TabStrip statuses={statuses} state={state} dispatch={dispatch} registry={registry} onDropFromCenter={({ tabId, root, path }, toIndex) => {
+    <TabStrip shortcutLabel={(index) => rightPanelTabShortcutLabel(index, mac)} actions={onToggleExpanded && <button type="button" aria-label={expanded ? "Restore panel width" : "Expand panel to full width"} aria-pressed={expanded} title={expanded ? "Restore panel width" : "Expand panel to full width"} className="grid size-6 shrink-0 place-items-center rounded hover:bg-accent" onClick={onToggleExpanded}>{expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</button>} statuses={statuses} state={state} dispatch={dispatch} registry={registry} onDropFromCenter={({ tabId, root, path }, toIndex) => {
       if (projectPath && root !== projectPath) return;
       if (onMoveCenterFileToRight && !onMoveCenterFileToRight(tabId, root, path)) return;
       const id = `file:${path}`;
