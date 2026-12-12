@@ -398,6 +398,8 @@ export function Chat({
   }
   const failure = [...states.entries()].filter(([id, event]) => primaryTasks(plan).some((item) => item.id === id && item.status === "failed") && event.kind === "task_state" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.status === "failed").sort((a, b) => b[1].id - a[1].id)[0];
   const failureId = failure?.[1].id;
+  const failureReason = failure && failure[1].payload && typeof failure[1].payload === "object" && !Array.isArray(failure[1].payload) && typeof failure[1].payload.reason === "string" ? failure[1].payload.reason.trim() : "";
+  const failureMessage = failureReason === "interrupted" ? "The last response was interrupted because BentoBox closed while it was running." : failureReason ? `The last response failed: ${failureReason}` : "The last response failed. No reason was recorded.";
   const retryGeneration = useRef(0);
   useEffect(() => {
     retryGeneration.current++;
@@ -712,7 +714,7 @@ export function Chat({
         {!errorDismissed && (failure || retryMessage) && (
           <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-2 text-xs" id="error-banner" role="alert">
             <span className="size-2 shrink-0 rounded-full bg-danger" />
-            <span id="error-message" className="flex-1">{retryMessage ?? "The last response was interrupted."}</span>
+            <span id="error-message" className="flex-1">{retryMessage ?? failureMessage}</span>
             <Button type="button" variant="outline" size="sm" className="h-7 px-3 text-xs" id="retry" data-feature="CHAT2-8" disabled={retrying} onClick={triggerRetry}>
               Retry
             </Button>
