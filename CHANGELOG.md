@@ -3,6 +3,23 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.6.0] - 2026-12-12
+
+### Features
+
+- **ADR-0084**: local usage ledger, models.dev price cache and usage dashboard ([#151](https://github.com/JuniYadi/bentobox/pull/151))
+
+### Bug Fixes
+
+- **ADR-0034**: show the agent's failure reason in the chat error banner ([#153](https://github.com/JuniYadi/bentobox/pull/153))
+- **ADR-0083**: honor per-harness concurrency and never hide a waiting message ([#150](https://github.com/JuniYadi/bentobox/pull/150))
+- **ADR-0074**: stop terminal stealing prompt focus and draw PromptEditor caret ([#149](https://github.com/JuniYadi/bentobox/pull/149))
+- **ADR-0021**: keep expired model catalogs visible and refresh them in the background ([#148](https://github.com/JuniYadi/bentobox/pull/148))
+
+### Documentation
+
+- propose ADR-0085 MCP catalog and skills, ADR-0086 data durability and retention, ADR-0087 open log folder ([#152](https://github.com/JuniYadi/bentobox/pull/152))
+
 ## [0.5.0] - 2026-12-10
 
 ### Features
