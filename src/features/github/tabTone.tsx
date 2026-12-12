@@ -4,7 +4,7 @@ import { CircleDot, CircleX, GitMerge, GitPullRequest, GitPullRequestClosed, Git
 export interface TabStatus { state: string; isDraft?: boolean; mergeable?: string }
 export type TabTone = "success" | "warning" | "danger" | "muted" | "merged" | "neutral";
 
-/** @adr ADR-0027.D4 Tab tint follows GitHub state (ADR-0027.D4 / TREE-14): open green, draft gray, merged purple, closed red, conflict amber. */
+/** @adr ADR-0027.D4 @adr ADR-0072.D4 Tab tint follows GitHub state (ADR-0027.D4 / TREE-14): open green, draft gray, merged purple, closed red, conflict amber. */
 export function tabTone(status?: TabStatus): TabTone {
   if (!status?.state) return "neutral";
   const state = status.state.toLowerCase();

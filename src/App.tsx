@@ -52,6 +52,7 @@ import { applyTheme } from "./features/settings/themes";
 import { Toaster } from "./components/ui/sonner";
 import { useWorktreeBase } from "./features/workspace/useWorktreeBase";
 import { useBackgroundUpdateCheck } from "./features/updater/useBackgroundUpdateCheck";
+import { loadProjectPanelWidth, rightPanelTabShortcutLabel, saveProjectPanelWidth } from "./features/right-panel/layout";
 
 
 const version = packageJson.version;
@@ -68,6 +69,8 @@ function storedBool(key: string, fallback: boolean) {
   catch { return fallback; }
 }
 const widthChanged = new Event("bentobox-width");
+/** Project whose right-panel width a resize also saves (ADR-0061.D3). */
+let rightWidthProject: string | null = null;
 
 function useLayoutPreference<T extends boolean | number | null>(key: string, localKey: string, kind: "boolean" | "fraction", value: T, setValue: React.Dispatch<React.SetStateAction<T>>) {
   const current = useRef(value);
@@ -390,6 +393,19 @@ export default function App() {
   }, []);
   const activeSessionProjectId = projects.find((project) => (tree[project.id] ?? []).some((item) => item.id === activeSessionId))?.id ?? null;
   const activeProject = draft?.project ?? projects.find((project) => project.id === activeSessionProjectId);
+  // ADR-0061.D3: the right panel's width is remembered per project; the global width is the fallback for a project with none.
+  const [rightExpanded, setRightExpanded] = useState(false);
+  const rightFullWidth = rightExpanded && view.kind === "main" && !rightCollapsed;
+  const activeProjectKey = activeProject ? String(activeProject.id) : null;
+  useEffect(() => {
+    rightWidthProject = activeProjectKey;
+    setRightExpanded(false);
+    if (activeProjectKey === null) return;
+    const saved = loadProjectPanelWidth(activeProjectKey);
+    if (saved === null) return;
+    try { localStorage.setItem(storage.right, String(saved)); } catch { /* Storage is optional. */ }
+    setRightFraction(saved);
+  }, [activeProjectKey]);
 
   // Center-pane tabs: open chats and files. @adr ADR-0076.D1 @adr ADR-0076.D2 @adr ADR-0076.D5
   const [centerTabs, dispatchTabs] = useReducer(centerTabsReducer, undefined, loadCenterTabs);
@@ -1379,7 +1395,7 @@ export default function App() {
   const macShortcuts = isMacPlatform();
   const effectiveShortcuts = { ...defaultShortcuts(macShortcuts), ...shortcuts };
   const hint = (action: keyof ShortcutBindings) => formatShortcut(effectiveShortcuts[action], macShortcuts);
-  const shortcutRows = [["Search", hint("search")], ["New session", hint("new-session")], ["Toggle sidebar", hint("left")], ["Toggle agent panel", hint("right")], ["Settings", hint("settings")], ["Keyboard shortcuts", hint("shortcuts")]];
+  const shortcutRows = [["Search", hint("search")], ["New session", hint("new-session")], ["Toggle sidebar", hint("left")], ["Toggle agent panel", hint("right")], ["Right panel tab 1–8 (9 = last)", `${(rightPanelTabShortcutLabel(0, isMacPlatform()) ?? "").slice(0, -1)}1–9`], ["Settings", hint("settings")], ["Keyboard shortcuts", hint("shortcuts")]];
   let worktreeRefreshToken: number | undefined;
   if (events) {
     for (let i = events.length - 1; i >= 0; i--) {
@@ -1402,7 +1418,7 @@ export default function App() {
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
           <RoutingContext.Provider value={{ teams, catalogs: modelCatalogs, error: routeError, ensureCatalog: (id) => { void fetchCatalog(id); }, onSelectTeam: (id) => void handleSelectTeam(id) }}>
-          <main data-region="content" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+          <main data-region="content" hidden={rightFullWidth} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
             {view.kind !== "settings" && <CenterTabStrip state={draft ? { ...centerTabs, activeId: null } : centerTabs} info={centerTabInfo} dirty={dirtyFiles} onSelect={selectCenterTab} onClose={closeCenterTab} onCloseOthers={(tab) => closeCenterBatch({ type: "close-others", id: tab.id })} onCloseRight={(tab) => closeCenterBatch({ type: "close-right", id: tab.id })} onCloseAll={() => closeCenterBatch({ type: "close-all" })} onMove={(from, to) => dispatchTabs({ type: "move", from, to })} onDropFromRight={({ tabId, path }, toIndex) => { if (!activeProject) return; const tab = fileTab(activeProject.rootPath, path); const existingIndex = centerTabsRef.current.tabs.findIndex((t) => t.id === tab.id); openFileTab(activeProject.rootPath, path); if (toIndex !== undefined) { const from = existingIndex >= 0 ? existingIndex : centerTabsRef.current.tabs.length; if (from !== toIndex) dispatchTabs({ type: "move", from, to: toIndex }); } window.dispatchEvent(new CustomEvent("bentobox-close-right-tab", { detail: tabId })); }} projects={projects} creatingSession={creatingSession} draft={draft ? { projectName: draft.project.name, onClose: () => { discardDraft(); const last = centerTabsRef.current.tabs[centerTabsRef.current.tabs.length - 1]; if (last) selectCenterTab(last); } } : null} onNewSession={(projectId) => { const project = projects.find((item) => item.id === projectId); if (project) { setView({ kind: "main" }); createNewSession(project); } }} />}
             {view.kind === "settings" ? <SettingsView hasPreviousSession={activeSession !== null} onClose={closeSettings} onHarnessesChanged={() => { catalogGeneration.current++; setHarnessesAttempt((attempt) => attempt + 1); setModelCatalogs({}); }} />
               : initialLoadError ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm"><p>{initialLoadError}</p><Button variant="outline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</Button></div>
@@ -1417,9 +1433,9 @@ export default function App() {
             {centerTabs.tabs.map((tab) => tab.type === "file" ? <div key={tab.id} hidden={!fileActive || centerTabs.activeId !== tab.id} className={fileActive && centerTabs.activeId === tab.id ? "flex min-h-0 flex-1 flex-col" : undefined}><FileEditorTab root={tab.root} path={tab.path} diffRequest={diffRequests[tab.id]} onDirtyChange={(dirty) => setDirtyFiles((value) => value.has(tab.id) === dirty ? value : (() => { const copy = new Set(value); if (dirty) copy.add(tab.id); else copy.delete(tab.id); return copy; })())} /></div> : null)}
           </main>
           </RoutingContext.Provider>
-          {view.kind !== "settings" && view.kind !== "worktree-diff" && !effectiveRightCollapsed && <><div role="separator" aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
+          {view.kind !== "settings" && view.kind !== "worktree-diff" && !effectiveRightCollapsed && <><div role="separator" hidden={rightFullWidth} aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); if (rightWidthProject !== null) saveProjectPanelWidth(rightWidthProject, null); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           {view.kind === "agent" && <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : null}</div>}</>}
-          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel visible={view.kind === "main" && !rightCollapsed} onOpenFile={(path) => { if (activeProject) openFileTab(activeProject.rootPath, path); }} onMoveCenterFileToRight={(tabId) => { const target = centerTabsRef.current.tabs.find((t) => t.id === tabId); return target ? closeCenterTab(target) : false; }} projectSessionIds={activeProject ? tree[activeProject.id]?.map((session) => session.id) : undefined} events={events} turnRunning={activeSessionId !== null && (submitting.has(activeSessionId) || primaryTasks(activePlan).some((task) => task.status === "running"))} projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} onPrMerged={() => { if (activeSessionId === null) return; void settingsGet("github.auto_archive_on_merge").then((enabled) => { if (enabled === true) void archiveSession(activeSessionId, true); }).catch(() => {}); }} /></div>
+          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className={rightFullWidth ? "h-full min-h-0 min-w-0 flex-1 overflow-hidden" : "h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)"} style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel visible={view.kind === "main" && !rightCollapsed} expanded={rightFullWidth} onToggleExpanded={() => setRightExpanded((value) => !value)} onOpenFile={(path) => { if (activeProject) openFileTab(activeProject.rootPath, path); }} onMoveCenterFileToRight={(tabId) => { const target = centerTabsRef.current.tabs.find((t) => t.id === tabId); return target ? closeCenterTab(target) : false; }} projectSessionIds={activeProject ? tree[activeProject.id]?.map((session) => session.id) : undefined} events={events} turnRunning={activeSessionId !== null && (submitting.has(activeSessionId) || primaryTasks(activePlan).some((task) => task.status === "running"))} projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} onPrMerged={() => { if (activeSessionId === null) return; void settingsGet("github.auto_archive_on_merge").then((enabled) => { if (enabled === true) void archiveSession(activeSessionId, true); }).catch(() => {}); }} /></div>
         </SidebarProvider>
         <StatusBar />
         {worktreeBaseDialog}
@@ -1513,6 +1529,7 @@ function persistWidth(region: "left" | "right", fraction: number) {
   const bounds = geometry[region];
   const value = Math.max(bounds.min / window.innerWidth, Math.min(bounds.max / window.innerWidth, fraction));
   localStorage.setItem(storage[region], String(value));
+  if (region === "right" && rightWidthProject !== null) saveProjectPanelWidth(rightWidthProject, value);
   window.dispatchEvent(widthChanged);
 }
 function resizeKey(event: React.KeyboardEvent, region: "left" | "right", fraction: number | null) {

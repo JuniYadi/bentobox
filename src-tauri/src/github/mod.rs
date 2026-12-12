@@ -83,6 +83,7 @@ fn run_bounded(command: &mut Command, timeout: Duration) -> Result<Output, Strin
     }
 }
 
+// @adr ADR-0041.D4 GitHub list and detail reads get a 20 second deadline; status and git probes keep 5 seconds.
 const GH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Reads of GitHub data (lists, details, repository name) cross the network; closed lists routinely take 3-10s.
 const GH_READ_TIMEOUT: Duration = Duration::from_secs(20);

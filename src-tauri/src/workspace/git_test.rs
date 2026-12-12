@@ -58,6 +58,7 @@ fn parses_porcelain_v2_branch_and_changes() {
     assert_eq!(parsed.conflicted[0].path, "src/conflict.ts");
 }
 
+// [ADR-0060.D2] git_status lists staged, unstaged and untracked changes as the working directory changes.
 #[test]
 fn stage_commit_undo_and_discard_work() {
     let repo = init_temp_repo("stage-commit");
