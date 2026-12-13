@@ -22,8 +22,10 @@ import {
 /** @adr ADR-0085.D3 */
 /** @adr ADR-0085.D6 */
 
+const PAGE_SIZE = 25;
+
 export interface McpSectionProps {
-  loadCatalog?: (query?: string) => Promise<CatalogSnapshot>;
+  loadCatalog?: (query?: string, limit?: number, offset?: number) => Promise<CatalogSnapshot>;
   loadInstalled?: () => Promise<McpServerRecord[]>;
   syncRegistry?: () => Promise<unknown>;
   installServer?: (input: InstallServerInput) => Promise<McpServerRecord>;
@@ -55,6 +57,7 @@ export function McpSection({
   uninstallServer = mcpUninstallServer,
 }: McpSectionProps) {
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
   const [catalog, setCatalog] = useState<CatalogSnapshot | null>(null);
   const [installed, setInstalled] = useState<McpServerRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -70,10 +73,13 @@ export function McpSection({
   const [customUrl, setCustomUrl] = useState("");
   const [customVersion, setCustomVersion] = useState("");
 
-  const refresh = useCallback(async (search: string) => {
+  const refresh = useCallback(async (search: string, pageIndex: number) => {
     setLoading(true);
     try {
-      const [cat, inst] = await Promise.all([loadCatalog(search), loadInstalled()]);
+      const [cat, inst] = await Promise.all([
+        loadCatalog(search, PAGE_SIZE, pageIndex * PAGE_SIZE),
+        loadInstalled(),
+      ]);
       setCatalog(cat);
       setInstalled(inst);
       setError(null);
@@ -85,8 +91,8 @@ export function McpSection({
   }, [loadCatalog, loadInstalled]);
 
   useEffect(() => {
-    void refresh(query);
-  }, [refresh, query]);
+    void refresh(query, page);
+  }, [refresh, query, page]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -97,7 +103,7 @@ export function McpSection({
       setError(String(cause));
     } finally {
       setSyncing(false);
-      await refresh(query);
+      await refresh(query, page);
     }
   };
 
@@ -136,7 +142,7 @@ export function McpSection({
       await installServer({ ...pendingInstall, secret_env: secretEnv });
       setPendingInstall(null);
       setSecretInputs({});
-      await refresh(query);
+      await refresh(query, page);
     } catch (cause) {
       setError(String(cause));
     }
@@ -174,7 +180,10 @@ export function McpSection({
           <input
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(0);
+            }}
             placeholder="Search MCP catalog..."
             className="h-8 rounded-md border border-border bg-background px-2.5 text-sm text-foreground placeholder:text-muted-foreground"
           />
@@ -187,11 +196,16 @@ export function McpSection({
         </Button>
       </div>
 
-      {catalog?.meta.last_synced_at && (
-        <p className="text-xs text-muted-foreground">
-          Last synced: {catalog.meta.last_synced_at} ({catalog.meta.total_count} cached)
-        </p>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>
+          Source: Bundled Recommended + Official MCP Registry ({catalog?.source_url ?? "https://registry.modelcontextprotocol.io"})
+        </span>
+        {catalog?.meta.last_synced_at && (
+          <span>
+            Last synced: {catalog.meta.last_synced_at} ({catalog.meta.total_count} cached)
+          </span>
+        )}
+      </div>
       {catalog?.meta.last_error && (
         <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
           Registry sync failed (showing cached catalog): {catalog.meta.last_error}
@@ -342,21 +356,21 @@ export function McpSection({
                     <Button
                       size="sm"
                       variant={isUserEnabled(server) ? "default" : "outline"}
-                      onClick={() => void setScope(server.id, "user", "", !isUserEnabled(server)).then(() => refresh(query))}
+                      onClick={() => void setScope(server.id, "user", "", !isUserEnabled(server)).then(() => refresh(query, page))}
                     >
                       {isUserEnabled(server) ? "User: On" : "User: Off"}
                     </Button>
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void inspectServer(server.id).then(() => refresh(query)).catch((e) => setError(String(e)))}
+                      onClick={() => void inspectServer(server.id).then(() => refresh(query, page)).catch((e) => setError(String(e)))}
                     >
                       Inspect tools
                     </Button>
                     {server.needs_reapproval && (
                       <Button
                         size="sm"
-                        onClick={() => void approveServer(server.id).then(() => refresh(query)).catch((e) => setError(String(e)))}
+                        onClick={() => void approveServer(server.id).then(() => refresh(query, page)).catch((e) => setError(String(e)))}
                       >
                         Approve
                       </Button>
@@ -364,7 +378,7 @@ export function McpSection({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => void uninstallServer(server.id).then(() => refresh(query))}
+                      onClick={() => void uninstallServer(server.id).then(() => refresh(query, page))}
                     >
                       Remove
                     </Button>
@@ -386,7 +400,7 @@ export function McpSection({
                             type="checkbox"
                             checked={tool.enabled}
                             onChange={(e) =>
-                              void setToolEnabled(server.id, tool.name, e.target.checked).then(() => refresh(query))
+                              void setToolEnabled(server.id, tool.name, e.target.checked).then(() => refresh(query, page))
                             }
                           />
                           <span>
@@ -409,51 +423,78 @@ export function McpSection({
       ) : (
         <>
           {catalog && catalog.recommended.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Recommended</h3>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Recommended (Bundled)</h3>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                 {catalog.recommended.map((item) => (
-                  <Card key={item.id}>
-                    <CardContent className="flex items-start justify-between gap-2 pt-3">
-                      <div className="space-y-0.5">
-                        <p className="text-sm font-medium text-foreground">{item.name}</p>
-                        <p className="text-xs text-muted-foreground">{item.description}</p>
-                        <p className="font-mono text-xs text-muted-foreground">v{item.version}</p>
+                  <div key={item.id} className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                        <span className="font-mono text-xs text-muted-foreground">v{item.version}</span>
                       </div>
-                      <Button size="sm" variant="outline" onClick={() => openInstallDialog(item, "recommended")}>
-                        Install
-                      </Button>
-                    </CardContent>
-                  </Card>
+                      <p className="truncate text-xs text-muted-foreground">{item.description}</p>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => openInstallDialog(item, "recommended")}>
+                      Install
+                    </Button>
+                  </div>
                 ))}
               </div>
             </div>
           )}
 
           {catalog && catalog.registry.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Official MCP Registry</h3>
-              <div className="space-y-2">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Official MCP Registry ({catalog.total_matching})
+                </h3>
+                {catalog.total_matching > PAGE_SIZE && (
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={page === 0}
+                      onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    >
+                      Previous
+                    </Button>
+                    <span>
+                      Page {page + 1} of {Math.max(1, Math.ceil(catalog.total_matching / PAGE_SIZE))}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={(page + 1) * PAGE_SIZE >= catalog.total_matching}
+                      onClick={() => setPage((p) => p + 1)}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <div className="divide-y divide-border rounded-md border border-border">
                 {catalog.registry.map((item) => (
-                  <Card key={item.id}>
-                    <CardContent className="flex items-start justify-between gap-2 pt-3">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-medium text-foreground">{item.name}</p>
-                          {item.is_verified_namespace && (
-                            <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                              Registry, verified
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-muted-foreground">{item.description}</p>
-                        <p className="font-mono text-xs text-muted-foreground">v{item.version}</p>
+                  <div key={item.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                        <span className="font-mono text-xs text-muted-foreground">v{item.version}</span>
+                        {item.is_verified_namespace && (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                            Verified
+                          </span>
+                        )}
                       </div>
-                      <Button size="sm" variant="outline" onClick={() => openInstallDialog(item, "registry_verified")}>
-                        Review & Install
-                      </Button>
-                    </CardContent>
-                  </Card>
+                      {item.description && (
+                        <p className="truncate text-xs text-muted-foreground">{item.description}</p>
+                      )}
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => openInstallDialog(item, "registry_verified")}>
+                      Review & Install
+                    </Button>
+                  </div>
                 ))}
               </div>
             </div>

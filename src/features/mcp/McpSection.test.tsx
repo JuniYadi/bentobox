@@ -18,6 +18,10 @@ beforeAll(async () => {
 afterAll(() => GlobalRegistrator.unregister());
 
 const sampleCatalog: CatalogSnapshot = {
+  source_url: "https://registry.modelcontextprotocol.io",
+  total_matching: 1,
+  limit: 25,
+  offset: 0,
   recommended: [
     {
       id: "recommended:filesystem",

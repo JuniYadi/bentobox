@@ -18,7 +18,7 @@ use agent_client_protocol::v1::schema::{
 use audit::{AuditEventKind, AuditFilter, AuditRow, AuditStats, AuditStore, DEFAULT_RETENTION_DAYS, MAX_AUDIT_ROWS};
 use inspect::{DiscoveredTool, compute_tools_hash, inspect_remote_server, inspect_stdio_server, merge_tool_toggles};
 use recommended::{RECOMMENDED_SERVERS, RecommendedServer};
-use registry::{RegistryEntry, RegistryMeta, registry_meta, search_cached_registry, sync_registry, validate_pinned_version, validate_remote_url};
+use registry::{REGISTRY_BASE_URL, RegistryEntry, RegistryMeta, registry_meta, search_cached_registry, sync_registry, validate_pinned_version, validate_remote_url};
 use rusqlite::params;
 use secrets::{KeychainSecretStore, SecretStore};
 use serde::{Deserialize, Serialize};
@@ -146,8 +146,12 @@ pub struct McpServerRecord {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CatalogSnapshot {
+    pub source_url: &'static str,
     pub recommended: Vec<RecommendedServer>,
     pub registry: Vec<RegistryEntry>,
+    pub total_matching: i64,
+    pub limit: u32,
+    pub offset: u32,
     pub meta: RegistryMeta,
 }
 
@@ -214,7 +218,7 @@ pub fn validate_server_pin(tier: SourceTier, transport: Transport, version: &str
     Ok(())
 }
 
-pub fn list_catalog(store: &Store, query: &str) -> Result<CatalogSnapshot, String> {
+pub fn list_catalog(store: &Store, query: &str, limit: u32, offset: u32) -> Result<CatalogSnapshot, String> {
     let q = query.trim().to_lowercase();
     let recommended = RECOMMENDED_SERVERS
         .iter()
@@ -225,11 +229,16 @@ pub fn list_catalog(store: &Store, query: &str) -> Result<CatalogSnapshot, Strin
         })
         .cloned()
         .collect();
-    let registry = search_cached_registry(store, query)?;
+    let capped = limit.clamp(1, 25);
+    let (registry, total_matching) = search_cached_registry(store, query, capped, offset)?;
     let meta = registry_meta(store)?;
     Ok(CatalogSnapshot {
+        source_url: REGISTRY_BASE_URL,
         recommended,
         registry,
+        total_matching,
+        limit: capped,
+        offset,
         meta,
     })
 }
@@ -819,8 +828,18 @@ pub async fn mcp_sync_registry(store: State<'_, Store>) -> Result<RegistryMeta, 
 }
 
 #[tauri::command]
-pub fn mcp_list_catalog(store: State<'_, Store>, query: Option<String>) -> Result<CatalogSnapshot, String> {
-    list_catalog(store.inner(), query.as_deref().unwrap_or(""))
+pub fn mcp_list_catalog(
+    store: State<'_, Store>,
+    query: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<CatalogSnapshot, String> {
+    list_catalog(
+        store.inner(),
+        query.as_deref().unwrap_or(""),
+        limit.unwrap_or(25),
+        offset.unwrap_or(0),
+    )
 }
 
 #[tauri::command]

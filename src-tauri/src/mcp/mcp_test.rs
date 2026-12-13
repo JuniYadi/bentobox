@@ -223,7 +223,8 @@ fn adr0085_d1_d6_registry_sync_failure_keeps_cache_and_hides_deprecated() {
     store_registry_entries(&store, &entries).unwrap();
 
     // Deprecated entry is hidden from search.
-    let found = search_cached_registry(&store, "").unwrap();
+    let (found, total) = search_cached_registry(&store, "", 25, 0).unwrap();
+    assert_eq!(total, 1);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "io.github.example/active-mcp");
 
@@ -231,7 +232,7 @@ fn adr0085_d1_d6_registry_sync_failure_keeps_cache_and_hides_deprecated() {
     record_sync_error(&store, "registry returned HTTP 503").unwrap();
     let meta = registry_meta(&store).unwrap();
     assert_eq!(meta.last_error.as_deref(), Some("registry returned HTTP 503"));
-    let still_cached: Vec<RegistryEntry> = search_cached_registry(&store, "").unwrap();
+    let (still_cached, _): (Vec<RegistryEntry>, i64) = search_cached_registry(&store, "", 25, 0).unwrap();
     assert_eq!(still_cached.len(), 1);
 }
 

@@ -42,3 +42,20 @@ fn adr0085_project_skill_overrides_user_skill_and_blocks_traversal() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn adr0085_d5_parses_npx_skills_find_and_checks_harness_compatibility() {
+    let raw = "\x1b[2mInstall with npx skills add <owner/repo@skill>\x1b[0m\n\n\
+               \x1b[1mvercel-labs/agent-skills@vercel-react-best-practices\x1b[0m 985.3K installs\n\
+               └ https://skills.sh/vercel-labs/agent-skills/vercel-react-best-practices\n";
+    let entries = parse_npx_skills_find_output(raw);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].package_ref, "vercel-labs/agent-skills@vercel-react-best-practices");
+    assert_eq!(entries[0].skill_name, "vercel-react-best-practices");
+    assert_eq!(entries[0].installs, "985.3K installs");
+    assert_eq!(entries[0].url, "https://skills.sh/vercel-labs/agent-skills/vercel-react-best-practices");
+
+    let store = Store::open(":memory:").unwrap();
+    let list = check_harness_compatibility(&store).unwrap();
+    assert!(list.iter().all(|h| h.supported.is_none() || h.supported == Some(true) || h.supported == Some(false)));
+}

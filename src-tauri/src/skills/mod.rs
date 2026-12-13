@@ -1,6 +1,7 @@
 // @adr ADR-0085.D5
 //! Skills library: SKILL.md folders in `<app_data_dir>/skills/` and `<project>/.bentobox/skills/`.
 
+use crate::db::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -299,7 +300,248 @@ pub fn delete_skill(
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillCatalogEntry {
+    pub package_ref: String,
+    pub skill_name: String,
+    pub source: String,
+    pub installs: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillHarnessStatus {
+    pub harness: String,
+    pub display_name: String,
+    pub supported: Option<bool>,
+    pub reason: String,
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Parses output from `npx skills find <query>` into structured catalog entries.
+pub fn parse_npx_skills_find_output(raw: &str) -> Vec<SkillCatalogEntry> {
+    let clean = strip_ansi(raw);
+    let mut entries = Vec::new();
+    let mut current: Option<SkillCatalogEntry> = None;
+
+    for line in clean.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("Install with ") {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix('└').or_else(|| trimmed.strip_prefix("|-")) {
+            let url = rest.trim().to_string();
+            if let Some(mut entry) = current.take() {
+                entry.url = url;
+                entries.push(entry);
+            }
+            continue;
+        }
+        // Format: `owner/repo@skill 985.3K installs`
+        if let Some((pkg_part, installs_part)) = trimmed.split_once(char::is_whitespace) {
+            if let Some((source, skill_name)) = pkg_part.split_once('@') {
+                if let Some(prev) = current.take() {
+                    entries.push(prev);
+                }
+                current = Some(SkillCatalogEntry {
+                    package_ref: pkg_part.to_string(),
+                    skill_name: skill_name.to_string(),
+                    source: source.to_string(),
+                    installs: installs_part.trim().to_string(),
+                    url: String::new(),
+                });
+            }
+        } else if let Some((source, skill_name)) = trimmed.split_once('@') {
+            if let Some(prev) = current.take() {
+                entries.push(prev);
+            }
+            current = Some(SkillCatalogEntry {
+                package_ref: trimmed.to_string(),
+                skill_name: skill_name.to_string(),
+                source: source.to_string(),
+                installs: String::new(),
+                url: String::new(),
+            });
+        }
+    }
+    if let Some(prev) = current.take() {
+        entries.push(prev);
+    }
+    entries
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else if path.is_file() {
+            std::fs::copy(&path, &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn find_skill_folders(root: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.join("SKILL.md").is_file() {
+                out.push(path);
+            } else {
+                find_skill_folders(&path, out);
+            }
+        }
+    }
+}
+
+pub fn check_harness_compatibility(store: &Store) -> Result<Vec<SkillHarnessStatus>, String> {
+    let overrides = store.harness_overrides()?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let detected = crate::agent::CapabilityRegistry::detect(&path, &overrides);
+    let mut out = Vec::with_capacity(detected.len());
+    for item in detected {
+        let cap = store.capability(&format!("acp:{}", item.capabilities.harness_id))?;
+        let http_cap = cap.as_ref().and_then(|val| {
+            val.get("mcpCapabilities")
+                .and_then(|m| m.get("http"))
+                .and_then(serde_json::Value::as_bool)
+                .or_else(|| {
+                    val.get("mcp_capabilities")
+                        .and_then(|m| m.get("http"))
+                        .and_then(serde_json::Value::as_bool)
+                })
+        });
+        let reason = match http_cap {
+            Some(true) => "Supported (advertises mcpCapabilities.http)".to_string(),
+            Some(false) => "Unavailable (does not advertise mcpCapabilities.http)".to_string(),
+            None => "Not yet probed (start a session with this harness to check)".to_string(),
+        };
+        out.push(SkillHarnessStatus {
+            harness: item.capabilities.harness_id,
+            display_name: item.capabilities.display_name,
+            supported: http_cap,
+            reason,
+        });
+    }
+    Ok(out)
+}
+
 // --- Tauri Commands ---
+
+#[tauri::command]
+pub async fn skills_catalog_search(query: String) -> Result<Vec<SkillCatalogEntry>, String> {
+    let q = query.trim().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = crate::background_command("npx");
+        cmd.args(["-y", "skills", "find"]);
+        if !q.is_empty() {
+            cmd.arg(&q);
+        }
+        cmd.env("NO_COLOR", "1");
+        let output = cmd
+            .output()
+            .map_err(|e| format!("failed to run 'npx skills find': {e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() && stdout.trim().is_empty() {
+            return Err(format!("skills search failed: {}", crate::db::sanitize_log_text(stderr.trim())));
+        }
+        Ok(parse_npx_skills_find_output(&stdout))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn skills_catalog_install(
+    library: State<'_, SkillLibrary>,
+    scope: String,
+    project_path: Option<String>,
+    package_ref: String,
+) -> Result<Vec<SkillSummary>, String> {
+    let data_dir = library.data_dir.clone();
+    let pkg = package_ref.trim().to_string();
+    if pkg.is_empty() {
+        return Err("package reference is required".to_string());
+    }
+    let dest_base = match scope.as_str() {
+        "user" => data_dir.join("skills"),
+        "project" => {
+            let root = project_path
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(Path::new)
+                .ok_or_else(|| "project path is required for project skills".to_string())?;
+            SkillLibrary::project_skills_dir(root)
+        }
+        other => return Err(format!("unknown skill scope '{other}'")),
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let tmp = std::env::temp_dir().join(format!("bentobox-skill-install-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let output = crate::background_command("npx")
+            .args(["-y", "skills", "add", &pkg, "-y"])
+            .env("NO_COLOR", "1")
+            .current_dir(&tmp)
+            .output()
+            .map_err(|e| format!("failed to run 'npx skills add': {e}"))?;
+
+        let mut found = Vec::new();
+        find_skill_folders(&tmp, &mut found);
+        if found.is_empty() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(format!(
+                "no SKILL.md found after installing '{pkg}': {}",
+                crate::db::sanitize_log_text(stderr.trim())
+            ));
+        }
+
+        std::fs::create_dir_all(&dest_base).map_err(|e| e.to_string())?;
+        for folder in found {
+            if let Some(name) = folder.file_name() {
+                copy_dir_recursive(&folder, &dest_base.join(name))?;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let proj = project_path.as_deref().filter(|s| !s.trim().is_empty()).map(Path::new);
+        Ok(list_skills(&data_dir, proj))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn skills_harness_compatibility(store: State<'_, Store>) -> Result<Vec<SkillHarnessStatus>, String> {
+    check_harness_compatibility(store.inner())
+}
 
 #[tauri::command]
 pub fn skills_list(library: State<'_, SkillLibrary>, project_path: Option<String>) -> Vec<SkillSummary> {

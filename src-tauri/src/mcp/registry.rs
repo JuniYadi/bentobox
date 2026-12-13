@@ -334,10 +334,26 @@ pub fn registry_meta(store: &Store) -> Result<RegistryMeta, String> {
     .map_err(|e| e.to_string())
 }
 
-/// Searches cached registry entries, hiding deprecated or deleted entries (ADR-0085.D6).
-pub fn search_cached_registry(store: &Store, query: &str) -> Result<Vec<RegistryEntry>, String> {
+/// Searches cached registry entries with pagination, hiding deprecated or deleted entries (ADR-0085.D6).
+pub fn search_cached_registry(
+    store: &Store,
+    query: &str,
+    limit: u32,
+    offset: u32,
+) -> Result<(Vec<RegistryEntry>, i64), String> {
     let conn = store.connection()?;
     let pattern = format!("%{}%", query.trim().to_lowercase());
+    let capped_limit = limit.clamp(1, 25) as i64;
+    let total: i64 = conn
+        .query_row(
+            "SELECT COUNT(*)
+             FROM mcp_registry_cache
+             WHERE is_deprecated = 0
+               AND (?1 = '%%' OR lower(name) LIKE ?1 OR lower(description) LIKE ?1)",
+            params![pattern],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
             "SELECT id, name, description, version, package_registry, package_identifier,
@@ -347,11 +363,11 @@ pub fn search_cached_registry(store: &Store, query: &str) -> Result<Vec<Registry
              WHERE is_deprecated = 0
                AND (?1 = '%%' OR lower(name) LIKE ?1 OR lower(description) LIKE ?1)
              ORDER BY name COLLATE NOCASE
-             LIMIT 100",
+             LIMIT ?2 OFFSET ?3",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![pattern], |row| {
+        .query_map(params![pattern, capped_limit, offset as i64], |row| {
             let args_raw: String = row.get(8)?;
             let env_raw: String = row.get(10)?;
             Ok(RegistryEntry {
@@ -373,5 +389,6 @@ pub fn search_cached_registry(store: &Store, query: &str) -> Result<Vec<Registry
             })
         })
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    let items = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    Ok((items, total))
 }

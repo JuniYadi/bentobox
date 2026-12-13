@@ -40,8 +40,12 @@ export interface RegistryMeta {
 }
 
 export interface CatalogSnapshot {
+  source_url: string;
   recommended: RecommendedServer[];
   registry: RegistryEntry[];
+  total_matching: number;
+  limit: number;
+  offset: number;
   meta: RegistryMeta;
 }
 
@@ -139,8 +143,8 @@ export function mcpSyncRegistry(): Promise<RegistryMeta> {
 }
 
 /** @adr ADR-0085.D1 */
-export function mcpListCatalog(query?: string): Promise<CatalogSnapshot> {
-  return invoke("mcp_list_catalog", { query: query ?? null });
+export function mcpListCatalog(query?: string, limit = 25, offset = 0): Promise<CatalogSnapshot> {
+  return invoke("mcp_list_catalog", { query: query ?? null, limit, offset });
 }
 
 /** @adr ADR-0085.D3 */

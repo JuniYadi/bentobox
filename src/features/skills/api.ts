@@ -20,6 +20,21 @@ export interface SkillDetail {
   files: string[];
 }
 
+export interface SkillCatalogEntry {
+  package_ref: string;
+  skill_name: string;
+  source: string;
+  installs: string;
+  url: string;
+}
+
+export interface SkillHarnessStatus {
+  harness: string;
+  display_name: string;
+  supported: boolean | null;
+  reason: string;
+}
+
 /** @adr ADR-0085.D5 */
 export function skillsList(projectPath?: string | null): Promise<SkillSummary[]> {
   return invoke("skills_list", { projectPath: projectPath ?? null });
@@ -58,4 +73,27 @@ export function skillsDelete(params: {
     folderName: params.folderName,
     projectPath: params.projectPath ?? null,
   });
+}
+
+/** @adr ADR-0085.D5 */
+export function skillsCatalogSearch(query: string): Promise<SkillCatalogEntry[]> {
+  return invoke("skills_catalog_search", { query });
+}
+
+/** @adr ADR-0085.D5 */
+export function skillsCatalogInstall(params: {
+  scope: "user" | "project";
+  packageRef: string;
+  projectPath?: string | null;
+}): Promise<SkillSummary[]> {
+  return invoke("skills_catalog_install", {
+    scope: params.scope,
+    packageRef: params.packageRef,
+    projectPath: params.projectPath ?? null,
+  });
+}
+
+/** @adr ADR-0085.D5 */
+export function skillsHarnessCompatibility(): Promise<SkillHarnessStatus[]> {
+  return invoke("skills_harness_compatibility");
 }

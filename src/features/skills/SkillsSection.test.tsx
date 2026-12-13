@@ -15,7 +15,7 @@ beforeAll(async () => {
 afterAll(() => GlobalRegistrator.unregister());
 
 describe("[ADR-0085.D5] SkillsSection", () => {
-  test("renders skills and project override badge", async () => {
+  test("renders skills, project override badge, and harness compatibility", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -34,6 +34,20 @@ describe("[ADR-0085.D5] SkillsSection", () => {
               files: ["checklist.md"],
             },
           ]}
+          checkHarnesses={async () => [
+            {
+              harness: "claude",
+              display_name: "Claude Code",
+              supported: true,
+              reason: "Supported (advertises mcpCapabilities.http)",
+            },
+            {
+              harness: "codex",
+              display_name: "Codex",
+              supported: false,
+              reason: "Unavailable (does not advertise mcpCapabilities.http)",
+            },
+          ]}
         />,
       );
     });
@@ -44,6 +58,8 @@ describe("[ADR-0085.D5] SkillsSection", () => {
     expect(container.textContent).toContain("tdd");
     expect(container.textContent).toContain("overrides user");
     expect(container.textContent).toContain("checklist.md");
+    expect(container.textContent).toContain("Claude Code: Supported");
+    expect(container.textContent).toContain("Codex: Unavailable");
     act(() => root.unmount());
     container.remove();
   });
