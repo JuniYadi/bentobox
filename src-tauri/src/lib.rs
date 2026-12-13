@@ -14,6 +14,8 @@ pub mod handoff;
 pub mod session;
 pub mod settings;
 pub mod runner;
+pub mod mcp;
+pub mod skills;
 pub mod teams;
 pub mod terminal;
 #[cfg(unix)]
@@ -125,10 +127,18 @@ pub fn run() {
                 std::fs::create_dir_all(parent)?;
             }
             let store = db::Store::open(db_path).map_err(std::io::Error::other)?;
-            let runner = runner::Runner::new(store.clone(), app.handle().clone());
+            let audit_path = mcp::audit::resolve_audit_db_path(&data_dir, cfg!(debug_assertions));
+            let audit_store = mcp::audit::AuditStore::open(audit_path).map_err(std::io::Error::other)?;
+            let retention_days = mcp::default_audit_retention_days(&store);
+            let _ = audit_store.prune(retention_days, mcp::audit::MAX_AUDIT_ROWS);
+            let mut runner = runner::Runner::new(store.clone(), app.handle().clone());
+            runner.set_data_dir(data_dir.clone());
+            runner.set_audit(audit_store.clone());
             runner.recover().map_err(std::io::Error::other)?;
             app.manage(runner);
             app.manage(store);
+            app.manage(audit_store);
+            app.manage(skills::SkillLibrary::new(data_dir.clone()));
             pricing::set_data_dir(data_dir.clone());
             pricing::spawn_background(app.handle().clone());
             app.manage(terminal::Terminals::default());
@@ -258,6 +268,23 @@ pub fn run() {
             runner::workspace_prune_candidates,
             workspace::open_worktree_in_editor,
             workspace::worktree_editor_available,
+            mcp::mcp_sync_registry,
+            mcp::mcp_list_catalog,
+            mcp::mcp_list_installed,
+            mcp::mcp_install_server,
+            mcp::mcp_approve_server,
+            mcp::mcp_inspect_server,
+            mcp::mcp_set_tool_enabled,
+            mcp::mcp_set_scope,
+            mcp::mcp_uninstall_server,
+            mcp::mcp_audit_query,
+            mcp::mcp_audit_stats,
+            mcp::mcp_audit_count_to_prune,
+            mcp::mcp_audit_prune,
+            skills::skills_list,
+            skills::skills_get,
+            skills::skills_save,
+            skills::skills_delete,
             runner::runner_reset_model,
             settings::project_settings_get,
             settings::project_settings_set,

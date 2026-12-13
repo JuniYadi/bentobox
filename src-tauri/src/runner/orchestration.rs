@@ -4,7 +4,7 @@
 use super::Runner;
 use crate::session::{self, PlanTask};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}};
 
 /// Spawns allowed per named target and user message: the first one plus two respawns.
@@ -23,6 +23,10 @@ struct SessionState {
     targets: HashMap<String, u32>,
     /// The user's request for a routed message that started the main run; used only if the agent cannot take MCP servers.
     pending: Option<String>,
+    /// Project root for resolving `<project>/.bentobox/skills/` (ADR-0085.D5).
+    project_root: Option<PathBuf>,
+    /// Sub-agents get skills tools (`list_skills`, `read_skill`) but never orchestration tools (ADR-0012.D9).
+    is_sub: bool,
 }
 
 #[derive(Default)]
@@ -32,14 +36,25 @@ pub(crate) struct Orchestration {
 }
 
 impl Orchestration {
-    /// The URL the main agent of `session_id` connects to; starts the server on first use.
+    /// The URL the agent of `session_id` connects to; starts the server on first use.
     /// @adr ADR-0012.D9
+    /// @adr ADR-0085.D5
     pub(crate) async fn url_for(self: &Arc<Self>, runner: &Runner, session_id: i64) -> Result<String, String> {
         let port = self.ensure_started(runner).await?;
         let mut sessions = self.sessions.lock().map_err(|_| "orchestration state unavailable")?;
         let state = sessions.entry(session_id).or_default();
         if state.token.is_empty() { state.token = uuid::Uuid::new_v4().simple().to_string(); }
         Ok(format!("http://127.0.0.1:{port}/mcp/{}", state.token))
+    }
+
+    /// Configures per-session skills project root and whether this session is a sub-agent.
+    /// @adr ADR-0085.D5
+    pub(crate) fn configure_session(&self, session_id: i64, project_root: Option<PathBuf>, is_sub: bool) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            let state = sessions.entry(session_id).or_default();
+            state.project_root = project_root;
+            state.is_sub = is_sub;
+        }
     }
 
     /// Records the targets the user named in a message; the main agent may spawn only those.
@@ -162,46 +177,76 @@ impl Orchestration {
         Some(match result { Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}), Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}) })
     }
 
+    fn is_sub_session(&self, session_id: i64) -> bool {
+        self.sessions.lock().ok().and_then(|s| s.get(&session_id).map(|st| st.is_sub)).unwrap_or(false)
+    }
+
+    fn project_root_for(&self, session_id: i64) -> Option<PathBuf> {
+        self.sessions.lock().ok().and_then(|s| s.get(&session_id).and_then(|st| st.project_root.clone()))
+    }
+
     fn tool_list(&self, session_id: i64) -> Value {
-        let targets = self.targets(session_id).join(", ");
-        json!([
-            {"name": "spawn_subagent", "description": format!("Start a sub-agent that does `request` on one of the targets the user named. Allowed targets: {targets}. Returns the sub-agent id."),
-             "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "request": {"type": "string"}}, "required": ["target", "request"]}},
-            {"name": "list_subagents", "description": "List this session's sub-agents with their status.", "inputSchema": {"type": "object", "properties": {}}},
-            {"name": "subagent_status", "description": "Status of one sub-agent: queued, running, review (idle), completed, failed or cancelled, and seconds since its last activity.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-            {"name": "read_subagent", "description": "The sub-agent's latest reply and its recent tool activity.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-            {"name": "steer_subagent", "description": "Send a message to a running or idle sub-agent.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}}, "required": ["id", "text"]}},
-            {"name": "stop_subagent", "description": "Stop a sub-agent, including one that is still queued.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}
-        ])
+        let mut tools = Vec::new();
+        if !self.is_sub_session(session_id) {
+            let targets = self.targets(session_id).join(", ");
+            tools.extend([
+                json!({"name": "spawn_subagent", "description": format!("Start a sub-agent that does `request` on one of the targets the user named. Allowed targets: {targets}. Returns the sub-agent id."),
+                 "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "request": {"type": "string"}}, "required": ["target", "request"]}}),
+                json!({"name": "list_subagents", "description": "List this session's sub-agents with their status.", "inputSchema": {"type": "object", "properties": {}}}),
+                json!({"name": "subagent_status", "description": "Status of one sub-agent: queued, running, review (idle), completed, failed or cancelled, and seconds since its last activity.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}),
+                json!({"name": "read_subagent", "description": "The sub-agent's latest reply and its recent tool activity.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}),
+                json!({"name": "steer_subagent", "description": "Send a message to a running or idle sub-agent.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}}, "required": ["id", "text"]}}),
+                json!({"name": "stop_subagent", "description": "Stop a sub-agent, including one that is still queued.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}),
+            ]);
+        }
+        tools.extend([
+            json!({"name": "list_skills", "description": "List available BentoBox skills (name, description, scope, and optional files).", "inputSchema": {"type": "object", "properties": {}}}),
+            json!({"name": "read_skill", "description": "Read a skill's SKILL.md instructions or a named file inside the skill folder.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "file": {"type": "string"}}, "required": ["name"]}}),
+        ]);
+        Value::Array(tools)
     }
 
     fn call(&self, runner: &Runner, session_id: i64, name: &str, arguments: &Value) -> Result<String, String> {
         let text_arg = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned).ok_or_else(|| format!("'{key}' is required"));
+        let is_sub = self.is_sub_session(session_id);
         match name {
-            "spawn_subagent" => self.spawn(runner, session_id, &text_arg("target")?, &text_arg("request")?),
-            "list_subagents" => {
+            "list_skills" => {
+                let data_dir = runner.resolved_data_dir()?;
+                let proj = self.project_root_for(session_id);
+                let skills = crate::skills::list_skills(&data_dir, proj.as_deref());
+                Ok(serde_json::to_string(&skills).unwrap_or_else(|_| "[]".into()))
+            }
+            "read_skill" => {
+                let data_dir = runner.resolved_data_dir()?;
+                let proj = self.project_root_for(session_id);
+                let skill_name = text_arg("name")?;
+                let file = arguments.get("file").and_then(Value::as_str);
+                crate::skills::read_skill_file(&data_dir, proj.as_deref(), &skill_name, file)
+            }
+            "spawn_subagent" if !is_sub => self.spawn(runner, session_id, &text_arg("target")?, &text_arg("request")?),
+            "list_subagents" if !is_sub => {
                 let plan = runner.plan(session_id)?.ok_or("session has no plan")?;
                 let list: Vec<Value> = plan.tasks.iter().filter(|task| session::is_sub_agent(task)).map(|task| json!({"id": task.id, "target": format!("{}/{}", task.harness, task.model.as_deref().unwrap_or("default")), "status": task.status, "title": task.title})).collect();
                 Ok(serde_json::to_string(&list).unwrap_or_default())
             }
-            "subagent_status" => {
+            "subagent_status" if !is_sub => {
                 let id = text_arg("id")?;
                 let task = Self::sub_agent(runner, session_id, &id)?;
                 let idle = Self::seconds_since_last_event(runner, session_id, &id);
                 Ok(json!({"id": id, "status": task.status, "harness": task.harness, "model": task.model, "seconds_since_activity": idle}).to_string())
             }
-            "read_subagent" => {
+            "read_subagent" if !is_sub => {
                 let id = text_arg("id")?;
                 let task = Self::sub_agent(runner, session_id, &id)?;
                 Ok(Self::read(runner, session_id, &task)?)
             }
-            "steer_subagent" => {
+            "steer_subagent" if !is_sub => {
                 let id = text_arg("id")?;
                 Self::sub_agent(runner, session_id, &id)?;
                 runner.send(session_id, &id, text_arg("text")?)?;
                 Ok("sent".into())
             }
-            "stop_subagent" => {
+            "stop_subagent" if !is_sub => {
                 let id = text_arg("id")?;
                 Self::sub_agent(runner, session_id, &id)?;
                 runner.stop(session_id, &id)?;

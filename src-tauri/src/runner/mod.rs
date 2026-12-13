@@ -296,6 +296,8 @@ pub struct Runner {
     orchestrate_timeout: Duration,
     /// Tools the main agent uses to start and watch sub-agents (ADR-0012.D9).
     orchestration: Arc<orchestration::Orchestration>,
+    data_dir: Option<std::path::PathBuf>,
+    audit: Option<crate::mcp::audit::AuditStore>,
 }
 
 #[derive(Clone, Serialize)]
@@ -389,7 +391,32 @@ impl Runner {
             handshake_timeout: HANDSHAKE_TIMEOUT,
             orchestrate_timeout: orchestrator::ORCHESTRATE_TIMEOUT,
             orchestration: Arc::new(orchestration::Orchestration::default()),
+            data_dir: None,
+            audit: None,
         }
+    }
+
+    pub fn set_data_dir(&mut self, dir: std::path::PathBuf) {
+        self.data_dir = Some(dir);
+    }
+
+    pub fn set_audit(&mut self, audit: crate::mcp::audit::AuditStore) {
+        self.audit = Some(audit);
+    }
+
+    pub(crate) fn resolved_data_dir(&self) -> Result<std::path::PathBuf, String> {
+        if let Some(dir) = &self.data_dir {
+            return Ok(dir.clone());
+        }
+        let conn = self.store.connection()?;
+        let database: String = conn
+            .query_row("PRAGMA database_list", [], |row| row.get(2))
+            .map_err(|e| e.to_string())?;
+        let parent = std::path::Path::new(&database)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(|| "cannot determine app data directory".to_string())?;
+        Ok(parent.to_path_buf())
     }
 
     /// @adr ADR-0017.D1
@@ -1408,7 +1435,8 @@ impl Runner {
             prompt = session::transcript::continuation_prompt(&transcript.render(), &prompt);
         }
         let concise = self.store.session_concise(session_id).unwrap_or(false);
-        prompt = apply_instructions(&prompt, concise);
+        let has_skills = self.resolved_data_dir().ok().is_some_and(|dir| !crate::skills::list_skills(&dir, Some(&cwd)).is_empty());
+        prompt = apply_instructions_with_skills(&prompt, concise, has_skills);
         let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
         if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
         let record_handoff = first_attempt && retry.is_none();
@@ -1627,9 +1655,17 @@ impl Runner {
         let result_task = task.clone();
         let capability_store = self.store.clone();
         // ADR-0012.D9: the main agent gets the orchestration tools; sub-agents never do.
-        let orchestration_url = if is_sub { None } else { self.orchestration.url_for(self, session_id).await.ok() };
+        // ADR-0085.D5: the bentobox MCP server also serves skills to every harness.
+        self.orchestration.configure_session(session_id, Some(cwd.clone()), is_sub);
+        let orchestration_url = self.orchestration.url_for(self, session_id).await.ok();
         let orchestration_runner = self.clone();
         let orchestration_events = control.events.clone();
+        let mcp_store = self.store.clone();
+        let mcp_audit = self.audit.clone();
+        let mcp_team = task.team.clone();
+        let mcp_harness = task.harness.clone();
+        let mcp_is_sub = is_sub;
+        let mcp_has_skills = has_skills;
         let harness = task.harness.clone();
         let task_id_clone = task.id.clone();
         let task_title_clone = task.title.clone();
@@ -1720,11 +1756,63 @@ impl Runner {
                     let _ = capability_store.set_capability(&format!("acp:{harness}"), &serde_json::to_value(&init.agent_capabilities).unwrap_or_default());
                     let mut new_session = NewSessionRequest::new(cwd.clone());
                     let mcp_url = orchestration_url.clone().filter(|_| init.agent_capabilities.mcp_capabilities.http);
-                    if let Some(url) = &mcp_url { new_session = new_session.mcp_servers(vec![McpServer::Http(McpServerHttp::new("bentobox", url.clone()))]); }
-                    if orchestration_url.is_some() {
+                    let mut all_mcp_servers = Vec::new();
+                    if let Some(url) = &mcp_url {
+                        all_mcp_servers.push(McpServer::Http(McpServerHttp::new("bentobox", url.clone())));
+                    }
+                    if !mcp_is_sub && orchestration_url.is_some() {
                         if let Ok(events) = orchestration_events.lock() { let _ = events.append(if mcp_url.is_some() { "orchestration_ready" } else { "orchestration_unavailable" }, json!({})); }
                         let started = orchestration_runner.orchestration.settle_pending(&orchestration_runner, session_id, mcp_url.is_some());
                         if !started.is_empty() { if let Ok(events) = orchestration_events.lock() { let _ = events.append("agent_log", json!({"level": "warn", "text": format!("{harness} cannot take orchestration tools, so BentoBox started {} directly.", started.join(", "))})); } }
+                    }
+                    if mcp_has_skills && !init.agent_capabilities.mcp_capabilities.http {
+                        if let Ok(events) = orchestration_events.lock() {
+                            let _ = events.append("skills_unavailable", json!({"harness": mcp_harness, "reason": "harness does not advertise mcpCapabilities.http"}));
+                        }
+                    }
+                    let project_id = mcp_store.connection().ok().and_then(|conn| {
+                        conn.query_row("SELECT project_id FROM sessions WHERE id = ?1", [session_id], |row| row.get::<_, Option<i64>>(0)).ok().flatten()
+                    });
+                    let caps_clone = init.agent_capabilities.mcp_capabilities.clone();
+                    let prepared_res = tauri::async_runtime::spawn_blocking(move || {
+                        let secrets = crate::mcp::secrets::KeychainSecretStore;
+                        let inspector = |server: &crate::mcp::McpServerRecord, env: &HashMap<String, String>, headers: &HashMap<String, String>| {
+                            if server.tool_hash.is_empty() {
+                                return Ok(server.tools.clone());
+                            }
+                            if server.transport == "stdio" {
+                                crate::mcp::inspect::inspect_stdio_server(&server.command, &server.args, env)
+                            } else {
+                                tauri::async_runtime::block_on(crate::mcp::inspect::inspect_remote_server(&server.url, headers))
+                            }
+                        };
+                        crate::mcp::prepare_servers_for_session(
+                            &mcp_store,
+                            mcp_audit.as_ref(),
+                            &secrets,
+                            session_id,
+                            project_id,
+                            Some(mcp_team.as_str()).filter(|s| !s.is_empty()),
+                            mcp_is_sub,
+                            &mcp_harness,
+                            &caps_clone,
+                            Some(inspector),
+                        )
+                    }).await.map_err(|e| e.to_string());
+                    if let Ok(Ok(prepared)) = prepared_res {
+                        if !prepared.attached.is_empty() || !prepared.skipped.is_empty() || !prepared.audit_warnings.is_empty() {
+                            if let Ok(events) = orchestration_events.lock() {
+                                let _ = events.append("mcp_servers_status", json!({
+                                    "attached": prepared.attached,
+                                    "skipped": prepared.skipped,
+                                    "audit_warnings": prepared.audit_warnings,
+                                }));
+                            }
+                        }
+                        all_mcp_servers.extend(prepared.mcp_servers);
+                    }
+                    if !all_mcp_servers.is_empty() {
+                        new_session = new_session.mcp_servers(all_mcp_servers);
                     }
                     let session = connection.send_request(new_session).block_task().await;
                     if session.as_ref().err().is_some_and(|error| error.code == agent_client_protocol::ErrorCode::AUTH_REQUIRED) && !init.auth_methods.is_empty() { *final_outcome.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ("failed", Some("authentication_required".into())); }
@@ -2213,11 +2301,24 @@ const CONCISE_INSTRUCTION: &str = "Keep replies short and direct. Do not describ
 /// Some harness models default to another language (for example Chinese) when nothing says otherwise.
 /// @adr ADR-0020.D3
 const LANGUAGE_INSTRUCTION: &str = "Reply in the same language as the user's latest message unless asked otherwise.";
+const SKILLS_INSTRUCTION: &str = "Skills are available via list_skills and read_skill on the bentobox MCP server.";
 
 /// The language line always comes first; the concise line follows it when the session asks for short replies.
 /// @adr ADR-0020.D3
 fn apply_instructions(prompt: &str, concise: bool) -> String {
     if concise { format!("{LANGUAGE_INSTRUCTION}\n{CONCISE_INSTRUCTION}\n\n{prompt}") } else { format!("{LANGUAGE_INSTRUCTION}\n\n{prompt}") }
+}
+
+/// Adds the one-line skills note when skills exist for the session (ADR-0085.D5).
+fn apply_instructions_with_skills(prompt: &str, concise: bool, has_skills: bool) -> String {
+    let mut lines = vec![LANGUAGE_INSTRUCTION];
+    if concise {
+        lines.push(CONCISE_INSTRUCTION);
+    }
+    if has_skills {
+        lines.push(SKILLS_INSTRUCTION);
+    }
+    format!("{}\n\n{prompt}", lines.join("\n"))
 }
 
 fn find_mode_config(configs: &[SessionConfigOption]) -> Option<(SessionConfigId, Vec<SessionMode>, String)> {

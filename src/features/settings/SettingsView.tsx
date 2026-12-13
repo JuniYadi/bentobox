@@ -14,11 +14,14 @@ import { RoutingSection } from "./RoutingSection";
 import { PermissionsSection } from "./PermissionsSection";
 import { UsageSection } from "../usage/UsageSection";
 import { CustomHarnesses } from "./CustomHarnesses";
+import { McpSection } from "../mcp/McpSection";
+import { SkillsSection } from "../skills/SkillsSection";
+import { DataRetentionSection } from "../mcp/DataRetentionSection";
 
 /** @adr ADR-0030.D1 */
 /** @adr ADR-0016.D5 */
 /** @adr ADR-0084.D4 */
-export const settingsSections = ["General", "Harnesses", "Teams", "Routing", "Permissions", "Usage", "Updates", "GitHub", "Worktrees", "Keybindings"] as const;
+export const settingsSections = ["General", "Harnesses", "Teams", "MCP", "Skills", "Routing", "Permissions", "Data & Retention", "Usage", "Updates", "GitHub", "Worktrees", "Keybindings"] as const;
 
 type Section = (typeof settingsSections)[number];
 
@@ -26,8 +29,11 @@ const SECTION_DESCRIPTIONS: Record<Section, string> = {
   General: "Personalize your workspace and app preferences.",
   Harnesses: "Agent CLIs BentoBox can start. Detection runs on the login-shell PATH; set a path when a binary lives elsewhere.",
   Teams: "Configure roles and ordered model fallbacks for your agents.",
+  MCP: "Browse, approve, and manage MCP servers across harnesses and scopes.",
+  Skills: "Manage reusable SKILL.md instruction folders served via the bentobox MCP server.",
   Routing: "Set routing and approval preferences for your agents.",
   Permissions: "Manage saved command permission rules and review approval/denial history.",
+  "Data & Retention": "Manage MCP audit history, retention policy, and cleanup.",
   Usage: "Tokens and estimated cost per day, week or month, from this device only.",
   Updates: "Manage application updates.",
   GitHub: "Connect your workflow using the GitHub CLI.",
@@ -141,10 +147,13 @@ export function SettingsView({ onClose, hasPreviousSession = true, onHarnessesCh
             {section === "Harnesses" && <HarnessesSection onHarnessesChanged={onHarnessesChanged} />}
             {section === "Harnesses" && <CustomHarnesses onChanged={onHarnessesChanged} />}
             {section === "Teams" && <TeamsSection />}
+            {section === "MCP" && <McpSection />}
+            {section === "Skills" && <SkillsSection />}
             {section === "Worktrees" && <WorktreesSection />}
             {section === "Keybindings" && <KeybindingsSection />}
             {section === "Routing" && <RoutingSection />}
             {section === "Permissions" && <PermissionsSection />}
+            {section === "Data & Retention" && <DataRetentionSection />}
             {section === "Usage" && <UsageSection />}
             {section === "Updates" && <UpdatesSection />}
             {section === "GitHub" && <section><h2 className="mb-2 font-medium">Connection</h2><p className="mb-4 text-sm text-muted-foreground">BentoBox uses your existing GitHub CLI authentication.</p><Card className="shadow-none"><CardContent>{githubError ? <p role="alert">GitHub status unavailable: {githubError}</p> : github === null ? "Checking GitHub CLI…" : <><p>{github.installed ? "GitHub CLI detected" : "GitHub CLI unavailable"}</p><p className="text-sm text-muted-foreground">{github.message}</p>{!github.installed && <p className="text-sm text-muted-foreground">Install the GitHub CLI to use GitHub features.</p>}{github.installed && !github.authenticated && <p className="text-sm text-muted-foreground">Run <code>gh auth login</code> to sign in.</p>}{github.authenticated && (github.accounts?.length ?? 0) > 0 && <div className="mt-3 grid gap-1"><p className="text-sm font-medium">Accounts</p>{github.accounts?.map((account) => <div key={account} className="flex items-center justify-between gap-2 text-sm"><span>{account}{account === github.username ? " (active in gh)" : ""}{account === defaultAccount ? " · default" : ""}</span>{account !== defaultAccount && <Button type="button" size="sm" variant="outline" aria-label={`Set ${account} as default`} onClick={() => void settingsSet("github.default_account", account).then(() => setDefaultAccount(account)).catch((cause) => setGithubError(String(cause)))}>Set as default</Button>}</div>)}{defaultAccount && !github.accounts?.includes(defaultAccount) && <p role="alert" className="text-sm text-destructive">Default account {defaultAccount} is no longer logged in to gh; the gh active account is used instead.</p>}<p className="text-xs text-muted-foreground">Projects without their own account use the default. Choose a project's account in its settings.</p></div>}</>}</CardContent></Card></section>}
