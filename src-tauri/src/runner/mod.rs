@@ -66,6 +66,7 @@ struct PermissionMeta {
     raw_command: Option<String>,
     command_prefix: Option<Vec<String>>,
     project_id: Option<i64>,
+    is_mcp: bool,
 }
 
 struct PendingPermission {
@@ -802,12 +803,12 @@ impl Runner {
             "allow_always_project" => {
                 let project_id = permission.meta.project_id.ok_or("session has no project for project-scoped rule")?;
                 let prefix = permission.meta.command_prefix.as_deref().ok_or("command cannot be saved as a permission rule")?;
-                let rule = self.store.add_permission_rule("project", Some(project_id), "allow", prefix)?;
+                let rule = self.store.add_permission_rule_with_kind("project", Some(project_id), "allow", prefix, permission.meta.is_mcp)?;
                 (Some(rule.id), Some("project"), "allow_always")
             }
             "allow_always_user" => {
                 let prefix = permission.meta.command_prefix.as_deref().ok_or("command cannot be saved as a permission rule")?;
-                let rule = self.store.add_permission_rule("user", None, "allow", prefix)?;
+                let rule = self.store.add_permission_rule_with_kind("user", None, "allow", prefix, permission.meta.is_mcp)?;
                 (Some(rule.id), Some("user"), "allow_always")
             }
             "allow" => (None, None, "allow"),
@@ -1564,10 +1565,20 @@ impl Runner {
                         } else { (Vec::new(), false) };
                         let raw_command = permissions::extract_raw_command(request.tool_call.fields.raw_input.as_ref());
                         let parsed_tokens = raw_command.as_deref().and_then(permissions::parse_simple_command);
-                        let command_prefix = parsed_tokens.as_deref().map(permissions::derive_command_prefix).filter(|p| !p.is_empty());
+                        let (rule_tokens, is_mcp) = if let Some(tokens) = parsed_tokens {
+                            (Some(tokens), false)
+                        } else if let Some(mcp_tokens) = permissions::extract_mcp_tool_prefix(&operation, request.tool_call.fields.raw_input.as_ref()) {
+                            (Some(mcp_tokens), true)
+                        } else {
+                            (None, false)
+                        };
+                        let command_prefix = rule_tokens
+                            .as_deref()
+                            .map(|tokens| if is_mcp { tokens.to_vec() } else { permissions::derive_command_prefix(tokens) })
+                            .filter(|p| !p.is_empty());
                         let project_id = worker_runner.store.session_project_id(session_id).ok().flatten();
                         let matched_rule = if !*worker_control.stop.borrow() && !terminal && !superseded.load(Ordering::Relaxed) {
-                            parsed_tokens.as_deref().and_then(|tokens| worker_runner.store.match_permission_rule(project_id, tokens).ok().flatten())
+                            rule_tokens.as_deref().and_then(|tokens| worker_runner.store.match_permission_rule_for_kind(project_id, tokens, is_mcp).ok().flatten())
                         } else {
                             None
                         };
@@ -1588,6 +1599,7 @@ impl Runner {
                             if request.tool_call.fields.content.is_none() && expects_diff { payload["proposed_diffs_unavailable"] = json!(true); }
                             if let Some(target) = target { payload["target"] = json!(target); }
                             if let Some(prefix) = &command_prefix { payload["command_prefix"] = json!(prefix); }
+                            if is_mcp { payload["is_mcp"] = json!(true); }
                             if let Some(cmd) = &raw_command { payload["command"] = json!(cmd); }
                             if project_id.is_some() { payload["has_project"] = json!(true); }
                             events.append("permission_request", payload)?;
@@ -1626,6 +1638,7 @@ impl Runner {
                                         raw_command,
                                         command_prefix,
                                         project_id,
+                                        is_mcp,
                                     },
                                     answer: tx,
                                 });

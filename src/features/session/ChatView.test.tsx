@@ -23,6 +23,17 @@ test("[ADR-0079.D3] permission prompt offers scoped Always allow buttons when co
   expect(html).toContain("Always allow (User)");
 });
 
+test("[ADR-0088.D3] MCP permission prompt offers scoped Always allow buttons with mcp:tool tooltip", () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "agy", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [{ id: 1, session_id: 1, task_id: null, kind: "permission_request", payload: { plan_task_id: "t1", request_id: "r1", operation: "MCP Tool read_subagent", allow_always: false, command_prefix: ["mcp", "read_subagent"], is_mcp: true, has_project: true }, created_at: "2026-12-14" }];
+  const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+  expect(html).toContain("Always allow (Project)");
+  expect(html).toContain("Always allow (User)");
+  expect(html).toContain('title="Always allow &quot;mcp:read_subagent&quot; for this project"');
+});
+
 test("[ADR-0026.D1] an undelivered queued message is visible in chat", () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "failed" as const };

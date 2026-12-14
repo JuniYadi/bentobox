@@ -10,7 +10,7 @@ import type { Plan, PlanTask, Session } from "../session/types";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
-import { escapeDiffControls, escapePathControls, permissionDiffUnavailableMessage, sanitizeOperationText } from "../session/permission";
+import { escapeDiffControls, escapePathControls, formatPermissionPrefixLabel, permissionDiffUnavailableMessage, sanitizeOperationText } from "../session/permission";
 import { Skeleton } from "../../components/ui/skeleton";
 import { StopDialog } from "./StopDialog";
 import {
@@ -491,7 +491,7 @@ export function AgentDetailView({
                       {(() => {
                         const commandPrefix = Array.isArray(payload.command_prefix) ? payload.command_prefix.filter((t): t is string => typeof t === "string" && t.length > 0) : [];
                         const hasPrefix = commandPrefix.length > 0;
-                        const prefixLabel = commandPrefix.join(" ");
+                        const prefixLabel = formatPermissionPrefixLabel(commandPrefix, payload.is_mcp === true);
                         if (pending && hasPrefix && canAllow) {
                           return (
                             <>

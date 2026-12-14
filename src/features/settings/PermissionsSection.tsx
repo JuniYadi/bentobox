@@ -26,6 +26,7 @@ export function PermissionsSection() {
   const [scope, setScope] = useState<"project" | "user">("user");
   const [projectId, setProjectId] = useState<string>("");
   const [decision, setDecision] = useState<"allow" | "deny">("allow");
+  const [ruleType, setRuleType] = useState<"command" | "mcp">("command");
   const [command, setCommand] = useState("");
 
   async function refresh() {
@@ -63,7 +64,7 @@ export function PermissionsSection() {
     }
     setBusy(true);
     try {
-      const created = await permissionRuleAdd(scope, selectedProjectId, decision, trimmed);
+      const created = await permissionRuleAdd(scope, selectedProjectId, decision, trimmed, ruleType);
       setRules((prev) => [created, ...prev.filter((rule) => rule.id !== created.id)]);
       setCommand("");
       setError(null);
@@ -106,9 +107,9 @@ export function PermissionsSection() {
 
       <div className="space-y-3">
         <div>
-          <h2 className="font-medium">Command Rules</h2>
+          <h2 className="font-medium">Permission Rules</h2>
           <p className="text-sm text-muted-foreground">
-            Saved rules auto-approve or auto-deny simple commands without pipes, chaining, redirections, or subshells. Project rules override user rules.
+            Saved rules auto-approve or auto-deny simple shell commands (without pipes, chaining, redirections, or subshells) and MCP tools. Project rules override user rules.
           </p>
         </div>
 
@@ -151,9 +152,20 @@ export function PermissionsSection() {
                 <option value="deny">Deny</option>
               </select>
 
+              <select
+                aria-label="Rule type"
+                value={ruleType}
+                disabled={busy}
+                onChange={(event) => setRuleType(event.target.value as "command" | "mcp")}
+                className="h-8 rounded border bg-background px-2 text-sm"
+              >
+                <option value="command">Command</option>
+                <option value="mcp">MCP Tool</option>
+              </select>
+
               <Input
-                aria-label="Command prefix"
-                placeholder="e.g. gh issue create"
+                aria-label={ruleType === "mcp" ? "MCP tool name" : "Command prefix"}
+                placeholder={ruleType === "mcp" ? "e.g. read_subagent or *" : "e.g. gh issue create"}
                 value={command}
                 disabled={busy}
                 onChange={(event) => setCommand(event.target.value)}
@@ -180,6 +192,7 @@ export function PermissionsSection() {
                       <Badge variant="outline">
                         {rule.scope === "project" ? `Project: ${rule.project_name ?? `#${rule.project_id}`}` : "User"}
                       </Badge>
+                      {rule.display_command.startsWith("mcp:") && <Badge variant="outline">MCP</Badge>}
                       <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                         {rule.display_command}
                       </code>
