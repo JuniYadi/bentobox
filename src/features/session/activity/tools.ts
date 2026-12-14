@@ -23,6 +23,8 @@ export interface ActivityRow {
   output?: string;
   /** Tool name (tool rows only). */
   tool?: string;
+  /** Nested child activity rows grouped by `parent_tool_call_id`. */
+  children?: ActivityRow[];
 }
 
 /** True for tools that run a shell command, so their output reads as a terminal. @adr ADR-0073.D2 */
@@ -54,21 +56,25 @@ export function firstLine(text: string): string {
 
 /** @adr ADR-0057.D1 */
 export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
-  const tools = new Map<string, { id: number; name: string; target: string; status: string; output: string }>();
+  const tools = new Map<string, { id: number; name: string; target: string; status: string; output: string; parentToolCallId?: string }>();
   for (const item of turnEvents) {
     if (item.kind !== "tool_call" && item.kind !== "tool_call_update") continue;
     const data = record(item.payload);
     const key = typeof data.tool_call_id === "string" && data.tool_call_id ? data.tool_call_id : `event:${item.id}`;
     const previous = tools.get(key);
+    const parentToolCallId = typeof data.parent_tool_call_id === "string" && data.parent_tool_call_id ? data.parent_tool_call_id : previous?.parentToolCallId;
     tools.set(key, {
       id: previous?.id ?? item.id,
       name: typeof data.tool === "string" && data.tool ? data.tool : previous?.name ?? item.kind,
       target: typeof data.target === "string" ? data.target : previous?.target ?? "",
       status: typeof data.status === "string" ? data.status : previous?.status ?? "in_progress",
       output: typeof data.output === "string" ? data.output : previous?.output ?? "",
+      parentToolCallId,
     });
   }
   const rows: ActivityRow[] = [];
+  const toolRowsById = new Map<string, ActivityRow>();
+  const childEntries: Array<{ parentId: string; row: ActivityRow }> = [];
   const counts = new Map<string, number>();
   let failed = 0;
   for (const [key, tool] of tools) {
@@ -76,7 +82,30 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
     const status = tool.status === "failed" ? "error" : tool.status === "completed" ? "done" : "running";
     if (status === "error") failed += 1;
     const target = firstLine(tool.target);
-    rows.push({ key: `tool-${key}`, id: tool.id, kind: "tool", status, label: target ? `${tool.name} ${target}` : tool.name, detail: status === "error" ? "failed" : status === "running" ? "running" : "ok", target: tool.target, output: tool.output, tool: tool.name });
+    const row: ActivityRow = { key: `tool-${key}`, id: tool.id, kind: "tool", status, label: target ? `${tool.name} ${target}` : tool.name, detail: status === "error" ? "failed" : status === "running" ? "running" : "ok", target: tool.target, output: tool.output, tool: tool.name };
+    toolRowsById.set(key, row);
+    if (tool.parentToolCallId && tools.has(tool.parentToolCallId)) {
+      childEntries.push({ parentId: tool.parentToolCallId, row });
+    } else {
+      rows.push(row);
+    }
+  }
+  for (const { parentId, row } of childEntries) {
+    const parent = toolRowsById.get(parentId);
+    if (!parent) continue;
+    parent.children ??= [];
+    parent.children.push(row);
+  }
+  for (const parent of toolRowsById.values()) {
+    if (!parent.children?.length) continue;
+    parent.children.sort((a, b) => a.id - b.id);
+    if (parent.status === "done" && parent.children.some((child) => child.status === "running")) {
+      parent.status = "running";
+      parent.detail = "running";
+    } else if (parent.status === "done" && parent.children.some((child) => child.status === "error")) {
+      parent.status = "error";
+      parent.detail = "failed";
+    }
   }
   for (const item of turnEvents) {
     if (item.kind === "tool_call" || item.kind === "tool_call_update") continue;
