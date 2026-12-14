@@ -3,6 +3,16 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.7.1] - 2026-12-14
+
+### Features
+
+- **ADR-0018**: group nested tool calls by parent_tool_call_id ([#163](https://github.com/JuniYadi/bentobox/pull/163))
+
+### Bug Fixes
+
+- **ADR-0057**: show latest 3 tool calls and colorize file changes ([#162](https://github.com/JuniYadi/bentobox/pull/162))
+
 ## [0.7.0] - 2026-12-14
 
 ### Features
