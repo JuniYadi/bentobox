@@ -4,7 +4,7 @@ import type { DbEvent, JsonValue } from "../../../../src-tauri/src/db/api";
 export const VISIBLE_RUNNING_ROWS = 4;
 
 /** @adr ADR-0057.D1 */
-export const VISIBLE_PREVIEW_ROWS = 4;
+export const VISIBLE_PREVIEW_ROWS = 3;
 
 /** @adr ADR-0057.D1 */
 export const LABEL_PREVIEW_CHARS = 50;
@@ -106,6 +106,15 @@ export function windowRows(rows: ActivityRow[], limit = VISIBLE_RUNNING_ROWS): {
 /** @adr ADR-0057.D1 */
 export function failuresFirst(rows: ActivityRow[]): ActivityRow[] {
   return [...rows.filter((row) => row.status === "error"), ...rows.filter((row) => row.status !== "error")];
+}
+
+/** @adr ADR-0057.D1 */
+export function previewRows(rows: ActivityRow[], limit = VISIBLE_PREVIEW_ROWS): ActivityRow[] {
+  const failed = rows.filter((row) => row.status === "error");
+  if (failed.length >= limit) return failed.slice(-limit);
+  const rest = rows.filter((row) => row.status !== "error");
+  const tailCount = limit - failed.length;
+  return [...failed, ...rest.slice(-tailCount)];
 }
 
 /** @adr ADR-0057.D1 */

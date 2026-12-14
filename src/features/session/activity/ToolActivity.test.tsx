@@ -119,17 +119,32 @@ test("[ADR-0057.D1] a Bash row shows its command, and a later update without a t
   expect(rows[0].status).toBe("error");
 });
 
-test("[ADR-0057.D1] finished expanded list previews 4 rows and toggles Show all / Show fewer", async () => {
+test("[ADR-0057.D1] finished expanded list previews latest 3 rows and toggles Show all / Show fewer", async () => {
   await mount(many(7, "completed"), { inProgress: false, defaultOpen: true });
   const list = container.querySelector("[data-activity-list]")!;
-  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(4);
+  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(3);
+  expect(list.textContent).not.toContain("bash cmd 1");
+  expect(list.textContent).toContain("bash cmd 5");
+  expect(list.textContent).toContain("bash cmd 7");
   const toggle = container.querySelector<HTMLButtonElement>("[data-activity-show-all]")!;
   expect(toggle.textContent).toBe("Show all 7");
   await act(async () => { toggle.click(); });
   expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(7);
   expect(toggle.textContent).toBe("Show fewer");
   await act(async () => { toggle.click(); });
-  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(4);
+  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(3);
+});
+
+test("[ADR-0057.D1] finished preview keeps failed rows alongside latest rows", async () => {
+  const events = [tool(1, "completed"), tool(2, "failed", "bad cmd"), tool(3, "completed"), tool(4, "completed"), tool(5, "completed")];
+  await mount(events, { inProgress: false, defaultOpen: true });
+  const list = container.querySelector("[data-activity-list]")!;
+  const rows = [...list.querySelectorAll("[data-activity-row]")];
+  expect(rows).toHaveLength(3);
+  expect(rows[0].getAttribute("data-activity-row")).toBe("error");
+  expect(list.textContent).toContain("bash bad cmd");
+  expect(list.textContent).toContain("bash cmd 4");
+  expect(list.textContent).toContain("bash cmd 5");
 });
 
 test("[ADR-0057.D1] running tool rows are expandable to inspect command and live output", async () => {
