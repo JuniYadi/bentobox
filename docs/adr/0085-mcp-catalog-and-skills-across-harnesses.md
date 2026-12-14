@@ -3,43 +3,43 @@ adr: ADR-0085
 decisions:
   D1:
     title: Browse MCP servers from the official MCP Registry, cached locally, with a bundled Recommended list and custom servers
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/mcp/**", "src/features/mcp/**", "src-tauri/src/db/mod.rs"]
     protected: false
     use_cases: []
   D2:
     title: Installed MCP servers attach to every ACP session through session/new mcp_servers, filtered by the harness's advertised mcpCapabilities
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/mcp/**", "src-tauri/src/runner/mod.rs"]
     protected: false
     use_cases: []
   D3:
     title: MCP servers are enabled per scope (user, project, Team), and installing a server requires explicit approval of its run command
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/mcp/**", "src/features/mcp/**", "src-tauri/src/db/mod.rs"]
     protected: false
     use_cases: []
   D6:
     title: Trust is layered by source tier, an exact pin with integrity hash, a declared-env allowlist, and a hash of the server's tool descriptions
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/mcp/**", "src/features/mcp/**"]
     protected: false
     use_cases: []
   D7:
     title: MCP activity is audited in a separate audit SQLite database with 90-day / 10,000-row retention and best-effort writes
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/mcp/audit.rs", "src-tauri/src/db/**", "src/features/mcp/**"]
     protected: false
     use_cases: []
   D4:
     title: MCP server secrets live in the OS keychain, never in SQLite or logs
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/mcp/**"]
     protected: false
     use_cases: []
   D5:
     title: Skills are a BentoBox library of SKILL.md folders served to every harness through list_skills and read_skill tools on the bentobox MCP server
-    state: proposed
+    state: accepted
     paths: ["src-tauri/src/skills/**", "src/features/skills/**", "src-tauri/src/runner/orchestration.rs", "src-tauri/src/runner/mod.rs"]
     protected: false
     use_cases: []

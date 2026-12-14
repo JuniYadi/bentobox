@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 22;
+const LATEST_SCHEMA_VERSION: i64 = 23;
 
 mod ledger;
 pub use ledger::{Bucket, GroupBy, LedgerEntry, LedgerRow};
@@ -337,6 +337,71 @@ impl Store {
                 CREATE INDEX IF NOT EXISTS idx_usage_events_harness ON usage_events(harness, created_at);
                 CREATE INDEX IF NOT EXISTS idx_usage_events_model ON usage_events(model, created_at);
                 PRAGMA user_version = 22;"
+            ).map_err(|e| e.to_string())?;
+        }
+        if version < 23 {
+            // @adr ADR-0085.D1
+            // @adr ADR-0085.D3
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS mcp_registry_cache (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    version TEXT NOT NULL,
+                    package_registry TEXT NOT NULL DEFAULT '',
+                    package_identifier TEXT NOT NULL DEFAULT '',
+                    transport TEXT NOT NULL CHECK(transport IN ('stdio', 'http', 'sse')),
+                    command TEXT NOT NULL DEFAULT '',
+                    args_json TEXT NOT NULL DEFAULT '[]',
+                    url TEXT NOT NULL DEFAULT '',
+                    declared_env_json TEXT NOT NULL DEFAULT '[]',
+                    is_verified_namespace INTEGER NOT NULL DEFAULT 0,
+                    is_deprecated INTEGER NOT NULL DEFAULT 0,
+                    integrity TEXT NOT NULL DEFAULT '',
+                    raw_json TEXT NOT NULL DEFAULT '{}',
+                    synced_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_mcp_registry_cache_name ON mcp_registry_cache(name);
+                CREATE TABLE IF NOT EXISTS mcp_registry_meta (
+                    id INTEGER PRIMARY KEY CHECK(id = 1),
+                    last_synced_at TEXT,
+                    last_error TEXT,
+                    total_count INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT OR IGNORE INTO mcp_registry_meta (id, total_count) VALUES (1, 0);
+                CREATE TABLE IF NOT EXISTS mcp_servers (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    tier TEXT NOT NULL CHECK(tier IN ('recommended', 'registry_verified', 'custom')),
+                    transport TEXT NOT NULL CHECK(transport IN ('stdio', 'http', 'sse')),
+                    command TEXT NOT NULL DEFAULT '',
+                    args_json TEXT NOT NULL DEFAULT '[]',
+                    url TEXT NOT NULL DEFAULT '',
+                    version TEXT NOT NULL DEFAULT '',
+                    integrity TEXT NOT NULL DEFAULT '',
+                    declared_env_json TEXT NOT NULL DEFAULT '[]',
+                    user_env_json TEXT NOT NULL DEFAULT '{}',
+                    secret_env_keys_json TEXT NOT NULL DEFAULT '[]',
+                    headers_json TEXT NOT NULL DEFAULT '{}',
+                    secret_header_keys_json TEXT NOT NULL DEFAULT '[]',
+                    approved INTEGER NOT NULL DEFAULT 0,
+                    approved_command TEXT NOT NULL DEFAULT '',
+                    approved_version TEXT NOT NULL DEFAULT '',
+                    approved_env_json TEXT NOT NULL DEFAULT '[]',
+                    tool_hash TEXT NOT NULL DEFAULT '',
+                    tools_json TEXT NOT NULL DEFAULT '[]',
+                    is_deprecated INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                CREATE TABLE IF NOT EXISTS mcp_server_scopes (
+                    server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+                    scope_type TEXT NOT NULL CHECK(scope_type IN ('user', 'project', 'team')),
+                    scope_id TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY(server_id, scope_type, scope_id)
+                );
+                PRAGMA user_version = 23;"
             ).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
