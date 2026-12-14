@@ -16,7 +16,7 @@ decisions:
   D3:
     title: Expose project-scoped and user-scoped Always Allow actions for MCP tool calls in permission prompts
     state: accepted
-    paths: ["src/features/session/ChatView.tsx", "src/features/agent-detail/AgentDetailView.tsx", "src/features/runner/api.ts"]
+    paths: ["src/features/session/ChatView.tsx", "src/features/session/permission.ts", "src/features/agent-detail/AgentDetailView.tsx", "src/features/runner/api.ts"]
     protected: false
     use_cases: []
   D4:

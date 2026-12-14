@@ -272,3 +272,7 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0086.D4 | One Data & Retention page in Settings shows every database, log, backup and history, with their cleanup actions | proposed | - | - | - |
 | ADR-0086.D5 | Chat history, MCP audit and permission history each have a user-set retention in days (default 90, or Never), cleaned automatically | proposed | - | - | - |
 | ADR-0087.D1 | Settings shows the diagnostic log path and an Open log folder action | proposed | - | - | - |
+| ADR-0088.D1 | Extract canonical MCP tool identifiers when no shell command is present in permission requests | accepted, code present, no test | - | `src-tauri/src/runner/permissions.rs` | - |
+| ADR-0088.D2 | Reuse permission_rules and permission_history in SQLite with a namespaced MCP prefix and the same precedence rules | accepted, code present, no test | - | `src-tauri/src/runner/permissions.rs` | - |
+| ADR-0088.D3 | Expose project-scoped and user-scoped Always Allow actions for MCP tool calls in permission prompts | accepted, code and test present | - | `src/features/session/permission.ts` | `src/features/session/ChatView.test.tsx` |
+| ADR-0088.D4 | Support creating and displaying MCP tool rules in Settings Permissions | accepted, code present, no test | - | `src/features/settings/api.ts` | - |
