@@ -18,7 +18,8 @@ test("[ADR-0037.D6] archived sessions are hidden until Show archived is selected
   await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: sessions }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} /></SidebarProvider>));
   expect(container.textContent).toContain("Current");
   expect(container.textContent).not.toContain("Archived");
-  await act(async () => { container.querySelector<HTMLButtonElement>('[role="switch"]')!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Filter projects"]')!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Show archived"]')!.click(); });
   expect(container.textContent).toContain("Archived");
   await act(async () => root.unmount());
   container.remove();
@@ -77,6 +78,49 @@ test("dragging a project onto another project invokes onReorderProjects with the
 
   await act(async () => root.render(<SidebarProvider><ProjectTree projects={projects} sessionsByProject={{}} activeSessionId={null} filter="alp" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onReorderProjects={(ids) => reordered.push(ids)} /></SidebarProvider>));
   expect(container.querySelector('[data-project-id="1"]')!.parentElement!.getAttribute("draggable")).toBe("false");
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test("hidden projects move to the Hidden drawer and can be unhidden", async () => {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  const toggled: Array<[number, boolean]> = [];
+  const projects = [
+    { id: 1, name: "Alpha", rootPath: "/alpha", isGit: true, createdAt: "" },
+    { id: 2, name: "Beta", rootPath: "/beta", isGit: true, createdAt: "" },
+  ];
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={projects} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} hiddenProjectIds={[2]} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onToggleHideProject={(id, hidden) => toggled.push([id, hidden])} /></SidebarProvider>));
+  expect(container.textContent).toContain("Alpha");
+  expect(container.textContent).not.toContain("Beta");
+  expect(container.textContent).toContain("Hidden (1)");
+  const drawerToggle = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Hidden (1)"))!;
+  await act(async () => drawerToggle.click());
+  expect(container.textContent).toContain("Beta");
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Unhide Beta"]')!.click());
+  expect(toggled).toEqual([[2, false]]);
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test("focus mode filters the project tree to focused projects", async () => {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  const modeChanges: boolean[] = [];
+  const projects = [
+    { id: 1, name: "Alpha", rootPath: "/alpha", isGit: true, createdAt: "" },
+    { id: 2, name: "Beta", rootPath: "/beta", isGit: true, createdAt: "" },
+  ];
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={projects} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} focusedProjectIds={[1]} focusMode={false} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onToggleFocusMode={(enabled) => modeChanges.push(enabled)} /></SidebarProvider>));
+  expect(container.textContent).toContain("Alpha");
+  expect(container.textContent).toContain("Beta");
+  expect(container.querySelector('[aria-label="Focused"]')).not.toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Focus mode"]')!.click());
+  expect(modeChanges).toEqual([true]);
+
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={projects} sessionsByProject={{}} activeSessionId={null} filter="" loading={false} expanded={{}} focusedProjectIds={[1]} focusMode={true} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} onToggleFocusMode={(enabled) => modeChanges.push(enabled)} /></SidebarProvider>));
+  expect(container.textContent).toContain("Alpha");
+  expect(container.textContent).not.toContain("Beta");
   await act(async () => root.unmount());
   container.remove();
 });
