@@ -78,7 +78,7 @@ impl Orchestration {
         let Some(request) = request.filter(|_| !supported) else { return Vec::new() };
         let mut started = Vec::new();
         for target in targets {
-            if self.spawn(runner, session_id, &target, &request).is_ok() { started.push(target); }
+            if self.spawn(runner, session_id, &target, &request, None).is_ok() { started.push(target); }
         }
         started
     }
@@ -190,8 +190,8 @@ impl Orchestration {
         if !self.is_sub_session(session_id) {
             let targets = self.targets(session_id).join(", ");
             tools.extend([
-                json!({"name": "spawn_subagent", "description": format!("Start a sub-agent that does `request` on one of the targets the user named. Allowed targets: {targets}. Returns the sub-agent id."),
-                 "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "request": {"type": "string"}}, "required": ["target", "request"]}}),
+                json!({"name": "spawn_subagent", "description": format!("Start a sub-agent that does `request` on one of the targets the user named. Allowed targets: {targets}. Pass a short `title` (3–6 words) for the display label. Returns the sub-agent id."),
+                 "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "request": {"type": "string"}, "title": {"type": "string", "description": "Short display label for the sub-agent (3-6 words)."}}, "required": ["target", "request"]}}),
                 json!({"name": "list_subagents", "description": "List this session's sub-agents with their status.", "inputSchema": {"type": "object", "properties": {}}}),
                 json!({"name": "subagent_status", "description": "Status of one sub-agent: queued, running, review (idle), completed, failed or cancelled, and seconds since its last activity.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}),
                 json!({"name": "read_subagent", "description": "The sub-agent's latest reply and its recent tool activity.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}),
@@ -208,6 +208,7 @@ impl Orchestration {
 
     fn call(&self, runner: &Runner, session_id: i64, name: &str, arguments: &Value) -> Result<String, String> {
         let text_arg = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned).ok_or_else(|| format!("'{key}' is required"));
+        let optional_text_arg = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
         let is_sub = self.is_sub_session(session_id);
         match name {
             "list_skills" => {
@@ -223,7 +224,7 @@ impl Orchestration {
                 let file = arguments.get("file").and_then(Value::as_str);
                 crate::skills::read_skill_file(&data_dir, proj.as_deref(), &skill_name, file)
             }
-            "spawn_subagent" if !is_sub => self.spawn(runner, session_id, &text_arg("target")?, &text_arg("request")?),
+            "spawn_subagent" if !is_sub => self.spawn(runner, session_id, &text_arg("target")?, &text_arg("request")?, optional_text_arg("title")),
             "list_subagents" if !is_sub => {
                 let plan = runner.plan(session_id)?.ok_or("session has no plan")?;
                 let list: Vec<Value> = plan.tasks.iter().filter(|task| session::is_sub_agent(task)).map(|task| json!({"id": task.id, "target": format!("{}/{}", task.harness, task.model.as_deref().unwrap_or("default")), "status": task.status, "title": task.title})).collect();
@@ -300,10 +301,10 @@ impl Orchestration {
         Ok(json!({"status": task.status, "reply": tail, "recent_tools": recent, "reason": error}).to_string())
     }
 
-    fn spawn(&self, runner: &Runner, session_id: i64, target: &str, request: &str) -> Result<String, String> {
+    fn spawn(&self, runner: &Runner, session_id: i64, target: &str, request: &str, title: Option<&str>) -> Result<String, String> {
         let plan = runner.plan(session_id)?.ok_or("session has no plan")?;
         if !plan.approved || !matches!(plan.phase.as_str(), "Approve" | "Build" | "Review") { return Err("the session cannot start a sub-agent right now".into()); }
-        let mut task = Self::build_task(runner, session_id, target, request)?;
+        let mut task = Self::build_task(runner, session_id, target, request, title)?;
         self.take_budget(session_id, target)?;
         let id = task.id.clone();
         task.status = "queued".into();
@@ -313,11 +314,11 @@ impl Orchestration {
         Ok(json!({"id": id, "status": "queued", "note": "Use subagent_status or read_subagent to follow it. You will also receive a message when it finishes or fails."}).to_string())
     }
 
-    /// Builds the same `sub-` task the UI built for a routed message (ADR-0012.D3/D4).
-    pub(crate) fn build_task(runner: &Runner, session_id: i64, target: &str, request: &str) -> Result<PlanTask, String> {
+    /// Builds the same `sub-` task the UI built for a routed message (ADR-0012.D3/D4, ADR-0089.D1).
+    pub(crate) fn build_task(runner: &Runner, session_id: i64, target: &str, request: &str, title: Option<&str>) -> Result<PlanTask, String> {
         let worktree = runner.store.list_sessions()?.into_iter().find(|item| item.id == session_id).ok_or("unknown session")?.opt_in_worktree;
         let id = format!("sub-{}-{}", uuid::Uuid::new_v4().simple(), 0);
-        let mut task = PlanTask { id, title: request.to_owned(), team: String::new(), pinned: true, prompt: Some(request.to_owned()), base_branch: None, start_commit: None, harness: String::new(), model: None, effort: None, worktree, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
+        let mut task = PlanTask { id, title: summarize_task_title(title, request), team: String::new(), pinned: true, prompt: Some(request.to_owned()), base_branch: None, start_commit: None, harness: String::new(), model: None, effort: None, worktree, files: vec![], dependencies: vec![], estimated_tokens: None, status: "queued".into() };
         if let Some(name) = target.strip_prefix("team:") {
             let team = runner.store.teams_list()?.into_iter().find(|team| team.name == name).ok_or_else(|| format!("unknown team '{name}'"))?;
             let step = team.steps.first().ok_or("the selected team has no steps")?;
@@ -358,4 +359,30 @@ impl Orchestration {
         let main = runner.plan(session_id).ok().flatten().and_then(|plan| plan.tasks.into_iter().find(|item| !session::is_sub_agent(item)));
         if let Some(main) = main { let _ = runner.send_message(session_id, &main.id, message.to_owned(), true); }
     }
+}
+
+const MAX_EXPLICIT_TITLE_CHARS: usize = 80;
+const MAX_DERIVED_TITLE_CHARS: usize = 60;
+
+/// Returns a concise single-line sub-agent title (ADR-0089.D1).
+fn summarize_task_title(title: Option<&str>, request: &str) -> String {
+    if let Some(explicit) = title.map(str::trim).filter(|value| !value.is_empty()) {
+        return truncate_single_line(explicit, MAX_EXPLICIT_TITLE_CHARS);
+    }
+    truncate_single_line(request, MAX_DERIVED_TITLE_CHARS)
+}
+
+fn truncate_single_line(raw: &str, max_chars: usize) -> String {
+    let first_line = raw.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+    let collapsed = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    let limit = max_chars.saturating_sub(1);
+    let prefix: String = collapsed.chars().take(limit).collect();
+    let cut = match prefix.rfind(' ') {
+        Some(idx) if prefix[..idx].chars().count() >= limit / 2 => &prefix[..idx],
+        _ => prefix.as_str(),
+    };
+    format!("{}…", cut.trim_end())
 }

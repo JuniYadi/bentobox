@@ -276,3 +276,4 @@ Generated file; change the ADRs or the code, then run the `status` command. Code
 | ADR-0088.D2 | Reuse permission_rules and permission_history in SQLite with a namespaced MCP prefix and the same precedence rules | accepted, code present, no test | - | `src-tauri/src/runner/permissions.rs` | - |
 | ADR-0088.D3 | Expose project-scoped and user-scoped Always Allow actions for MCP tool calls in permission prompts | accepted, code and test present | - | `src/features/session/permission.ts` | `src/features/session/ChatView.test.tsx` |
 | ADR-0088.D4 | Support creating and displaying MCP tool rules in Settings Permissions | accepted, code present, no test | - | `src/features/settings/api.ts` | - |
+| ADR-0089.D1 | Accept an optional short title in spawn_subagent and derive a concise fallback title from the prompt | accepted, code and test present | - | `src/features/session/composer.ts` | `src-tauri/src/runner/runner_test.rs`<br>`src/features/session/composer.test.ts` |

@@ -145,12 +145,21 @@ describe("[ADR-0017.D4] buildOneTaskPlan shape", () => {
 test("[ADR-0012.D3] sub-agent tasks retain the routed prompt and settings", () => {
   const primary = buildOneTaskPlan("Main", "omp", false, "main")[0];
   const sub = buildSubAgentTask("  Question  ", "codex", true, "123", "luna", "high");
-  expect(sub).toEqual({ id: "sub-123", title: "  Question  ", team: "", pinned: true, prompt: "  Question  ", harness: "codex", model: "luna", effort: "high", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: "queued" });
+  expect(sub).toEqual({ id: "sub-123", title: "Question", team: "", pinned: true, prompt: "  Question  ", harness: "codex", model: "luna", effort: "high", worktree: true, files: [], dependencies: [], estimated_tokens: null, status: "queued" });
   expect(isSubAgent(sub)).toBe(true);
   expect(isSubAgent(primary)).toBe(false);
   const plan: Plan = { session_id: 1, revision: 1, phase: "Build", approved: true, estimated_tokens: null, tasks_started: true, tasks: [primary, sub] };
   expect(primaryTasks(plan)).toEqual([primary]);
   expect(primaryTasks(null)).toEqual([]);
+});
+
+test("[ADR-0089.D1] sub-agent tasks derive a concise single-line title while keeping the full prompt", () => {
+  const longPrompt = "\n  Use the design-studio and frontend-skill skills to implement the frontend UI for the newly accepted ADRs from PR #11\n  Second line with extra details";
+  const sub = buildSubAgentTask(longPrompt, "claude", false, "short-1");
+  expect(sub.prompt).toBe(longPrompt);
+  expect(sub.title.endsWith("…")).toBe(true);
+  expect(Array.from(sub.title).length).toBeLessThanOrEqual(60);
+  expect(sub.title).toBe("Use the design-studio and frontend-skill skills to…");
 });
 
 test("[ADR-0012.D3] a running sub-agent neither settles the run nor blocks a running primary", () => {

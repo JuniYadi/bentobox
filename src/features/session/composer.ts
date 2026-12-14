@@ -62,9 +62,24 @@ export function runningSubAgents(plan: Plan | null | undefined): PlanTask[] {
   return plan?.tasks.filter((task) => isSubAgent(task) && (task.status === "running" || task.status === "queued")) ?? [];
 }
 
+const MAX_DERIVED_SUBAGENT_TITLE_CHARS = 60;
+
+/** @adr ADR-0089.D1 */
+export function summarizeSubAgentTitle(text: string, maxChars = MAX_DERIVED_SUBAGENT_TITLE_CHARS): string {
+  const firstLine = text.split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+  const collapsed = firstLine.replace(/\s+/g, " ").trim();
+  const chars = Array.from(collapsed);
+  if (chars.length <= maxChars) return collapsed;
+  const limit = Math.max(1, maxChars - 1);
+  const prefix = chars.slice(0, limit).join("");
+  const lastSpace = prefix.lastIndexOf(" ");
+  const cut = lastSpace >= Math.floor(limit / 2) ? prefix.slice(0, lastSpace) : prefix;
+  return `${cut.trimEnd()}…`;
+}
+
 /** @adr ADR-0012.D3 */
 export function buildSubAgentTask(text: string, harnessId: string, worktree: boolean, uniqueSuffix: string, model?: string | null, effort?: string | null): PlanTask {
-  return { id: `sub-${uniqueSuffix}`, title: text, team: "", pinned: true, prompt: text, harness: harnessId, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), worktree, files: [], dependencies: [], estimated_tokens: null, status: "queued" };
+  return { id: `sub-${uniqueSuffix}`, title: summarizeSubAgentTitle(text), team: "", pinned: true, prompt: text, harness: harnessId, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), worktree, files: [], dependencies: [], estimated_tokens: null, status: "queued" };
 }
 
 /** @adr ADR-0012.D1 */
