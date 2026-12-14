@@ -4847,3 +4847,45 @@ fn orchestration_server_speaks_mcp_over_http_with_a_session_token() {
         assert!(wrong.starts_with("HTTP/1.1 404"), "{wrong}");
     });
 }
+
+// [ADR-0089.D1] spawn_subagent uses an explicit short title when given, and derives a concise single-line fallback from the prompt otherwise.
+#[test]
+fn spawn_subagent_uses_explicit_title_or_concise_fallback() {
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, _, _, template) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        let mut main = template.clone();
+        main.id = "main".into();
+        session::propose(&runner.store, session_id, vec![main]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        let orchestration = runner.orchestration.clone();
+        orchestration.allow_targets(session_id, &["fake/m".to_string()], None).unwrap();
+        let call = |arguments: serde_json::Value| {
+            let runner = runner.clone();
+            let orchestration = orchestration.clone();
+            let message = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "spawn_subagent", "arguments": arguments}});
+            async move { orchestration.handle(&runner, session_id, &message).await.unwrap()["result"].clone() }
+        };
+
+        let explicit = call(serde_json::json!({"target": "fake/m", "title": "  Implement PR #11 UI  ", "request": "Use design-studio to implement the full frontend UI."})).await;
+        assert_eq!(explicit["isError"], false, "{explicit}");
+        let explicit_id = serde_json::from_str::<serde_json::Value>(explicit["content"][0]["text"].as_str().unwrap()).unwrap()["id"].as_str().unwrap().to_owned();
+
+        let long_request = "Use the `design-studio` and `frontend-skill` skills to implement the frontend UI for the newly accepted ADRs from PR #11\nExtra line";
+        let fallback = call(serde_json::json!({"target": "fake/m", "request": long_request})).await;
+        assert_eq!(fallback["isError"], false, "{fallback}");
+        let fallback_id = serde_json::from_str::<serde_json::Value>(fallback["content"][0]["text"].as_str().unwrap()).unwrap()["id"].as_str().unwrap().to_owned();
+
+        let tasks = runner.plan(session_id).unwrap().unwrap().tasks;
+        let explicit_task = tasks.iter().find(|task| task.id == explicit_id).unwrap();
+        assert_eq!(explicit_task.title, "Implement PR #11 UI");
+        assert_eq!(explicit_task.prompt.as_deref(), Some("Use design-studio to implement the full frontend UI."));
+
+        let fallback_task = tasks.iter().find(|task| task.id == fallback_id).unwrap();
+        assert_eq!(fallback_task.prompt.as_deref(), Some(long_request));
+        assert!(fallback_task.title.ends_with('…'));
+        assert!(fallback_task.title.chars().count() <= 60);
+        assert!(!fallback_task.title.contains('\n'));
+        runner.shutdown();
+    });
+}
