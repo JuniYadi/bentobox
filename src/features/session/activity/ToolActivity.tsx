@@ -18,7 +18,27 @@ export interface ToolActivityProps {
 }
 
 /** @adr ADR-0057.D1 */
+function groupDotClass(status: ActivityRow["status"]): string {
+  return status === "running" ? "animate-pulse bg-success" : status === "error" ? "bg-danger" : "bg-success";
+}
+
+/** @adr ADR-0057.D1 */
 function RowHead({ row }: { row: ActivityRow }) {
+  const childCount = row.children?.length ?? 0;
+  if (childCount > 0) {
+    const childFailed = row.children!.filter((child) => child.status === "error").length;
+    return (
+      <TraceLine status={row.status === "done" ? undefined : row.status} data-activity-row={row.status}>
+        <TraceIcon>
+          <span className={`size-2 rounded-full ${groupDotClass(row.status)}`} />
+        </TraceIcon>
+        <TraceTitle className="font-medium text-foreground">{row.label}</TraceTitle>
+        <TraceDescription>{` · ${childCount} ${childCount === 1 ? "tool" : "tools"}`}</TraceDescription>
+        {childFailed > 0 && <TraceDescription className="text-destructive">{` · ${childFailed} failed`}</TraceDescription>}
+        {row.status === "running" && <TraceDescription> · running</TraceDescription>}
+      </TraceLine>
+    );
+  }
   return (
     <TraceLine status={row.status === "done" ? undefined : row.status} data-activity-row={row.status}>
       <TraceIcon>
@@ -60,6 +80,22 @@ export function hasRowDetail(row: ActivityRow): boolean {
 /** @adr ADR-0057.D1 */
 export function ActivityRowLine({ row, expandable = false }: { row: ActivityRow; expandable?: boolean }) {
   const [open, setOpen] = useState(false);
+  const children = row.children;
+  if (children?.length) {
+    return (
+      <TraceCollapsible open={open} onOpenChange={setOpen} data-activity-group data-activity-expandable className="rounded-md border border-border bg-card/60 px-2.5 py-1.5">
+        <TraceCollapsibleTrigger><RowHead row={row} /></TraceCollapsibleTrigger>
+        {open && (
+          <TraceCollapsibleContent className="space-y-1.5">
+            {hasRowDetail(row) && <RowDetail row={row} />}
+            <Trace data-activity-children className="mt-1 gap-1 border-l border-border pl-3">
+              {children.map((child) => <ActivityRowLine key={child.key} row={child} expandable={expandable} />)}
+            </Trace>
+          </TraceCollapsibleContent>
+        )}
+      </TraceCollapsible>
+    );
+  }
   if (!expandable || !hasRowDetail(row)) return <RowHead row={row} />;
   return (
     <TraceCollapsible open={open} onOpenChange={setOpen} data-activity-expandable>

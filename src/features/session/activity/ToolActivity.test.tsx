@@ -169,3 +169,31 @@ test("[ADR-0057.D1] long single-line command without output is expandable and re
   expect(cmdNode.className).not.toContain("truncate");
   expect(cmdNode.className).toContain("whitespace-pre-wrap");
 });
+
+test("[ADR-0057.D1] tool calls with parent_tool_call_id group under their parent row and expand on click", async () => {
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "p1", tool: "Agent", target: "Explore auth", status: "completed" }, created_at: "2026-12-14" },
+    { id: 2, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "c1", parent_tool_call_id: "p1", tool: "Read", target: "src/auth.ts", status: "completed" }, created_at: "2026-12-14" },
+    { id: 3, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "c2", parent_tool_call_id: "p1", tool: "Grep", target: "token", status: "failed" }, created_at: "2026-12-14" },
+    { id: 4, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "p2", tool: "Agent", target: "Check tests", status: "in_progress" }, created_at: "2026-12-14" },
+    { id: 5, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "c3", parent_tool_call_id: "p2", tool: "Bash", target: "bun test", status: "in_progress" }, created_at: "2026-12-14" },
+  ];
+  await mount(events, { inProgress: true });
+  const groups = container.querySelectorAll("[data-activity-group]");
+  expect(groups).toHaveLength(2);
+  expect(container.querySelector("[data-activity-summary]")!.textContent).toBe("Working · 83s · 5 tools");
+  expect(groups[0].textContent).toContain("Agent Explore auth");
+  expect(groups[0].textContent).toContain("2 tools");
+  expect(groups[0].textContent).toContain("1 failed");
+  expect(groups[0].querySelector('[data-activity-row="error"]')).not.toBeNull();
+  expect(groups[1].textContent).toContain("Agent Check tests");
+  expect(groups[1].textContent).toContain("1 tool");
+  expect(groups[1].textContent).toContain("running");
+  expect(container.querySelector("[data-activity-children]")).toBeNull();
+
+  await act(async () => { groups[0].querySelector<HTMLButtonElement>("button")!.click(); });
+  const children = groups[0].querySelector("[data-activity-children]")!;
+  expect(children.textContent).toContain("Read src/auth.ts");
+  expect(children.textContent).toContain("Grep token");
+  expect(groups[1].querySelector("[data-activity-children]")).toBeNull();
+});
