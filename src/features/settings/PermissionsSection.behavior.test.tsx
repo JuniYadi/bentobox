@@ -61,14 +61,15 @@ test("[ADR-0079.D4] PermissionsSection loads rules and history, adds/removes rul
       case "project_list":
         return [{ id: 10, name: "bentobox", root_path: "/tmp/bentobox", created_at: "2026-12-09" }];
       case "permission_rule_add": {
+        const isMcp = args?.ruleType === "mcp" || String(args?.command ?? "").startsWith("mcp:");
         const created: PermissionRule = {
-          id: 2,
+          id: rules.length + 1,
           scope: args?.scope === "project" ? "project" : "user",
           project_id: typeof args?.projectId === "number" ? args.projectId : null,
           project_name: null,
           decision: args?.decision === "deny" ? "deny" : "allow",
-          command_prefix: ["git", "status"],
-          display_command: "git status",
+          command_prefix: isMcp ? ["mcp", String(args?.command ?? "read_subagent")] : ["git", "status"],
+          display_command: isMcp ? `mcp:${String(args?.command ?? "read_subagent")}` : "git status",
           created_at: "2026-12-09T00:01:00Z",
         };
         rules = [created, ...rules];
@@ -111,6 +112,23 @@ test("[ADR-0079.D4] PermissionsSection loads rules and history, adds/removes rul
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
   expect(container.textContent).toContain("git status");
+
+  const ruleTypeSelect = container.querySelector('select[aria-label="Rule type"]') as HTMLSelectElement;
+  await act(async () => {
+    ruleTypeSelect.value = "mcp";
+    ruleTypeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const mcpInput = container.querySelector('input[aria-label="MCP tool name"]') as HTMLInputElement;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(mcpInput, "read_subagent");
+    mcpInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(container.textContent).toContain("mcp:read_subagent");
+  expect(container.textContent).toContain("MCP");
 
   const removeBtn = container.querySelector('button[aria-label="Remove rule gh issue create"]') as HTMLButtonElement;
   await act(async () => {

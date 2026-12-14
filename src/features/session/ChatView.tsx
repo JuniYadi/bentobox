@@ -7,7 +7,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { appendAttachments, attachmentFilters, attachmentLabel, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
 import { copyText, forkOrigin } from "./replies";
-import { escapeDiffControls, escapePathControls, permissionDiffUnavailableMessage, sanitizeOperationText } from "./permission";
+import { escapeDiffControls, escapePathControls, formatPermissionPrefixLabel, permissionDiffUnavailableMessage, sanitizeOperationText } from "./permission";
 import { Button } from "../../components/ui/button";
 import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
@@ -885,7 +885,7 @@ export function Chat({
         const diffMessage = hasDiff ? null : permissionDiffUnavailableMessage(payload, diffs);
         const commandPrefix = Array.isArray(payload.command_prefix) ? payload.command_prefix.filter((t): t is string => typeof t === "string" && t.length > 0) : [];
         const hasCommandPrefix = commandPrefix.length > 0;
-        const prefixLabel = commandPrefix.join(" ");
+        const prefixLabel = formatPermissionPrefixLabel(commandPrefix, payload.is_mcp === true);
         return (
           <Confirmation key={event.id} aria-label="Pending permission" data-feature="CHAT2-6">
             <ConfirmationHeader>

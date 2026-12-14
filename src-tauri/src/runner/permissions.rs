@@ -186,6 +186,95 @@ pub fn matches_prefix(tokens: &[String], prefix: &[String]) -> bool {
     !prefix.is_empty() && tokens.len() >= prefix.len() && tokens[..prefix.len()] == *prefix
 }
 
+fn valid_mcp_tool_name(name: &str, allow_wildcard: bool) -> bool {
+    if name.is_empty() || name.len() > 128 {
+        return false;
+    }
+    if name == "*" {
+        return allow_wildcard;
+    }
+    !name.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn extract_mcp_name_from_operation(operation: &str) -> Option<&str> {
+    let trimmed = operation.trim();
+    if let Some(rest) = trimmed.strip_prefix("MCP Tool ") {
+        return rest.split_whitespace().next();
+    }
+    if let Some(rest) = trimmed.strip_prefix("mcp:") {
+        return rest.split_whitespace().next();
+    }
+    if trimmed.starts_with("mcp__") {
+        return trimmed.split_whitespace().next();
+    }
+    None
+}
+
+/// Extracts a canonical `["mcp", "<tool>"]` prefix from an MCP permission request
+/// when no shell command is present. Wildcards are never auto-extracted.
+/// @adr ADR-0088.D1
+pub fn extract_mcp_tool_prefix(operation: &str, raw_input: Option<&Value>) -> Option<Vec<String>> {
+    if let Some(name) = extract_mcp_name_from_operation(operation) {
+        if valid_mcp_tool_name(name, false) {
+            return Some(vec!["mcp".to_string(), name.to_string()]);
+        }
+    }
+    if operation.to_ascii_lowercase().contains("mcp") {
+        if let Some(obj) = raw_input.and_then(Value::as_object) {
+            for key in ["mcp_tool", "tool_name", "tool"] {
+                if let Some(name) = obj.get(key).and_then(Value::as_str).map(str::trim) {
+                    if valid_mcp_tool_name(name, false) {
+                        return Some(vec!["mcp".to_string(), name.to_string()]);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Parses user-entered MCP rule input (e.g. `read_subagent`, `mcp:read_subagent`,
+/// `MCP Tool read_subagent`, or `*`) into `["mcp", "<tool>"]`.
+/// @adr ADR-0088.D1
+pub fn parse_mcp_rule_input(input: &str) -> Option<Vec<String>> {
+    let trimmed = input.trim();
+    let candidate = trimmed
+        .strip_prefix("MCP Tool ")
+        .or_else(|| trimmed.strip_prefix("mcp:"))
+        .unwrap_or(trimmed)
+        .trim();
+    if !valid_mcp_tool_name(candidate, true) {
+        return None;
+    }
+    Some(vec!["mcp".to_string(), candidate.to_string()])
+}
+
+fn is_mcp_rule(rule: &PermissionRule) -> bool {
+    rule.display_command.starts_with("mcp:")
+}
+
+fn matches_rule_tokens(tokens: &[String], rule: &PermissionRule, is_mcp: bool) -> bool {
+    if is_mcp_rule(rule) != is_mcp {
+        return false;
+    }
+    if is_mcp {
+        return rule.command_prefix.len() == 2
+            && tokens.len() == 2
+            && rule.command_prefix[0] == "mcp"
+            && tokens[0] == "mcp"
+            && (rule.command_prefix[1] == "*" || rule.command_prefix[1] == tokens[1]);
+    }
+    matches_prefix(tokens, &rule.command_prefix)
+}
+
+fn format_rule_display(prefix: &[String], is_mcp: bool) -> String {
+    if is_mcp && prefix.first().map(String::as_str) == Some("mcp") && prefix.len() >= 2 {
+        format!("mcp:{}", prefix[1..].join(":"))
+    } else {
+        prefix.join(" ")
+    }
+}
+
 impl Store {
     pub fn session_project_id(&self, session_id: i64) -> Result<Option<i64>, String> {
         self.connection()?
@@ -195,13 +284,24 @@ impl Store {
             .map(Option::flatten)
     }
 
-    /// Finds the highest-priority matching rule for `tokens` in `(project_id, user)`.
-    /// Precedence: project > user, longer prefix > shorter, deny > allow, newer > older.
+    /// Finds the highest-priority matching shell command rule for `tokens` in `(project_id, user)`.
     /// @adr ADR-0079.D2
     pub fn match_permission_rule(
         &self,
         project_id: Option<i64>,
         tokens: &[String],
+    ) -> Result<Option<PermissionRule>, String> {
+        self.match_permission_rule_for_kind(project_id, tokens, false)
+    }
+
+    /// Finds the highest-priority matching rule for `tokens` in `(project_id, user)` for either shell commands or MCP tools.
+    /// Precedence: project > user, longer/more-specific prefix > shorter/wildcard, deny > allow, newer > older.
+    /// @adr ADR-0079.D2 @adr ADR-0088.D2
+    pub fn match_permission_rule_for_kind(
+        &self,
+        project_id: Option<i64>,
+        tokens: &[String],
+        is_mcp: bool,
     ) -> Result<Option<PermissionRule>, String> {
         let conn = self.connection()?;
         let mut stmt = conn
@@ -232,16 +332,18 @@ impl Store {
         let mut matches = Vec::new();
         for row in rows {
             let rule = row.map_err(|e| e.to_string())?;
-            if matches_prefix(tokens, &rule.command_prefix) {
+            if matches_rule_tokens(tokens, &rule, is_mcp) {
                 matches.push(rule);
             }
         }
         matches.sort_by(|a, b| {
             let scope_ord = (b.scope == "project").cmp(&(a.scope == "project"));
+            let exact_ord = (is_mcp && b.command_prefix.get(1).map(String::as_str) != Some("*"))
+                .cmp(&(is_mcp && a.command_prefix.get(1).map(String::as_str) != Some("*")));
             let len_ord = b.command_prefix.len().cmp(&a.command_prefix.len());
             let deny_ord = (b.decision == "deny").cmp(&(a.decision == "deny"));
             let id_ord = b.id.cmp(&a.id);
-            scope_ord.then(len_ord).then(deny_ord).then(id_ord)
+            scope_ord.then(exact_ord).then(len_ord).then(deny_ord).then(id_ord)
         });
         Ok(matches.into_iter().next())
     }
@@ -253,6 +355,18 @@ impl Store {
         project_id: Option<i64>,
         decision: &str,
         prefix: &[String],
+    ) -> Result<PermissionRule, String> {
+        self.add_permission_rule_with_kind(scope, project_id, decision, prefix, false)
+    }
+
+    /// @adr ADR-0079.D2 @adr ADR-0088.D2
+    pub fn add_permission_rule_with_kind(
+        &self,
+        scope: &str,
+        project_id: Option<i64>,
+        decision: &str,
+        prefix: &[String],
+        is_mcp: bool,
     ) -> Result<PermissionRule, String> {
         if scope != "user" && scope != "project" {
             return Err("scope must be user or project".into());
@@ -270,7 +384,7 @@ impl Store {
             return Err("command prefix cannot be empty".into());
         }
         let prefix_json = serde_json::to_string(prefix).map_err(|e| e.to_string())?;
-        let display = prefix.join(" ");
+        let display = format_rule_display(prefix, is_mcp);
         let conn = self.connection()?;
         let existing_id: Option<i64> = conn
             .query_row(
@@ -423,10 +537,23 @@ pub fn permission_rule_add(
     project_id: Option<i64>,
     decision: String,
     command: String,
+    rule_type: Option<String>,
 ) -> Result<PermissionRule, String> {
-    let tokens = parse_simple_command(&command)
-        .ok_or_else(|| "Command contains unsupported shell operators or is empty".to_string())?;
-    store.add_permission_rule(&scope, project_id, &decision, &tokens)
+    let is_mcp = match rule_type.as_deref() {
+        Some("mcp") => true,
+        Some("command") => false,
+        Some(other) => return Err(format!("Unsupported rule_type: {other}")),
+        None => command.trim().starts_with("mcp:"),
+    };
+    if is_mcp {
+        let tokens = parse_mcp_rule_input(&command)
+            .ok_or_else(|| "MCP tool name cannot be empty or contain whitespace".to_string())?;
+        store.add_permission_rule_with_kind(&scope, project_id, &decision, &tokens, true)
+    } else {
+        let tokens = parse_simple_command(&command)
+            .ok_or_else(|| "Command contains unsupported shell operators or is empty".to_string())?;
+        store.add_permission_rule_with_kind(&scope, project_id, &decision, &tokens, false)
+    }
 }
 
 #[tauri::command]
@@ -548,5 +675,69 @@ mod tests {
         assert_eq!(store.list_permission_rules().unwrap().len(), 1);
         store.clear_permission_history().unwrap();
         assert!(store.list_permission_history(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn extracts_mcp_tool_prefix_and_parses_mcp_rule_input() { // [ADR-0088.D1]
+        assert_eq!(
+            extract_mcp_tool_prefix("MCP Tool read_subagent", Some(&json!({"subagent_id": "abc"}))),
+            Some(vec!["mcp".into(), "read_subagent".into()])
+        );
+        assert_eq!(
+            extract_mcp_tool_prefix("mcp__bentobox__spawn_subagent", None),
+            Some(vec!["mcp".into(), "mcp__bentobox__spawn_subagent".into()])
+        );
+        assert_eq!(extract_mcp_tool_prefix("MCP Tool *", None), None);
+        assert_eq!(extract_mcp_tool_prefix("Edit file", Some(&json!({"path": "a.rs"}))), None);
+
+        assert_eq!(parse_mcp_rule_input("read_subagent"), Some(vec!["mcp".into(), "read_subagent".into()]));
+        assert_eq!(parse_mcp_rule_input("mcp:subagent_status"), Some(vec!["mcp".into(), "subagent_status".into()]));
+        assert_eq!(parse_mcp_rule_input("MCP Tool spawn_subagent"), Some(vec!["mcp".into(), "spawn_subagent".into()]));
+        assert_eq!(parse_mcp_rule_input("*"), Some(vec!["mcp".into(), "*".into()]));
+        assert_eq!(parse_mcp_rule_input("two words"), None);
+    }
+
+    #[test]
+    fn mcp_rules_precedence_and_isolation_from_shell_commands() { // [ADR-0088.D2]
+        let store = Store::open(":memory:").unwrap();
+        let conn = store.connection().unwrap();
+        conn.execute("INSERT INTO projects (id, name, root_path) VALUES (1, 'alpha', '/tmp/alpha')", []).unwrap();
+        drop(conn);
+
+        let wildcard_allow = store
+            .add_permission_rule_with_kind("user", None, "allow", &["mcp".into(), "*".into()], true)
+            .unwrap();
+        assert_eq!(wildcard_allow.display_command, "mcp:*");
+
+        let exact_deny = store
+            .add_permission_rule_with_kind("user", None, "deny", &["mcp".into(), "spawn_subagent".into()], true)
+            .unwrap();
+        assert_eq!(exact_deny.display_command, "mcp:spawn_subagent");
+
+        let project_allow = store
+            .add_permission_rule_with_kind("project", Some(1), "allow", &["mcp".into(), "spawn_subagent".into()], true)
+            .unwrap();
+
+        let read_tokens = extract_mcp_tool_prefix("MCP Tool read_subagent", None).unwrap();
+        let spawn_tokens = extract_mcp_tool_prefix("MCP Tool spawn_subagent", None).unwrap();
+
+        // Wildcard matches read_subagent
+        assert_eq!(
+            store.match_permission_rule_for_kind(None, &read_tokens, true).unwrap().unwrap().id,
+            wildcard_allow.id
+        );
+        // Exact user deny beats user wildcard allow for spawn_subagent
+        assert_eq!(
+            store.match_permission_rule_for_kind(None, &spawn_tokens, true).unwrap().unwrap().id,
+            exact_deny.id
+        );
+        // Project allow beats user deny for project 1
+        assert_eq!(
+            store.match_permission_rule_for_kind(Some(1), &spawn_tokens, true).unwrap().unwrap().id,
+            project_allow.id
+        );
+        // MCP rules never match shell commands, even if executable is named "mcp"
+        let shell_tokens = parse_simple_command("mcp status").unwrap();
+        assert!(store.match_permission_rule_for_kind(Some(1), &shell_tokens, false).unwrap().is_none());
     }
 }

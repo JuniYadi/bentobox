@@ -40,3 +40,11 @@ export function permissionDiffUnavailableMessage(payload: Record<string, JsonVal
   if (typeof payload.tool_kind === "string" && !DIFF_TOOL_KINDS.has(payload.tool_kind)) return null;
   return "No proposed diff provided by the agent.";
 }
+
+/** Format a command or MCP permission prefix for button tooltips. @adr ADR-0088.D3 */
+export function formatPermissionPrefixLabel(prefix: string[], isMcp: boolean): string {
+  if (isMcp && prefix[0] === "mcp" && prefix.length >= 2) {
+    return `mcp:${prefix.slice(1).join(":")}`;
+  }
+  return prefix.join(" ");
+}

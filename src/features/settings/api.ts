@@ -75,9 +75,9 @@ export function permissionRulesList(): Promise<PermissionRule[]> {
   return invoke("permission_rules_list");
 }
 
-/** @adr ADR-0079.D4 */
-export function permissionRuleAdd(scope: "user" | "project", projectId: number | null, decision: "allow" | "deny", command: string): Promise<PermissionRule> {
-  return invoke("permission_rule_add", { scope, projectId, decision, command });
+/** @adr ADR-0079.D4 @adr ADR-0088.D4 */
+export function permissionRuleAdd(scope: "user" | "project", projectId: number | null, decision: "allow" | "deny", command: string, ruleType?: "command" | "mcp"): Promise<PermissionRule> {
+  return invoke("permission_rule_add", ruleType ? { scope, projectId, decision, command, ruleType } : { scope, projectId, decision, command });
 }
 
 /** @adr ADR-0079.D4 */
