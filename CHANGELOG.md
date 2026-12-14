@@ -3,6 +3,19 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.7.0] - 2026-12-14
+
+### Features
+
+- **ADR-0052**: add project focus mode and hide/unhide drawer ([#160](https://github.com/JuniYadi/bentobox/pull/160))
+- **ADR-0089**: support concise sub-agent titles ([#159](https://github.com/JuniYadi/bentobox/pull/159))
+- **ADR-0088**: extend ACP permission rules to MCP tool calls ([#158](https://github.com/JuniYadi/bentobox/pull/158))
+- **ADR-0085**: MCP Catalog and Skills Across Harnesses ([#157](https://github.com/JuniYadi/bentobox/pull/157))
+
+### Bug Fixes
+
+- **ADR-0005**: stop redacting prose that only mentions credential words ([#155](https://github.com/JuniYadi/bentobox/pull/155))
+
 ## [0.6.0] - 2026-12-12
 
 ### Features
