@@ -55,11 +55,26 @@ import { useBackgroundUpdateCheck } from "./features/updater/useBackgroundUpdate
 
 
 const version = packageJson.version;
-const storage = { left: "bentobox.leftWidth", right: "bentobox.rightWidth", leftCollapsed: "bentobox.leftCollapsed", rightCollapsed: "bentobox.rightCollapsed" };
+const storage = { left: "bentobox.leftWidth", right: "bentobox.rightWidth", leftCollapsed: "bentobox.leftCollapsed", rightCollapsed: "bentobox.rightCollapsed", hiddenProjects: "bentobox.hiddenProjects", focusedProjects: "bentobox.focusedProjects", focusMode: "bentobox.focusMode" };
 const treeStatusKinds: Record<string, true> = { task_state: true, permission_request: true, permission_resolved: true, plan_update: true };
 
 function readFraction(key: string) {
   try { return storedFraction(localStorage.getItem(key)); } catch { return null; }
+}
+
+function readIdList(key: string): number[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is number => typeof id === "number" && Number.isFinite(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveIdList(key: string, ids: number[]) {
+  try { localStorage.setItem(key, JSON.stringify(ids)); } catch { /* ignore */ }
 }
 
 
@@ -327,6 +342,31 @@ export default function App() {
   const [removing, setRemoving] = useState(false);
   const removingRef = useRef(false);
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const [hiddenProjectIds, setHiddenProjectIds] = useState<number[]>(() => readIdList(storage.hiddenProjects));
+  const [focusedProjectIds, setFocusedProjectIds] = useState<number[]>(() => readIdList(storage.focusedProjects));
+  const [focusMode, setFocusMode] = useState(() => storedBool(storage.focusMode, false));
+  const toggleHideProject = (id: number, hidden: boolean) => {
+    setHiddenProjectIds((current) => {
+      const next = hidden ? (current.includes(id) ? current : [...current, id]) : current.filter((item) => item !== id);
+      saveIdList(storage.hiddenProjects, next);
+      return next;
+    });
+  };
+  const toggleFocusProject = (id: number, focused: boolean) => {
+    setFocusedProjectIds((current) => {
+      const next = focused ? (current.includes(id) ? current : [...current, id]) : current.filter((item) => item !== id);
+      saveIdList(storage.focusedProjects, next);
+      if (next.length === 0) {
+        setFocusMode(false);
+        try { localStorage.setItem(storage.focusMode, "false"); } catch { /* ignore */ }
+      }
+      return next;
+    });
+  };
+  const toggleFocusMode = (enabled: boolean) => {
+    setFocusMode(enabled);
+    try { localStorage.setItem(storage.focusMode, String(enabled)); } catch { /* ignore */ }
+  };
   const [error, setError] = useState<string | null>(null);
   const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -1397,7 +1437,7 @@ export default function App() {
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
             <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <img src="/bentobox.svg" alt="" aria-hidden="true" className="size-6 shrink-0" /> : <><div className="flex h-8 items-center gap-2 px-1"><img src="/bentobox.svg" alt="" aria-hidden="true" className="size-6 shrink-0" /><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions {hint("search")}</Button></>}</SidebarHeader>
-            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (draftRef.current && draftRef.current.project.id !== id) discardDraft(); if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onSearch={() => setPaletteOpen(true)} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} onAddProject={() => void addProject()} onToggleProject={(id, open) => { if (open && draftRef.current && draftRef.current.project.id !== id) discardDraft(); setExpanded((value) => ({ ...value, [id]: open })); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} onReorderProjects={(projectIds) => void reorderProjects(projectIds)} />)}</SidebarContent>
+            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects.filter((p) => !hiddenProjectIds.includes(p.id) && (!focusMode || focusedProjectIds.length === 0 || focusedProjectIds.includes(p.id)))} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (draftRef.current && draftRef.current.project.id !== id) discardDraft(); if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onSearch={() => setPaletteOpen(true)} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} hiddenProjectIds={hiddenProjectIds} focusedProjectIds={focusedProjectIds} focusMode={focusMode} onAddProject={() => void addProject()} onToggleProject={(id, open) => { if (open && draftRef.current && draftRef.current.project.id !== id) discardDraft(); setExpanded((value) => ({ ...value, [id]: open })); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} onReorderProjects={(projectIds) => void reorderProjects(projectIds)} onToggleHideProject={toggleHideProject} onToggleFocusProject={toggleFocusProject} onToggleFocusMode={toggleFocusMode} />)}</SidebarContent>
             <SidebarFooter className="border-t p-2"><SidebarActions collapsed={leftCollapsed} teams={teams} settingsShortcut={hint("settings")} sidebarShortcut={hint("left")} helpShortcut={hint("shortcuts")} onTeams={openTeamSettings} onSettings={openHarnessSettings} onHelp={() => setShortcutsOpen(true)} onToggleSidebar={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }} updateAvailable={Boolean(updates.available)} updateVersion={updates.available?.version} checkingUpdate={updates.checking} onUpdate={() => { if (updates.available) { updates.openDialog(); return; } void updates.checkNow().then((result) => { if (result.status === "current") toast.success("BentoBox is up to date."); else if (result.status === "error") toast.error(`Update check failed: ${result.message}`); }); }} /></SidebarFooter>
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
