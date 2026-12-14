@@ -16,7 +16,7 @@ export function DiffBlock({ diff, display, className, contentClassName, ...conte
   return <CodeBlock size="sm" className={cn("rounded-md", className)}>
     <CodeBlockContent {...contentProps} className={cn("py-1.5 text-meta", contentClassName)}>
       {raw.map((line, index) => <Fragment key={index}>
-        <CodeBlockLine className={line.startsWith("+") && !line.startsWith("+++") ? "bg-success/10" : line.startsWith("-") && !line.startsWith("---") ? "bg-danger/10" : undefined}>{shown[index] || " "}</CodeBlockLine>
+        <CodeBlockLine className={line.startsWith("+") && !line.startsWith("+++") ? "bg-success/10 text-success" : line.startsWith("-") && !line.startsWith("---") ? "bg-danger/10 text-danger" : line.startsWith("@@") ? "bg-muted/40 text-muted-foreground" : undefined}>{shown[index] || " "}</CodeBlockLine>
         {/* Hidden newline keeps the text content line-oriented for selection, tests and assistive tech. */}
         {index < raw.length - 1 ? <span hidden>{"\n"}</span> : null}
       </Fragment>)}

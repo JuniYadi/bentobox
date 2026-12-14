@@ -2,7 +2,7 @@ import { useState, type ComponentProps } from "react";
 import { AlertCircleIcon, CheckIcon, Loader2Icon } from "lucide-react";
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { Terminal } from "@/components/chat/terminal";
-import { failuresFirst, isShellTool, LABEL_PREVIEW_CHARS, truncateOutput, VISIBLE_PREVIEW_ROWS, windowRows, type ActivityRow } from "./tools";
+import { failuresFirst, isShellTool, LABEL_PREVIEW_CHARS, previewRows, truncateOutput, VISIBLE_PREVIEW_ROWS, windowRows, type ActivityRow } from "./tools";
 
 /** @adr ADR-0057.D1 */
 export interface ToolActivityProps {
@@ -96,7 +96,7 @@ export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, 
   const failedRows = rows.filter((row) => row.status === "error");
   const ordered = failuresFirst(rows);
   const hasMore = ordered.length > VISIBLE_PREVIEW_ROWS;
-  const displayed = showAll ? ordered : ordered.slice(0, VISIBLE_PREVIEW_ROWS);
+  const displayed = showAll ? ordered : previewRows(rows, VISIBLE_PREVIEW_ROWS);
   return (
     <TraceCollapsible data-feature="CHAT2-3" data-activity-state="finished" open={open} onOpenChange={setUserOpen} className="text-xs">
       <TraceCollapsibleTrigger>

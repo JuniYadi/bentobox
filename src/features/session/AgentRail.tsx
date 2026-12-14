@@ -7,7 +7,8 @@ import { listGitHubPullRequests, openGitHubUrl } from "../github/api";
 import { getRepoBranch, listSessionWorktrees } from "../workspace/api";
 import { copyText, lastAgentReply } from "./replies";
 import type { PlanTask } from "./types";
-import { changeTotals, changedFiles, formatLines } from "./changes";
+import { changeTotals, changedFiles } from "./changes";
+import { LineCounts } from "./ChangedFiles";
 
 /** @adr ADR-0044.D1 */
 export function agentElapsed(events: DbEvent[], tasks: PlanTask[], now: number): string {
@@ -93,8 +94,8 @@ export function AgentRail({ active, events, now, repoPath, sessionId, onOpenAgen
     if (files.length === 0) return null;
     const totals = changeTotals(files);
     return <div data-feature="CHAT2-14" className="mt-1 pl-4 text-meta text-muted-foreground">
-      <div className="flex justify-between"><span>Changes ({files.length})</span><span>{formatLines(totals.additions, totals.deletions)}</span></div>
-      <ul>{files.slice(0, RECENT_FILES).map((file) => <li key={file.path} className="flex justify-between gap-2 font-mono"><span className="truncate" title={file.path}>{file.path.split("/").pop()}</span><span className="shrink-0">{formatLines(file.additions, file.deletions)}</span></li>)}</ul>
+      <div className="flex justify-between"><span>Changes ({files.length})</span><LineCounts additions={totals.additions} deletions={totals.deletions} /></div>
+      <ul>{files.slice(0, RECENT_FILES).map((file) => <li key={file.path} className="flex justify-between gap-2 font-mono"><span className="truncate" title={file.path}>{file.path.split("/").pop()}</span><span className="shrink-0"><LineCounts additions={file.additions} deletions={file.deletions} /></span></li>)}</ul>
       {files.length > RECENT_FILES && <div>+{files.length - RECENT_FILES} more</div>}
     </div>;
   };
