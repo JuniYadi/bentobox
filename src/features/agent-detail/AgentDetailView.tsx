@@ -1,4 +1,4 @@
-import { ScrollRail } from "../../components/ui/scroll-rail";
+import { eventTurnLabel, ScrollRail } from "../../components/ui/scroll-rail";
 import { MessageScroller, MessageScrollerProvider, MessageScrollerViewport, MessageScrollerContent, MessageScrollerItem, MessageScrollerButton } from "../../components/ui/message-scroller";
 import { CollapsibleContent } from "../../components/ui/collapsible-content";
 import { DiffBlock } from "../../components/agents/diff-block";
@@ -241,7 +241,12 @@ export function AgentDetailView({
       )}
 
       {/* Main chat / timeline scroll area */}
-      <MessageScrollerProvider autoScroll defaultScrollPosition="end"><MessageScroller className="flex-1"><MessageScrollerViewport aria-label="Agent conversation"><MessageScrollerContent className="gap-4 p-4">
+      {(() => {
+        const railTurns = timeline
+          .filter((item) => item.event.kind === "user_message")
+          .map((item) => ({ id: `agent-${item.event.id}`, label: eventTurnLabel(item.event.payload) }));
+        return (
+      <MessageScrollerProvider autoScroll defaultScrollPosition="end"><MessageScroller className="flex-1"><MessageScrollerViewport aria-label="Agent conversation"><MessageScrollerContent className={`gap-4 py-4 pr-4 ${railTurns.length > 0 ? "pl-9" : "pl-4"}`}>
         {eventsTruncated && (
           <div role="status" className="flex items-center justify-center gap-1.5 border-b border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
             <span className="size-2 shrink-0 rounded-full bg-warning" />
@@ -600,10 +605,12 @@ export function AgentDetailView({
           })
         )}
       </MessageScrollerContent></MessageScrollerViewport>
-      <ScrollRail turns={timeline.filter((item) => item.event.kind === "user_message").map((item) => `agent-${item.event.id}`)} />
+      <ScrollRail turns={railTurns} />
       <MessageScrollerButton direction="start" variant="outline" size="sm" className="top-auto bottom-4 -ml-28">↑ Jump to top</MessageScrollerButton>
       <MessageScrollerButton direction="end" variant="outline" size="sm">↓ Jump to latest</MessageScrollerButton>
       </MessageScroller></MessageScrollerProvider>
+        );
+      })()}
       <form className="border-t border-border p-3" onSubmit={(event) => { event.preventDefault(); void handleSteer(); }}>
         <textarea aria-label="Steer this agent" placeholder="Steer this agent…" value={steerText} onChange={(event) => setSteerText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void handleSteer(); } }} disabled={!canSteer || steering} className="w-full resize-y rounded border border-input bg-background p-2 text-xs" />
         <Button type="submit" size="sm" disabled={!canSteer || steering || !steerText.trim()}>{steering ? "Sending…" : "Send"}</Button>

@@ -1,4 +1,4 @@
-import { ScrollRail } from "../../components/ui/scroll-rail";
+import { eventTurnLabel, ScrollRail } from "../../components/ui/scroll-rail";
 import { CollapsibleContent } from "../../components/ui/collapsible-content";
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, Copy, Check, GitFork, MoreHorizontal, Paperclip } from "lucide-react";
@@ -702,6 +702,18 @@ export function Chat({
     );
   };
 
+  const railTurns = [
+    ...earlierMessages
+      .filter((event) => event.kind === "user_message")
+      .map((event) => ({ id: `earlier-${event.id}`, label: eventTurnLabel(event.payload) })),
+    ...timeline
+      .filter((entry) => entry.kind === "chat" && entry.event.kind === "user_message")
+      .map((entry) => ({
+        id: `msg-${entry.id}`,
+        label: entry.kind === "chat" ? eventTurnLabel(entry.event.payload) : undefined,
+      })),
+  ];
+
   return <>
     <div ref={chatWrapperRef} className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-0 flex-1">
@@ -709,7 +721,7 @@ export function Chat({
     <SpacerReset running={task?.status === "running"} />
     <MessageScroller className="min-w-0 flex-1">
     <MessageScrollerViewport ref={effectiveScrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto" id="chat" aria-label="Conversation">
-      <MessageScrollerContent className="mx-auto w-full gap-5 px-6 py-8 max-w-(--chat-max-width)" style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
+      <MessageScrollerContent className={`mx-auto w-full gap-5 py-8 pr-6 max-w-(--chat-max-width) ${railTurns.length > 0 ? "pl-9" : "pl-6"}`} style={{ "--chat-max-width": "calc(720 * var(--fw))" } as React.CSSProperties}>
         {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
         {!errorDismissed && (failure || retryMessage) && (
           <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-2 text-xs" id="error-banner" role="alert">
@@ -859,7 +871,7 @@ export function Chat({
         <AnswerAnchor answerId={answerIds.length ? Math.max(...answerIds) : null} resetKey={session?.id ?? null} />
       </MessageScrollerContent>
     </MessageScrollerViewport>
-    <ScrollRail turns={[...earlierMessages.filter((event) => event.kind === "user_message").map((event) => `earlier-${event.id}`), ...timeline.filter((entry) => entry.kind === "chat" && entry.event.kind === "user_message").map((entry) => `msg-${entry.id}`)]} />
+    <ScrollRail turns={railTurns} />
     <MessageScrollerButton direction="start" variant="outline" size="sm" className="top-auto bottom-3 -ml-28 rounded-full px-3 text-xs">↑ Jump to top</MessageScrollerButton>
     <MessageScrollerButton id="jump" data-feature="CHAT2-7" variant="outline" size="sm" className="bottom-3 rounded-full px-3 text-xs"><span aria-hidden="true">↓</span> Jump to latest</MessageScrollerButton>
     </MessageScroller>
