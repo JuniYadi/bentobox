@@ -212,6 +212,24 @@ test("[ADR-0070.D3] the anchor spacer eases out when a turn finishes, unless the
   } finally { restore(); }
 });
 
+test("[ADR-0070.D3] replacing status with a reply in a long chat does not jump to the first message", async () => {
+  const restore = mockScrollerLayout();
+  try {
+    const many = (count: number) => Array.from({ length: count }, (_, i) => i % 2 === 0 ? timelineMessage(i + 1, `question ${i}`) : agentReply(i + 1, `reply ${i}`));
+    await renderTurn([runningMain], many(8), true);
+    const scroll = container.querySelector<HTMLElement>("#chat")!;
+    Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 2700 });
+    await frame();
+    const calls: number[] = [];
+    scroll.scrollTo = ((options: ScrollToOptions) => { calls.push(options.top ?? -1); }) as typeof scroll.scrollTo;
+    // Removing the Thinking... status row while adding the reply keeps childList length equal.
+    await renderTurn([timelineMain], [...many(8), agentReply(9, "final reply")], false);
+    await frame();
+    expect(calls.every((top) => top > 0)).toBe(true);
+  } finally { restore(); }
+});
+
 test("[ADR-0034.D1][ADR-0058.D1] streaming does not move a reader who scrolled up, and Jump to latest reflects it", async () => {
   const restore = mockScrollerLayout();
   try {
