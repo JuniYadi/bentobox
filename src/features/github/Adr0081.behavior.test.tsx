@@ -161,4 +161,40 @@ describe("ADR-0081 behavior", () => {
     await click(Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Open in Browser"));
     expect(openedUrls).toEqual(["https://github.com/private/repo/issues/55"]);
   });
+
+  test("[ADR-0081.D2] routeGitHubLink opens subrepo PR even when root repo PR with same number is already open", async () => {
+    localStorage.setItem(
+      "bentobox:rightpanel:tabs:/workspace-root",
+      JSON.stringify({ tabs: [{ id: "pr:12", type: "pr", params: { number: 12 } }], activeId: "pr:12" }),
+    );
+    localStorage.setItem("bentobox:rightpanel:migrated:/workspace-root", "1");
+
+    const detailCalls: Array<Record<string, unknown> | undefined> = [];
+    handler = (command, args) => {
+      if (command === "gh_get_detail") {
+        detailCalls.push(args);
+        if (args?.url === "https://github.com/owner/subrepo/pull/12") {
+          return { number: 12, title: "Subrepo PR #12", state: "OPEN", url: "https://github.com/owner/subrepo/pull/12", labels: [], comments: [] };
+        }
+        return { number: 12, title: "Root PR #12", state: "OPEN", url: "https://github.com/owner/root-repo/pull/12", labels: [], comments: [] };
+      }
+      if (command === "gh_workspace_status" || command === "list_worktrees") return command === "gh_workspace_status" ? ["main", false] : [];
+      if (command === "gh_repo_merge_methods") return { mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true };
+      return undefined;
+    };
+
+    await act(async () => {
+      root.render(<RightPanel projectPath="/workspace-root" sessionId={1} />);
+      await flush();
+    });
+    expect(container.textContent).toContain("Root PR #12");
+
+    await act(async () => {
+      await routeGitHubLink("https://github.com/owner/subrepo/pull/12");
+      await flush();
+    });
+
+    expect(detailCalls.some((c) => c?.url === "https://github.com/owner/subrepo/pull/12")).toBe(true);
+    expect(container.textContent).toContain("Subrepo PR #12");
+  });
 });

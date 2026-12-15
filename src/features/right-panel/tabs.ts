@@ -1,3 +1,5 @@
+import { parseGitHubItemUrl } from "../github/tabs";
+
 /** @adr ADR-0068.D1 @adr ADR-0068.D2 */
 export type RightPanelTab =
   | { id: string; type: "github-list" | "files" | "git"; params: Record<string, never> }
@@ -21,12 +23,25 @@ export type RightPanelAction =
 /** @adr ADR-0068.D1 */
 export const emptyRightPanel: RightPanelState = { tabs: [], activeId: null };
 
+/** @adr ADR-0068.D1 */
+export function githubRightPanelTabId(kind: "issue" | "pr", number: number, url?: string): string {
+  const parsed = url ? parseGitHubItemUrl(url) : null;
+  return parsed ? `${parsed.kind}:${parsed.owner.toLowerCase()}/${parsed.repo.toLowerCase()}:${parsed.number}` : `${kind}:${number}`;
+}
+
 /** @adr ADR-0068.D1 @adr ADR-0068.D2 */
 export function rightPanelReducer(state: RightPanelState, action: RightPanelAction): RightPanelState {
   switch (action.type) {
     case "open": {
       const existing = state.tabs.find((tab) => tab.id === action.tab.id);
-      if (existing) return { ...state, tabs: action.tab.type === "file" && !action.tab.preview ? state.tabs.map((tab) => tab.id === existing.id && tab.type === "file" ? { ...tab, preview: false } : tab) : state.tabs, activeId: action.background && state.activeId ? state.activeId : existing.id };
+      if (existing) {
+        const tabs = action.tab.type === "file" && !action.tab.preview
+          ? state.tabs.map((tab) => tab.id === existing.id && tab.type === "file" ? { ...tab, preview: false } : tab)
+          : (action.tab.type === "issue" || action.tab.type === "pr") && action.tab.params.url && existing.type === action.tab.type && existing.params.url !== action.tab.params.url
+            ? state.tabs.map((tab) => tab.id === existing.id ? action.tab : tab)
+            : state.tabs;
+        return { ...state, tabs, activeId: action.background && state.activeId ? state.activeId : existing.id };
+      }
       const previewIndex = action.tab.type === "file" && action.tab.preview ? state.tabs.findIndex((tab) => tab.type === "file" && tab.preview) : -1;
       const tabs = [...state.tabs];
       if (previewIndex >= 0) tabs[previewIndex] = action.tab; else tabs.push(action.tab);
@@ -78,7 +93,11 @@ export function loadRightPanelTabs(project: string, sessionIds: readonly number[
         if (type === "list" || type === "github-list") tab = { id: "list", type: "github-list", params: {} };
         else if (type === "files") tab = { id: "files", type: "files", params: {} };
         else if (type === "git") tab = { id: "git", type: "git", params: {} };
-        else if ((type === "issue" || type === "pr") && typeof params.number === "number" && Number.isInteger(params.number) && params.number > 0) tab = { id: `${type}:${params.number}`, type, params: { number: params.number } };
+        else if ((type === "issue" || type === "pr") && typeof params.number === "number" && Number.isInteger(params.number) && params.number > 0) {
+          const parsed = typeof params.url === "string" ? parseGitHubItemUrl(params.url) : null;
+          const url = parsed ? `https://github.com/${parsed.owner}/${parsed.repo}/${parsed.kind === "pr" ? "pull" : "issues"}/${parsed.number}` : undefined;
+          tab = { id: githubRightPanelTabId(type, params.number, url), type, params: url ? { number: params.number, url } : { number: params.number } };
+        }
         else if (type === "terminal" && typeof entry.id === "string" && entry.id.startsWith("term:")) tab = { id: entry.id, type: "terminal", params: { ssh: params.ssh === true } };
         else if (type === "file" && typeof params.path === "string" && params.path) tab = { id: `file:${params.path}`, type, params: { path: params.path }, preview: entry.preview === true };
         else if (type === "preview" && typeof params.url === "string") tab = { id: typeof entry.id === "string" && entry.id.startsWith("preview:") ? entry.id : `preview:${params.url || crypto.randomUUID()}`, type: "preview", params: { url: params.url } };
