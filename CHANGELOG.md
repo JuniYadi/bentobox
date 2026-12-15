@@ -3,6 +3,23 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.8.0] - 2026-12-16
+
+### Features
+
+- **ADR-0081**: reveal right panel immediately with real-component skeleton ([#171](https://github.com/JuniYadi/bentobox/pull/171))
+- **ADR-0079**: allow opt-in shell operator matching with warning ([#170](https://github.com/JuniYadi/bentobox/pull/170))
+- **ADR-0091**: move ScrollRail to left with active emphasis, previews, and jump button contrast ([#169](https://github.com/JuniYadi/bentobox/pull/169))
+- **ADR-0090**: add in-app browser preview in right panel ([#165](https://github.com/JuniYadi/bentobox/pull/165))
+- **ADR-0061**: per-project right panel width, full-width mode and tab shortcuts ([#156](https://github.com/JuniYadi/bentobox/pull/156))
+
+### Bug Fixes
+
+- **ADR-0092**: preserve key names and skip placeholder values in redaction ([#173](https://github.com/JuniYadi/bentobox/pull/173))
+- **ADR-0068**: preserve file:// links and worktree paths for markdown file preview ([#172](https://github.com/JuniYadi/bentobox/pull/172))
+- **ADR-0081**: track agent-opened PRs to sessions and auto-archive on merge ([#168](https://github.com/JuniYadi/bentobox/pull/168))
+- **ADR-0081**: scope right-panel PR/issue tab IDs by repo and persist URL ([#167](https://github.com/JuniYadi/bentobox/pull/167))
+
 ## [0.7.1] - 2026-12-14
 
 ### Features
