@@ -24,7 +24,7 @@ import { registerTerminalRunHandler } from "../../features/terminal/runner";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { isMacPlatform } from "./keyboard";
 import { rightPanelTabIndex, rightPanelTabShortcutLabel } from "../../features/right-panel/layout";
-import { loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "../../features/right-panel/tabs";
+import { githubRightPanelTabId, loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "../../features/right-panel/tabs";
 
 /** @adr ADR-0016.D2 */
 /** @adr ADR-0076.D2 @adr ADR-0061.D3 */
@@ -121,7 +121,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
       try {
         const detail = await getGitHubDetail(projectPath, link.kind, link.number, url);
         githubCache.set([projectPath, link.kind, url], detail);
-        const tabId = `${link.kind}:${link.number}`;
+        const tabId = githubRightPanelTabId(link.kind, link.number, url);
         setStatus(tabId, { state: detail.state, isDraft: detail.isDraft, mergeable: detail.mergeable });
         dispatch({ type: "open", tab: { id: tabId, type: link.kind, params: { number: link.number, url } } });
         reveal.current?.();
