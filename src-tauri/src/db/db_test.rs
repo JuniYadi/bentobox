@@ -342,7 +342,7 @@ fn text_redaction_covers_credentials_in_common_formats() {
     assert!(redact_text("Authorization: Token abc123\nnext line").contains("next line"));
 }
 
-// [ADR-0005.D1] Ordinary prose, file paths and placeholders that merely mention credential words are kept intact.
+// [ADR-0005.D1] [ADR-0092.D1] [ADR-0092.D2] Ordinary prose, file paths, empty values and placeholders are kept intact while real secrets preserve their key name.
 #[test]
 fn text_redaction_keeps_prose_that_only_mentions_credential_words() {
     let untouched = [
@@ -353,6 +353,18 @@ fn text_redaction_keeps_prose_that_only_mentions_credential_words() {
         "session_id: 42",
         "token.rs:10 handles refresh",
         "the `token_count: 12` field",
+        "ZOOM_TOKEN_SECRET=\"\"",
+        "ZOOM_TOKEN_SECRET=''",
+        "ZOOM_TOKEN_SECRET=\nPORT=3000",
+        "ZOOM_TOKEN_SECRET=<your_zoom_token_secret>",
+        "ZOOM_TOKEN_SECRET=${ZOOM_TOKEN_SECRET}",
+        "ZOOM_TOKEN_SECRET={{secret}}",
+        "ZOOM_TOKEN_SECRET=changeme",
+        "ZOOM_TOKEN_SECRET=your_secret_here",
+        "ZOOM_TOKEN_SECRET=example",
+        "ZOOM_TOKEN_SECRET=dummy",
+        "ZOOM_TOKEN_SECRET=xxx",
+        "use basic auth for this endpoint",
     ];
     for text in untouched {
         assert_eq!(redact_text(text), text, "prose was redacted");
@@ -363,12 +375,15 @@ fn text_redaction_keeps_prose_that_only_mentions_credential_words() {
         ("password: hunter2", "hunter2"),
         ("`DB_PASSWORD=hunter2`", "hunter2"),
         (r#"{"password": 123456}"#, "123456"),
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA=="),
     ];
     for (text, secret) in still_secret {
         let redacted = redact_text(text);
         assert!(!redacted.contains(secret), "leaked {secret} in {redacted}");
     }
-    assert_eq!(redact_text("`DB_PASSWORD=hunter2`"), "`[REDACTED]`");
+    assert_eq!(redact_text("`DB_PASSWORD=hunter2`"), "`DB_PASSWORD=[REDACTED]`");
+    assert_eq!(redact_text("ZOOM_TOKEN_SECRET=real-secret-99"), "ZOOM_TOKEN_SECRET=[REDACTED]");
 }
 
 // [ADR-0005.D1] Diagnostic log sanitization masks OS usernames and secrets while bounding length.
