@@ -58,7 +58,7 @@ pub struct NewPermissionHistory<'a> {
 /// @adr ADR-0079.D1
 pub fn extract_raw_command(raw_input: Option<&Value>) -> Option<String> {
     let obj = raw_input?.as_object()?;
-    for key in ["command", "cmd"] {
+    for key in ["command", "cmd", "CommandLine", "commandLine"] {
         if let Some(s) = obj.get(key).and_then(Value::as_str) {
             let trimmed = s.trim();
             if !trimmed.is_empty() {
@@ -74,8 +74,18 @@ pub fn extract_raw_command(raw_input: Option<&Value>) -> Option<String> {
 /// Returns `None` (fail closed) on any shell composition or parse error.
 /// @adr ADR-0079.D1
 pub fn parse_simple_command(cmd: &str) -> Option<Vec<String>> {
+    parse_command_tokens(cmd, false)
+}
+
+/// Parses a command into `argv` tokens. When `allow_shell_operators` is `false`,
+/// fails closed on newlines, pipes, chaining, redirections, and substitutions.
+/// When `true`, allows those shell constructs so prefix rules can still match.
+pub fn parse_command_tokens(cmd: &str, allow_shell_operators: bool) -> Option<Vec<String>> {
     let trimmed = cmd.trim();
-    if trimmed.is_empty() || trimmed.contains(['\n', '\r', '\0']) {
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    if !allow_shell_operators && trimmed.contains(['\n', '\r']) {
         return None;
     }
 
@@ -114,7 +124,23 @@ pub fn parse_simple_command(cmd: &str) -> Option<Vec<String>> {
                     quote = Quote::Double;
                     has_token = true;
                 }
-                '|' | '&' | ';' | '<' | '>' | '(' | ')' | '`' | '$' => return None,
+                '|' | '&' | ';' | '<' | '>' | '(' | ')' => {
+                    if !allow_shell_operators {
+                        return None;
+                    }
+                    if has_token {
+                        tokens.push(std::mem::take(&mut current));
+                        has_token = false;
+                    }
+                    tokens.push(ch.to_string());
+                }
+                '`' | '$' => {
+                    if !allow_shell_operators {
+                        return None;
+                    }
+                    current.push(ch);
+                    has_token = true;
+                }
                 c if c.is_whitespace() => {
                     if has_token {
                         tokens.push(std::mem::take(&mut current));
@@ -136,7 +162,12 @@ pub fn parse_simple_command(cmd: &str) -> Option<Vec<String>> {
             Quote::Double => match ch {
                 '\\' => escaped = true,
                 '"' => quote = Quote::None,
-                '`' | '$' => return None,
+                '`' | '$' => {
+                    if !allow_shell_operators {
+                        return None;
+                    }
+                    current.push(ch);
+                }
                 _ => current.push(ch),
             },
         }
@@ -622,7 +653,29 @@ mod tests {
             extract_raw_command(Some(&json!({"cmd": "git status"}))),
             Some("git status".into())
         );
+        assert_eq!(
+            extract_raw_command(Some(&json!({"CommandLine": "gh pr create --fill"}))),
+            Some("gh pr create --fill".into())
+        );
         assert_eq!(extract_raw_command(Some(&json!({"file_path": "a.rs"}))), None);
+    }
+
+    #[test]
+    fn permissive_parsing_allows_multiline_heredoc_and_pipes() {
+        let multiline = "gh pr create --title \"Fix\" --body \"line 1\nline 2\"";
+        assert_eq!(parse_command_tokens(multiline, false), None);
+        let tokens = parse_command_tokens(multiline, true).unwrap();
+        assert_eq!(derive_command_prefix(&tokens), vec!["gh", "pr", "create"]);
+
+        let heredoc = "gh pr create --title \"Fix\" --body \"$(cat <<'EOF'\nhello\nEOF\n)\"";
+        assert_eq!(parse_command_tokens(heredoc, false), None);
+        let tokens = parse_command_tokens(heredoc, true).unwrap();
+        assert_eq!(derive_command_prefix(&tokens), vec!["gh", "pr", "create"]);
+
+        let piped = "gh pr create --fill | tee /tmp/pr.log";
+        assert_eq!(parse_command_tokens(piped, false), None);
+        let tokens = parse_command_tokens(piped, true).unwrap();
+        assert_eq!(derive_command_prefix(&tokens), vec!["gh", "pr", "create"]);
     }
 
     #[test]

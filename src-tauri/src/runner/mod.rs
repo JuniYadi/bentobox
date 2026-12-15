@@ -1563,8 +1563,17 @@ impl Runner {
                         let (diffs, truncated) = if let Some(content) = request.tool_call.fields.content.as_deref() {
                             worker_control.events.lock().map_err(|_| "event lock poisoned")?.proposed_diffs(&tool_id, content)
                         } else { (Vec::new(), false) };
+                        let allow_shell_operators = worker_runner
+                            .store
+                            .get_setting("permissions.allow_shell_operators")
+                            .ok()
+                            .flatten()
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
                         let raw_command = permissions::extract_raw_command(request.tool_call.fields.raw_input.as_ref());
-                        let parsed_tokens = raw_command.as_deref().and_then(permissions::parse_simple_command);
+                        let parsed_tokens = raw_command
+                            .as_deref()
+                            .and_then(|cmd| permissions::parse_command_tokens(cmd, allow_shell_operators));
                         let (rule_tokens, is_mcp) = if let Some(tokens) = parsed_tokens {
                             (Some(tokens), false)
                         } else if let Some(mcp_tokens) = permissions::extract_mcp_tool_prefix(&operation, request.tool_call.fields.raw_input.as_ref()) {

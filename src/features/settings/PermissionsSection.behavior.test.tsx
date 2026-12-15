@@ -146,3 +146,55 @@ test("[ADR-0079.D4] PermissionsSection loads rules and history, adds/removes rul
   act(() => root.unmount());
   container.remove();
 });
+
+test("PermissionsSection toggles shell operator matching and shows warning when enabled", async () => {
+  let allowOperators = false;
+  const calls: Array<{ command: string; args: unknown }> = [];
+
+  ipc.handler = async (command, args) => {
+    calls.push({ command, args });
+    switch (command) {
+      case "permission_rules_list":
+        return [];
+      case "permission_history_list":
+        return [];
+      case "project_list":
+        return [];
+      case "settings_get":
+        return args?.key === "permissions.allow_shell_operators" ? allowOperators : null;
+      case "settings_set":
+        if (args?.key === "permissions.allow_shell_operators") {
+          allowOperators = Boolean(args?.value);
+        }
+        return null;
+      default:
+        return null;
+    }
+  };
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+
+  await act(async () => {
+    root.render(<Section />);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(container.querySelector('[aria-label="Shell operators warning"]')).toBeNull();
+
+  const toggle = container.querySelector('[aria-label="Allow shell operators in permission rules"]') as HTMLButtonElement;
+  await act(async () => {
+    toggle.click();
+  });
+
+  expect(calls.some((c) => c.command === "settings_set" && (c.args as Record<string, unknown>)?.key === "permissions.allow_shell_operators" && (c.args as Record<string, unknown>)?.value === true)).toBe(true);
+  const warning = container.querySelector('[aria-label="Shell operators warning"]');
+  expect(warning).not.toBeNull();
+  expect(warning?.textContent).toContain("Warning:");
+
+  act(() => root.unmount());
+  container.remove();
+});

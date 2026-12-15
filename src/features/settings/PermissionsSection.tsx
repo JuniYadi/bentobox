@@ -3,6 +3,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
+import { Switch } from "../../components/ui/switch";
 import { projectList, type Project } from "../project/api";
 import {
   permissionHistoryClear,
@@ -10,6 +11,8 @@ import {
   permissionRuleAdd,
   permissionRuleDelete,
   permissionRulesList,
+  settingsGet,
+  settingsSet,
   type PermissionHistoryEntry,
   type PermissionRule,
 } from "./api";
@@ -28,18 +31,21 @@ export function PermissionsSection() {
   const [decision, setDecision] = useState<"allow" | "deny">("allow");
   const [ruleType, setRuleType] = useState<"command" | "mcp">("command");
   const [command, setCommand] = useState("");
+  const [allowShellOperators, setAllowShellOperators] = useState(false);
 
   async function refresh() {
     setLoading(true);
     try {
-      const [nextRules, nextHistory, nextProjects] = await Promise.all([
+      const [nextRules, nextHistory, nextProjects, allowOperatorsSetting] = await Promise.all([
         permissionRulesList(),
         permissionHistoryList(100),
         projectList().catch(() => [] as Project[]),
+        settingsGet("permissions.allow_shell_operators").catch(() => null),
       ]);
       setRules(nextRules);
       setHistory(nextHistory);
       setProjects(nextProjects);
+      setAllowShellOperators(allowOperatorsSetting === true);
       setProjectId((prev) => prev || (nextProjects[0] ? String(nextProjects[0].id) : ""));
       setError(null);
     } catch (cause) {
@@ -101,6 +107,21 @@ export function PermissionsSection() {
     }
   }
 
+  async function handleToggleAllowShellOperators(checked: boolean) {
+    const previous = allowShellOperators;
+    setAllowShellOperators(checked);
+    setBusy(true);
+    try {
+      await settingsSet("permissions.allow_shell_operators", checked);
+      setError(null);
+    } catch (cause) {
+      setAllowShellOperators(previous);
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="space-y-6" aria-label="Permissions">
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -109,9 +130,41 @@ export function PermissionsSection() {
         <div>
           <h2 className="font-medium">Permission Rules</h2>
           <p className="text-sm text-muted-foreground">
-            Saved rules auto-approve or auto-deny simple shell commands (without pipes, chaining, redirections, or subshells) and MCP tools. Project rules override user rules.
+            Saved rules auto-approve or auto-deny shell commands and MCP tools. Project rules override user rules.
           </p>
         </div>
+
+        <Card className="shadow-none">
+          <CardContent className="space-y-3 pt-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <label htmlFor="allow-shell-operators" className="text-sm font-medium">
+                  Allow multiline, pipes, and shell operators in rule matching
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  When disabled, commands with newlines, pipes (<code>|</code>), chaining (<code>&amp;&amp;</code>, <code>;</code>), redirections, or subshells always prompt.
+                </p>
+              </div>
+              <Switch
+                id="allow-shell-operators"
+                aria-label="Allow shell operators in permission rules"
+                checked={allowShellOperators}
+                disabled={busy || loading}
+                onCheckedChange={(checked) => void handleToggleAllowShellOperators(checked)}
+              />
+            </div>
+
+            {allowShellOperators && (
+              <div
+                role="status"
+                aria-label="Shell operators warning"
+                className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+              >
+                <strong>Warning:</strong> Saved rules will auto-approve or auto-deny commands even when they contain pipes (<code>|</code>), command chaining (<code>&amp;&amp;</code>, <code>;</code>), redirections (<code>&gt;</code>, <code>&lt;</code>), subshells (<code>$(...)</code>), or multiline arguments. A rule like <code>gh pr create</code> can match chained or piped commands—enable only if you accept that risk.
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         <Card className="shadow-none">
           <CardContent className="space-y-4 pt-4">
