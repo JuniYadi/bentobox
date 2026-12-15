@@ -15,6 +15,7 @@ pub mod session;
 pub mod settings;
 pub mod runner;
 pub mod mcp;
+pub mod preview;
 pub mod skills;
 pub mod teams;
 pub mod terminal;
@@ -330,7 +331,14 @@ pub fn run() {
             workspace::git::git_continue_operation_command,
             workspace::git::git_log_graph_command,
             workspace::git::git_commit_detail_command,
-            workspace::git::git_commit_file_diff_command
+            workspace::git::git_commit_file_diff_command,
+            preview::preview_open,
+            preview::preview_set_bounds,
+            preview::preview_navigate,
+            preview::preview_reload,
+            preview::preview_go_back,
+            preview::preview_go_forward,
+            preview::preview_close
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -6,6 +6,9 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import hljs from "highlight.js";
 import { routeGitHubLink } from "../../features/github/links";
 import { routeFileLink } from "../../features/files/links";
+import { isPreviewableUrl } from "../../features/preview/api";
+import { routeWebPreviewLink } from "../../features/preview/links";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 
 const SHELL_LANGUAGES = new Set(["sh", "bash", "zsh", "shell", "fish", "console", "terminal"]);
 
@@ -58,7 +61,13 @@ function CodeBlock({ children, onRunCommand }: { children?: ReactNode; onRunComm
 function openLink(href?: string) {
   if (!href) return;
   if (!(href.startsWith("http://") || href.startsWith("https://") || href.startsWith("mailto:"))) { routeFileLink(href); return; }
-  void routeGitHubLink(href).then((handled) => (handled ? undefined : openUrl(href))).catch(() => {});
+  void routeGitHubLink(href)
+    .then((handled) => {
+      if (handled) return undefined;
+      if (isPreviewableUrl(href) && routeWebPreviewLink(href)) return undefined;
+      return openUrl(href);
+    })
+    .catch(() => {});
 }
 
 function stripFileLineSuffix(value: string): string {
@@ -81,7 +90,20 @@ export function Markdown({ source, onOpenLink, onRunCommand }: { source: string;
     th: ({ children }) => <th>{withFileReferences(children, onOpenLink)}</th>,
     strong: ({ children }) => <strong>{withFileReferences(children, onOpenLink)}</strong>,
     em: ({ children }) => <em>{withFileReferences(children, onOpenLink)}</em>,
-    a: ({ href, children }) => <a href={href} onClick={(event) => { event.preventDefault(); if (!href || !onOpenLink?.(href)) openLink(href); }} onAuxClick={(event) => { event.preventDefault(); if (!href || !onOpenLink?.(href)) openLink(href); }} className="text-primary underline">{children}</a>,
+    a: ({ href, children }) => {
+      const link = <a href={href} onClick={(event) => { event.preventDefault(); if (!href || !onOpenLink?.(href)) openLink(href); }} onAuxClick={(event) => { event.preventDefault(); if (!href || !onOpenLink?.(href)) openLink(href); }} className="text-primary underline">{children}</a>;
+      if (!href || !isPreviewableUrl(href)) return link;
+      return (
+        <ContextMenu>
+          <ContextMenuTrigger asChild>{link}</ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem onSelect={() => { if (!onOpenLink?.(href)) openLink(href); }}>Open in Browser</ContextMenuItem>
+            <ContextMenuItem onSelect={() => { void openUrl(href).catch(() => {}); }}>Open in External Browser</ContextMenuItem>
+            <ContextMenuItem onSelect={() => { void navigator.clipboard?.writeText(href).catch(() => {}); }}>Copy Link</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      );
+    },
     code: ({ children, className }) => {
       const text = String(children ?? "");
       const path = stripFileLineSuffix(text.replace(/^@/, ""));
