@@ -17,6 +17,7 @@ import { ProjectTree } from "./components/layout/ProjectTree";
 import { CollapsedSidebarRail, SidebarActions } from "./components/layout/Shell";
 import { RightPanel } from "./components/layout/RightPanel";
 import { gitFetch, gitPull, gitPush, gitStageAll } from "./features/git/api";
+import { handleGitHubPrMerged, syncOpenSessionPrs } from "./features/github/api";
 import { CenterTabStrip } from "./features/tabs/CenterTabStrip";
 import { FileEditorTab } from "./features/tabs/FileEditorTab";
 import { centerTabsReducer, fileTab, loadCenterTabs, saveCenterTabs, sessionTab, type CenterTab } from "./features/tabs/tabs";
@@ -1106,6 +1107,31 @@ export default function App() {
     try { await sessionArchive(id, archived); if (archived) closeCenterTab(sessionTab(id)); await reloadProjects(); setError(null); }
     catch (reason) { setError(`Could not archive session: ${String(reason)}`); }
   }
+  useEffect(() => {
+    let active = true;
+    let inFlight = false;
+    const sync = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      try {
+        const archivedIds = await syncOpenSessionPrs();
+        if (!active || !Array.isArray(archivedIds) || archivedIds.length === 0) return;
+        for (const id of archivedIds) closeCenterTab(sessionTab(id));
+        await reloadProjects();
+      } catch {
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onFocus = () => { void sync(); };
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(() => { if (!document.hidden) void sync(); }, 60_000);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer);
+    };
+  }, [reloadProjects]);
   async function confirmRemove() {
     if (!removeCandidate || removingRef.current) return;
     removingRef.current = true;
@@ -1475,7 +1501,7 @@ export default function App() {
           </RoutingContext.Provider>
           {view.kind !== "settings" && view.kind !== "worktree-diff" && !effectiveRightCollapsed && <><div role="separator" hidden={rightFullWidth} aria-label="Resize contextual panel" aria-orientation="vertical" aria-valuenow={Math.round(widths.right / windowWidth * 100)} aria-valuemin={Math.round(geometry.right.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.right.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.right); if (rightWidthProject !== null) saveProjectPanelWidth(rightWidthProject, null); setRightFraction(null); }} onKeyDown={(event) => resizeKey(event, "right", rightFraction)} onPointerDown={(event) => beginResize(event, "right")} />
           {view.kind === "agent" && <div data-region="right" className="h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)" style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}>{loading || events === null && !eventsError ? <div aria-busy="true" aria-label="Loading agent panel" className="space-y-4 p-4"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-3/5" /></div> : activeSession && activePlan && activeTask ? <AgentRightPanel session={activeSession} plan={activePlan} task={activeTask} events={events} eventsError={eventsError} eventsTruncated={eventsTruncated} /> : null}</div>}</>}
-          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className={rightFullWidth ? "h-full min-h-0 min-w-0 flex-1 overflow-hidden" : "h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)"} style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel visible={view.kind === "main" && !rightCollapsed} expanded={rightFullWidth} onToggleExpanded={() => setRightExpanded((value) => !value)} onOpenFile={(path) => { if (activeProject) openFileTab(activeProject.rootPath, path); }} onMoveCenterFileToRight={(tabId) => { const target = centerTabsRef.current.tabs.find((t) => t.id === tabId); return target ? closeCenterTab(target) : false; }} projectSessionIds={activeProject ? tree[activeProject.id]?.map((session) => session.id) : undefined} events={events} turnRunning={activeSessionId !== null && (submitting.has(activeSessionId) || primaryTasks(activePlan).some((task) => task.status === "running"))} projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} onPrMerged={() => { if (activeSessionId === null) return; void settingsGet("github.auto_archive_on_merge").then((enabled) => { if (enabled === true) void archiveSession(activeSessionId, true); }).catch(() => {}); }} /></div>
+          <div hidden={view.kind !== "main" || rightCollapsed} data-region={view.kind === "main" && !rightCollapsed ? "right" : undefined} className={rightFullWidth ? "h-full min-h-0 min-w-0 flex-1 overflow-hidden" : "h-full min-h-0 shrink-0 overflow-hidden w-(--right-width)"} style={{ "--right-width": regionWidthCss("right", rightFraction) } as React.CSSProperties}><RightPanel visible={view.kind === "main" && !rightCollapsed} expanded={rightFullWidth} onToggleExpanded={() => setRightExpanded((value) => !value)} onOpenFile={(path) => { if (activeProject) openFileTab(activeProject.rootPath, path); }} onMoveCenterFileToRight={(tabId) => { const target = centerTabsRef.current.tabs.find((t) => t.id === tabId); return target ? closeCenterTab(target) : false; }} projectSessionIds={activeProject ? tree[activeProject.id]?.map((session) => session.id) : undefined} events={events} turnRunning={activeSessionId !== null && (submitting.has(activeSessionId) || primaryTasks(activePlan).some((task) => task.status === "running"))} projectPath={activeProject?.rootPath} projectName={activeProject?.name} projectId={activeProject?.id} sessionId={activeSessionId} onReveal={() => { setRightCollapsed(false); localStorage.setItem(storage.rightCollapsed, "false"); setView({ kind: "main" }); }} promptDisabled={promptDisabled} onUseAsPrompt={(text) => { setConversation((current) => ({ ...current, prompt: current.prompt ? `${current.prompt}\n\n${text}` : text })); setView({ kind: "main" }); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')?.focus()); }} onStartSession={activeProject ? (title, p) => createSessionWithPrompt(activeProject, title, p) : undefined} onBranchCheckout={() => { window.dispatchEvent(new Event("bentobox-branch-changed")); }} onPrMerged={(pr) => { void (async () => { try { const archivedIds = await handleGitHubPrMerged(pr, activeProject?.rootPath); if (Array.isArray(archivedIds) && archivedIds.length > 0) { for (const id of archivedIds) closeCenterTab(sessionTab(id)); await reloadProjects(); return; } } catch {} if (activeSessionId === null) return; void settingsGet("github.auto_archive_on_merge").then((enabled) => { if (enabled === true) void archiveSession(activeSessionId, true); }).catch(() => {}); })(); }} /></div>
         </SidebarProvider>
         <StatusBar />
         {worktreeBaseDialog}

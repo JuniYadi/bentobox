@@ -4,7 +4,7 @@ decisions:
   D1:
     title: Auto-archive a session when its associated pull request is merged, configurable via settings
     state: accepted
-    paths: ["src/features/github/GitHubPanel.tsx", "src/components/layout/RightPanel.tsx", "src/App.tsx", "src/features/session/api.ts", "src-tauri/src/session/mod.rs", "src-tauri/src/db/mod.rs"]
+    paths: ["src/features/github/GitHubPanel.tsx", "src/features/github/api.ts", "src/components/layout/RightPanel.tsx", "src/App.tsx", "src/features/session/api.ts", "src-tauri/src/session/mod.rs", "src-tauri/src/db/mod.rs", "src-tauri/src/github/mod.rs", "src-tauri/src/github/pr_tracking.rs"]
     protected: false
     use_cases: []
   D2:

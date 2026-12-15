@@ -19,7 +19,7 @@ mod notify;
 // @adr ADR-0044.D1
 // @adr ADR-0013.D4
 // @adr ADR-0022.D3
-mod events;
+pub(crate) mod events;
 // @adr ADR-0028.D3
 mod orchestrator;
 // @adr ADR-0012.D9
