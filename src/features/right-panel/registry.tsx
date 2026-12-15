@@ -1,4 +1,4 @@
-import { CircleDot, File, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, SquareTerminal } from "lucide-react";
+import { CircleDot, File, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, SquareTerminal } from "lucide-react";
 import type { TabType } from "./TabStrip";
 import type { RightPanelTab } from "./tabs";
 
@@ -12,5 +12,9 @@ export function createTabRegistry(render: (tab: RightPanelTab) => React.ReactNod
     git: { type: "git", icon: <GitCommitHorizontal className="size-3" />, title: () => "Git", render, singleton: true },
     terminal: { type: "terminal", icon: <SquareTerminal className="size-3" />, title: (tab) => tab.type === "terminal" && tab.params.ssh ? "SSH" : "Terminal", render },
     file: { type: "file", icon: <File className="size-3" />, title: (tab) => tab.type === "file" ? tab.params.path.split("/").pop() ?? tab.params.path : "File", render },
+    preview: { type: "preview", icon: <Globe className="size-3" />, title: (tab) => {
+      if (tab.type !== "preview" || !tab.params.url) return "Browser";
+      try { return new URL(tab.params.url).host || tab.params.url; } catch { return tab.params.url; }
+    }, render },
   };
 }

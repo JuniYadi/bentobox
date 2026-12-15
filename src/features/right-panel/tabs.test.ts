@@ -59,3 +59,15 @@ describeTerminal("terminal tabs", () => {
     expectTerminal(state.tabs.map((tab) => tab.id)).toEqual(["term:a"]);
   });
 });
+
+test("[ADR-0090.D1] restores preview tabs from localStorage", () => {
+  localStorage.clear();
+  localStorage.setItem(
+    "bentobox:rightpanel:tabs:p1",
+    JSON.stringify({ tabs: [{ id: "preview:http://localhost:3000", type: "preview", params: { url: "http://localhost:3000" } }], activeId: "preview:http://localhost:3000" }),
+  );
+  localStorage.setItem("bentobox:rightpanel:migrated:p1", "1");
+  const state = loadRightPanelTabs("p1", []);
+  expect(state.tabs).toEqual([{ id: "preview:http://localhost:3000", type: "preview", params: { url: "http://localhost:3000" } }]);
+  expect(state.activeId).toBe("preview:http://localhost:3000");
+});

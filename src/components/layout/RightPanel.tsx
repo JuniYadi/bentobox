@@ -14,6 +14,9 @@ import { settingsGetAll } from "../../features/settings/api";
 import type { TabStatus } from "../../features/github/tabTone";
 import { TabStrip } from "../../features/right-panel/TabStrip";
 import { createTabRegistry } from "../../features/right-panel/registry";
+import { WebPreviewTab } from "../../features/preview/WebPreviewTab";
+import { isPreviewableUrl } from "../../features/preview/api";
+import { registerWebPreviewLinkHandler } from "../../features/preview/links";
 import { TerminalTab } from "../../features/terminal/TerminalTab";
 import { closeTerminalSession, getTerminalSession } from "../../features/terminal/sessions";
 import { runCommandInSession } from "../../features/terminal/run";
@@ -123,6 +126,12 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
       }
     });
   }, [projectPath, setStatus]);
+  React.useEffect(() => registerWebPreviewLinkHandler((url) => {
+    if (!isPreviewableUrl(url)) return false;
+    dispatch({ type: "open", tab: { id: `preview:${url}`, type: "preview", params: { url } } });
+    reveal.current?.();
+    return true;
+  }), []);
   const [gitInitialView, setGitInitialView] = React.useState<"changes" | "tree">("changes");
   React.useEffect(() => {
     const onOpenGit = (event: Event) => {
@@ -148,6 +157,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     if (tab.type === "git") return <GitPanel projectPath={projectPath} active={active} initialView={gitInitialView} onBranchChanged={onBranchCheckout} />;
     if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} selectedUrl={tab.params.url} onStatus={(status) => setStatus(tab.id, status)} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} onPrMerged={onPrMerged} />;
     if (tab.type === "terminal") return <TerminalTab id={tab.id} projectPath={projectPath} ssh={tab.params.ssh} active={active} />;
+    if (tab.type === "preview") return <WebPreviewTab id={tab.id} url={tab.params.url} active={active} onUrlChange={(url) => dispatch({ type: "set-preview-url", id: tab.id, url })} />;
     return <FilesPanel projectPath={projectPath} sessionId={sessionId} events={events} turnRunning={turnRunning} active={active} filePath={tab.type === "file" ? tab.params.path : undefined} onOpenFile={openFile} onCloseFile={tab.type === "file" ? () => dispatch({ type: "close", id: tab.id }) : undefined} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} />;
   });
   return <aside onKeyDown={(event) => {
@@ -171,6 +181,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
       else if (type === "terminal" || type === "ssh") dispatch({ type: "open", tab: { id: `term:${crypto.randomUUID()}`, type: "terminal", params: { ssh: type === "ssh" } } });
       else if (type === "github-list") dispatch({ type: "open", tab: { id: "list", type: "github-list", params: {} } });
       else if (type === "file") { const path = window.prompt("Project-relative file path"); if (path && !path.startsWith("/") && !path.split("/").includes("..")) openFile(path, true); }
+      else if (type === "preview") dispatch({ type: "open", tab: { id: `preview:${crypto.randomUUID()}`, type: "preview", params: { url: "" } } });
       else { const input = window.prompt(type === "pr" ? "Pull request number" : "Issue number"); const number = Number(input); if (input && Number.isInteger(number) && number > 0) dispatch({ type: "open", tab: { id: `${type}:${number}`, type, params: { number } } }); }
     }} />
     {state.tabs.map((tab) => mounted.current.has(tab.id) ? <div key={tab.id} role="tabpanel" hidden={state.activeId !== tab.id} className={state.activeId === tab.id ? "flex min-h-0 min-w-0 flex-1 flex-col" : undefined}>{registry[tab.type].render(tab)}</div> : null)}
