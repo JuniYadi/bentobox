@@ -9,6 +9,7 @@
 // @adr ADR-0043.D1
 // @adr ADR-0043.D2
 pub(crate) mod account;
+pub(crate) mod pr_tracking;
 use crate::db::Store;
 use tauri::State;
 use serde::{Deserialize, Serialize};
@@ -314,8 +315,82 @@ pub async fn gh_merge_pr(store: State<'_, Store>, project_path: String, number: 
         let env = store.gh_env_for_path(Some(&project_path));
         let target = url.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string).unwrap_or_else(|| number.to_string());
         let args = merge_args(&target, &method)?;
-        execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT, &env).map(|_| ())
+        execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT, &env)?;
+        let _ = store.handle_pr_merged(url.as_deref(), Some(number), None);
+        Ok(())
     }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn gh_handle_pr_merged(store: State<'_, Store>, url: Option<String>, number: Option<u64>, project_path: Option<String>) -> Result<Vec<i64>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = match (&url, &project_path) {
+            (None, Some(path)) if !path.trim().is_empty() => repo_name_sync(&store, path).ok(),
+            _ => None,
+        };
+        store.handle_pr_merged(url.as_deref(), number, repo.as_deref())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn gh_sync_open_session_prs(store: State<'_, Store>) -> Result<Vec<i64>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || sync_open_session_prs(&store)).await.map_err(|e| e.to_string())?
+}
+
+fn sync_open_session_prs(store: &Store) -> Result<Vec<i64>, String> {
+    static SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_guard) = SYNC_LOCK.try_lock() else {
+        return Ok(Vec::new());
+    };
+    let open_prs: Vec<(String, Option<String>)> = {
+        let conn = store.connection()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT sp.pr_url, MAX(p.root_path)
+                 FROM session_prs sp
+                 JOIN sessions s ON s.id = sp.session_id
+                 LEFT JOIN projects p ON p.id = s.project_id
+                 WHERE sp.state = 'OPEN' AND s.archived = 0
+                 GROUP BY sp.pr_url
+                 LIMIT 20",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+    };
+
+    let mut archived_sessions = Vec::new();
+    for (pr_url, root_path) in open_prs {
+        let env = store.gh_env_for_path(root_path.as_deref());
+        let args = vec!["pr".into(), "view".into(), pr_url.clone(), "--json".into(), "state".into()];
+        let Ok(output) = execute_gh(root_path.as_deref(), &args, &env) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&output) else {
+            continue;
+        };
+        let Some(state) = value.get("state").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if state.eq_ignore_ascii_case("MERGED") {
+            if let Ok(ids) = store.handle_pr_merged(Some(&pr_url), None, None) {
+                for id in ids {
+                    if !archived_sessions.contains(&id) {
+                        archived_sessions.push(id);
+                    }
+                }
+            }
+        } else if state.eq_ignore_ascii_case("CLOSED") {
+            if let Ok(conn) = store.connection() {
+                let _ = conn.execute("UPDATE session_prs SET state = 'CLOSED' WHERE pr_url = ?1", [&pr_url]);
+            }
+        }
+    }
+    Ok(archived_sessions)
 }
 
 #[tauri::command]
@@ -332,14 +407,16 @@ pub async fn gh_repo_merge_methods(store: State<'_, Store>, project_path: String
     }).await.map_err(|e| e.to_string())?
 }
 
+fn repo_name_sync(store: &Store, project_path: &str) -> Result<String, String> {
+    let env = store.gh_env_for_path(Some(project_path));
+    let args: Vec<String> = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"].iter().map(|s| s.to_string()).collect();
+    Ok(String::from_utf8_lossy(&execute_gh(Some(project_path), &args, &env)?).trim().to_string())
+}
+
 #[tauri::command]
 pub async fn gh_repo_name(store: State<'_, Store>, project_path: String) -> Result<String, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let env = store.gh_env_for_path(Some(&project_path));
-        let args: Vec<String> = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"].iter().map(|s| s.to_string()).collect();
-        Ok(String::from_utf8_lossy(&execute_gh(Some(&project_path), &args, &env)?).trim().to_string())
-    }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || repo_name_sync(&store, &project_path)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

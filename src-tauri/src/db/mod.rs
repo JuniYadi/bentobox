@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 23;
+const LATEST_SCHEMA_VERSION: i64 = 24;
 
 mod ledger;
 pub use ledger::{Bucket, GroupBy, LedgerEntry, LedgerRow};
@@ -402,6 +402,23 @@ impl Store {
                     PRIMARY KEY(server_id, scope_type, scope_id)
                 );
                 PRAGMA user_version = 23;"
+            ).map_err(|e| e.to_string())?;
+        }
+        if version < 24 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS session_prs (
+                    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    pr_url TEXT NOT NULL,
+                    pr_number INTEGER NOT NULL,
+                    repo TEXT NOT NULL,
+                    head_branch TEXT,
+                    state TEXT NOT NULL DEFAULT 'OPEN',
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    PRIMARY KEY (session_id, pr_url)
+                );
+                CREATE INDEX IF NOT EXISTS idx_session_prs_url ON session_prs(pr_url);
+                CREATE INDEX IF NOT EXISTS idx_session_prs_state ON session_prs(state);
+                PRAGMA user_version = 24;"
             ).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;

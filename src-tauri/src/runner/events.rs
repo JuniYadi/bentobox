@@ -53,6 +53,7 @@ pub(crate) struct EventWriter {
     /// Diffs proposed by tool calls that have not completed yet, bounded; emitted as file_changed on completion.
     pending_diffs: Vec<PendingDiffs>,
     output_count: std::cell::Cell<u64>,
+    saw_pr_create: std::cell::Cell<bool>,
 }
 
 const TARGET_LIMIT: usize = 2048;
@@ -103,7 +104,7 @@ fn tool_target(fields: &Value) -> Option<String> {
 impl EventWriter {
     /// @adr ADR-0017.D3
     pub(crate) fn new(store: Store, session_id: i64, task_id: String, emit: Emit) -> Self {
-        Self { store, session_id, task_id, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), diff_hashes: std::collections::HashSet::new(), pending_diffs: Vec::new(), output_count: std::cell::Cell::new(0) }
+        Self { store, session_id, task_id, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), diff_hashes: std::collections::HashSet::new(), pending_diffs: Vec::new(), output_count: std::cell::Cell::new(0), saw_pr_create: std::cell::Cell::new(false) }
     }
 
     fn remember_tool(&mut self, id: String, fields: &Value) {
@@ -121,11 +122,51 @@ impl EventWriter {
 
     pub(crate) fn output_count(&self) -> u64 { self.output_count.get() }
 
+    fn track_pr_from_event(&self, kind: &str, fields: &serde_json::Map<String, Value>) {
+        use crate::github::pr_tracking::{extract_github_pr_urls, is_pr_create_tool_call, is_pr_merge_tool_call};
+        match kind {
+            "tool_call" => {
+                if fields.get("status").and_then(Value::as_str) != Some("completed") {
+                    return;
+                }
+                let tool = fields.get("tool").and_then(Value::as_str);
+                let target = fields.get("target").and_then(Value::as_str);
+                let output = fields.get("output").and_then(Value::as_str);
+                let branch = fields.get("branch").and_then(Value::as_str).or(self.branch.as_deref());
+                if is_pr_create_tool_call(tool, target) {
+                    self.saw_pr_create.set(true);
+                    if let Some(out) = output {
+                        for pr in extract_github_pr_urls(out) {
+                            let _ = self.store.record_session_pr(self.session_id, &pr, branch);
+                        }
+                    }
+                } else if is_pr_merge_tool_call(tool, target) {
+                    let mut urls = output.map(extract_github_pr_urls).unwrap_or_default();
+                    if let Some(t) = target {
+                        for pr in extract_github_pr_urls(t) {
+                            if !urls.iter().any(|u| u.url == pr.url) { urls.push(pr); }
+                        }
+                    }
+                    let _ = self.store.mark_session_pr_merged_for_session(self.session_id, &urls);
+                }
+            }
+            "agent_message" if self.saw_pr_create.get() => {
+                if let Some(text) = fields.get("text").and_then(Value::as_str) {
+                    for pr in extract_github_pr_urls(text) {
+                        let _ = self.store.record_session_pr(self.session_id, &pr, self.branch.as_deref());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// @adr ADR-0017.D3
     pub(crate) fn append(&self, kind: &str, mut payload: Value) -> Result<i64, String> {
         let fields = payload.as_object_mut().ok_or("runner event payload must be an object")?;
         fields.insert("plan_task_id".into(), json!(self.task_id));
         if let Some(branch) = &self.branch { fields.insert("branch".into(), json!(branch)); }
+        self.track_pr_from_event(kind, fields);
         let id = self.store.append_event(self.session_id, None, kind, payload)?;
         if matches!(kind, "agent_message" | "agent_thought" | "tool_call" | "file_changed" | "permission_request") {
             self.output_count.set(self.output_count.get().saturating_add(1));

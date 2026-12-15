@@ -179,6 +179,20 @@ export function mergeGitHubPullRequest(projectPath: string, number: number, meth
   return invoke<void>("gh_merge_pr", { projectPath, number, method, ...(url ? { url } : {}) });
 }
 
+/** @adr ADR-0081.D1 */
+export function handleGitHubPrMerged(pr: { number?: number; url?: string }, projectPath?: string): Promise<number[]> {
+  return invoke<number[]>("gh_handle_pr_merged", {
+    ...(pr.url ? { url: pr.url } : {}),
+    ...(pr.number !== undefined ? { number: pr.number } : {}),
+    ...(projectPath ? { projectPath } : {}),
+  });
+}
+
+/** @adr ADR-0081.D1 */
+export function syncOpenSessionPrs(): Promise<number[]> {
+  return invoke<number[]>("gh_sync_open_session_prs");
+}
+
 /** @adr ADR-0043.D2 */
 export interface GhMergeMethods {
   mergeCommitAllowed: boolean;

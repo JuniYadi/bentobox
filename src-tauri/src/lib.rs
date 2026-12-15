@@ -262,6 +262,8 @@ pub fn run() {
             github::gh_workspace_status,
             github::gh_repo_name,
             github::gh_merge_pr,
+            github::gh_handle_pr_merged,
+            github::gh_sync_open_session_prs,
             github::gh_repo_merge_methods,
             github::gh_pr_diff,
             runner::workspace_prune_worktrees,

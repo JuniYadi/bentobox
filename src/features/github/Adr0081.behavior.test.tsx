@@ -11,6 +11,7 @@ const { GitHubItemTab } = await import("./GitHubPanel");
 const { RightPanel } = await import("../../components/layout/RightPanel");
 const { routeGitHubLink } = await import("./links");
 const { githubCache } = await import("./cache");
+const { handleGitHubPrMerged, syncOpenSessionPrs } = await import("./api");
 
 let handler: ((command: string, args?: Record<string, unknown>) => unknown) | null = null;
 mock.module("@tauri-apps/api/core", () => ({
@@ -196,5 +197,22 @@ describe("ADR-0081 behavior", () => {
 
     expect(detailCalls.some((c) => c?.url === "https://github.com/owner/subrepo/pull/12")).toBe(true);
     expect(container.textContent).toContain("Subrepo PR #12");
+  });
+
+  test("[ADR-0081.D1] handleGitHubPrMerged and syncOpenSessionPrs invoke backend tracking commands", async () => {
+    const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+    handler = (command, args) => {
+      calls.push({ command, args });
+      if (command === "gh_handle_pr_merged") return [10];
+      if (command === "gh_sync_open_session_prs") return [10, 12];
+      return undefined;
+    };
+
+    expect(await handleGitHubPrMerged({ number: 42, url: "https://github.com/org/repo/pull/42" }, "/repo")).toEqual([10]);
+    expect(await syncOpenSessionPrs()).toEqual([10, 12]);
+    expect(calls).toEqual([
+      { command: "gh_handle_pr_merged", args: { url: "https://github.com/org/repo/pull/42", number: 42, projectPath: "/repo" } },
+      { command: "gh_sync_open_session_prs", args: undefined },
+    ]);
   });
 });
