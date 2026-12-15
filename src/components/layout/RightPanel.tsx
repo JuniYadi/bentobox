@@ -5,7 +5,7 @@ import { searchFiles } from "../../features/files/api";
 import { GitPanel } from "../../features/git/GitPanel";
 import { registerFileLinkHandler } from "../../features/files/links";
 import { GitHubItemTab, GitHubListTab } from "../../features/github/GitHubPanel";
-import { checkGitHubStatus, getGitHubDetail, openGitHubUrl } from "../../features/github/api";
+import { checkGitHubStatus, openGitHubUrl } from "../../features/github/api";
 import { githubCache } from "../../features/github/cache";
 import { registerGitHubLinkHandler } from "../../features/github/links";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
@@ -114,24 +114,20 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     openFile(normalized); return true;
   }), [projectPath, openFile]);
   const [browserFallback, setBrowserFallback] = React.useState<{ url: string; label: string; error: string } | null>(null);
+  const pendingLinkFallbacks = React.useRef(new Map<string, { url: string; label: string }>());
   React.useEffect(() => {
     if (!projectPath) return;
     return registerGitHubLinkHandler(async (link) => {
       const url = `https://github.com/${link.owner}/${link.repo}/${link.kind === "pr" ? "pull" : "issues"}/${link.number}`;
-      try {
-        const detail = await getGitHubDetail(projectPath, link.kind, link.number, url);
-        githubCache.set([projectPath, link.kind, url], detail);
-        const tabId = githubRightPanelTabId(link.kind, link.number, url);
-        setStatus(tabId, { state: detail.state, isDraft: detail.isDraft, mergeable: detail.mergeable });
-        dispatch({ type: "open", tab: { id: tabId, type: link.kind, params: { number: link.number, url } } });
-        reveal.current?.();
-        return true;
-      } catch (err) {
-        setBrowserFallback({ url, label: `${link.owner}/${link.repo}#${link.number}`, error: err instanceof Error ? err.message : String(err) });
-        return true;
+      const tabId = githubRightPanelTabId(link.kind, link.number, url);
+      if (!githubCache.get([projectPath, link.kind, url])) {
+        pendingLinkFallbacks.current.set(tabId, { url, label: `${link.owner}/${link.repo}#${link.number}` });
       }
+      dispatch({ type: "open", tab: { id: tabId, type: link.kind, params: { number: link.number, url } } });
+      reveal.current?.();
+      return true;
     });
-  }, [projectPath, setStatus]);
+  }, [projectPath]);
   React.useEffect(() => registerWebPreviewLinkHandler((url) => {
     if (!isPreviewableUrl(url)) return false;
     dispatch({ type: "open", tab: { id: `preview:${url}`, type: "preview", params: { url } } });
@@ -176,7 +172,7 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     const active = visible && state.activeId === tab.id;
     if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
     if (tab.type === "git") return <GitPanel projectPath={projectPath} active={active} initialView={gitInitialView} onBranchChanged={onBranchCheckout} />;
-    if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} selectedUrl={tab.params.url} onStatus={(status) => setStatus(tab.id, status)} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} onPrMerged={onPrMerged} />;
+    if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} selectedUrl={tab.params.url} onStatus={(status) => { pendingLinkFallbacks.current.delete(tab.id); setStatus(tab.id, status); }} onLoadError={(error) => { const fallback = pendingLinkFallbacks.current.get(tab.id); if (!fallback) return; pendingLinkFallbacks.current.delete(tab.id); dispatch({ type: "close", id: tab.id }); setBrowserFallback({ ...fallback, error }); }} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} onPrMerged={onPrMerged} />;
     if (tab.type === "terminal") return <TerminalTab id={tab.id} projectPath={projectPath} ssh={tab.params.ssh} active={active} />;
     if (tab.type === "preview") return <WebPreviewTab id={tab.id} url={tab.params.url} active={active} onUrlChange={(url) => dispatch({ type: "set-preview-url", id: tab.id, url })} />;
     return <FilesPanel projectPath={projectPath} sessionId={sessionId} events={events} turnRunning={turnRunning} active={active} filePath={tab.type === "file" ? tab.params.path : undefined} onOpenFile={openFile} onCloseFile={tab.type === "file" ? () => dispatch({ type: "close", id: tab.id }) : undefined} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} />;

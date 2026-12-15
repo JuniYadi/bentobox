@@ -199,6 +199,42 @@ describe("ADR-0081 behavior", () => {
     expect(container.textContent).toContain("Subrepo PR #12");
   });
 
+  test("[ADR-0081.D2] routeGitHubLink reveals panel and renders real-component skeleton immediately while detail loads", async () => {
+    let resolveDetail!: (value: unknown) => void;
+    let revealed = 0;
+    handler = (command) => {
+      if (command === "gh_get_detail") return new Promise((resolve) => { resolveDetail = resolve; });
+      if (command === "gh_workspace_status") return ["main", false];
+      if (command === "list_worktrees") return [];
+      if (command === "gh_repo_merge_methods") return { mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true };
+      return undefined;
+    };
+
+    await act(async () => {
+      root.render(<RightPanel projectPath="/workspace-root" sessionId={1} onReveal={() => { revealed++; }} />);
+      await flush();
+    });
+
+    await act(async () => {
+      await routeGitHubLink("https://github.com/sub/repo/pull/12");
+      await flush();
+    });
+
+    expect(revealed).toBe(1);
+    expect(container.querySelector('[aria-busy="true"][aria-label="Loading pull request details"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    expect(container.textContent).toContain("#12");
+    expect(container.textContent).toContain("Description");
+
+    await act(async () => {
+      resolveDetail({ number: 12, title: "Loaded PR #12", state: "OPEN", url: "https://github.com/sub/repo/pull/12", labels: [], comments: [] });
+      await flush();
+    });
+
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(container.textContent).toContain("Loaded PR #12");
+  });
+
   test("[ADR-0081.D1] handleGitHubPrMerged and syncOpenSessionPrs invoke backend tracking commands", async () => {
     const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
     handler = (command, args) => {
