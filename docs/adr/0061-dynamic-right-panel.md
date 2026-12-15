@@ -73,3 +73,7 @@ Tests must prove:
 - D4: with the rail visible and the right panel closed, the composer's left and right edges equal the message column's; the same with the right panel open; and at a narrow width the composer is fully inside the viewport and the rail overlays instead of shifting it (DOM geometry test, like `layout-geometry.test.tsx`).
 
 Build order: D4 first (it is a small bug fix and can ship alone), then the registry with ADR-0060's tabs, then D2, then D3.
+
+## Amendments
+
+- 2026-12-12, D3 shortcuts: ⌘1 to ⌘9 stay with the main chat (center) tabs, so right-panel tabs use ⌘⇧1 to ⌘⇧8 (Ctrl+Shift on Windows and Linux), with ⌘⇧9 for the last tab. Decided by the project owner.

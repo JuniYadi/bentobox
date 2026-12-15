@@ -621,7 +621,7 @@ describe("GitHub panel behavior", () => {
     expect(container.querySelectorAll('[role="tab"]').length).toBe(3);
     expect(tab("#42").getAttribute("aria-selected")).toBe("true");
   });
-  test("[ADR-0027.D4] tab tint follows GitHub state: open, draft, merged, closed, conflict", async () => {
+  test("[ADR-0027.D4] [ADR-0072.D4] tab tint follows GitHub state: open, draft, merged, closed, conflict", async () => {
     list = async () => [
       { ...issue, number: 1, title: "Open PR" },
       { ...issue, number: 2, title: "Draft PR", isDraft: true },
