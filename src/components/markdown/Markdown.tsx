@@ -1,6 +1,6 @@
 import { isValidElement, useState, type ReactNode } from "react";
 import { Check, Loader2, Play } from "lucide-react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import hljs from "highlight.js";
@@ -80,9 +80,14 @@ function withFileReferences(children: ReactNode, onOpenLink: ((href: string) => 
   return children;
 }
 
+function urlTransform(url: string): string {
+  if (/^file:/i.test(url)) return url;
+  return defaultUrlTransform(url);
+}
+
 /** @adr ADR-0034.D2 */
 export function Markdown({ source, onOpenLink, onRunCommand }: { source: string; onOpenLink?: (href: string) => boolean; onRunCommand?: (command: string) => Promise<void> | void }) {
-  return <article className="markdown break-words"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]} components={{
+  return <article className="markdown break-words"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]} urlTransform={urlTransform} components={{
     p: ({ children }) => <p>{withFileReferences(children, onOpenLink)}</p>,
     li: ({ children }) => <li>{withFileReferences(children, onOpenLink)}</li>,
     blockquote: ({ children }) => <blockquote>{withFileReferences(children, onOpenLink)}</blockquote>,
@@ -107,7 +112,7 @@ export function Markdown({ source, onOpenLink, onRunCommand }: { source: string;
     code: ({ children, className }) => {
       const text = String(children ?? "");
       const path = stripFileLineSuffix(text.replace(/^@/, ""));
-      return !className && /^[\w./-]+\.[\w-]+$/.test(path) ? <code><button type="button" className="cursor-pointer underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground" onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{children}</button></code> : <code className={className}>{children}</code>;
+      return !className && /^(?:file:\/\/(?:localhost)?\/[\w./%-]+|[\w./-]+)\.[\w-]+$/.test(path) ? <code><button type="button" className="cursor-pointer underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground" onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{children}</button></code> : <code className={className}>{children}</code>;
     },
     pre: ({ children }) => <CodeBlock onRunCommand={onRunCommand}>{children}</CodeBlock>,
     img: () => null,
@@ -116,17 +121,18 @@ export function Markdown({ source, onOpenLink, onRunCommand }: { source: string;
 
 /** @adr ADR-0068.D6 */
 function fileReferences(text: string, onOpenLink: ((href: string) => boolean) | undefined, key: number): ReactNode {
-  const pattern = /\b(?:[\w.-]+\/)*[\w-]+\.[\w-]+(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?\b/g;
+  const pattern = /(^|[\s(\['"<>])((?:file:\/\/(?:localhost)?\/|\/)?(?:[\w.-]+\/)*[\w-]+\.[\w-]+(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?)\b/g;
   const parts: ReactNode[] = [];
   let position = 0;
   for (const match of text.matchAll(pattern)) {
-    const index = match.index;
-    const raw = match[0];
+    const prefix = match[1];
+    const raw = match[2];
+    const start = match.index + prefix.length;
     const path = stripFileLineSuffix(raw);
     if (!path.includes("/") && !/\.(?:md|markdown|mdx|txt|ts|tsx|js|jsx|json|rs|toml|yaml|yml|css|html|py|sh|go|c|h|cpp)$/i.test(path)) continue;
-    parts.push(text.slice(position, index));
-    parts.push(<button type="button" className="cursor-pointer underline" key={`${key}:${index}`} onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{raw}</button>);
-    position = index + raw.length;
+    parts.push(text.slice(position, start));
+    parts.push(<button type="button" className="cursor-pointer underline" key={`${key}:${start}`} onClick={() => { if (!onOpenLink?.(path)) routeFileLink(path); }}>{raw}</button>);
+    position = start + raw.length;
   }
   parts.push(text.slice(position));
   return parts;

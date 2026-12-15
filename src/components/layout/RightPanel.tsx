@@ -32,6 +32,7 @@ export interface RightPanelProps {
   collapsed?: boolean;
   visible?: boolean;
   projectPath?: string;
+  workspacePath?: string;
   projectName?: string;
   projectId?: number;
   projectSessionIds?: number[];
@@ -40,7 +41,7 @@ export interface RightPanelProps {
   turnRunning?: boolean;
   onReveal?: () => void;
   /** Opens a project file. When set, files open as center-pane tabs instead of right-panel tabs. @adr ADR-0076.D2 */
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: (path: string, root?: string) => void;
   onUseAsPrompt?: (prompt: string) => void;
   promptDisabled?: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
@@ -58,7 +59,7 @@ export function RightPanel(props: RightPanelProps) {
   if (props.projectId !== undefined && props.projectSessionIds === undefined) return <aside aria-label="Loading project tabs" />;
   return <ProjectRightPanel key={String(props.projectId ?? props.projectPath ?? "no-project")} {...props} />;
 }
-function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout, onMoveCenterFileToRight, onPrMerged, expanded = false, onToggleExpanded }: RightPanelProps) {
+function ProjectRightPanel({ projectPath, workspacePath, projectId, projectSessionIds, sessionId = null, events, turnRunning, visible = true, onReveal, onOpenFile, onUseAsPrompt, promptDisabled = false, onStartSession, onBranchCheckout, onMoveCenterFileToRight, onPrMerged, expanded = false, onToggleExpanded }: RightPanelProps) {
   const key = String(projectId ?? projectPath ?? "no-project");
   const [state, dispatch] = React.useReducer(rightPanelReducer, undefined, () => loadRightPanelTabs(key, projectSessionIds ?? (sessionId === null ? [] : [sessionId])));
   const [statuses, setStatuses] = React.useState<Record<string, TabStatus>>({});
@@ -85,34 +86,47 @@ function ProjectRightPanel({ projectPath, projectId, projectSessionIds, sessionI
     return runCommandInSession(session, command, { cwd: targetCwd });
   }), [projectPath]);
   const centerOpen = React.useRef(onOpenFile); centerOpen.current = onOpenFile;
-  const openFile = React.useCallback((path: string, pin = false) => {
-    if (centerOpen.current) { centerOpen.current(path); return; }
+  const openFile = React.useCallback((path: string, pin = false, root?: string) => {
+    if (centerOpen.current) { centerOpen.current(path, root); return; }
     dispatch({ type: "open", tab: { id: `file:${path}`, type: "file", params: { path }, preview: !pin } });
     reveal.current?.();
   }, []);
   React.useEffect(() => registerFileLinkHandler((input) => {
-    if (!projectPath) return false;
+    if (!projectPath && !workspacePath) return false;
     let path: string;
     try { path = decodeURIComponent(input.split(/[?#]/)[0]); } catch { return false; }
-    if (path.startsWith("file://")) path = path.slice("file://".length);
+    if (/^file:\/\/localhost\//i.test(path)) path = path.slice("file://localhost".length);
+    else if (/^file:\/\//i.test(path)) path = path.slice("file://".length);
     path = path.replace(/:\d+(?::\d+)?$/, "");
-    const root = projectPath.replace(/\/$/, "");
-    if (path.startsWith(`${root}/`)) path = path.slice(root.length + 1);
+    const roots = [workspacePath, projectPath]
+      .filter((value): value is string => Boolean(value))
+      .map((value) => value.replace(/\/$/, ""))
+      .filter((value, index, list) => list.indexOf(value) === index)
+      .sort((a, b) => b.length - a.length);
+    let matchedRoot: string | undefined;
+    for (const root of roots) {
+      if (path.startsWith(`${root}/`)) {
+        path = path.slice(root.length + 1);
+        matchedRoot = root;
+        break;
+      }
+    }
     const normalized = path.replace(/^\.\//, "");
     if (!normalized || normalized.startsWith("/") || normalized.split("/").includes("..")) return false;
+    const searchRoot = matchedRoot ?? projectPath ?? workspacePath!;
     if (!normalized.includes("/")) {
-      void searchFiles(projectPath, normalized, 20)
+      void searchFiles(searchRoot, normalized, 20)
         .then((matches) => {
           const list = Array.isArray(matches) ? matches : [];
-          if (list.includes(normalized)) { openFile(normalized); return; }
+          if (list.includes(normalized)) { openFile(normalized, false, matchedRoot); return; }
           const exactName = list.filter((candidate) => candidate.split("/").pop() === normalized);
-          openFile(exactName.length === 1 ? exactName[0] : normalized);
+          openFile(exactName.length === 1 ? exactName[0] : normalized, false, matchedRoot);
         })
-        .catch(() => { openFile(normalized); });
+        .catch(() => { openFile(normalized, false, matchedRoot); });
       return true;
     }
-    openFile(normalized); return true;
-  }), [projectPath, openFile]);
+    openFile(normalized, false, matchedRoot); return true;
+  }), [projectPath, workspacePath, openFile]);
   const [browserFallback, setBrowserFallback] = React.useState<{ url: string; label: string; error: string } | null>(null);
   const pendingLinkFallbacks = React.useRef(new Map<string, { url: string; label: string }>());
   React.useEffect(() => {
