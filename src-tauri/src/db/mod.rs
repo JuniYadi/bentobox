@@ -542,23 +542,83 @@ impl Store {
 
 
 /// `key=value` / `key: value` credentials. The key must start at a word boundary that is not
-/// inside a path (`portal/password.rs`), and the bare value stops at a backtick so Markdown
-/// code spans in agent prose survive.
-const KEY_VALUE_PATTERN: &str = r#"(?i)(?P<lead>^|[^a-z0-9_./-])(?P<key>[a-z0-9_.-]*(?:api[_-]?key|auth[_-]?key|auth[_-]?code|access[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|credential|authorization|cookie|set-cookie|bearer|signature)[a-z0-9_.-]*)(?P<sep>"?\s*[:=]\s*)(?P<value>"[^"]*"|'[^']*'|[^\s,;&`]+)"#;
+/// Matches `key=value` / `key: value` pairs for sensitive keys on a single line.
+/// Leading non-identifier boundaries keep paths (`portal/password.rs`) intact,
+/// `[^\S\r\n]*` prevents an empty `KEY=` from swallowing the next line, and bare values
+/// stop at a backtick so Markdown code spans in agent prose survive.
+const KEY_VALUE_PATTERN: &str = r#"(?i)(?P<lead>^|[^a-z0-9_./-])(?P<key>[a-z0-9_.-]*(?:api[_-]?key|auth[_-]?key|auth[_-]?code|access[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|credential|authorization|cookie|set-cookie|bearer|signature)[a-z0-9_.-]*)(?P<sep>"?[^\S\r\n]*[:=][^\S\r\n]*)(?P<value>"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&`]+)"#;
 
-/// Keeps matches that only mention a credential word: placeholders (`password = NULL`),
+fn is_placeholder_value(raw: &str) -> bool {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(raw)
+        .trim();
+    if inner.is_empty() {
+        return true;
+    }
+    if (inner.starts_with('<') && inner.ends_with('>'))
+        || (inner.starts_with("${") && inner.ends_with('}'))
+        || (inner.starts_with("{{") && inner.ends_with("}}"))
+    {
+        return true;
+    }
+    let lower = inner.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "null"
+            | "none"
+            | "nil"
+            | "undefined"
+            | "true"
+            | "false"
+            | "changeme"
+            | "change_me"
+            | "change-me"
+            | "replaceme"
+            | "replace_me"
+            | "replace-me"
+            | "placeholder"
+            | "example"
+            | "sample"
+            | "dummy"
+            | "fake"
+            | "test"
+            | "todo"
+            | "tbd"
+    ) || lower.starts_with("your_")
+        || lower.starts_with("your-")
+    {
+        return true;
+    }
+    let mut chars = inner.chars();
+    if let Some(first) = chars.next() {
+        if matches!(first, '.' | '*' | 'x' | 'X' | '-' | '_')
+            && inner.len() >= 3
+            && chars.all(|c| c == first)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Keeps matches that only mention a credential word or non-secret example values:
+/// placeholders (`password = NULL`, `SECRET=""`, `SECRET=changeme`, `SECRET=<value>`),
 /// usage counters (`token_count: 12`) and `file.ext:line` references (`password.rs:52`).
+/// When redacting, preserves `{lead}{key}{sep}` and replaces only the value.
+/// @adr ADR-0092.D1
+/// @adr ADR-0092.D2
 fn redact_key_value(caps: &regex::Captures) -> String {
     static FILE_KEY: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\.[a-z][a-z0-9]{0,5}$").expect("valid file key pattern"));
     let lead = &caps["lead"];
-    let key = caps["key"].to_ascii_lowercase();
+    let raw_key = &caps["key"];
+    let key = raw_key.to_ascii_lowercase();
     let sep = &caps["sep"];
     let value = &caps["value"];
-    let placeholder = matches!(
-        value.to_ascii_lowercase().as_str(),
-        "null" | "none" | "nil" | "undefined" | "true" | "false"
-    );
+    let placeholder = is_placeholder_value(value);
     let counter = key.ends_with("count") || key.ends_with("tokens");
     let file_line = FILE_KEY.is_match(&key)
         && sep.trim() == ":"
@@ -567,7 +627,7 @@ fn redact_key_value(caps: &regex::Captures) -> String {
     if placeholder || counter || file_line {
         caps[0].to_owned()
     } else {
-        format!("{lead}[REDACTED]")
+        format!("{lead}{raw_key}{sep}[REDACTED]")
     }
 }
 
@@ -575,7 +635,8 @@ pub(crate) fn redact_text(text: &str) -> String {
     static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         [
         r"(?is)-----BEGIN [^\-\r\n]*PRIVATE KEY-----.*?-----END [^\-\r\n]*PRIVATE KEY-----",
-        r"(?i)\b(?:bearer|basic)\s+[^\s,;]+",
+        r"(?i)\bbearer[^\S\r\n]+[^\s,;]+",
+        r"(?i)\bbasic[^\S\r\n]+[A-Za-z0-9+/=_-]{12,}",
         r"(?i)\b(?:authorization|cookie|set-cookie)\s*:\s*[^\r\n]+",
 r"(?i)(https?://)[^/@:\s]+:[^/@\s]+@([^/\s?#]+)",
         r"(?i)([?&])(?:key|sig|signature|token|access_token|refresh_token|api[_-]?key|password|secret|credential)=([^&#\s]+)",
