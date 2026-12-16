@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
 import { Switch } from "../../components/ui/switch";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../components/ui/tooltip";
 import { projectList, type Project } from "../project/api";
 import {
   permissionHistoryClear,
@@ -11,13 +12,14 @@ import {
   permissionRuleAdd,
   permissionRuleDelete,
   permissionRulesList,
+  permissionRuleUpdateShellOperators,
   settingsGet,
   settingsSet,
   type PermissionHistoryEntry,
   type PermissionRule,
 } from "./api";
 
-/** @adr ADR-0079.D4 */
+/** @adr ADR-0079.D4 @adr ADR-0093.D3 */
 export function PermissionsSection() {
   const [rules, setRules] = useState<PermissionRule[]>([]);
   const [history, setHistory] = useState<PermissionHistoryEntry[]>([]);
@@ -122,6 +124,22 @@ export function PermissionsSection() {
     }
   }
 
+  async function handleToggleRuleShellOperators(rule: PermissionRule, checked: boolean) {
+    const previous = Boolean(rule.allow_shell_operators);
+    setRules((prev) => prev.map((item) => (item.id === rule.id ? { ...item, allow_shell_operators: checked } : item)));
+    setBusy(true);
+    try {
+      const updated = await permissionRuleUpdateShellOperators(rule.id, checked);
+      setRules((prev) => prev.map((item) => (item.id === rule.id ? updated : item)));
+      setError(null);
+    } catch (cause) {
+      setRules((prev) => prev.map((item) => (item.id === rule.id ? { ...item, allow_shell_operators: previous } : item)));
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="space-y-6" aria-label="Permissions">
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -139,10 +157,10 @@ export function PermissionsSection() {
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1">
                 <label htmlFor="allow-shell-operators" className="text-sm font-medium">
-                  Allow multiline, pipes, and shell operators in rule matching
+                  Allow shell operators for all rules
                 </label>
                 <p className="text-xs text-muted-foreground">
-                  When disabled, commands with newlines, pipes (<code>|</code>), chaining (<code>&amp;&amp;</code>, <code>;</code>), redirections, or subshells always prompt.
+                  When ON, all Allow command rules match multiline, pipes (<code>|</code>), chaining (<code>&amp;&amp;</code>, <code>;</code>), redirections, or subshells. When OFF, only rules with Shell operators enabled below allow them.
                 </p>
               </div>
               <Switch
@@ -235,34 +253,63 @@ export function PermissionsSection() {
             ) : rules.length === 0 ? (
               <p className="text-sm text-muted-foreground">No saved permission rules yet.</p>
             ) : (
-              <ul className="divide-y">
-                {rules.map((rule) => (
-                  <li key={rule.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <Badge variant={rule.decision === "allow" ? "secondary" : "destructive"}>
-                        {rule.decision === "allow" ? "Allow" : "Deny"}
-                      </Badge>
-                      <Badge variant="outline">
-                        {rule.scope === "project" ? `Project: ${rule.project_name ?? `#${rule.project_id}`}` : "User"}
-                      </Badge>
-                      {rule.display_command.startsWith("mcp:") && <Badge variant="outline">MCP</Badge>}
-                      <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-                        {rule.display_command}
-                      </code>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      aria-label={`Remove rule ${rule.display_command}`}
-                      onClick={() => void handleDeleteRule(rule.id)}
-                    >
-                      Remove
-                    </Button>
-                  </li>
-                ))}
-              </ul>
+              <TooltipProvider>
+                <ul className="divide-y">
+                  {rules.map((rule) => {
+                    const isShellAllowRule = rule.decision === "allow" && !rule.display_command.startsWith("mcp:");
+                    const ruleOperatorsEnabled = allowShellOperators || Boolean(rule.allow_shell_operators);
+                    return (
+                      <li key={rule.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <Badge variant={rule.decision === "allow" ? "secondary" : "destructive"}>
+                            {rule.decision === "allow" ? "Allow" : "Deny"}
+                          </Badge>
+                          <Badge variant="outline">
+                            {rule.scope === "project" ? `Project: ${rule.project_name ?? `#${rule.project_id}`}` : "User"}
+                          </Badge>
+                          {rule.display_command.startsWith("mcp:") && <Badge variant="outline">MCP</Badge>}
+                          <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                            {rule.display_command}
+                          </code>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-3">
+                          {isShellAllowRule && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs text-muted-foreground">Shell operators</span>
+                                  <Switch
+                                    size="sm"
+                                    aria-label={`Allow shell operators for ${rule.display_command}`}
+                                    checked={ruleOperatorsEnabled}
+                                    disabled={busy || allowShellOperators}
+                                    onCheckedChange={(checked) => void handleToggleRuleShellOperators(rule, checked)}
+                                  />
+                                </div>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {allowShellOperators
+                                  ? "Enabled globally by 'Allow shell operators for all rules'"
+                                  : "Allow multiline, pipes (|), chaining (&&, ;), redirections, or subshells"}
+                              </TooltipContent>
+                            </Tooltip>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            aria-label={`Remove rule ${rule.display_command}`}
+                            onClick={() => void handleDeleteRule(rule.id)}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </TooltipProvider>
             )}
           </CardContent>
         </Card>
