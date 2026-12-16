@@ -169,6 +169,7 @@ pub fn run() {
             terminal::terminal_close,
             agent::list_detected_harnesses,
             attachments::attachment_stats,
+            attachments::attachment_read_image,
             agent::agent_list_models,
             agent::agent_cached_models,
             favorites::favorites_list,

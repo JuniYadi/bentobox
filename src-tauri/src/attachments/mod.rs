@@ -31,5 +31,63 @@ pub async fn attachment_stats(paths: Vec<String>) -> Vec<AttachmentStat> {
         .unwrap_or_default()
 }
 
+const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+fn image_mime(path: &str) -> Option<&'static str> {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        "bmp" => Some("image/bmp"),
+        "tif" | "tiff" => Some("image/tiff"),
+        "heic" => Some("image/heic"),
+        "heif" => Some("image/heif"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+        let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[(triple >> 18) & 0x3f] as char);
+        out.push(TABLE[(triple >> 12) & 0x3f] as char);
+        out.push(if chunk.len() > 1 { TABLE[(triple >> 6) & 0x3f] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[triple & 0x3f] as char } else { '=' });
+    }
+    out
+}
+
+pub fn read_image_data_url(path: &str) -> Result<String, String> {
+    let mime = image_mime(path).ok_or_else(|| "Unsupported image format".to_string())?;
+    let meta = std::fs::metadata(path).map_err(|err| format!("Could not read image: {err}"))?;
+    if !meta.is_file() {
+        return Err("Image path is not a file".to_string());
+    }
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err("Image is larger than 10 MB".to_string());
+    }
+    let bytes = std::fs::read(path).map_err(|err| format!("Could not read image: {err}"))?;
+    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+#[tauri::command]
+pub async fn attachment_read_image(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_image_data_url(&path))
+        .await
+        .map_err(|err| format!("Could not read image: {err}"))?
+}
+
 #[cfg(test)]
 mod attachments_test;

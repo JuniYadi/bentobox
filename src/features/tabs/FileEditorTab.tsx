@@ -16,6 +16,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { MergeView } from "@codemirror/merge";
 import { tags } from "@lezer/highlight";
 import { readFileEditable, readFileHead, writeFile } from "../files/api";
+import { useFileWrap } from "../files/useFileWrap";
 
 const highlight = HighlightStyle.define([
   { tag: [tags.keyword, tags.operatorKeyword, tags.definitionKeyword, tags.controlKeyword, tags.moduleKeyword, tags.modifier, tags.self], color: "var(--code-keyword)" },
@@ -41,6 +42,10 @@ const theme = EditorView.theme({
   ".cm-gutters": { backgroundColor: "transparent", color: "var(--muted-foreground)", border: "none" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "transparent" },
   ".cm-mergeView": { height: "100%", overflow: "auto" },
+});
+
+const wrap80Theme = EditorView.theme({
+  ".cm-line": { maxWidth: "80ch" },
 });
 
 /** Language support by file name; unknown types stay plain text. @adr ADR-0076.D7 */
@@ -92,6 +97,7 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
   const [conflict, setConflict] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const fileWrap = useFileWrap();
   const dirtyCallback = React.useRef(onDirtyChange);
   dirtyCallback.current = onDirtyChange;
   const generation = React.useRef(0);
@@ -152,8 +158,9 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
   React.useEffect(() => {
     const parent = host.current;
     if (!parent || load.status !== "ready") return;
+    const wrapExtensions: Extension[] = fileWrap ? [EditorView.lineWrapping, wrap80Theme] : [];
     const shared: Extension[] = [
-      lineNumbers(), history(), syntaxHighlighting(highlight), theme, ...languageFor(path),
+      lineNumbers(), history(), syntaxHighlighting(highlight), theme, ...wrapExtensions, ...languageFor(path),
       keymap.of([{ key: "Mod-s", run: () => { void saveRef.current(); return true; } }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
       EditorView.updateListener.of((update) => { if (update.docChanged) track(update.state.doc.toString()); }),
     ];
@@ -163,11 +170,11 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
       return () => { view.destroy(); editor.current = null; };
     }
     if (head.status !== "ready") return;
-    const readOnly = [EditorState.readOnly.of(true), EditorView.editable.of(false), theme, ...languageFor(path), syntaxHighlighting(highlight)];
+    const readOnly = [EditorState.readOnly.of(true), EditorView.editable.of(false), theme, ...wrapExtensions, ...languageFor(path), syntaxHighlighting(highlight)];
     const view = new MergeView({ parent, a: { doc: head.text ?? "", extensions: readOnly }, b: { doc: text.current, extensions: shared }, highlightChanges: true, gutter: true });
     merge.current = view;
     return () => { view.destroy(); merge.current = null; };
-  }, [load.status, mode, head, path, track]);
+  }, [load.status, mode, head, path, track, fileWrap]);
 
   const toggle = (next: Mode) => {
     if (next === mode) return;
