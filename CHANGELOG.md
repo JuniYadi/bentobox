@@ -3,6 +3,18 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.8.1] - 2026-12-16
+
+### Features
+
+- **ADR-0093**: add per-rule shell operators toggle with global allow-all override ([#177](https://github.com/JuniYadi/bentobox/pull/177))
+- **ADR-0034, ADR-0048, ADR-0060, ADR-0030**: preserve user chat newlines, preview attached images, and wrap file review at 80 chars ([#175](https://github.com/JuniYadi/bentobox/pull/175))
+
+### Bug Fixes
+
+- **ADR-0081**: only auto-archive PR-associated sessions on merge ([#178](https://github.com/JuniYadi/bentobox/pull/178))
+- **ADR-0081**: show sub-repo name in right sidebar item header ([#176](https://github.com/JuniYadi/bentobox/pull/176))
+
 ## [0.8.0] - 2026-12-16
 
 ### Features
