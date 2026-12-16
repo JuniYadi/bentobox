@@ -198,3 +198,107 @@ test("PermissionsSection toggles shell operator matching and shows warning when 
   act(() => root.unmount());
   container.remove();
 });
+
+test("[ADR-0093.D3] PermissionsSection toggles per-rule shell operators for Allow command rules and reflects global override", async () => {
+  let rules = [
+    {
+      id: 10,
+      scope: "user",
+      project_id: null,
+      project_name: null,
+      decision: "allow",
+      command_prefix: ["gh", "pr", "create"],
+      display_command: "gh pr create",
+      allow_shell_operators: false,
+      created_at: "2026-12-16T00:00:00Z",
+    },
+    {
+      id: 11,
+      scope: "user",
+      project_id: null,
+      project_name: null,
+      decision: "allow",
+      command_prefix: ["mcp", "read_subagent"],
+      display_command: "mcp:read_subagent",
+      allow_shell_operators: false,
+      created_at: "2026-12-16T00:00:00Z",
+    },
+    {
+      id: 12,
+      scope: "user",
+      project_id: null,
+      project_name: null,
+      decision: "deny",
+      command_prefix: ["rm"],
+      display_command: "rm",
+      allow_shell_operators: false,
+      created_at: "2026-12-16T00:00:00Z",
+    },
+  ];
+  let allowAll = false;
+  const calls: Array<{ command: string; args: unknown }> = [];
+
+  ipc.handler = async (command, args) => {
+    calls.push({ command, args });
+    switch (command) {
+      case "permission_rules_list":
+        return rules;
+      case "permission_history_list":
+        return [];
+      case "project_list":
+        return [];
+      case "settings_get":
+        return args?.key === "permissions.allow_shell_operators" ? allowAll : null;
+      case "settings_set":
+        if (args?.key === "permissions.allow_shell_operators") {
+          allowAll = Boolean(args?.value);
+        }
+        return null;
+      case "permission_rule_update_shell_operators":
+        rules = rules.map((r) => (r.id === args?.id ? { ...r, allow_shell_operators: Boolean(args?.allowShellOperators) } : r));
+        return rules.find((r) => r.id === args?.id) ?? null;
+      default:
+        return null;
+    }
+  };
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+
+  await act(async () => {
+    root.render(<Section />);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  const ghToggle = container.querySelector('[aria-label="Allow shell operators for gh pr create"]') as HTMLButtonElement | null;
+  expect(ghToggle).not.toBeNull();
+  expect(container.querySelector('[aria-label="Allow shell operators for mcp:read_subagent"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Allow shell operators for rm"]')).toBeNull();
+
+  await act(async () => {
+    ghToggle?.click();
+  });
+
+  expect(
+    calls.some(
+      (c) =>
+        c.command === "permission_rule_update_shell_operators" &&
+        (c.args as Record<string, unknown>)?.id === 10 &&
+        (c.args as Record<string, unknown>)?.allowShellOperators === true
+    )
+  ).toBe(true);
+
+  const globalToggle = container.querySelector('[aria-label="Allow shell operators in permission rules"]') as HTMLButtonElement;
+  await act(async () => {
+    globalToggle.click();
+  });
+
+  const ghToggleAfterGlobal = container.querySelector('[aria-label="Allow shell operators for gh pr create"]') as HTMLButtonElement;
+  expect(ghToggleAfterGlobal.disabled).toBe(true);
+
+  act(() => root.unmount());
+  container.remove();
+});

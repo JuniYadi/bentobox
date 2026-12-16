@@ -421,6 +421,19 @@ impl Store {
                 PRAGMA user_version = 24;"
             ).map_err(|e| e.to_string())?;
         }
+        if version < 25 {
+            // @adr ADR-0093.D1
+            let has_column: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('permission_rules') WHERE name = 'allow_shell_operators')",
+                [],
+                |row| row.get(0),
+            ).map_err(|e| e.to_string())?;
+            if !has_column {
+                tx.execute_batch("ALTER TABLE permission_rules ADD COLUMN allow_shell_operators INTEGER NOT NULL DEFAULT 0;")
+                    .map_err(|e| e.to_string())?;
+            }
+            tx.execute_batch("PRAGMA user_version = 25;").map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))
     }

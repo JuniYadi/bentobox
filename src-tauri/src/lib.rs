@@ -237,6 +237,7 @@ pub fn run() {
             runner::permissions::permission_rules_list,
             runner::permissions::permission_rule_add,
             runner::permissions::permission_rule_delete,
+            runner::permissions::permission_rule_update_shell_operators,
             runner::permissions::permission_history_list,
             runner::permissions::permission_history_clear,
             runner::runner_send,
