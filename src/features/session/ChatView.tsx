@@ -5,7 +5,8 @@ import { ArrowUp, ChevronDown, Copy, Check, GitFork, MoreHorizontal, Paperclip }
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isTauri } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { appendAttachments, attachmentFilters, attachmentLabel, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
+import { appendAttachments, attachmentFilters, attachmentLabel, extractAttachedImages, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
+import { ChatImageAttachments, ImagePreviewModal, type ImagePreviewTarget } from "./ChatImageAttachments";
 import { copyText, forkOrigin } from "./replies";
 import { escapeDiffControls, escapePathControls, formatPermissionPrefixLabel, permissionDiffUnavailableMessage, sanitizeOperationText } from "./permission";
 import { Button } from "../../components/ui/button";
@@ -318,6 +319,7 @@ export function Chat({
   useEffect(() => { setDraggingFiles(false); }, [session?.id, isDraft, projectId]);
   const [forkState, setForkState] = useState<{ busy: string | null; error: string | null }>({ busy: null, error: null });
   const [copyResult, setCopyResult] = useState<{ id: number; ok: boolean } | null>(null);
+  const [imagePreview, setImagePreview] = useState<ImagePreviewTarget | null>(null);
   useEffect(() => {
     const wrapper = chatWrapperRef.current;
     if (!wrapper || typeof ResizeObserver === "undefined") return;
@@ -744,10 +746,12 @@ export function Chat({
           {events === null && !eventsError && <div aria-busy="true" aria-label="Loading chat" className="space-y-4"><Skeleton className="h-12 w-3/4" /><Skeleton className="ml-auto h-16 w-4/5" /><Skeleton className="h-12 w-2/3" /></div>}
           {earlierMessages.length > 0 && <>
             {earlierMessages.map((event) => {
-              const text = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text : "";
-              return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor={event.kind === "user_message"}>{event.kind === "user_message"
-                ? <Message align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent><CollapsibleContent id={`earlier-${event.id}`} lines={25}><Markdown source={text} /></CollapsibleContent></BubbleContent></Bubble></MessageContent></Message>
-                : <Message data-chat-role="assistant" className="text-foreground"><MessageContent><CollapsibleContent id={`earlier-${event.id}`}><Markdown source={text} onRunCommand={session ? (cmd) => runAndSendCommand(tasks[0]?.id, cmd) : undefined} /></CollapsibleContent></MessageContent></Message>}</MessageScrollerItem>;
+              const rawText = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text : "";
+              if (event.kind === "user_message") {
+                const { text, images } = extractAttachedImages(rawText);
+                return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor><Message align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent>{(text || images.length === 0) && <CollapsibleContent id={`earlier-${event.id}`} lines={25}><Markdown source={text} breaks /></CollapsibleContent>}<ChatImageAttachments paths={images} onPreview={setImagePreview} /></BubbleContent></Bubble></MessageContent></Message></MessageScrollerItem>;
+              }
+              return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor={false}><Message data-chat-role="assistant" className="text-foreground"><MessageContent><CollapsibleContent id={`earlier-${event.id}`}><Markdown source={rawText} onRunCommand={session ? (cmd) => runAndSendCommand(tasks[0]?.id, cmd) : undefined} /></CollapsibleContent></MessageContent></Message></MessageScrollerItem>;
             })}
             {timeline.length > 0 && <Marker variant="separator" role="separator" className="text-meta"><MarkerContent>Continued in a new run</MarkerContent></Marker>}
           </>}
@@ -788,12 +792,14 @@ export function Chat({
             if (event.kind === "user_message" || event.kind === "queued_message") {
               const isPending = event.kind === "queued_message";
               const routed = splitRoutingNote(typeof payload.text === "string" ? payload.text : "");
+              const { text, images } = extractAttachedImages(routed.text);
               return (
                 <Fragment key={event.id}>
                   <Message align="end"><MessageContent>
                     <Bubble variant="secondary" align="end" data-chat-role="user" data-pending={isPending ? "true" : undefined} className={isPending ? "*:data-[slot=bubble-content]:bg-surface-elevated/70 opacity-80" : "*:data-[slot=bubble-content]:bg-surface-elevated"}>
                       <BubbleContent>
-                        <CollapsibleContent id={`user-${event.id}`} lines={25}><Markdown source={routed.text} /></CollapsibleContent>
+                        {(text || images.length === 0) && <CollapsibleContent id={`user-${event.id}`} lines={25}><Markdown source={text} breaks /></CollapsibleContent>}
+                        <ChatImageAttachments paths={images} onPreview={setImagePreview} />
                         {routed.targets.length > 0 && <div className="mt-1 text-meta text-muted-foreground">Routed to {routed.targets.join(", ")}</div>}
                       </BubbleContent>
                     </Bubble>
@@ -832,10 +838,15 @@ export function Chat({
             // ADR-0083.D2: a task waiting for a slot shows its message and why it waits, never a silent "Thinking…".
             const wait = slotWait(events ?? [], task);
             const reason = waitReason(wait, task);
-            if (reason) return <>
-              {wait?.pendingText && <Message align="end"><MessageContent>
+            if (reason) {
+              const pending = wait?.pendingText ? extractAttachedImages(splitRoutingNote(wait.pendingText).text) : null;
+              return <>
+              {pending && <Message align="end"><MessageContent>
                 <Bubble variant="secondary" align="end" data-chat-role="user" data-pending="true" className="*:data-[slot=bubble-content]:bg-surface-elevated/70 opacity-80">
-                  <BubbleContent><Markdown source={splitRoutingNote(wait.pendingText).text} /></BubbleContent>
+                  <BubbleContent>
+                    {(pending.text || pending.images.length === 0) && <Markdown source={pending.text} breaks />}
+                    <ChatImageAttachments paths={pending.images} onPreview={setImagePreview} />
+                  </BubbleContent>
                 </Bubble>
               </MessageContent></Message>}
               <div role="status" data-chat-role="slot-wait" className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-sm">
@@ -848,6 +859,7 @@ export function Chat({
                 </Button>
               </div>
             </>;
+            }
             const lastUser = Math.max(0, ...(events ?? []).filter((item) => item.kind === "user_message").map((item) => item.id));
             const turnThoughts = (events ?? []).filter((item) => item.id > lastUser && item.kind === "agent_thought");
             const thoughts = thoughtText(turnThoughts);
@@ -1045,6 +1057,7 @@ export function Chat({
       </>}
     </div>
     </div>
+    <ImagePreviewModal preview={imagePreview} onClose={() => setImagePreview(null)} />
   </>;
 }
 

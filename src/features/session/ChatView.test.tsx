@@ -105,3 +105,16 @@ test("switched harness in review does not show previous harness live model", () 
   expect(html).toContain("GPT-5.3 Codex");
   expect(html).not.toContain("Gemini 4 Hydrogen");
 });
+
+test("user chat prompt preserves single newlines and renders image attachment thumbnails", () => {
+  const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
+  const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "review" as const };
+  const plan = { session_id: 1, revision: 1, phase: "Build" as const, approved: true, estimated_tokens: null, tasks_started: true, tasks: [task] };
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "user_message", payload: { plan_task_id: "t1", text: "Line one\nLine two\n[attached: /repo/shot.png]\n" }, created_at: "2026-12-16" },
+  ];
+  const html = renderToStaticMarkup(<TooltipProvider><Chat session={session} plan={plan} events={events} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>);
+  expect(html).toContain("Line one<br/>\nLine two");
+  expect(html).toContain('aria-label="Preview image shot.png"');
+  expect(html).not.toContain("<p>[attached: /repo/shot.png]");
+});

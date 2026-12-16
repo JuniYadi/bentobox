@@ -89,3 +89,26 @@ test("[ADR-0030.D3] General does not offer an activity default that has no consu
   expect(options).toEqual(["system", "light", "catppuccin-latte", "rose-pine-dawn", "tokyo-day", "gruvbox-light", "dark", "tokyo-night", "catppuccin-mocha", "nord", "gruvbox"]);
   await act(async () => root.unmount()); node.remove();
 });
+
+test("file review line wrap defaults to enabled (80 chars) and persists changes in General", async () => {
+  const writes: unknown[] = [];
+  const dispatched: boolean[] = [];
+  const onEvent = (event: Event) => { dispatched.push((event as CustomEvent<boolean>).detail); };
+  window.addEventListener("bentobox-file-wrap", onEvent);
+  ipc.handler = async (command, args) => {
+    if (command === "settings_get_all") return {};
+    if (command === "plugin:autostart|is_enabled") return false;
+    if (command === "settings_set") { writes.push(args); return null; }
+    throw new Error(`Unexpected command ${command}`);
+  };
+  const node = document.createElement("div"); document.body.appendChild(node); const root = createRoot(node);
+  await act(async () => { root.render(<Section />); });
+  const box = Array.from(node.querySelectorAll("label")).find((label) => label.textContent?.includes("Wrap file review lines at 80 characters"))!.querySelector("input")!;
+  expect(box.checked).toBe(true);
+  await act(async () => { box.click(); });
+  expect(box.checked).toBe(false);
+  expect(writes).toEqual([{ key: "general.file_wrap", value: false }]);
+  expect(dispatched).toEqual([false]);
+  window.removeEventListener("bentobox-file-wrap", onEvent);
+  await act(async () => root.unmount()); node.remove();
+});

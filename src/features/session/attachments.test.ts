@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appendAttachments, attachmentExtension, attachmentFilters, attachmentLabel, CODE_EXTENSIONS, DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS, isAcceptedAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, reviewAttachments } from "./attachments";
+import { appendAttachments, attachmentExtension, attachmentFilters, attachmentLabel, CODE_EXTENSIONS, DOCUMENT_EXTENSIONS, extractAttachedImages, IMAGE_EXTENSIONS, isAcceptedAttachment, isImageAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, reviewAttachments } from "./attachments";
 
 /** [ADR-0048.D1] */
 test("[ADR-0048.D1] the picker accepts images, documents and code in one filter", () => {
@@ -71,4 +71,13 @@ test("[ADR-0048.D2] marker lines are appended once per path when the message is 
   expect(appendAttachments("Fix this\n[attached: /a/b.ts]\n", ["/a/b.ts", "/a/b.ts"])).toBe("Fix this\n[attached: /a/b.ts]\n");
   expect(appendAttachments("", ["/x y.png"])).toBe("[attached: /x y.png]\n");
   expect(appendAttachments("Fix this", [])).toBe("Fix this");
+});
+
+test("extractAttachedImages separates image attachment lines from prompt text", () => {
+  expect(isImageAttachment("/repo/shot.png")).toBe(true);
+  expect(isImageAttachment("/repo/spec.pdf")).toBe(false);
+  expect(extractAttachedImages("Line 1\nLine 2\n[attached: /repo/shot.png]\n[attached: /repo/spec.pdf]\n")).toEqual({
+    text: "Line 1\nLine 2\n[attached: /repo/spec.pdf]",
+    images: ["/repo/shot.png"],
+  });
 });

@@ -6,6 +6,7 @@ import { FileTree } from "@/components/ui/file-tree";
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import { listSessionWorktrees } from "../workspace/api";
 import { listDir, readFilePreview, type DirListing, type FilePreview } from "./api";
+import { useFileWrap } from "./useFileWrap";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import { Markdown } from "@/components/markdown/Markdown";
 import { routeFileLink } from "./links";
@@ -38,14 +39,14 @@ function readFlag(key: string, fallback: boolean) {
 }
 function formatSize(bytes: number) { return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`; }
 
-function PreviewCode({ content, name }: { content: string; name: string }) {
+function PreviewCode({ content, name, wrap }: { content: string; name: string; wrap: boolean }) {
   const extension = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "text";
   const { lines, notice } = useHighlightedCode(content, extension);
   return (
     <>
     {notice && <p className="text-xs text-muted-foreground" role="status">{notice}</p>}
     <CodeBlock size="sm" className="rounded-md">
-      <CodeBlockContent lineNumbers className="py-1.5 text-xs">
+      <CodeBlockContent lineNumbers wrap={wrap} className={wrap ? "py-1.5 text-xs [&_code]:max-w-[80ch]" : "py-1.5 text-xs"}>
         {lines.map((line, index) => <CodeBlockLine key={index}>{line || " "}</CodeBlockLine>)}
       </CodeBlockContent>
     </CodeBlock>
@@ -85,6 +86,7 @@ export function FilesPanel({ projectPath, sessionId = null, events, turnRunning 
   const markdownKey = `bentobox:files:mode:${projectPath ?? ""}:${filePath ?? ""}`;
   const [rawMarkdown, setRawMarkdown] = React.useState(() => readFlag(markdownKey, false));
   const [previewRefreshing, setPreviewRefreshing] = React.useState(false);
+  const fileWrap = useFileWrap();
   const generation = React.useRef(0);
   const previewRequest = React.useRef(0);
   const folderUpdated = React.useRef(new Map<string, number>());
@@ -294,7 +296,7 @@ export function FilesPanel({ projectPath, sessionId = null, events, turnRunning 
                 const parts = preview.path.split("/").slice(0, -1);
                 for (const part of href.split(/[?#]/)[0].split("/")) { if (!part || part === ".") continue; if (part === "..") { if (!parts.length) return true; parts.pop(); } else parts.push(part); }
                 return routeFileLink(parts.join("/"));
-              }} /> : <PreviewCode content={preview.value.content} name={name} />}
+              }} /> : <PreviewCode content={preview.value.content} name={name} wrap={fileWrap} />}
               {preview.value.truncated ? <p className="mt-1 text-xs text-muted-foreground">Preview truncated at 256 KiB.</p> : null}
             </> : null}
           </div>

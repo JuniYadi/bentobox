@@ -85,9 +85,33 @@ function urlTransform(url: string): string {
   return defaultUrlTransform(url);
 }
 
+function remarkSoftBreaks() {
+  return (tree: { type?: string; children?: Array<{ type?: string; value?: string; children?: unknown[] }>; value?: string }) => {
+    const visit = (node: { type?: string; children?: Array<{ type?: string; value?: string; children?: unknown[] }>; value?: string }) => {
+      if (!node.children || node.type === "code" || node.type === "inlineCode") return;
+      for (let i = 0; i < node.children.length; i++) {
+        const child = node.children[i];
+        if (child.type === "text" && typeof child.value === "string" && child.value.includes("\n")) {
+          const parts = child.value.split("\n");
+          const replacement: Array<{ type: string; value?: string }> = [];
+          parts.forEach((part, index) => {
+            if (part) replacement.push({ type: "text", value: part });
+            if (index < parts.length - 1) replacement.push({ type: "break" });
+          });
+          node.children.splice(i, 1, ...replacement);
+          i += replacement.length - 1;
+        } else {
+          visit(child as { type?: string; children?: Array<{ type?: string; value?: string; children?: unknown[] }>; value?: string });
+        }
+      }
+    };
+    visit(tree);
+  };
+}
+
 /** @adr ADR-0034.D2 */
-export function Markdown({ source, onOpenLink, onRunCommand }: { source: string; onOpenLink?: (href: string) => boolean; onRunCommand?: (command: string) => Promise<void> | void }) {
-  return <article className="markdown break-words"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]} urlTransform={urlTransform} components={{
+export function Markdown({ source, onOpenLink, onRunCommand, breaks = false }: { source: string; onOpenLink?: (href: string) => boolean; onRunCommand?: (command: string) => Promise<void> | void; breaks?: boolean }) {
+  return <article className="markdown break-words"><ReactMarkdown remarkPlugins={breaks ? [remarkGfm, remarkSoftBreaks] : [remarkGfm]} skipHtml disallowedElements={["img"]} urlTransform={urlTransform} components={{
     p: ({ children }) => <p>{withFileReferences(children, onOpenLink)}</p>,
     li: ({ children }) => <li>{withFileReferences(children, onOpenLink)}</li>,
     blockquote: ({ children }) => <blockquote>{withFileReferences(children, onOpenLink)}</blockquote>,
