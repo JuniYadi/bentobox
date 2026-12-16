@@ -316,7 +316,6 @@ pub async fn gh_merge_pr(store: State<'_, Store>, project_path: String, number: 
         let target = url.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string).unwrap_or_else(|| number.to_string());
         let args = merge_args(&target, &method)?;
         execute_gh_with_timeout(Some(&project_path), &args, GH_MUTATION_TIMEOUT, &env)?;
-        let _ = store.handle_pr_merged(url.as_deref(), Some(number), None);
         Ok(())
     }).await.map_err(|e| e.to_string())?
 }
