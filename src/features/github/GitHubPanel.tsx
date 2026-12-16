@@ -111,20 +111,21 @@ function formatRelativeTime(dateStr?: string): string {
 }
 
 /** @adr ADR-0068.D5 */
-function GitHubRefreshHeader({ projectPath, updatedAt, refreshing, onRefresh }: { projectPath?: string; updatedAt: number | null; refreshing: boolean; onRefresh: () => void }) {
+function GitHubRefreshHeader({ projectPath, repoName: repoNameOverride, updatedAt, refreshing, onRefresh }: { projectPath?: string; repoName?: string; updatedAt: number | null; refreshing: boolean; onRefresh: () => void }) {
   const [, tick] = useState(0);
   const [repoName, setRepoName] = useState<string | null>(null);
   useEffect(() => { const timer = window.setInterval(() => tick((n) => n + 1), 60_000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
-    if (!projectPath) { setRepoName(null); return; }
+    if (repoNameOverride || !projectPath) { setRepoName(null); return; }
     let active = true;
     void getGitHubRepoName(projectPath).then((name) => { if (active) setRepoName(name || null); }).catch(() => { if (active) setRepoName(null); });
     return () => { active = false; };
-  }, [projectPath]);
+  }, [projectPath, repoNameOverride]);
+  const displayedRepoName = repoNameOverride || repoName;
   const minutes = updatedAt === null ? null : Math.max(0, Math.floor((Date.now() - updatedAt) / 60_000));
   const age = minutes === null ? "" : minutes === 0 ? "Updated just now" : minutes === 1 ? "Updated 1 min ago" : `Updated ${minutes} min ago`;
   return <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2 text-xs text-muted-foreground">
-    {repoName ? <span className="min-w-0 truncate font-medium text-foreground/80" title={repoName}>{repoName}</span> : <span />}
+    {displayedRepoName ? <span className="min-w-0 truncate font-medium text-foreground/80" title={displayedRepoName}>{displayedRepoName}</span> : <span />}
     <div className="flex shrink-0 items-center gap-2">
       <span>{age}</span>
       <button type="button" aria-label="Refresh GitHub" title="Refresh GitHub" disabled={refreshing} aria-busy={refreshing} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" onClick={onRefresh}>
@@ -578,6 +579,8 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, select
   const parsedUrl = selectedUrl ? parseGitHubItemUrl(selectedUrl) : null;
   const targetRepo = parsedUrl ? `${parsedUrl.owner}/${parsedUrl.repo}` : undefined;
   const [detail, setDetail] = useState<GhItemDetail | null>(() => projectPath ? githubCache.get<GhItemDetail>(itemCacheKey(projectPath))?.value ?? null : null);
+  const parsedDetailUrl = !targetRepo && detail?.url ? parseGitHubItemUrl(detail.url) : null;
+  const headerRepoName = targetRepo ?? (parsedDetailUrl ? `${parsedDetailUrl.owner}/${parsedDetailUrl.repo}` : undefined);
   const [detailLoading, setDetailLoading] = useState(() => !projectPath || !githubCache.get(itemCacheKey(projectPath)));
   const [detailError, setDetailError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState(false);
@@ -885,7 +888,7 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, select
 
   return (
     <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <GitHubRefreshHeader projectPath={projectPath} updatedAt={updatedAt} refreshing={refreshing} onRefresh={() => void loadDetail(true)} />
+      <GitHubRefreshHeader projectPath={projectPath} repoName={headerRepoName} updatedAt={updatedAt} refreshing={refreshing} onRefresh={() => void loadDetail(true)} />
       {refreshError && <p className="px-4 pt-2 text-xs text-muted-foreground">Couldn't refresh</p>}
       {error && <div role="alert" className="mx-4 mt-3 shrink-0 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive">{error}</div>}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 text-xs">
