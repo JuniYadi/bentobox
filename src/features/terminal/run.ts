@@ -40,6 +40,23 @@ function truncateOutput(text: string): string {
   return `${head}\n\n[...output truncated...]\n\n${tail}`;
 }
 
+function formatCommandScript(command: string, cwd?: string): string {
+  const cdPart = cwd ? `cd -- ${shellQuote(cwd)} && ` : "";
+  const trimmed = command.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  return `${cdPart}{\n${trimmed}\n}`;
+}
+
+/** Sends a command to the terminal PTY without waiting for exit or capturing output. @adr ADR-0094.D1 */
+export async function sendCommandToSession(
+  session: Pick<TerminalSession, "id" | "ready">,
+  command: string,
+  options?: { cwd?: string; write?: (id: string, data: string) => Promise<void> },
+): Promise<void> {
+  await session.ready;
+  const write = options?.write ?? terminalWrite;
+  await write(session.id, `${formatCommandScript(command, options?.cwd)}\n`);
+}
+
 /** @adr ADR-0074.D1 */
 export async function runCommandInSession(
   session: Pick<TerminalSession, "id" | "ready" | "listeners" | "exitListeners">,
@@ -87,9 +104,7 @@ export async function runCommandInSession(
     session.listeners.add(onData);
     session.exitListeners.add(onExit);
 
-    const cdPart = options?.cwd ? `cd -- ${shellQuote(options.cwd)} && ` : "";
-    const trimmed = command.replace(/\r\n/g, "\n").replace(/\n+$/, "");
-    const script = `printf '\\n__BENTOBOX_START_%s__\\n' '${token}'; ${cdPart}{\n${trimmed}\n}; printf '\\n__BENTOBOX_END_%s__:%d\\n' '${token}' $?\n`;
+    const script = `printf '\\n__BENTOBOX_START_%s__\\n' '${token}'; ${formatCommandScript(command, options?.cwd)}; printf '\\n__BENTOBOX_END_%s__:%d\\n' '${token}' $?\n`;
 
     write(session.id, script).catch((error) => {
       if (settled) return;

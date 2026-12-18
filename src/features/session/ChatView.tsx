@@ -35,7 +35,7 @@ import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
 import { runnerSend } from "../runner/api";
-import { runInSidebarTerminal } from "../terminal/runner";
+import { runInSidebarTerminal, sendToSidebarTerminal } from "../terminal/runner";
 import { Message, MessageContent } from "../../components/ui/message";
 import { Bubble, BubbleContent } from "../../components/ui/bubble";
 import { Marker, MarkerContent } from "../../components/ui/marker";
@@ -466,6 +466,10 @@ export function Chat({
       onPromptChange(prompt ? `${prompt}\n\n${message}` : message);
     }
   };
+  const runInTerminalOnly = async (command: string) => {
+    const cwd = session?.workspacePath ?? projectPath;
+    await sendToSidebarTerminal(command, cwd);
+  };
   const subAgents = plan?.tasks.filter(isSubAgent) ?? [];
   const runningAgents = runningSubAgents(plan);
   const railAgents = activeAgents(plan?.tasks, plan?.tasks_started ?? false);
@@ -751,7 +755,7 @@ export function Chat({
                 const { text, images } = extractAttachedImages(rawText);
                 return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor><Message align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent>{(text || images.length === 0) && <CollapsibleContent id={`earlier-${event.id}`} lines={25}><Markdown source={text} breaks /></CollapsibleContent>}<ChatImageAttachments paths={images} onPreview={setImagePreview} /></BubbleContent></Bubble></MessageContent></Message></MessageScrollerItem>;
               }
-              return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor={false}><Message data-chat-role="assistant" className="text-foreground"><MessageContent><CollapsibleContent id={`earlier-${event.id}`}><Markdown source={rawText} onRunCommand={session ? (cmd) => runAndSendCommand(tasks[0]?.id, cmd) : undefined} /></CollapsibleContent></MessageContent></Message></MessageScrollerItem>;
+              return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor={false}><Message data-chat-role="assistant" className="text-foreground"><MessageContent><CollapsibleContent id={`earlier-${event.id}`}><Markdown source={rawText} onRunCommand={session ? (cmd) => runAndSendCommand(tasks[0]?.id, cmd) : undefined} onRunInTerminal={runInTerminalOnly} /></CollapsibleContent></MessageContent></Message></MessageScrollerItem>;
             })}
             {timeline.length > 0 && <Marker variant="separator" role="separator" className="text-meta"><MarkerContent>Continued in a new run</MarkerContent></Marker>}
           </>}
@@ -813,7 +817,7 @@ export function Chat({
               return (
                 <Fragment key={event.id}>
                   <Message data-chat-role="assistant" className="group text-foreground"><MessageContent>
-                    <CollapsibleContent id={`reply-${event.id}`} streaming={turnTask.status === "running" && event.id === Math.max(...chatItems.filter((item) => item.task.id === turnTask.id && (item.event.kind === "agent_message" || item.event.kind === "user_message")).map((item) => item.event.id))}><Markdown source={text} onRunCommand={session ? (cmd) => runAndSendCommand(turnTask.id, cmd) : undefined} /></CollapsibleContent>
+                    <CollapsibleContent id={`reply-${event.id}`} streaming={turnTask.status === "running" && event.id === Math.max(...chatItems.filter((item) => item.task.id === turnTask.id && (item.event.kind === "agent_message" || item.event.kind === "user_message")).map((item) => item.event.id))}><Markdown source={text} onRunCommand={session ? (cmd) => runAndSendCommand(turnTask.id, cmd) : undefined} onRunInTerminal={runInTerminalOnly} /></CollapsibleContent>
                     {text.trim() && <div className={`mt-1 flex items-center gap-1 text-meta text-muted-foreground transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${copyResult?.id === event.id && !copyResult.ok ? "opacity-100" : "opacity-0"}`}>
                       <button type="button" aria-label={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} title={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} className="inline-flex items-center gap-1 rounded border px-1.5 hover:bg-surface-elevated" onClick={async () => { const ok = await copyText(text); setCopyResult({ id: event.id, ok }); }}>{copyResult?.id === event.id && copyResult.ok ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}{copyResult?.id === event.id ? (copyResult.ok ? "Copied" : "Copy unavailable") : "Copy"}</button>
                     </div>}
