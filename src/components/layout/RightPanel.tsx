@@ -19,8 +19,8 @@ import { isPreviewableUrl } from "../../features/preview/api";
 import { registerWebPreviewLinkHandler } from "../../features/preview/links";
 import { TerminalTab } from "../../features/terminal/TerminalTab";
 import { closeTerminalSession, getTerminalSession } from "../../features/terminal/sessions";
-import { runCommandInSession } from "../../features/terminal/run";
-import { registerTerminalRunHandler } from "../../features/terminal/runner";
+import { runCommandInSession, sendCommandToSession } from "../../features/terminal/run";
+import { registerTerminalRunHandler, registerTerminalSendHandler } from "../../features/terminal/runner";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { isMacPlatform } from "./keyboard";
 import { rightPanelTabIndex, rightPanelTabShortcutLabel } from "../../features/right-panel/layout";
@@ -76,15 +76,28 @@ function ProjectRightPanel({ projectPath, workspacePath, projectId, projectSessi
     previousTabs.current = state.tabs;
   }, [state.tabs]);
   const reveal = React.useRef(onReveal); reveal.current = onReveal;
-  React.useEffect(() => registerTerminalRunHandler(async (command, cwd) => {
-    const existing = tabsRef.current.find((tab) => tab.type === "terminal" && !tab.params.ssh);
-    const id = existing ? existing.id : `term:${crypto.randomUUID()}`;
-    const targetCwd = cwd ?? projectPath;
-    dispatch({ type: "open", tab: { id, type: "terminal", params: { ssh: false } } });
-    reveal.current?.();
-    const session = getTerminalSession(id, targetCwd, null);
-    return runCommandInSession(session, command, { cwd: targetCwd });
-  }), [projectPath]);
+  React.useEffect(() => {
+    const openTerminal = (cwd?: string) => {
+      const existing = tabsRef.current.find((tab) => tab.type === "terminal" && !tab.params.ssh);
+      const id = existing ? existing.id : `term:${crypto.randomUUID()}`;
+      const targetCwd = cwd ?? projectPath;
+      dispatch({ type: "open", tab: { id, type: "terminal", params: { ssh: false } } });
+      reveal.current?.();
+      return { session: getTerminalSession(id, targetCwd, null), targetCwd };
+    };
+    const unregisterRun = registerTerminalRunHandler(async (command, cwd) => {
+      const { session, targetCwd } = openTerminal(cwd);
+      return runCommandInSession(session, command, { cwd: targetCwd });
+    });
+    const unregisterSend = registerTerminalSendHandler(async (command, cwd) => {
+      const { session, targetCwd } = openTerminal(cwd);
+      return sendCommandToSession(session, command, { cwd: targetCwd });
+    });
+    return () => {
+      unregisterRun();
+      unregisterSend();
+    };
+  }, [projectPath]);
   const centerOpen = React.useRef(onOpenFile); centerOpen.current = onOpenFile;
   const openFile = React.useCallback((path: string, pin = false, root?: string) => {
     if (centerOpen.current) { centerOpen.current(path, root); return; }
