@@ -41,6 +41,7 @@ pub(crate) struct EventWriter {
     store: Store,
     session_id: i64,
     task_id: String,
+    harness: Option<String>,
     branch: Option<String>,
     emit: Emit,
     chunk_kind: Option<&'static str>,
@@ -85,6 +86,102 @@ fn extract_raw_output(value: &Value) -> Option<String> {
     }
 }
 
+fn extract_omp_content_text(value: &Value) -> Option<String> {
+    let items = value.get("content")?.as_array()?;
+    let parts: Vec<&str> = items
+        .iter()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|item| item.get("text").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .collect();
+    if parts.is_empty() { None } else { Some(parts.join("\n")) }
+}
+
+fn extract_omp_raw_output(value: &Value) -> Option<String> {
+    let mut sections: Vec<String> = Vec::new();
+    if let Some(text) = extract_omp_content_text(value) {
+        sections.push(text);
+    }
+    if let Some(progress) = value.get("details").and_then(|d| d.get("progress")).and_then(Value::as_array) {
+        let mut lines = Vec::new();
+        for entry in progress {
+            let Some(id) = entry.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
+            let status = entry.get("status").and_then(Value::as_str).unwrap_or("unknown");
+            let agent = entry.get("agent").and_then(Value::as_str).filter(|s| !s.is_empty());
+            let tool_count = entry
+                .get("toolCount")
+                .and_then(Value::as_u64)
+                .or_else(|| entry.get("recentTools").and_then(Value::as_array).map(|tools| tools.len() as u64));
+            let mut line = match agent {
+                Some(agent) => format!("- [{status}] {id} ({agent})"),
+                None => format!("- [{status}] {id}"),
+            };
+            if let Some(count) = tool_count.filter(|c| *c > 0) {
+                let noun = if count == 1 { "tool" } else { "tools" };
+                line.push_str(&format!(" · {count} {noun}"));
+            }
+            lines.push(line);
+        }
+        if !lines.is_empty() {
+            sections.push(lines.join("\n"));
+        }
+    }
+    if sections.is_empty() {
+        extract_raw_output(value)
+    } else {
+        Some(sections.join("\n"))
+    }
+}
+
+fn parse_raw_output(harness: Option<&str>, value: &Value) -> Option<String> {
+    match harness {
+        Some("omp") => extract_omp_raw_output(value),
+        _ => extract_raw_output(value),
+    }
+}
+
+fn truncate_target(mut target: String) -> String {
+    if target.len() > TARGET_LIMIT {
+        let mut end = TARGET_LIMIT;
+        while !target.is_char_boundary(end) { end -= 1; }
+        target.truncate(end);
+    }
+    target
+}
+
+fn omp_tool_target(fields: &Value) -> Option<String> {
+    let tool = fields.get("tool").and_then(Value::as_str)?;
+    let details = fields.get("rawOutput").and_then(|raw| raw.get("details"))?;
+    let label = match tool {
+        "task" => {
+            let progress = details.get("progress").and_then(Value::as_array)?;
+            let ids: Vec<&str> = progress
+                .iter()
+                .filter_map(|entry| entry.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .collect();
+            if ids.is_empty() { None } else { Some(ids.join(", ")) }
+        }
+        "wait" => {
+            let jobs = details.get("jobs").and_then(Value::as_array)?;
+            let ids: Vec<&str> = jobs
+                .iter()
+                .filter_map(|entry| entry.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .collect();
+            if ids.is_empty() { None } else { Some(ids.join(", ")) }
+        }
+        _ => None,
+    }?;
+    Some(truncate_target(label))
+}
+
+fn parse_tool_target(harness: Option<&str>, fields: &Value) -> Option<String> {
+    tool_target(fields).or_else(|| match harness {
+        Some("omp") => omp_tool_target(fields),
+        _ => None,
+    })
+}
+
 /// What a tool call acts on: its first location, else the main field of its raw input (a Bash command, a file, a pattern), else a title that says more than the tool name.
 /// @adr ADR-0057.D1
 fn tool_target(fields: &Value) -> Option<String> {
@@ -92,19 +189,13 @@ fn tool_target(fields: &Value) -> Option<String> {
     let from_location = text(fields.get("locations").and_then(Value::as_array).and_then(|items| items.first()).and_then(|item| item.get("path")));
     let from_input = || fields.get("rawInput").and_then(|input| RAW_INPUT_TARGET_KEYS.iter().find_map(|key| text(input.get(*key))));
     let from_title = || text(fields.get("title")).filter(|title| fields.get("tool").and_then(Value::as_str) != Some(title.as_str()));
-    let mut target = from_location.or_else(from_input).or_else(from_title)?;
-    if target.len() > TARGET_LIMIT {
-        let mut end = TARGET_LIMIT;
-        while !target.is_char_boundary(end) { end -= 1; }
-        target.truncate(end);
-    }
-    Some(target)
+    Some(truncate_target(from_location.or_else(from_input).or_else(from_title)?))
 }
 
 impl EventWriter {
     /// @adr ADR-0017.D3
     pub(crate) fn new(store: Store, session_id: i64, task_id: String, emit: Emit) -> Self {
-        Self { store, session_id, task_id, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), diff_hashes: std::collections::HashSet::new(), pending_diffs: Vec::new(), output_count: std::cell::Cell::new(0), saw_pr_create: std::cell::Cell::new(false) }
+        Self { store, session_id, task_id, harness: None, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), diff_hashes: std::collections::HashSet::new(), pending_diffs: Vec::new(), output_count: std::cell::Cell::new(0), saw_pr_create: std::cell::Cell::new(false) }
     }
 
     fn remember_tool(&mut self, id: String, fields: &Value) {
@@ -119,6 +210,8 @@ impl EventWriter {
 
     /// @adr ADR-0017.D3
     pub(crate) fn set_branch(&mut self, branch: Option<String>) { self.branch = branch; }
+
+    pub(crate) fn set_harness(&mut self, harness: Option<String>) { self.harness = harness; }
 
     pub(crate) fn output_count(&self) -> u64 { self.output_count.get() }
 
@@ -367,9 +460,9 @@ impl EventWriter {
         let mut payload = json!({"tool_call_id": id, "tool": fields.get("tool"), "kind": fields.get("kind"), "status": fields.get("status")});
         if let Some(started) = fields.get("started_at_ms") { payload["started_at_ms"] = started.clone(); }
         if let Some(finished) = fields.get("finished_at_ms") { payload["finished_at_ms"] = finished.clone(); }
-        if let Some(target) = tool_target(fields) { payload["target"] = json!(target); }
+        if let Some(target) = parse_tool_target(self.harness.as_deref(), fields) { payload["target"] = json!(target); }
         let output = fields.get("rawOutput")
-            .and_then(extract_raw_output)
+            .and_then(|raw| parse_raw_output(self.harness.as_deref(), raw))
             .or_else(|| fields.get("content").and_then(Value::as_array).and_then(|items| items.iter().find_map(|item| item.get("content").and_then(|content| content.get("text")).and_then(Value::as_str).map(str::to_owned))));
         if let Some(output) = output { payload["output"] = json!(output); }
         if let Some(parent) = fields.get("parent_tool_call_id").and_then(Value::as_str) {
