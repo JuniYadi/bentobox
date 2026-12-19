@@ -251,9 +251,10 @@ fn project_settings_rejects_invalid_values() { // [ADR-0038.D3]
 #[test]
 fn general_editor_setting_registered() { // [ADR-0038.D2]
     let store = Store::open(":memory:").unwrap();
-    store.setting_set_with(REGISTRY, "general.editor", &json!("code --wait")).unwrap();
+    // Use an absolute path that exists on every machine; a bare `code` only passes where VS Code is installed.
+    store.setting_set_with(REGISTRY, "general.editor", &json!("/bin/sh --wait")).unwrap();
     let val = store.setting_get_with(REGISTRY, "general.editor").unwrap().unwrap();
-    assert_eq!(val.as_str().unwrap(), "code --wait");
+    assert_eq!(val.as_str().unwrap(), "/bin/sh --wait");
 }
 
 #[test]

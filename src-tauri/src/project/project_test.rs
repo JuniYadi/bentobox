@@ -9,6 +9,14 @@ fn temp() -> std::path::PathBuf {
     std::fs::create_dir_all(&root).unwrap();
     root
 }
+/// A complete persisted plan; `statuses` creates one task per entry.
+fn plan_json(session_id: i64, phase: &str, statuses: &[&str]) -> String {
+    let tasks: Vec<_> = statuses.iter().enumerate().map(|(i, status)| serde_json::json!({
+        "id": format!("t{i}"), "title": "t", "team": "dev", "harness": "claude", "worktree": false,
+        "dependencies": [], "estimated_tokens": null, "status": status,
+    })).collect();
+    serde_json::json!({"session_id": session_id, "revision": 1, "phase": phase, "approved": true, "tasks": tasks}).to_string()
+}
 fn repo(path: &Path) {
     std::fs::create_dir_all(path).unwrap();
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(path).status().unwrap().success());
@@ -119,7 +127,7 @@ fn remove_protects_nonterminal_plan_or_running_task_and_permits_terminal_or_empt
     // 2. Active non-terminal plan blocks removal unless forced
     let project = store.add_project(&name, &root_path).unwrap();
     let session_active = store.create_named_session("active", project.id, &root_path, false).unwrap();
-    store.mutate_plan(session_active.id, |_| Ok((r#"{"phase":"Plan","tasks":[]}"#.into(), ()))).unwrap();
+    store.mutate_plan(session_active.id, |_| Ok((plan_json(session_active.id, "Plan", &[]), ()))).unwrap();
     assert!(store.remove_project(project.id, false).unwrap_err().contains("sessions that are not closed or tasks that are running"));
     store.remove_project(project.id, true).unwrap();
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "keep");
@@ -135,7 +143,7 @@ fn remove_protects_nonterminal_plan_or_running_task_and_permits_terminal_or_empt
     for terminal_phase in ["Closed", "Accepted", "Rejected", "Cancelled"] {
         let project = store.add_project(&name, &root_path).unwrap();
         let session_terminal = store.create_named_session("term", project.id, &root_path, false).unwrap();
-        store.mutate_plan(session_terminal.id, |_| Ok((format!(r#"{{"phase":"{terminal_phase}","tasks":[]}}"#), ()))).unwrap();
+        store.mutate_plan(session_terminal.id, |_| Ok((plan_json(session_terminal.id, terminal_phase, &[]), ()))).unwrap();
         assert!(store.remove_project(project.id, false).is_ok());
     }
 
@@ -156,10 +164,10 @@ fn removal_rejects_review_tasks_in_persisted_plans_and_task_rows() {
     let (root_path, name) = repository_root(&repository).unwrap();
     let project = store.add_project(&name, &root_path).unwrap();
     let session = store.create_named_session("review", project.id, &root_path, false).unwrap();
-    store.mutate_plan(session.id, |_| Ok((r#"{"phase":"Closed","tasks":[{"status":"review"}]}"#.into(), ()))).unwrap();
+    store.mutate_plan(session.id, |_| Ok((plan_json(session.id, "Closed", &["review"]), ()))).unwrap();
     assert!(store.remove_project(project.id, false).is_err());
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "keep");
-    store.mutate_plan(session.id, |_| Ok((r#"{"phase":"Closed","tasks":[{"status":"completed"}]}"#.into(), ()))).unwrap();
+    store.mutate_plan(session.id, |_| Ok((plan_json(session.id, "Closed", &["completed"]), ()))).unwrap();
     let task = store.create_task(session.id, "review", "review").unwrap();
     assert!(store.remove_project(project.id, false).is_err());
     store.connection().unwrap().execute("UPDATE tasks SET state = 'completed' WHERE id = ?1", [task]).unwrap();
@@ -179,7 +187,7 @@ fn project_sessions_round_trip_plan_state() {
     let (root_path, name) = repository_root(&repository).unwrap();
     let project = store.add_project(&name, &root_path).unwrap();
     let session = store.create_named_session("plan", project.id, &root_path, false).unwrap();
-    store.mutate_plan(session.id, |_| Ok((r#"{"phase":"Build","tasks":[{"status":"running"}]}"#.into(), ()))).unwrap();
+    store.mutate_plan(session.id, |_| Ok((plan_json(session.id, "Build", &["running"]), ()))).unwrap();
     let item = store.project_sessions(project.id).unwrap().pop().unwrap();
     assert_eq!(item.id, session.id);
     assert_eq!(item.title, "plan");
