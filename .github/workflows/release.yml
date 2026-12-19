@@ -18,6 +18,11 @@ permissions:
   contents: read
 
 jobs:
+  # Never build or publish bundles from a commit whose tests fail.
+  test:
+    name: Tests
+    uses: ./.github/workflows/test.yml
+
   verify-version:
     name: Verify tag matches app version
     if: github.event_name == 'release' && github.event.release.tag_name != 'beta'
@@ -40,7 +45,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.name }})
-    needs: verify-version
+    needs: [verify-version, test]
     # Run on dispatch too, where verify-version is skipped.
     if: ${{ !failure() && !cancelled() && (github.event_name != 'release' || github.event.release.tag_name != 'beta') }}
     permissions:

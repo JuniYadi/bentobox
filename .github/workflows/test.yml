@@ -1,0 +1,68 @@
+# @adr ADR-0013.D1
+name: test
+
+# Runs on every PR and push to main, and is reused by release.yml so a tagged
+# release can never ship with red tests (v0.8.2 shipped a schema/migration
+# mismatch that unit tests already caught but nothing ran).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install frontend deps (tauri build script needs frontendDist)
+        run: bun install --frozen-lockfile
+      - name: Build frontend (tauri::generate_context! embeds dist/)
+        run: bun run build
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --lib
+
+  frontend-build:
+    name: Type-check and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+
+  frontend-tests:
+    name: Frontend tests (not yet blocking)
+    runs-on: ubuntu-latest
+    # Known failures on main: ADR-0016.D1 hex-color check and two ADR-0012 routing tests.
+    # Remove continue-on-error once they are fixed.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun test --isolate
