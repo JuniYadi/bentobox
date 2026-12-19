@@ -1,5 +1,9 @@
-import { useMessageScroller, useMessageScrollerVisibility } from "./message-scroller";
+import { useEffect, useRef, useState } from "react";
+import { useMessageScroller } from "./message-scroller";
 
+const PREVIOUS_ITEM_PEEK = 64;
+
+/** @adr ADR-0091.D2 */
 export interface ScrollRailTurn {
   id: string;
   label?: string;
@@ -36,9 +40,14 @@ function sampleTurnIndices(total: number, activeIndex: number, maxTicks: number)
   }
   const remaining = maxTicks - picked.size;
   if (remaining > 0) {
-    for (let step = 1; step <= remaining; step += 1) {
-      const idx = Math.round((step * (total - 1)) / (remaining + 1));
-      picked.add(idx);
+    const candidates = Array.from({ length: total }, (_, index) => index).filter((idx) => !picked.has(idx));
+    if (candidates.length <= remaining) {
+      for (const idx of candidates) picked.add(idx);
+    } else {
+      for (let step = 1; step <= remaining; step += 1) {
+        const pick = Math.floor((step * candidates.length) / (remaining + 1));
+        picked.add(candidates[pick]);
+      }
     }
   }
   return [...picked].sort((a, b) => a - b);
@@ -46,16 +55,46 @@ function sampleTurnIndices(total: number, activeIndex: number, maxTicks: number)
 
 /** @adr ADR-0070.D3 @adr ADR-0091.D1 @adr ADR-0091.D2 */
 export function ScrollRail({ turns }: { turns: Array<string | ScrollRailTurn> }) {
-  const { currentAnchorId } = useMessageScrollerVisibility();
   const { scrollToMessage } = useMessageScroller();
+  const navRef = useRef<HTMLElement>(null);
+  const [currentAnchorId, setCurrentAnchorId] = useState<string | null>(null);
   const normalized = normalizeTurns(turns);
+  const turnIdsRef = useRef<string[]>([]);
+  turnIdsRef.current = normalized.map((item) => item.id);
+  const turnsKey = turnIdsRef.current.join("\0");
+
+  useEffect(() => {
+    const viewport = navRef.current?.parentElement?.querySelector<HTMLElement>('[data-slot="message-scroller-viewport"]');
+    if (!viewport || !turnIdsRef.current.length) {
+      setCurrentAnchorId(null);
+      return;
+    }
+    const sync = () => {
+      const threshold = viewport.getBoundingClientRect().top + PREVIOUS_ITEM_PEEK + 0.5;
+      const byId = new Map<string, HTMLElement>();
+      for (const el of viewport.querySelectorAll<HTMLElement>("[data-message-id]")) {
+        const id = el.dataset.messageId;
+        if (id) byId.set(id, el);
+      }
+      let active: string | null = null;
+      for (const id of turnIdsRef.current) {
+        const el = byId.get(id);
+        if (el && el.getBoundingClientRect().top <= threshold) active = id;
+      }
+      setCurrentAnchorId((prev) => (prev === active ? prev : active));
+    };
+    sync();
+    viewport.addEventListener("scroll", sync, { passive: true });
+    return () => viewport.removeEventListener("scroll", sync);
+  }, [turnsKey]);
+
   if (!normalized.length) return null;
 
   const activeIndex = normalized.findIndex((item) => item.id === currentAnchorId);
   const visibleIndices = sampleTurnIndices(normalized.length, activeIndex, MAX_RAIL_TICKS);
 
   return (
-    <nav aria-label="Conversation turns" className="absolute left-2.5 top-1/2 z-10 flex -translate-y-1/2 flex-col items-start gap-1">
+    <nav ref={navRef} aria-label="Conversation turns" className="absolute left-2.5 top-1/2 z-10 flex -translate-y-1/2 flex-col items-start gap-1">
       {visibleIndices.map((index) => {
         const item = normalized[index];
         const isCurrent = currentAnchorId === item.id;

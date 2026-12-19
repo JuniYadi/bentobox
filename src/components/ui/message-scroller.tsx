@@ -68,19 +68,16 @@ function MessageScrollerItem({
   scrollAnchor = false,
   ...props
 }: React.ComponentProps<typeof MessageScrollerPrimitive.Item>) {
-  // @adr ADR-0070.D3: register the anchor after insertion so a new turn does
-  // not pull a reader away from an older position. Bottom following still
-  // uses the scroller's normal auto-scroll behavior.
-  const [anchorReady, setAnchorReady] = React.useState(false)
-  React.useEffect(() => {
-    if (!scrollAnchor) { setAnchorReady(false); return }
-    const frame = requestAnimationFrame(() => setAnchorReady(true))
-    return () => cancelAnimationFrame(frame)
-  }, [scrollAnchor])
+  // @adr ADR-0070.D3: never forward scrollAnchor to the primitive; its
+  // MutationObserver auto-jumps to unhandled anchors on equal-length updates
+  // (jumping to the first turn in long chats) and pulls scrolled-up readers
+  // on new turns. ScrollRail tracks turns via `turns` directly, and
+  // AnswerAnchor / autoScroll handle bottom following.
+  void scrollAnchor
   return (
     <MessageScrollerPrimitive.Item
       data-slot="message-scroller-item"
-      scrollAnchor={scrollAnchor && anchorReady}
+      scrollAnchor={false}
       className={cn(
         "min-w-0 shrink-0 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]",
         className
