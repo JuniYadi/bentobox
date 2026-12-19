@@ -460,3 +460,17 @@ fn env_override_wins_and_blank_is_ignored() {
     assert_eq!(resolve_db_path(dir, true, Some("/tmp/x.sqlite")), PathBuf::from("/tmp/x.sqlite"));
     assert_eq!(resolve_db_path(dir, true, Some("  ")), dir.join("bentobox-dev.sqlite"));
 }
+
+// [ADR-0093.D1] LATEST_SCHEMA_VERSION must equal the highest `version < N` migration in Store::open,
+// otherwise a migrated DB is rejected on the next launch.
+#[test]
+fn latest_schema_version_matches_highest_migration() {
+    let src = include_str!("mod.rs");
+    let highest = src
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("if version < "))
+        .filter_map(|r| r.split(' ').next()?.parse::<i64>().ok())
+        .max()
+        .expect("migration blocks found");
+    assert_eq!(LATEST_SCHEMA_VERSION, highest);
+}
