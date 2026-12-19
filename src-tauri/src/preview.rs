@@ -35,7 +35,10 @@ fn adjusted_position(window: &tauri::Window, x: f64, y: f64) -> LogicalPosition<
         return LogicalPosition::new(x, y + titlebar_h);
     }
     #[cfg(not(target_os = "macos"))]
-    LogicalPosition::new(x, y)
+    {
+        let _ = window;
+        LogicalPosition::new(x, y)
+    }
 }
 
 /// Validates that a preview URL uses `http` or `https`.
@@ -92,7 +95,7 @@ pub fn preview_open(
     let pos = adjusted_position(&window, x, y);
     let app_handle = app.clone();
     let label_for_event = label.clone();
-    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
         .incognito(false)
         .on_page_load(move |_webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Finished) {
@@ -106,9 +109,7 @@ pub fn preview_open(
             }
         });
     #[cfg(target_os = "macos")]
-    {
-        builder = builder.user_agent(SAFARI_USER_AGENT);
-    }
+    let builder = builder.user_agent(SAFARI_USER_AGENT);
     let webview = window
         .add_child(
             builder,
