@@ -548,6 +548,14 @@ fn archive(store: &Store, id: i64, archived: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn set_sticky(store: &Store, id: i64, sticky: bool) -> Result<(), String> {
+    let conn = store.connection()?;
+    if conn.execute("UPDATE sessions SET sticky = ?2 WHERE id = ?1", rusqlite::params![id, sticky as i64]).map_err(|e| e.to_string())? == 0 {
+        return Err("unknown session".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn delete(store: &Store, id: i64) -> Result<(), String> {
     use rusqlite::OptionalExtension;
     let mut conn = store.connection()?;
@@ -575,6 +583,13 @@ pub async fn session_rename(store: State<'_, Store>, session_id: i64, title: Str
 pub async fn session_archive(store: State<'_, Store>, session_id: i64, archived: bool) -> Result<(), String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || archive(&store, session_id, archived)).await.map_err(|e| e.to_string())?
+}
+
+/// @adr ADR-0081.D1
+#[tauri::command]
+pub async fn session_set_sticky(store: State<'_, Store>, session_id: i64, sticky: bool) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || set_sticky(&store, session_id, sticky)).await.map_err(|e| e.to_string())?
 }
 
 /// @adr ADR-0037.D6

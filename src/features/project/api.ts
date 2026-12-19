@@ -25,6 +25,7 @@ export interface ProjectSession {
   state: ProjectSessionState;
   taskStatuses: string[];
   archived?: boolean;
+  sticky?: boolean;
 }
 
 /** @adr ADR-0016.D2 */

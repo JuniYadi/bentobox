@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 25;
+const LATEST_SCHEMA_VERSION: i64 = 26;
 
 mod ledger;
 pub use ledger::{Bucket, GroupBy, LedgerEntry, LedgerRow};
@@ -433,6 +433,18 @@ impl Store {
                     .map_err(|e| e.to_string())?;
             }
             tx.execute_batch("PRAGMA user_version = 25;").map_err(|e| e.to_string())?;
+        }
+        if version < 26 {
+            let has_column: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'sticky')",
+                [],
+                |row| row.get(0),
+            ).map_err(|e| e.to_string())?;
+            if !has_column {
+                tx.execute_batch("ALTER TABLE sessions ADD COLUMN sticky INTEGER NOT NULL DEFAULT 0;")
+                    .map_err(|e| e.to_string())?;
+            }
+            tx.execute_batch("PRAGMA user_version = 26;").map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))

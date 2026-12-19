@@ -258,6 +258,7 @@ pub fn run() {
             session::session_search,
             session::session_rename,
             session::session_archive,
+            session::session_set_sticky,
             session::session_delete,
             github::gh_get_detail,
             github::gh_item_action,
