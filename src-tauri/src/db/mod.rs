@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 24;
+const LATEST_SCHEMA_VERSION: i64 = 25;
 
 mod ledger;
 pub use ledger::{Bucket, GroupBy, LedgerEntry, LedgerRow};
