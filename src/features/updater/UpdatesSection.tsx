@@ -1,12 +1,15 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Update } from "@tauri-apps/plugin-updater";
+import { ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Markdown } from "../../components/markdown/Markdown";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Progress } from "../../components/ui/progress";
 import { Switch } from "../../components/ui/switch";
 import { settingsGet, settingsSet } from "../settings/api";
 import { checkForUpdate, installUpdate, type DownloadProgress } from "./api";
+import { FULL_CHANGELOG_URL } from "./changelog";
+import { UpdateNotes } from "./UpdateNotes";
 
 type State =
   | { phase: "idle" }
@@ -83,16 +86,20 @@ export function UpdatesSection() {
             {state.phase === "installing" && (percent === null ? "Downloading update…" : `Downloading update… ${percent}%`)}
             {state.phase === "error" && (state.during === "check" ? "The update check failed." : "The update did not install.")}</p>
           {lastCheck && <p className="text-xs text-muted-foreground">Last checked: {lastCheck}</p>}
-          {state.phase === "available" && state.update.body && (
-            <div className="max-h-96 overflow-y-auto rounded-md border bg-muted/30 p-3 text-sm text-foreground">
-              <Markdown source={state.update.body} />
-            </div>
+          {state.phase === "available" && (
+            <UpdateNotes currentVersion={state.update.currentVersion} version={state.update.version} body={state.update.body} className="max-h-96" />
           )}
           {state.phase === "installing" && percent !== null && <Progress value={percent} aria-label="Update download progress" />}
           {state.phase === "error" && <p role="alert" className="text-sm text-muted-foreground">{state.message}</p>}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" disabled={busy} onClick={() => void handleCheck()}>Check for updates</Button>
             {state.phase === "available" && <Button size="sm" onClick={() => void handleInstall(state.update)}>Install and restart</Button>}
+            {state.phase !== "available" && (
+              <Button variant="ghost" size="sm" onClick={() => { void openUrl(FULL_CHANGELOG_URL).catch(() => {}); }}>
+                View full changelog
+                <ExternalLink className="ml-1 size-3.5" />
+              </Button>
+            )}
           </div>
           {state.phase === "available" && <p className="text-sm text-muted-foreground">Installing restarts BentoBox. It is refused while agent tasks are running.</p>}
         </CardContent>

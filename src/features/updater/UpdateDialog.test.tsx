@@ -9,17 +9,33 @@ GlobalRegistrator.register();
 
 let downloads = 0;
 let running = 0;
+let openedUrls: string[] = [];
+const originalFetch = globalThis.fetch;
 mock.module("@tauri-apps/plugin-updater", () => ({ Update: class {}, check: async () => null }));
 mock.module("@tauri-apps/plugin-process", () => ({ relaunch: async () => {} }));
+mock.module("@tauri-apps/plugin-opener", () => ({ openUrl: async (url: string) => { openedUrls.push(url); } }));
 
 // Exception: the dialog's installer must load after the Tauri modules are mocked.
 const { installUpdate } = await import("./api");
 const { UpdateDialog } = await import("./UpdateDialog");
 
 let createRoot: typeof CreateRoot;
-beforeAll(async () => { ({ createRoot } = await import("react-dom/client")); });
-afterEach(() => { downloads = 0; running = 0; ipc.handler = async () => null; });
-afterAll(() => GlobalRegistrator.unregister());
+beforeAll(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  ({ createRoot } = await import("react-dom/client"));
+  globalThis.fetch = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+});
+afterEach(() => {
+  downloads = 0;
+  running = 0;
+  openedUrls = [];
+  ipc.handler = async () => null;
+  globalThis.fetch = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+});
+afterAll(() => {
+  globalThis.fetch = originalFetch;
+  GlobalRegistrator.unregister();
+});
 
 const update = { version: "0.2.0", currentVersion: "0.0.5", body: "## Fixes\n- **one** fix\n- two", downloadAndInstall: async () => { downloads++; } } as unknown as Update;
 
