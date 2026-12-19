@@ -3,6 +3,21 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.9.0] - 2026-12-19
+
+### Features
+
+- **ADR-0081, ADR-0082**: add sticky sessions and Cmd+N project picker modal ([#190](https://github.com/JuniYadi/bentobox/pull/190))
+- **ADR-0013**: show changelog range and full changelog in updater ([#188](https://github.com/JuniYadi/bentobox/pull/188))
+
+### Refactoring
+
+- **ADR-0090**: silence non-macOS compiler warnings in preview ([#189](https://github.com/JuniYadi/bentobox/pull/189))
+
+### Chores
+
+- enable macOS ad-hoc signing in tauri.conf.json ([#187](https://github.com/JuniYadi/bentobox/pull/187))
+
 ## [0.8.3] - 2026-12-19
 
 ### Bug Fixes
