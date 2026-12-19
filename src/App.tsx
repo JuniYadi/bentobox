@@ -1,6 +1,6 @@
 import { Chat, RoutingContext } from "./features/session/ChatView";
-import { CommandPalette } from "./features/session/CommandPalette";
-import { sessionArchive, sessionDelete, sessionRename } from "./features/session/api";
+import { CommandPalette, type PaletteView } from "./features/session/CommandPalette";
+import { sessionArchive, sessionDelete, sessionRename, sessionSetSticky } from "./features/session/api";
 import { projectRemove } from "./features/project/api";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
@@ -342,6 +342,7 @@ export default function App() {
   eventsRef.current = events;
   const eventsGeneration = useRef(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteInitialView, setPaletteInitialView] = useState<PaletteView>({ kind: "root" });
   const [removeCandidate, setRemoveCandidate] = useState<{ kind: "session"; item: ProjectSession } | { kind: "project"; item: Project } | null>(null);
   const [removing, setRemoving] = useState(false);
   const removingRef = useRef(false);
@@ -874,7 +875,7 @@ export default function App() {
       const modalOpen = document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
       if (modalOpen && !(shortcutsOpen && action === "shortcuts")) return;
       event.preventDefault();
-      if (action === "search") setPaletteOpen(true);
+      if (action === "search") { setPaletteInitialView({ kind: "root" }); setPaletteOpen(true); }
       else if (action === "right") {
         event.stopImmediatePropagation();
         if (view.kind === "agent") setAgentRightCollapsed((collapsed) => !collapsed);
@@ -883,7 +884,7 @@ export default function App() {
       else if (action === "left") { event.stopImmediatePropagation(); const next = !leftCollapsed; setLeftCollapsed(next); localStorage.setItem(storage.leftCollapsed, String(next)); }
       else if (action === "settings") openSettings();
       else if (action === "shortcuts") setShortcutsOpen((open) => !open);
-      else { const project = activeProject ?? projects[0]; if (project) createNewSession(project); }
+      else if (projects.length > 0) { setPaletteInitialView({ kind: "new-session", step: "project" }); setPaletteOpen(true); }
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
@@ -1106,6 +1107,10 @@ export default function App() {
   async function archiveSession(id: number, archived: boolean) {
     try { await sessionArchive(id, archived); if (archived) closeCenterTab(sessionTab(id)); await reloadProjects(); setError(null); }
     catch (reason) { setError(`Could not archive session: ${String(reason)}`); }
+  }
+  async function toggleStickySession(id: number, sticky: boolean) {
+    try { await sessionSetSticky(id, sticky); await reloadProjects(); setError(null); }
+    catch (reason) { setError(`Could not update sticky state: ${String(reason)}`); }
   }
   useEffect(() => {
     let active = true;
@@ -1479,7 +1484,7 @@ export default function App() {
         <SidebarProvider open={!leftCollapsed} onOpenChange={(open) => { setLeftCollapsed(!open); localStorage.setItem(storage.leftCollapsed, String(!open)); }} className="flex min-h-0 w-full flex-1">
           <Sidebar data-region="left" collapsible="none" className="h-full min-h-0 shrink-0 border-r w-(--sidebar-width)" style={{ "--sidebar-width": leftCollapsed ? `${geometry.rail / 16}rem` : regionWidthCss("left", leftFraction) } as React.CSSProperties}>
             <SidebarHeader className="gap-2 p-3">{leftCollapsed ? <img src="/bentobox.svg" alt="" aria-hidden="true" className="size-6 shrink-0" /> : <><div className="flex h-8 items-center gap-2 px-1"><img src="/bentobox.svg" alt="" aria-hidden="true" className="size-6 shrink-0" /><span className="font-medium">bentobox</span><span className="ml-auto text-xs text-muted-foreground">{version}</span></div><Button variant="outline" className="h-8 justify-start text-muted-foreground" aria-label="Search sessions" onClick={() => setPaletteOpen(true)}><Search />Search sessions {hint("search")}</Button></>}</SidebarHeader>
-            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects.filter((p) => !hiddenProjectIds.includes(p.id) && (!focusMode || focusedProjectIds.length === 0 || focusedProjectIds.includes(p.id)))} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (draftRef.current && draftRef.current.project.id !== id) discardDraft(); if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onSearch={() => setPaletteOpen(true)} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} hiddenProjectIds={hiddenProjectIds} focusedProjectIds={focusedProjectIds} focusMode={focusMode} onAddProject={() => void addProject()} onToggleProject={(id, open) => { if (open && draftRef.current && draftRef.current.project.id !== id) discardDraft(); setExpanded((value) => ({ ...value, [id]: open })); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} onReorderProjects={(projectIds) => void reorderProjects(projectIds)} onToggleHideProject={toggleHideProject} onToggleFocusProject={toggleFocusProject} onToggleFocusMode={toggleFocusMode} />)}</SidebarContent>
+            <SidebarContent className="min-h-0 overflow-auto px-2">{leftCollapsed ? <CollapsedSidebarRail projects={projects.filter((p) => !hiddenProjectIds.includes(p.id) && (!focusMode || focusedProjectIds.length === 0 || focusedProjectIds.includes(p.id)))} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} onOpenProject={(id, keyboard) => { if (draftRef.current && draftRef.current.project.id !== id) discardDraft(); if (keyboard) pendingRailFocusProjectId.current = id; setExpanded((value) => ({ ...value, [id]: true })); setLeftCollapsed(false); localStorage.setItem(storage.leftCollapsed, "false"); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onSearch={() => setPaletteOpen(true)} /> : (initialLoadError ? <p role="alert" className="px-2 py-3 text-sm text-destructive">{initialLoadError}</p> : <ProjectTree projects={projects} sessionsByProject={tree} unassignedSessions={unassigned} activeSessionId={activeSessionId} filter="" loading={loading} expanded={expanded} hiddenProjectIds={hiddenProjectIds} focusedProjectIds={focusedProjectIds} focusMode={focusMode} onAddProject={() => void addProject()} onToggleProject={(id, open) => { if (open && draftRef.current && draftRef.current.project.id !== id) discardDraft(); setExpanded((value) => ({ ...value, [id]: open })); }} onSelectSession={(id) => { discardDraft(); setReopenPickerOnReturn(false); setOpenPickerSignal(0); setActiveSessionId(id); setView({ kind: "main" }); dispatchTabs({ type: "open", tab: sessionTab(id) }); }} onRenameSession={(id, title) => void renameSession(id, title)} onArchiveSession={(id, archived) => void archiveSession(id, archived)} onToggleStickySession={(id, sticky) => void toggleStickySession(id, sticky)} onDeleteSession={(item) => setRemoveCandidate({ kind: "session", item })} onRemoveProject={(item) => setRemoveCandidate({ kind: "project", item })} onReorderProjects={(projectIds) => void reorderProjects(projectIds)} onToggleHideProject={toggleHideProject} onToggleFocusProject={toggleFocusProject} onToggleFocusMode={toggleFocusMode} />)}</SidebarContent>
             <SidebarFooter className="border-t p-2"><SidebarActions collapsed={leftCollapsed} teams={teams} settingsShortcut={hint("settings")} sidebarShortcut={hint("left")} helpShortcut={hint("shortcuts")} onTeams={openTeamSettings} onSettings={openHarnessSettings} onHelp={() => setShortcutsOpen(true)} onToggleSidebar={() => { const value = !leftCollapsed; setLeftCollapsed(value); localStorage.setItem(storage.leftCollapsed, String(value)); }} updateAvailable={Boolean(updates.available)} updateVersion={updates.available?.version} checkingUpdate={updates.checking} onUpdate={() => { if (updates.available) { updates.openDialog(); return; } void updates.checkNow().then((result) => { if (result.status === "current") toast.success("BentoBox is up to date."); else if (result.status === "error") toast.error(`Update check failed: ${result.message}`); }); }} /></SidebarFooter>
           </Sidebar>
           {!leftCollapsed && <div role="separator" aria-label="Resize project sidebar" aria-orientation="vertical" aria-valuenow={Math.round(widths.left / windowWidth * 100)} aria-valuemin={Math.round(geometry.left.min / windowWidth * 100)} aria-valuemax={Math.round(geometry.left.max / windowWidth * 100)} tabIndex={0} className="relative z-20 w-1 shrink-0 cursor-col-resize touch-none select-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:content-[''] hover:bg-ring focus-visible:bg-ring" onDoubleClick={() => { localStorage.removeItem(storage.left); setLeftFraction(null); }} onKeyDown={(event) => resizeKey(event, "left", leftFraction)} onPointerDown={(event) => beginResize(event, "left")} />}
@@ -1513,7 +1518,8 @@ export default function App() {
         <AlertDialog open={removeCandidate !== null} onOpenChange={(open) => { if (!open && !removing) setRemoveCandidate(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{removeCandidate?.kind === "session" ? `Delete session '${removeCandidate.item.title}'?` : `Remove project '${removeCandidate?.item.name}'?`}</AlertDialogTitle><AlertDialogDescription>{removeCandidate?.kind === "session" ? "This permanently deletes the session and its events." : "The project will be removed from BentoBox. Files on disk will not be deleted."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={removing} onClick={() => void confirmRemove()}>{removeCandidate?.kind === "session" ? "Delete" : "Remove"}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
         <CommandPalette
           open={paletteOpen}
-          onOpenChange={setPaletteOpen}
+          initialView={paletteInitialView}
+          onOpenChange={(open) => { setPaletteOpen(open); if (!open) setPaletteInitialView({ kind: "root" }); }}
           projects={projects}
           activeProjectId={activeProject?.id ?? null}
           sessions={projects.flatMap((project) =>

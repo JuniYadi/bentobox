@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Dialog } from "radix-ui";
 import {
@@ -59,7 +59,7 @@ export interface PaletteHarness {
   runnable: boolean;
 }
 
-type PaletteView =
+export type PaletteView =
   | { kind: "root" }
   | { kind: "add-project" }
   | { kind: "new-session"; step: "project" | "harness"; project?: PaletteProject }
@@ -125,6 +125,7 @@ export function CommandPalette({
   onCreateSessionWithPrompt,
   onOpenInNewTab,
   onArchiveSession,
+  initialView,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -139,6 +140,7 @@ export function CommandPalette({
   onCreateSessionWithPrompt?: (project: PaletteProject, promptText: string) => void;
   onOpenInNewTab?: (sessionId: number, projectId: number) => void;
   onArchiveSession?: (sessionId: number, archived: boolean) => void;
+  initialView?: PaletteView;
 }) {
   const mac = isMacPlatform();
   const [query, setQuery] = useState("");
@@ -146,20 +148,30 @@ export function CommandPalette({
   const [active, setActive] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stack, setStack] = useState<PaletteView[]>([{ kind: "root" }]);
+  const [stack, setStack] = useState<PaletteView[]>([initialView ?? { kind: "root" }]);
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>("all");
+  const prevOpenRef = useRef(false);
 
   const currentView = stack[stack.length - 1] ?? { kind: "root" };
   const sessionById = useMemo(() => new Map(sessions.map((item) => [item.id, item])), [sessions]);
   const projectById = useMemo(() => new Map(projects.map((item) => [item.id, item])), [projects]);
 
   useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
     if (!open) {
       setQuery("");
       setStack([{ kind: "root" }]);
       setSessionFilter("all");
       setActive(0);
       return;
+    }
+    if (justOpened && initialView) {
+      setQuery("");
+      setStack([initialView]);
+      setSessionFilter("all");
+      setActive(0);
+      if (initialView.kind !== "root" && initialView.kind !== "find-session") return;
     }
     if (currentView.kind !== "root" && currentView.kind !== "find-session") return;
     let cancelled = false;

@@ -105,6 +105,11 @@ export function sessionArchive(sessionId: number, archived: boolean): Promise<vo
   return invoke("session_archive", { sessionId, archived });
 }
 
+/** @adr ADR-0081.D1 */
+export function sessionSetSticky(sessionId: number, sticky: boolean): Promise<void> {
+  return invoke("session_set_sticky", { sessionId, sticky });
+}
+
 /** @adr ADR-0037.D6 */
 export function sessionDelete(sessionId: number): Promise<void> {
   return invoke("session_delete", { sessionId });

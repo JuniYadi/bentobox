@@ -123,7 +123,7 @@ impl Store {
                      SET archived_previous_state = CASE WHEN archived = 0 THEN state ELSE archived_previous_state END,
                          state = 'closed',
                          archived = 1
-                     WHERE id = ?1 AND archived = 0",
+                     WHERE id = ?1 AND archived = 0 AND sticky = 0",
                     [id],
                 )
                 .map_err(|e| e.to_string())?;
@@ -316,5 +316,44 @@ mod tests {
         assert!(archived.is_empty());
 
         crate::session::delete(&store, s1).unwrap();
+    }
+
+    #[test]
+    fn sticky_session_is_not_auto_archived_on_pr_merge() {
+        let store = test_store();
+        let s1 = store.create_session("idle").unwrap();
+        let s2 = store.create_session("idle").unwrap();
+        store.setting_set("github.auto_archive_on_merge", &json!(true)).unwrap();
+        crate::session::set_sticky(&store, s1, true).unwrap();
+
+        store
+            .record_session_pr(
+                s1,
+                &ParsedPrUrl { url: "https://github.com/org/repo/pull/50".into(), repo: "org/repo".into(), number: 50 },
+                None,
+            )
+            .unwrap();
+        store
+            .record_session_pr(
+                s2,
+                &ParsedPrUrl { url: "https://github.com/org/repo/pull/51".into(), repo: "org/repo".into(), number: 51 },
+                None,
+            )
+            .unwrap();
+
+        let archived1 = store
+            .handle_pr_merged(Some("https://github.com/org/repo/pull/50"), Some(50), None)
+            .unwrap();
+        let archived2 = store
+            .handle_pr_merged(Some("https://github.com/org/repo/pull/51"), Some(51), None)
+            .unwrap();
+
+        assert!(archived1.is_empty());
+        assert_eq!(archived2, vec![s2]);
+        let conn = store.connection().unwrap();
+        let s1_archived: i64 = conn.query_row("SELECT archived FROM sessions WHERE id = ?1", [s1], |r| r.get(0)).unwrap();
+        let s2_archived: i64 = conn.query_row("SELECT archived FROM sessions WHERE id = ?1", [s2], |r| r.get(0)).unwrap();
+        assert_eq!(s1_archived, 0);
+        assert_eq!(s2_archived, 1);
     }
 }
