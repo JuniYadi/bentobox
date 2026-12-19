@@ -604,3 +604,54 @@ fn tool_events_unwrap_structured_raw_output() { // [ADR-0057.D1]
     assert_eq!(output("fallback"), Some(json!("from content")));
     assert_eq!(output("other"), Some(json!("{\"exit_code\":0}")));
 }
+
+#[test]
+fn omp_harness_parses_task_and_wait_outputs_while_generic_keeps_fallback() { // [ADR-0057.D1]
+    use agent_client_protocol::v1::schema::{ToolCall, ToolCallId, ToolCallStatus};
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+
+    let mut omp = EventWriter::new(store.clone(), session_id, "task".into(), Arc::new(|_, _| {}));
+    omp.set_harness(Some("omp".into()));
+
+    let mut task_call = ToolCall::new(ToolCallId::new("omp-task"), "task");
+    task_call.status = ToolCallStatus::InProgress;
+    task_call.raw_output = Some(json!({
+        "content": [{"type": "text", "text": "Background task Rules complete."}],
+        "details": {
+            "progress": [{
+                "id": "Rules",
+                "agent": "triage",
+                "status": "completed",
+                "recentTools": [{"tool": "bash"}, {"tool": "bash"}]
+            }]
+        }
+    }));
+    omp.update(SessionUpdate::ToolCall(task_call)).unwrap();
+
+    let mut wait_call = ToolCall::new(ToolCallId::new("omp-wait"), "wait");
+    wait_call.status = ToolCallStatus::Completed;
+    wait_call.raw_output = Some(json!({
+        "content": [{"type": "text", "text": "## Still Running (2)\n\n- FetchAudit"}],
+        "details": {"op": "wait", "jobs": [{"id": "FetchAudit"}, {"id": "QueryAudit"}]}
+    }));
+    omp.update(SessionUpdate::ToolCall(wait_call)).unwrap();
+
+    let mut generic = EventWriter::new(store.clone(), session_id, "task".into(), Arc::new(|_, _| {}));
+    let mut custom_call = ToolCall::new(ToolCallId::new("custom-task"), "task");
+    custom_call.status = ToolCallStatus::Completed;
+    custom_call.raw_output = Some(json!({
+        "content": [{"type": "text", "text": "raw"}],
+        "details": {"progress": [{"id": "Rules"}]}
+    }));
+    generic.update(SessionUpdate::ToolCall(custom_call)).unwrap();
+
+    let events = store.events(session_id, 0, 100).unwrap();
+    let event = |id: &str| events.iter().find(|e| e.payload["tool_call_id"] == id).unwrap();
+    assert_eq!(event("omp-task").payload["target"], "Rules");
+    assert_eq!(event("omp-task").payload["output"], "Background task Rules complete.\n- [completed] Rules (triage) · 2 tools");
+    assert_eq!(event("omp-wait").payload["target"], "FetchAudit, QueryAudit");
+    assert_eq!(event("omp-wait").payload["output"], "## Still Running (2)\n\n- FetchAudit");
+    assert!(event("custom-task").payload.get("target").is_none());
+    assert!(event("custom-task").payload["output"].as_str().unwrap().starts_with('{'));
+}

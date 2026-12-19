@@ -1441,13 +1441,16 @@ impl Runner {
         let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
         if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
         let record_handoff = first_attempt && retry.is_none();
-        if first_attempt {
+        {
             let mut events = control.events.lock().map_err(|_| "event lock poisoned")?;
-            events.set_branch(branch);
-            if record_handoff {
-                events.append("user_message", json!({"text": task.title}))?;
-                // A sub-agent's handoff is recorded once its brief exists, so it shows what was sent.
-                if brief_job.is_none() { events.append("handoff", json!({"handoff": handoff}))?; }
+            events.set_harness(Some(task.harness.clone()));
+            if first_attempt {
+                events.set_branch(branch);
+                if record_handoff {
+                    events.append("user_message", json!({"text": task.title}))?;
+                    // A sub-agent's handoff is recorded once its brief exists, so it shows what was sent.
+                    if brief_job.is_none() { events.append("handoff", json!({"handoff": handoff}))?; }
+                }
             }
         }
         let (incoming, mut receiver) = mpsc::unbounded_channel::<Incoming>();
