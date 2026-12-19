@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { extractFirstShellCommand, runCommandInSession, stripAnsi } from "./run";
+import { extractFirstShellCommand, runCommandInSession, sendCommandToSession, stripAnsi } from "./run";
+import { registerTerminalSendHandler, sendToSidebarTerminal } from "./runner";
 
 describe("extractFirstShellCommand", () => {
   test("extracts first line of shell fence and ignores non-shell fences", () => {
@@ -69,5 +70,36 @@ describe("runCommandInSession", () => {
     });
 
     await expect(promise).rejects.toThrow("Terminal closed before command finished");
+  });
+});
+
+describe("sendCommandToSession", () => {
+  test("[ADR-0094.D1] writes command without sentinels or waiting for exit", async () => {
+    const writes: string[] = [];
+    const session = { id: "term:3", ready: Promise.resolve() };
+
+    await sendCommandToSession(session, "ssh-keygen -t ed25519", {
+      cwd: "/tmp/repo",
+      write: async (_id, data) => {
+        writes.push(data);
+      },
+    });
+
+    expect(writes).toEqual(["cd -- '/tmp/repo' && {\nssh-keygen -t ed25519\n}\n"]);
+    expect(writes[0]).not.toContain("__BENTOBOX_START_");
+  });
+
+  test("[ADR-0094.D1] sendToSidebarTerminal delegates to registered handler", async () => {
+    const calls: Array<{ command: string; cwd?: string }> = [];
+    const unregister = registerTerminalSendHandler(async (command, cwd) => {
+      calls.push({ command, cwd });
+    });
+    try {
+      await sendToSidebarTerminal("bun dev", "/repo");
+      expect(calls).toEqual([{ command: "bun dev", cwd: "/repo" }]);
+    } finally {
+      unregister();
+    }
+    await expect(sendToSidebarTerminal("bun dev", "/repo")).rejects.toThrow("Terminal panel is unavailable");
   });
 });

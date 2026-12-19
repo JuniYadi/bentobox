@@ -7,7 +7,7 @@ GlobalRegistrator.register();
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // React DOM detects browser event support at module initialization, so initialize it after the test DOM.
 const { createRoot } = await import("react-dom/client");
-const { GitHubPanel } = await import("./GitHubPanel");
+const { GitHubItemTab, GitHubPanel } = await import("./GitHubPanel");
 const { routeGitHubLink } = await import("./links");
 const { RightPanel } = await import("../../components/layout/RightPanel");
 const { githubCache, githubItemKey, githubListKey } = await import("./cache");
@@ -96,6 +96,30 @@ describe("GitHub panel behavior", () => {
     const repoLabel = container.querySelector<HTMLElement>('[title="a/b"]');
     expect(repoLabel?.textContent).toBe("a/b");
     expect(repoLabel?.className).toContain("truncate");
+  });
+  test("[ADR-0081.D2] sub-repo item header shows the item's repo name instead of the parent workspace repo", async () => {
+    detailRequest = async () => ({
+      ...detail,
+      number: 51,
+      url: "https://github.com/org/sub-repo/pull/51",
+    });
+    await act(async () => {
+      root.render(
+        <GitHubItemTab
+          projectPath="/repo"
+          active
+          tab="pr"
+          selectedNumber={51}
+          selectedUrl="https://github.com/org/sub-repo/pull/51"
+          promptDisabled={false}
+          onStatus={() => {}}
+        />,
+      );
+      await flush();
+    });
+    const repoLabel = container.querySelector<HTMLElement>('[title="org/sub-repo"]');
+    expect(repoLabel?.textContent).toBe("org/sub-repo");
+    expect(container.querySelector('[title="a/b"]')).toBeNull();
   });
   test("[ADR-0068.D5] Command-R forces item refresh while the tab strip is focused", async () => {
     let count = 0;
@@ -621,7 +645,7 @@ describe("GitHub panel behavior", () => {
     expect(container.querySelectorAll('[role="tab"]').length).toBe(3);
     expect(tab("#42").getAttribute("aria-selected")).toBe("true");
   });
-  test("[ADR-0027.D4] tab tint follows GitHub state: open, draft, merged, closed, conflict", async () => {
+  test("[ADR-0027.D4] [ADR-0072.D4] tab tint follows GitHub state: open, draft, merged, closed, conflict", async () => {
     list = async () => [
       { ...issue, number: 1, title: "Open PR" },
       { ...issue, number: 2, title: "Draft PR", isDraft: true },

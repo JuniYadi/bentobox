@@ -89,6 +89,55 @@ test("[ADR-0034.D2] code copy reports an unavailable clipboard", async () => {
   }
 });
 
+test("[ADR-0094.D2] code copy shows Copied state on success", async () => {
+  const { Markdown } = await import("../../components/markdown/Markdown");
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const copied: string[] = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => { copied.push(text); } },
+  });
+  try {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => { root!.render(<Markdown source={"```sh\nssh-keygen -t ed25519\n```"} />); });
+    const copyButton = container.querySelector<HTMLButtonElement>('button[aria-label="Copy"]')!;
+    await act(async () => { copyButton.click(); });
+    expect(copied).toEqual(["ssh-keygen -t ed25519"]);
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Copied"]')?.textContent).toContain("Copied");
+    expect(container.querySelector<HTMLButtonElement>('button[data-copied="true"]')).toBeTruthy();
+  } finally {
+    if (descriptor) Object.defineProperty(navigator, "clipboard", descriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+test("[ADR-0094.D1] Run in terminal triggers one-shot callback without calling onRunCommand", async () => {
+  const { Markdown } = await import("../../components/markdown/Markdown");
+  const runCalls: string[] = [];
+  const oneShotCalls: string[] = [];
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(
+      <Markdown
+        source={"```bash\nbun dev\n```"}
+        onRunCommand={async (cmd) => { runCalls.push(cmd); }}
+        onRunInTerminal={async (cmd) => { oneShotCalls.push(cmd); }}
+      />,
+    );
+  });
+  const buttons = [...container.querySelectorAll("button")];
+  const terminalButton = buttons.find((button) => button.textContent?.includes("Run in terminal"));
+  expect(terminalButton).toBeTruthy();
+  await act(async () => { terminalButton!.click(); });
+  expect(oneShotCalls).toEqual(["bun dev"]);
+  expect(runCalls).toEqual([]);
+  expect(terminalButton?.textContent).toContain("Sent");
+});
+
 test("[ADR-0034.D3][ADR-0057.D1] active turn activity updates its elapsed time", async () => {
   const session = { id: 1, title: "Session", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, model: null, effort: null, team: null, subAgents: [] };
   const task = { id: "t1", title: "Work", team: "", harness: "omp", worktree: false, files: [], dependencies: [], estimated_tokens: null, status: "running" as const };

@@ -3,6 +3,46 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.8.2] - 2026-12-19
+
+### Features
+
+- **ADR-0094**: add one-shot terminal run and animated code copy feedback ([#180](https://github.com/JuniYadi/bentobox/pull/180))
+
+### Bug Fixes
+
+- **ADR-0057**: render agent detail tools with ToolActivity and unwrap legacy omp outputs ([#182](https://github.com/JuniYadi/bentobox/pull/182))
+- **ADR-0057**: dispatch tool parsing by harness for omp task and wait ([#181](https://github.com/JuniYadi/bentobox/pull/181))
+
+## [0.8.1] - 2026-12-16
+
+### Features
+
+- **ADR-0093**: add per-rule shell operators toggle with global allow-all override ([#177](https://github.com/JuniYadi/bentobox/pull/177))
+- **ADR-0034, ADR-0048, ADR-0060, ADR-0030**: preserve user chat newlines, preview attached images, and wrap file review at 80 chars ([#175](https://github.com/JuniYadi/bentobox/pull/175))
+
+### Bug Fixes
+
+- **ADR-0081**: only auto-archive PR-associated sessions on merge ([#178](https://github.com/JuniYadi/bentobox/pull/178))
+- **ADR-0081**: show sub-repo name in right sidebar item header ([#176](https://github.com/JuniYadi/bentobox/pull/176))
+
+## [0.8.0] - 2026-12-16
+
+### Features
+
+- **ADR-0081**: reveal right panel immediately with real-component skeleton ([#171](https://github.com/JuniYadi/bentobox/pull/171))
+- **ADR-0079**: allow opt-in shell operator matching with warning ([#170](https://github.com/JuniYadi/bentobox/pull/170))
+- **ADR-0091**: move ScrollRail to left with active emphasis, previews, and jump button contrast ([#169](https://github.com/JuniYadi/bentobox/pull/169))
+- **ADR-0090**: add in-app browser preview in right panel ([#165](https://github.com/JuniYadi/bentobox/pull/165))
+- **ADR-0061**: per-project right panel width, full-width mode and tab shortcuts ([#156](https://github.com/JuniYadi/bentobox/pull/156))
+
+### Bug Fixes
+
+- **ADR-0092**: preserve key names and skip placeholder values in redaction ([#173](https://github.com/JuniYadi/bentobox/pull/173))
+- **ADR-0068**: preserve file:// links and worktree paths for markdown file preview ([#172](https://github.com/JuniYadi/bentobox/pull/172))
+- **ADR-0081**: track agent-opened PRs to sessions and auto-archive on merge ([#168](https://github.com/JuniYadi/bentobox/pull/168))
+- **ADR-0081**: scope right-panel PR/issue tab IDs by repo and persist URL ([#167](https://github.com/JuniYadi/bentobox/pull/167))
+
 ## [0.7.1] - 2026-12-14
 
 ### Features

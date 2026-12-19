@@ -19,7 +19,7 @@ mod notify;
 // @adr ADR-0044.D1
 // @adr ADR-0013.D4
 // @adr ADR-0022.D3
-mod events;
+pub(crate) mod events;
 // @adr ADR-0028.D3
 mod orchestrator;
 // @adr ADR-0012.D9
@@ -1441,13 +1441,16 @@ impl Runner {
         let mut handoff = json!({"goal": task.title, "worktree_path": cwd});
         if !task.files.is_empty() { handoff["files"] = json!(task.files.iter().map(|path| json!({"path": path})).collect::<Vec<_>>()); }
         let record_handoff = first_attempt && retry.is_none();
-        if first_attempt {
+        {
             let mut events = control.events.lock().map_err(|_| "event lock poisoned")?;
-            events.set_branch(branch);
-            if record_handoff {
-                events.append("user_message", json!({"text": task.title}))?;
-                // A sub-agent's handoff is recorded once its brief exists, so it shows what was sent.
-                if brief_job.is_none() { events.append("handoff", json!({"handoff": handoff}))?; }
+            events.set_harness(Some(task.harness.clone()));
+            if first_attempt {
+                events.set_branch(branch);
+                if record_handoff {
+                    events.append("user_message", json!({"text": task.title}))?;
+                    // A sub-agent's handoff is recorded once its brief exists, so it shows what was sent.
+                    if brief_job.is_none() { events.append("handoff", json!({"handoff": handoff}))?; }
+                }
             }
         }
         let (incoming, mut receiver) = mpsc::unbounded_channel::<Incoming>();
@@ -1563,8 +1566,27 @@ impl Runner {
                         let (diffs, truncated) = if let Some(content) = request.tool_call.fields.content.as_deref() {
                             worker_control.events.lock().map_err(|_| "event lock poisoned")?.proposed_diffs(&tool_id, content)
                         } else { (Vec::new(), false) };
+                        // @adr ADR-0093.D2
+                        let global_allow_shell_operators = worker_runner
+                            .store
+                            .get_setting("permissions.allow_shell_operators")
+                            .ok()
+                            .flatten()
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
                         let raw_command = permissions::extract_raw_command(request.tool_call.fields.raw_input.as_ref());
-                        let parsed_tokens = raw_command.as_deref().and_then(permissions::parse_simple_command);
+                        let strict_tokens = raw_command
+                            .as_deref()
+                            .and_then(|cmd| permissions::parse_command_tokens(cmd, false));
+                        let permissive_tokens = if strict_tokens.is_none() {
+                            raw_command
+                                .as_deref()
+                                .and_then(|cmd| permissions::parse_command_tokens(cmd, true))
+                        } else {
+                            None
+                        };
+                        let has_shell_operators = strict_tokens.is_none() && permissive_tokens.is_some();
+                        let parsed_tokens = strict_tokens.or(permissive_tokens);
                         let (rule_tokens, is_mcp) = if let Some(tokens) = parsed_tokens {
                             (Some(tokens), false)
                         } else if let Some(mcp_tokens) = permissions::extract_mcp_tool_prefix(&operation, request.tool_call.fields.raw_input.as_ref()) {
@@ -1574,11 +1596,19 @@ impl Runner {
                         };
                         let command_prefix = rule_tokens
                             .as_deref()
+                            .filter(|_| is_mcp || !has_shell_operators || global_allow_shell_operators)
                             .map(|tokens| if is_mcp { tokens.to_vec() } else { permissions::derive_command_prefix(tokens) })
                             .filter(|p| !p.is_empty());
                         let project_id = worker_runner.store.session_project_id(session_id).ok().flatten();
                         let matched_rule = if !*worker_control.stop.borrow() && !terminal && !superseded.load(Ordering::Relaxed) {
-                            rule_tokens.as_deref().and_then(|tokens| worker_runner.store.match_permission_rule_for_kind(project_id, tokens, is_mcp).ok().flatten())
+                            rule_tokens.as_deref().and_then(|tokens| {
+                                worker_runner
+                                    .store
+                                    .match_permission_rule_for_kind(project_id, tokens, is_mcp)
+                                    .ok()
+                                    .flatten()
+                                    .filter(|rule| is_mcp || !has_shell_operators || global_allow_shell_operators || rule.allow_shell_operators)
+                            })
                         } else {
                             None
                         };

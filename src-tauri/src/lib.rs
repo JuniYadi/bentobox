@@ -15,6 +15,7 @@ pub mod session;
 pub mod settings;
 pub mod runner;
 pub mod mcp;
+pub mod preview;
 pub mod skills;
 pub mod teams;
 pub mod terminal;
@@ -168,6 +169,7 @@ pub fn run() {
             terminal::terminal_close,
             agent::list_detected_harnesses,
             attachments::attachment_stats,
+            attachments::attachment_read_image,
             agent::agent_list_models,
             agent::agent_cached_models,
             favorites::favorites_list,
@@ -235,6 +237,7 @@ pub fn run() {
             runner::permissions::permission_rules_list,
             runner::permissions::permission_rule_add,
             runner::permissions::permission_rule_delete,
+            runner::permissions::permission_rule_update_shell_operators,
             runner::permissions::permission_history_list,
             runner::permissions::permission_history_clear,
             runner::runner_send,
@@ -261,6 +264,8 @@ pub fn run() {
             github::gh_workspace_status,
             github::gh_repo_name,
             github::gh_merge_pr,
+            github::gh_handle_pr_merged,
+            github::gh_sync_open_session_prs,
             github::gh_repo_merge_methods,
             github::gh_pr_diff,
             runner::workspace_prune_worktrees,
@@ -330,7 +335,14 @@ pub fn run() {
             workspace::git::git_continue_operation_command,
             workspace::git::git_log_graph_command,
             workspace::git::git_commit_detail_command,
-            workspace::git::git_commit_file_diff_command
+            workspace::git::git_commit_file_diff_command,
+            preview::preview_open,
+            preview::preview_set_bounds,
+            preview::preview_navigate,
+            preview::preview_reload,
+            preview::preview_go_back,
+            preview::preview_go_forward,
+            preview::preview_close
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

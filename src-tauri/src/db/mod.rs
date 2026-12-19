@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::State;
 
-const LATEST_SCHEMA_VERSION: i64 = 23;
+const LATEST_SCHEMA_VERSION: i64 = 24;
 
 mod ledger;
 pub use ledger::{Bucket, GroupBy, LedgerEntry, LedgerRow};
@@ -404,6 +404,36 @@ impl Store {
                 PRAGMA user_version = 23;"
             ).map_err(|e| e.to_string())?;
         }
+        if version < 24 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS session_prs (
+                    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    pr_url TEXT NOT NULL,
+                    pr_number INTEGER NOT NULL,
+                    repo TEXT NOT NULL,
+                    head_branch TEXT,
+                    state TEXT NOT NULL DEFAULT 'OPEN',
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    PRIMARY KEY (session_id, pr_url)
+                );
+                CREATE INDEX IF NOT EXISTS idx_session_prs_url ON session_prs(pr_url);
+                CREATE INDEX IF NOT EXISTS idx_session_prs_state ON session_prs(state);
+                PRAGMA user_version = 24;"
+            ).map_err(|e| e.to_string())?;
+        }
+        if version < 25 {
+            // @adr ADR-0093.D1
+            let has_column: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('permission_rules') WHERE name = 'allow_shell_operators')",
+                [],
+                |row| row.get(0),
+            ).map_err(|e| e.to_string())?;
+            if !has_column {
+                tx.execute_batch("ALTER TABLE permission_rules ADD COLUMN allow_shell_operators INTEGER NOT NULL DEFAULT 0;")
+                    .map_err(|e| e.to_string())?;
+            }
+            tx.execute_batch("PRAGMA user_version = 25;").map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(std::sync::Arc::new(Mutex::new(conn))))
     }
@@ -525,23 +555,83 @@ impl Store {
 
 
 /// `key=value` / `key: value` credentials. The key must start at a word boundary that is not
-/// inside a path (`portal/password.rs`), and the bare value stops at a backtick so Markdown
-/// code spans in agent prose survive.
-const KEY_VALUE_PATTERN: &str = r#"(?i)(?P<lead>^|[^a-z0-9_./-])(?P<key>[a-z0-9_.-]*(?:api[_-]?key|auth[_-]?key|auth[_-]?code|access[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|credential|authorization|cookie|set-cookie|bearer|signature)[a-z0-9_.-]*)(?P<sep>"?\s*[:=]\s*)(?P<value>"[^"]*"|'[^']*'|[^\s,;&`]+)"#;
+/// Matches `key=value` / `key: value` pairs for sensitive keys on a single line.
+/// Leading non-identifier boundaries keep paths (`portal/password.rs`) intact,
+/// `[^\S\r\n]*` prevents an empty `KEY=` from swallowing the next line, and bare values
+/// stop at a backtick so Markdown code spans in agent prose survive.
+const KEY_VALUE_PATTERN: &str = r#"(?i)(?P<lead>^|[^a-z0-9_./-])(?P<key>[a-z0-9_.-]*(?:api[_-]?key|auth[_-]?key|auth[_-]?code|access[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|credential|authorization|cookie|set-cookie|bearer|signature)[a-z0-9_.-]*)(?P<sep>"?[^\S\r\n]*[:=][^\S\r\n]*)(?P<value>"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&`]+)"#;
 
-/// Keeps matches that only mention a credential word: placeholders (`password = NULL`),
+fn is_placeholder_value(raw: &str) -> bool {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(raw)
+        .trim();
+    if inner.is_empty() {
+        return true;
+    }
+    if (inner.starts_with('<') && inner.ends_with('>'))
+        || (inner.starts_with("${") && inner.ends_with('}'))
+        || (inner.starts_with("{{") && inner.ends_with("}}"))
+    {
+        return true;
+    }
+    let lower = inner.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "null"
+            | "none"
+            | "nil"
+            | "undefined"
+            | "true"
+            | "false"
+            | "changeme"
+            | "change_me"
+            | "change-me"
+            | "replaceme"
+            | "replace_me"
+            | "replace-me"
+            | "placeholder"
+            | "example"
+            | "sample"
+            | "dummy"
+            | "fake"
+            | "test"
+            | "todo"
+            | "tbd"
+    ) || lower.starts_with("your_")
+        || lower.starts_with("your-")
+    {
+        return true;
+    }
+    let mut chars = inner.chars();
+    if let Some(first) = chars.next() {
+        if matches!(first, '.' | '*' | 'x' | 'X' | '-' | '_')
+            && inner.len() >= 3
+            && chars.all(|c| c == first)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Keeps matches that only mention a credential word or non-secret example values:
+/// placeholders (`password = NULL`, `SECRET=""`, `SECRET=changeme`, `SECRET=<value>`),
 /// usage counters (`token_count: 12`) and `file.ext:line` references (`password.rs:52`).
+/// When redacting, preserves `{lead}{key}{sep}` and replaces only the value.
+/// @adr ADR-0092.D1
+/// @adr ADR-0092.D2
 fn redact_key_value(caps: &regex::Captures) -> String {
     static FILE_KEY: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\.[a-z][a-z0-9]{0,5}$").expect("valid file key pattern"));
     let lead = &caps["lead"];
-    let key = caps["key"].to_ascii_lowercase();
+    let raw_key = &caps["key"];
+    let key = raw_key.to_ascii_lowercase();
     let sep = &caps["sep"];
     let value = &caps["value"];
-    let placeholder = matches!(
-        value.to_ascii_lowercase().as_str(),
-        "null" | "none" | "nil" | "undefined" | "true" | "false"
-    );
+    let placeholder = is_placeholder_value(value);
     let counter = key.ends_with("count") || key.ends_with("tokens");
     let file_line = FILE_KEY.is_match(&key)
         && sep.trim() == ":"
@@ -550,7 +640,7 @@ fn redact_key_value(caps: &regex::Captures) -> String {
     if placeholder || counter || file_line {
         caps[0].to_owned()
     } else {
-        format!("{lead}[REDACTED]")
+        format!("{lead}{raw_key}{sep}[REDACTED]")
     }
 }
 
@@ -558,7 +648,8 @@ pub(crate) fn redact_text(text: &str) -> String {
     static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         [
         r"(?is)-----BEGIN [^\-\r\n]*PRIVATE KEY-----.*?-----END [^\-\r\n]*PRIVATE KEY-----",
-        r"(?i)\b(?:bearer|basic)\s+[^\s,;]+",
+        r"(?i)\bbearer[^\S\r\n]+[^\s,;]+",
+        r"(?i)\bbasic[^\S\r\n]+[A-Za-z0-9+/=_-]{12,}",
         r"(?i)\b(?:authorization|cookie|set-cookie)\s*:\s*[^\r\n]+",
 r"(?i)(https?://)[^/@:\s]+:[^/@\s]+@([^/\s?#]+)",
         r"(?i)([?&])(?:key|sig|signature|token|access_token|refresh_token|api[_-]?key|password|secret|credential)=([^&#\s]+)",

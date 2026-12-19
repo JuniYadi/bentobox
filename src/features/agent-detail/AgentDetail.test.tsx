@@ -800,7 +800,7 @@ describe("[ADR-0016.D4] agent detail navigation and presentation", () => {
       />
     );
     expect(html).toContain("Showing the first 5,000 events");
-    expect(html).toContain("Agent activity");
+    expect(html).toContain('data-feature="CHAT2-3"');
   });
 });
 

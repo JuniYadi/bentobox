@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { emptyRightPanel, loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "./tabs";
+import { emptyRightPanel, githubRightPanelTabId, loadRightPanelTabs, rightPanelReducer, saveRightPanelTabs, type RightPanelTab } from "./tabs";
 GlobalRegistrator.register();
 const file = (path: string, preview = true): RightPanelTab => ({ id: `file:${path}`, type: "file", params: { path }, preview });
 describe("[ADR-0068.D1] [ADR-0068.D2] right panel tabs", () => {
@@ -47,6 +47,23 @@ test("[ADR-0068.D3] merges all project session tabs once and restores order per 
   expect(loadRightPanelTabs("c", []).tabs[0]?.type).toBe("github-list");
 });
 
+test("[ADR-0081.D2] preserves subrepo URL and repo-scoped tab id across save/load", () => {
+  localStorage.clear();
+  const subUrl = "https://github.com/owner/subrepo/pull/12";
+  const subId = githubRightPanelTabId("pr", 12, subUrl);
+  expect(subId).toBe("pr:owner/subrepo:12");
+  let state = rightPanelReducer(emptyRightPanel, { type: "open", tab: { id: "pr:12", type: "pr", params: { number: 12 } } });
+  state = rightPanelReducer(state, { type: "open", tab: { id: subId, type: "pr", params: { number: 12, url: subUrl } } });
+  expect(state.tabs).toHaveLength(2);
+  saveRightPanelTabs("multi", state);
+  const restored = loadRightPanelTabs("multi", []);
+  expect(restored.tabs).toEqual([
+    { id: "pr:12", type: "pr", params: { number: 12 } },
+    { id: subId, type: "pr", params: { number: 12, url: subUrl } },
+  ]);
+  expect(restored.activeId).toBe(subId);
+});
+
 import { describe as describeTerminal, expect as expectTerminal, test as testTerminal } from "bun:test";
 import { rightPanelReducer as reduceTerminal, emptyRightPanel as emptyTerminal } from "./tabs";
 /** @adr ADR-0074.D3 */
@@ -58,4 +75,16 @@ describeTerminal("terminal tabs", () => {
     state = reduceTerminal(state, { type: "close", id: "term:b" });
     expectTerminal(state.tabs.map((tab) => tab.id)).toEqual(["term:a"]);
   });
+});
+
+test("[ADR-0090.D1] restores preview tabs from localStorage", () => {
+  localStorage.clear();
+  localStorage.setItem(
+    "bentobox:rightpanel:tabs:p1",
+    JSON.stringify({ tabs: [{ id: "preview:http://localhost:3000", type: "preview", params: { url: "http://localhost:3000" } }], activeId: "preview:http://localhost:3000" }),
+  );
+  localStorage.setItem("bentobox:rightpanel:migrated:p1", "1");
+  const state = loadRightPanelTabs("p1", []);
+  expect(state.tabs).toEqual([{ id: "preview:http://localhost:3000", type: "preview", params: { url: "http://localhost:3000" } }]);
+  expect(state.activeId).toBe("preview:http://localhost:3000");
 });

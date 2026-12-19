@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { Skeleton } from "../../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { loadMergeMethod, saveMergeMethod } from "./mergeMethod";
 import { Markdown } from "../../components/markdown/Markdown";
@@ -110,20 +111,21 @@ function formatRelativeTime(dateStr?: string): string {
 }
 
 /** @adr ADR-0068.D5 */
-function GitHubRefreshHeader({ projectPath, updatedAt, refreshing, onRefresh }: { projectPath?: string; updatedAt: number | null; refreshing: boolean; onRefresh: () => void }) {
+function GitHubRefreshHeader({ projectPath, repoName: repoNameOverride, updatedAt, refreshing, onRefresh }: { projectPath?: string; repoName?: string; updatedAt: number | null; refreshing: boolean; onRefresh: () => void }) {
   const [, tick] = useState(0);
   const [repoName, setRepoName] = useState<string | null>(null);
   useEffect(() => { const timer = window.setInterval(() => tick((n) => n + 1), 60_000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
-    if (!projectPath) { setRepoName(null); return; }
+    if (repoNameOverride || !projectPath) { setRepoName(null); return; }
     let active = true;
     void getGitHubRepoName(projectPath).then((name) => { if (active) setRepoName(name || null); }).catch(() => { if (active) setRepoName(null); });
     return () => { active = false; };
-  }, [projectPath]);
+  }, [projectPath, repoNameOverride]);
+  const displayedRepoName = repoNameOverride || repoName;
   const minutes = updatedAt === null ? null : Math.max(0, Math.floor((Date.now() - updatedAt) / 60_000));
   const age = minutes === null ? "" : minutes === 0 ? "Updated just now" : minutes === 1 ? "Updated 1 min ago" : `Updated ${minutes} min ago`;
   return <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2 text-xs text-muted-foreground">
-    {repoName ? <span className="min-w-0 truncate font-medium text-foreground/80" title={repoName}>{repoName}</span> : <span />}
+    {displayedRepoName ? <span className="min-w-0 truncate font-medium text-foreground/80" title={displayedRepoName}>{displayedRepoName}</span> : <span />}
     <div className="flex shrink-0 items-center gap-2">
       <span>{age}</span>
       <button type="button" aria-label="Refresh GitHub" title="Refresh GitHub" disabled={refreshing} aria-busy={refreshing} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground" onClick={onRefresh}>
@@ -562,6 +564,7 @@ interface GitHubItemTabProps {
   selectedNumber: number;
   selectedUrl?: string;
   onStatus: (status: TabStatus) => void;
+  onLoadError?: (error: string) => void;
   onUseAsPrompt?: (prompt: string) => void;
   promptDisabled: boolean;
   onStartSession?: (title: string, promptText: string) => Promise<void>;
@@ -570,12 +573,14 @@ interface GitHubItemTabProps {
 }
 
 /** @adr ADR-0068.D4 @adr ADR-0068.D5 @adr ADR-0081.D1 @adr ADR-0081.D2 */
-export function GitHubItemTab({ projectPath, active, tab, selectedNumber, selectedUrl, onStatus, onUseAsPrompt, promptDisabled, onStartSession, onBranchCheckout, onPrMerged }: GitHubItemTabProps) {
+export function GitHubItemTab({ projectPath, active, tab, selectedNumber, selectedUrl, onStatus, onLoadError, onUseAsPrompt, promptDisabled, onStartSession, onBranchCheckout, onPrMerged }: GitHubItemTabProps) {
   const itemCacheKey = (path: string) => selectedUrl ? [path, tab, selectedUrl] as const : githubItemKey(path, tab, selectedNumber);
   const diffCacheKey = (path: string) => selectedUrl ? [path, "pr-diff", selectedUrl] as const : githubDiffKey(path, selectedNumber);
   const parsedUrl = selectedUrl ? parseGitHubItemUrl(selectedUrl) : null;
   const targetRepo = parsedUrl ? `${parsedUrl.owner}/${parsedUrl.repo}` : undefined;
   const [detail, setDetail] = useState<GhItemDetail | null>(() => projectPath ? githubCache.get<GhItemDetail>(itemCacheKey(projectPath))?.value ?? null : null);
+  const parsedDetailUrl = !targetRepo && detail?.url ? parseGitHubItemUrl(detail.url) : null;
+  const headerRepoName = targetRepo ?? (parsedDetailUrl ? `${parsedDetailUrl.owner}/${parsedDetailUrl.repo}` : undefined);
   const [detailLoading, setDetailLoading] = useState(() => !projectPath || !githubCache.get(itemCacheKey(projectPath)));
   const [detailError, setDetailError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState(false);
@@ -646,7 +651,14 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, select
         onStatus({ state: d.state, isDraft: d.isDraft, mergeable: d.mergeable });
       }
     } catch (err) {
-      if (request === detailRequestRef.current) { if (cached) setRefreshError(true); else setDetailError(String(err)); }
+      if (request === detailRequestRef.current) {
+        if (cached) setRefreshError(true);
+        else {
+          const message = err instanceof Error ? err.message : String(err);
+          setDetailError(String(err));
+          onLoadError?.(message);
+        }
+      }
     } finally {
       if (request === detailRequestRef.current) { setDetailLoading(false); setRefreshing(false); }
     }
@@ -876,15 +888,67 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, select
 
   return (
     <section onKeyDown={handleKeyDown} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <GitHubRefreshHeader projectPath={projectPath} updatedAt={updatedAt} refreshing={refreshing} onRefresh={() => void loadDetail(true)} />
+      <GitHubRefreshHeader projectPath={projectPath} repoName={headerRepoName} updatedAt={updatedAt} refreshing={refreshing} onRefresh={() => void loadDetail(true)} />
       {refreshError && <p className="px-4 pt-2 text-xs text-muted-foreground">Couldn't refresh</p>}
       {error && <div role="alert" className="mx-4 mt-3 shrink-0 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive">{error}</div>}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 text-xs">
           {detailLoading ? (
-            <div className="space-y-3">
-              <div className="h-4 w-3/4 animate-pulse rounded bg-muted" />
-              <div className="h-3 w-1/2 animate-pulse rounded bg-muted" />
-              <div className="h-20 w-full animate-pulse rounded bg-muted" />
+            <div aria-busy="true" aria-label={tab === "pr" ? "Loading pull request details" : "Loading issue details"} className="space-y-3">
+              <section>
+                <div className="flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground">
+                  <Skeleton className="size-2 shrink-0 rounded-full" />
+                  <Skeleton className="h-3 w-10" />
+                  <span>·</span>
+                  <span>#{selectedNumber}</span>
+                </div>
+                <Skeleton className="mt-2 h-4 w-4/5" />
+                <Skeleton className="mt-1.5 h-3 w-40" />
+              </section>
+
+              <section className="rounded-md border p-3">
+                <dl className="grid grid-cols-4 gap-x-2 gap-y-2 text-meta">
+                  <dt><Skeleton className="h-3 w-12" /></dt>
+                  <dd className="col-span-3 flex gap-1">
+                    <Skeleton className="h-4 w-14 rounded-full" />
+                    <Skeleton className="h-4 w-16 rounded-full" />
+                  </dd>
+                  <dt><Skeleton className="h-3 w-14" /></dt>
+                  <dd className="col-span-3"><Skeleton className="h-3 w-28" /></dd>
+                  {tab === "pr" && (
+                    <>
+                      <dt><Skeleton className="h-3 w-14" /></dt>
+                      <dd className="col-span-3"><Skeleton className="h-3 w-44" /></dd>
+                      <dt><Skeleton className="h-3 w-16" /></dt>
+                      <dd className="col-span-3"><Skeleton className="h-3 w-24" /></dd>
+                    </>
+                  )}
+                </dl>
+              </section>
+
+              <section className="rounded-md border p-3">
+                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                  <FileText className="size-3.5" aria-hidden />
+                  Description
+                </h3>
+                <div className="space-y-2">
+                  <Skeleton className="h-3 w-full" />
+                  <Skeleton className="h-3 w-11/12" />
+                  <Skeleton className="h-3 w-3/4" />
+                </div>
+              </section>
+
+              {tab === "pr" && (
+                <section className="rounded-md border p-3">
+                  <div className="flex items-center justify-between">
+                    <Skeleton className="h-3.5 w-28" />
+                    <Skeleton className="h-3 w-12" />
+                  </div>
+                  <div className="mt-2 space-y-1.5">
+                    <Skeleton className="h-3 w-2/3" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                </section>
+              )}
             </div>
           ) : detailError ? (
             <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-destructive">
@@ -1118,6 +1182,24 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, select
           )}
       </div>
       {/* @adr ADR-0072.D3 Merged/closed PRs and issues get a slim footer holding only the split button; the open-PR case puts it beside the merge controls below. */}
+      {detailLoading && (
+        tab === "pr" ? (
+          <section aria-hidden="true" className="shrink-0 space-y-2 border-t bg-background p-3 text-xs">
+            <div className="space-y-1.5">
+              <Skeleton className="h-3 w-44" />
+              <Skeleton className="h-3 w-48" />
+            </div>
+            <div className="flex items-center justify-between gap-1.5">
+              <Skeleton className="h-7 w-28" />
+              <Skeleton className="h-7 w-36" />
+            </div>
+          </section>
+        ) : (
+          <section aria-hidden="true" className="flex shrink-0 justify-end border-t bg-background p-3 text-xs">
+            <Skeleton className="h-7 w-36" />
+          </section>
+        )
+      )}
       {!(tab === "pr" && (detail?.state || selectedItem.state).toUpperCase() === "OPEN") && !detailLoading && !detailError && (
         <section aria-label="Item actions" className="flex shrink-0 justify-end border-t bg-background p-3 text-xs">
           {actionSplitButton}

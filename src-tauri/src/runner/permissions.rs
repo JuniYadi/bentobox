@@ -21,6 +21,8 @@ pub struct PermissionRule {
     pub decision: String,
     pub command_prefix: Vec<String>,
     pub display_command: String,
+    #[serde(default)]
+    pub allow_shell_operators: bool,
     pub created_at: String,
 }
 
@@ -58,7 +60,7 @@ pub struct NewPermissionHistory<'a> {
 /// @adr ADR-0079.D1
 pub fn extract_raw_command(raw_input: Option<&Value>) -> Option<String> {
     let obj = raw_input?.as_object()?;
-    for key in ["command", "cmd"] {
+    for key in ["command", "cmd", "CommandLine", "commandLine"] {
         if let Some(s) = obj.get(key).and_then(Value::as_str) {
             let trimmed = s.trim();
             if !trimmed.is_empty() {
@@ -74,8 +76,18 @@ pub fn extract_raw_command(raw_input: Option<&Value>) -> Option<String> {
 /// Returns `None` (fail closed) on any shell composition or parse error.
 /// @adr ADR-0079.D1
 pub fn parse_simple_command(cmd: &str) -> Option<Vec<String>> {
+    parse_command_tokens(cmd, false)
+}
+
+/// Parses a command into `argv` tokens. When `allow_shell_operators` is `false`,
+/// fails closed on newlines, pipes, chaining, redirections, and substitutions.
+/// When `true`, allows those shell constructs so prefix rules can still match.
+pub fn parse_command_tokens(cmd: &str, allow_shell_operators: bool) -> Option<Vec<String>> {
     let trimmed = cmd.trim();
-    if trimmed.is_empty() || trimmed.contains(['\n', '\r', '\0']) {
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    if !allow_shell_operators && trimmed.contains(['\n', '\r']) {
         return None;
     }
 
@@ -114,7 +126,23 @@ pub fn parse_simple_command(cmd: &str) -> Option<Vec<String>> {
                     quote = Quote::Double;
                     has_token = true;
                 }
-                '|' | '&' | ';' | '<' | '>' | '(' | ')' | '`' | '$' => return None,
+                '|' | '&' | ';' | '<' | '>' | '(' | ')' => {
+                    if !allow_shell_operators {
+                        return None;
+                    }
+                    if has_token {
+                        tokens.push(std::mem::take(&mut current));
+                        has_token = false;
+                    }
+                    tokens.push(ch.to_string());
+                }
+                '`' | '$' => {
+                    if !allow_shell_operators {
+                        return None;
+                    }
+                    current.push(ch);
+                    has_token = true;
+                }
                 c if c.is_whitespace() => {
                     if has_token {
                         tokens.push(std::mem::take(&mut current));
@@ -136,7 +164,12 @@ pub fn parse_simple_command(cmd: &str) -> Option<Vec<String>> {
             Quote::Double => match ch {
                 '\\' => escaped = true,
                 '"' => quote = Quote::None,
-                '`' | '$' => return None,
+                '`' | '$' => {
+                    if !allow_shell_operators {
+                        return None;
+                    }
+                    current.push(ch);
+                }
                 _ => current.push(ch),
             },
         }
@@ -275,6 +308,21 @@ fn format_rule_display(prefix: &[String], is_mcp: bool) -> String {
     }
 }
 
+fn row_to_permission_rule(row: &rusqlite::Row<'_>) -> rusqlite::Result<PermissionRule> {
+    let prefix_json: String = row.get(5)?;
+    Ok(PermissionRule {
+        id: row.get(0)?,
+        scope: row.get(1)?,
+        project_id: row.get(2)?,
+        project_name: row.get(3)?,
+        decision: row.get(4)?,
+        command_prefix: serde_json::from_str(&prefix_json).unwrap_or_default(),
+        display_command: row.get(6)?,
+        created_at: row.get(7)?,
+        allow_shell_operators: row.get(8)?,
+    })
+}
+
 impl Store {
     pub fn session_project_id(&self, session_id: i64) -> Result<Option<i64>, String> {
         self.connection()?
@@ -306,27 +354,14 @@ impl Store {
         let conn = self.connection()?;
         let mut stmt = conn
             .prepare(
-                "SELECT r.id, r.scope, r.project_id, p.name, r.decision, r.command_prefix, r.display_command, r.created_at
+                "SELECT r.id, r.scope, r.project_id, p.name, r.decision, r.command_prefix, r.display_command, r.created_at, r.allow_shell_operators
                  FROM permission_rules r
                  LEFT JOIN projects p ON p.id = r.project_id
                  WHERE r.scope = 'user' OR (r.scope = 'project' AND r.project_id = ?1)",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([project_id], |row| {
-                let prefix_json: String = row.get(5)?;
-                let command_prefix: Vec<String> = serde_json::from_str(&prefix_json).unwrap_or_default();
-                Ok(PermissionRule {
-                    id: row.get(0)?,
-                    scope: row.get(1)?,
-                    project_id: row.get(2)?,
-                    project_name: row.get(3)?,
-                    decision: row.get(4)?,
-                    command_prefix,
-                    display_command: row.get(6)?,
-                    created_at: row.get(7)?,
-                })
-            })
+            .query_map([project_id], row_to_permission_rule)
             .map_err(|e| e.to_string())?;
 
         let mut matches = Vec::new();
@@ -407,22 +442,10 @@ impl Store {
             conn.last_insert_rowid()
         };
         conn.query_row(
-            "SELECT r.id, r.scope, r.project_id, p.name, r.decision, r.command_prefix, r.display_command, r.created_at
+            "SELECT r.id, r.scope, r.project_id, p.name, r.decision, r.command_prefix, r.display_command, r.created_at, r.allow_shell_operators
              FROM permission_rules r LEFT JOIN projects p ON p.id = r.project_id WHERE r.id = ?1",
             [id],
-            |row| {
-                let prefix_json: String = row.get(5)?;
-                Ok(PermissionRule {
-                    id: row.get(0)?,
-                    scope: row.get(1)?,
-                    project_id: row.get(2)?,
-                    project_name: row.get(3)?,
-                    decision: row.get(4)?,
-                    command_prefix: serde_json::from_str(&prefix_json).unwrap_or_default(),
-                    display_command: row.get(6)?,
-                    created_at: row.get(7)?,
-                })
-            },
+            row_to_permission_rule,
         )
         .map_err(|e| e.to_string())
     }
@@ -431,28 +454,41 @@ impl Store {
         let conn = self.connection()?;
         let mut stmt = conn
             .prepare(
-                "SELECT r.id, r.scope, r.project_id, p.name, r.decision, r.command_prefix, r.display_command, r.created_at
+                "SELECT r.id, r.scope, r.project_id, p.name, r.decision, r.command_prefix, r.display_command, r.created_at, r.allow_shell_operators
                  FROM permission_rules r
                  LEFT JOIN projects p ON p.id = r.project_id
                  ORDER BY r.scope DESC, r.id DESC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |row| {
-                let prefix_json: String = row.get(5)?;
-                Ok(PermissionRule {
-                    id: row.get(0)?,
-                    scope: row.get(1)?,
-                    project_id: row.get(2)?,
-                    project_name: row.get(3)?,
-                    decision: row.get(4)?,
-                    command_prefix: serde_json::from_str(&prefix_json).unwrap_or_default(),
-                    display_command: row.get(6)?,
-                    created_at: row.get(7)?,
-                })
-            })
+            .query_map([], row_to_permission_rule)
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    /// @adr ADR-0093.D1
+    pub fn update_permission_rule_shell_operators(
+        &self,
+        id: i64,
+        allow_shell_operators: bool,
+    ) -> Result<PermissionRule, String> {
+        let conn = self.connection()?;
+        let updated = conn
+            .execute(
+                "UPDATE permission_rules SET allow_shell_operators = ?1 WHERE id = ?2",
+                params![allow_shell_operators, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if updated == 0 {
+            return Err(format!("Permission rule {id} not found"));
+        }
+        conn.query_row(
+            "SELECT r.id, r.scope, r.project_id, p.name, r.decision, r.command_prefix, r.display_command, r.created_at, r.allow_shell_operators
+             FROM permission_rules r LEFT JOIN projects p ON p.id = r.project_id WHERE r.id = ?1",
+            [id],
+            row_to_permission_rule,
+        )
+        .map_err(|e| e.to_string())
     }
 
     pub fn delete_permission_rule(&self, id: i64) -> Result<(), String> {
@@ -562,6 +598,15 @@ pub fn permission_rule_delete(store: State<'_, Store>, id: i64) -> Result<(), St
 }
 
 #[tauri::command]
+pub fn permission_rule_update_shell_operators(
+    store: State<'_, Store>,
+    id: i64,
+    allow_shell_operators: bool,
+) -> Result<PermissionRule, String> {
+    store.update_permission_rule_shell_operators(id, allow_shell_operators)
+}
+
+#[tauri::command]
 pub fn permission_history_list(
     store: State<'_, Store>,
     limit: Option<u32>,
@@ -622,7 +667,29 @@ mod tests {
             extract_raw_command(Some(&json!({"cmd": "git status"}))),
             Some("git status".into())
         );
+        assert_eq!(
+            extract_raw_command(Some(&json!({"CommandLine": "gh pr create --fill"}))),
+            Some("gh pr create --fill".into())
+        );
         assert_eq!(extract_raw_command(Some(&json!({"file_path": "a.rs"}))), None);
+    }
+
+    #[test]
+    fn permissive_parsing_allows_multiline_heredoc_and_pipes() {
+        let multiline = "gh pr create --title \"Fix\" --body \"line 1\nline 2\"";
+        assert_eq!(parse_command_tokens(multiline, false), None);
+        let tokens = parse_command_tokens(multiline, true).unwrap();
+        assert_eq!(derive_command_prefix(&tokens), vec!["gh", "pr", "create"]);
+
+        let heredoc = "gh pr create --title \"Fix\" --body \"$(cat <<'EOF'\nhello\nEOF\n)\"";
+        assert_eq!(parse_command_tokens(heredoc, false), None);
+        let tokens = parse_command_tokens(heredoc, true).unwrap();
+        assert_eq!(derive_command_prefix(&tokens), vec!["gh", "pr", "create"]);
+
+        let piped = "gh pr create --fill | tee /tmp/pr.log";
+        assert_eq!(parse_command_tokens(piped, false), None);
+        let tokens = parse_command_tokens(piped, true).unwrap();
+        assert_eq!(derive_command_prefix(&tokens), vec!["gh", "pr", "create"]);
     }
 
     #[test]
@@ -739,5 +806,36 @@ mod tests {
         // MCP rules never match shell commands, even if executable is named "mcp"
         let shell_tokens = parse_simple_command("mcp status").unwrap();
         assert!(store.match_permission_rule_for_kind(Some(1), &shell_tokens, false).unwrap().is_none());
+    }
+
+    #[test]
+    fn per_rule_shell_operators_defaults_false_and_toggles() { // [ADR-0093.D1] [ADR-0093.D2]
+        let store = Store::open(":memory:").unwrap();
+        let gh_rule = store
+            .add_permission_rule("user", None, "allow", &["gh".into(), "pr".into(), "create".into()])
+            .unwrap();
+        assert!(!gh_rule.allow_shell_operators);
+
+        let git_rule = store
+            .add_permission_rule("user", None, "allow", &["git".into(), "status".into()])
+            .unwrap();
+        assert!(!git_rule.allow_shell_operators);
+
+        let updated = store.update_permission_rule_shell_operators(gh_rule.id, true).unwrap();
+        assert!(updated.allow_shell_operators);
+
+        let piped_gh = "gh pr create --title test | cat";
+        assert!(parse_command_tokens(piped_gh, false).is_none());
+        let permissive_gh = parse_command_tokens(piped_gh, true).unwrap();
+        let matched_gh = store.match_permission_rule(None, &permissive_gh).unwrap().unwrap();
+        assert!(matched_gh.allow_shell_operators);
+
+        let piped_git = "git status | head";
+        assert!(parse_command_tokens(piped_git, false).is_none());
+        let permissive_git = parse_command_tokens(piped_git, true).unwrap();
+        let matched_git = store.match_permission_rule(None, &permissive_git).unwrap().unwrap();
+        assert!(!matched_git.allow_shell_operators);
+
+        assert!(store.update_permission_rule_shell_operators(999_999, true).is_err());
     }
 }

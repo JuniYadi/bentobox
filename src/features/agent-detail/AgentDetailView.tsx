@@ -1,8 +1,10 @@
-import { ScrollRail } from "../../components/ui/scroll-rail";
+import { eventTurnLabel, ScrollRail } from "../../components/ui/scroll-rail";
 import { MessageScroller, MessageScrollerProvider, MessageScrollerViewport, MessageScrollerContent, MessageScrollerItem, MessageScrollerButton } from "../../components/ui/message-scroller";
 import { CollapsibleContent } from "../../components/ui/collapsible-content";
 import { DiffBlock } from "../../components/agents/diff-block";
 import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "../../components/ui/trace";
+import { ToolActivity } from "../session/activity/ToolActivity";
+import { summarizeTurn } from "../session/activity/tools";
 import { useRef, useState } from "react";
 import { ArrowLeft, Brain, ChevronRight, GitBranch } from "lucide-react";
 import type { DbEvent, JsonValue } from "../../../src-tauri/src/db/api";
@@ -241,7 +243,12 @@ export function AgentDetailView({
       )}
 
       {/* Main chat / timeline scroll area */}
-      <MessageScrollerProvider autoScroll defaultScrollPosition="end"><MessageScroller className="flex-1"><MessageScrollerViewport aria-label="Agent conversation"><MessageScrollerContent className="gap-4 p-4">
+      {(() => {
+        const railTurns = timeline
+          .filter((item) => item.event.kind === "user_message")
+          .map((item) => ({ id: `agent-${item.event.id}`, label: eventTurnLabel(item.event.payload) }));
+        return (
+      <MessageScrollerProvider autoScroll defaultScrollPosition="end"><MessageScroller className="flex-1"><MessageScrollerViewport aria-label="Agent conversation"><MessageScrollerContent className={`gap-4 py-4 pr-4 ${railTurns.length > 0 ? "pl-9" : "pl-4"}`}>
         {eventsTruncated && (
           <div role="status" className="flex items-center justify-center gap-1.5 border-b border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
             <span className="size-2 shrink-0 rounded-full bg-warning" />
@@ -260,7 +267,42 @@ export function AgentDetailView({
             No events recorded yet for this agent.
           </div>
         ) : (
-          timeline.map((item) => {
+          (() => {
+            type GroupedEntry =
+              | { kind: "tool_group"; key: number; events: DbEvent[] }
+              | { kind: "item"; item: (typeof timeline)[number] };
+            const grouped: GroupedEntry[] = [];
+            for (const item of timeline) {
+              if (item.type === "tool") {
+                const last = grouped[grouped.length - 1];
+                if (last && last.kind === "tool_group") {
+                  last.events.push(item.event);
+                } else {
+                  grouped.push({ kind: "tool_group", key: item.event.id, events: [item.event] });
+                }
+              } else {
+                grouped.push({ kind: "item", item });
+              }
+            }
+            return grouped.map((entry) => {
+            if (entry.kind === "tool_group") {
+              const activity = summarizeTurn(entry.events);
+              const groupRunning = task.status === "running" && activity.rows.some((row) => row.status === "running");
+              return (
+                <MessageScrollerItem key={`tools-${entry.key}`} messageId={`agent-${entry.key}`}>
+                  <ToolActivity
+                    rows={activity.rows}
+                    toolCount={activity.toolCount}
+                    failed={activity.failed}
+                    countLabel={activity.countLabel}
+                    inProgress={groupRunning}
+                    elapsedSeconds={null}
+                    defaultOpen
+                  />
+                </MessageScrollerItem>
+              );
+            }
+            const item = entry.item;
             const node = (() => {
             const payload = item.event.payload !== null && typeof item.event.payload === "object" && !Array.isArray(item.event.payload)
               ? (item.event.payload as Record<string, JsonValue>)
@@ -368,42 +410,6 @@ export function AgentDetailView({
                         <CollapsibleContent id={`brief-${item.event.id}`}><pre className="mt-1.5 whitespace-pre-wrap font-sans text-foreground">{brief}</pre></CollapsibleContent>
                       </details>
                     )}
-                  </Card>
-                </div>
-              );
-            }
-
-            if (item.type === "tool") {
-              const toolName = typeof payload.tool === "string" ? payload.tool : item.event.kind;
-              const toolTarget = typeof payload.target === "string"
-                ? payload.target
-                : typeof payload.path === "string"
-                ? payload.path
-                : typeof payload.file === "string"
-                ? payload.file
-                : null;
-              const output = typeof payload.output === "string" ? payload.output : null;
-
-              const status = typeof payload.status === "string" ? payload.status : null;
-              return (
-                <div key={item.event.id} className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">Agent activity</span>
-                    <span>{item.event.created_at}</span>
-                  </div>
-                  <Card className="flex flex-col gap-2 p-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium">
-                        {toolName} {toolTarget && <span className="font-mono font-normal text-muted-foreground">{toolTarget}</span>}
-                      </span>
-                      {status && <span className="capitalize text-muted-foreground">{status === "in_progress" ? "Running" : status.replace(/_/g, " ")}</span>}
-                    </div>
-                    {output && (
-                      <pre className="overflow-x-auto rounded bg-muted/50 p-2 text-xs">
-                        {output}
-                      </pre>
-                    )}
-                    {(output === "" || (output === null && (status === "completed" || status === "failed"))) && <span className="text-muted-foreground">No output recorded</span>}
                   </Card>
                 </div>
               );
@@ -597,13 +603,16 @@ export function AgentDetailView({
             return null;
             })();
             return node && <MessageScrollerItem key={item.event.id} messageId={`agent-${item.event.id}`} scrollAnchor={item.event.kind === "user_message"}>{node}</MessageScrollerItem>;
-          })
+          });
+          })()
         )}
       </MessageScrollerContent></MessageScrollerViewport>
-      <ScrollRail turns={timeline.filter((item) => item.event.kind === "user_message").map((item) => `agent-${item.event.id}`)} />
+      <ScrollRail turns={railTurns} />
       <MessageScrollerButton direction="start" variant="outline" size="sm" className="top-auto bottom-4 -ml-28">↑ Jump to top</MessageScrollerButton>
       <MessageScrollerButton direction="end" variant="outline" size="sm">↓ Jump to latest</MessageScrollerButton>
       </MessageScroller></MessageScrollerProvider>
+        );
+      })()}
       <form className="border-t border-border p-3" onSubmit={(event) => { event.preventDefault(); void handleSteer(); }}>
         <textarea aria-label="Steer this agent" placeholder="Steer this agent…" value={steerText} onChange={(event) => setSteerText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void handleSteer(); } }} disabled={!canSteer || steering} className="w-full resize-y rounded border border-input bg-background p-2 text-xs" />
         <Button type="submit" size="sm" disabled={!canSteer || steering || !steerText.trim()}>{steering ? "Sending…" : "Send"}</Button>

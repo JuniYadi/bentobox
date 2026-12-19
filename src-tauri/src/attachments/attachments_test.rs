@@ -31,3 +31,18 @@ fn attachment_stats_tolerates_a_missing_path() {
     assert_eq!(stats[0].size, None);
     assert!(!stats[0].file);
 }
+
+#[test]
+fn read_image_data_url_encodes_png_and_rejects_non_images() {
+    let dir = temp_dir();
+    let png = dir.join("shot.png");
+    let txt = dir.join("notes.txt");
+    fs::write(&png, b"\x89PNG\r\n\x1a\n").unwrap();
+    fs::write(&txt, b"hello").unwrap();
+
+    let encoded = read_image_data_url(png.to_str().unwrap()).unwrap();
+    assert_eq!(encoded, "data:image/png;base64,iVBORw0KGgo=");
+    assert!(read_image_data_url(txt.to_str().unwrap()).is_err());
+
+    let _ = fs::remove_dir_all(dir);
+}

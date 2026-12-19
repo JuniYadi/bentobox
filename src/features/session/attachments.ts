@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+
 /** Image extensions the composer accepts. @adr ADR-0048.D1 */
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "heic", "heif", "avif"];
 
@@ -78,4 +80,39 @@ export function appendAttachments(prompt: string, paths: string[]): string {
   if (lines.length === 0) return prompt;
   const separator = prompt === "" || prompt.endsWith("\n") ? "" : "\n";
   return `${prompt}${separator}${lines.join("\n")}\n`;
+}
+
+/** Whether the path has an accepted image extension. @adr ADR-0048.D1 */
+export function isImageAttachment(path: string): boolean {
+  const extension = attachmentExtension(path);
+  return extension !== null && IMAGE_EXTENSIONS.includes(extension);
+}
+
+/** Splits `[attached: <image>]` lines out of a user message so they can render as thumbnails. @adr ADR-0048.D1 */
+export function extractAttachedImages(source: string): { text: string; images: string[] } {
+  const images: string[] = [];
+  const remaining: string[] = [];
+  for (const line of source.split(/\r?\n/)) {
+    const match = /^\[attached:\s*(.+?)\]\s*$/.exec(line);
+    if (match && isImageAttachment(match[1])) {
+      if (!images.includes(match[1])) images.push(match[1]);
+    } else {
+      remaining.push(line);
+    }
+  }
+  return { text: remaining.join("\n").trimEnd(), images };
+}
+
+const imageDataUrlCache = new Map<string, Promise<string>>();
+
+/** Reads an attached image from disk as a data URL, caching successful loads in memory. @adr ADR-0048.D1 */
+export function attachmentReadImage(path: string): Promise<string> {
+  const cached = imageDataUrlCache.get(path);
+  if (cached) return cached;
+  const request = invoke<string>("attachment_read_image", { path }).catch((error) => {
+    imageDataUrlCache.delete(path);
+    throw error;
+  });
+  imageDataUrlCache.set(path, request);
+  return request;
 }

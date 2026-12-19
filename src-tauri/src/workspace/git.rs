@@ -254,6 +254,7 @@ pub(crate) fn parse_porcelain_v2(output: &str) -> GitStatusResult {
     result
 }
 
+// @adr ADR-0060.D2 Working-directory status behind the right panel's changes view.
 pub(crate) fn git_status(repo: &Path) -> Result<GitStatusResult, String> {
     let out = git(
         repo,

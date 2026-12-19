@@ -41,7 +41,7 @@ export function projectSettingsSet(projectId: number, settings: ProjectSettings)
   return invoke("project_settings_set", { projectId, settings });
 }
 
-/** @adr ADR-0079.D4 */
+/** @adr ADR-0079.D4 @adr ADR-0093.D1 */
 export interface PermissionRule {
   id: number;
   scope: "user" | "project";
@@ -50,6 +50,7 @@ export interface PermissionRule {
   decision: "allow" | "deny";
   command_prefix: string[];
   display_command: string;
+  allow_shell_operators?: boolean;
   created_at: string;
 }
 
@@ -83,6 +84,11 @@ export function permissionRuleAdd(scope: "user" | "project", projectId: number |
 /** @adr ADR-0079.D4 */
 export function permissionRuleDelete(id: number): Promise<void> {
   return invoke("permission_rule_delete", { id });
+}
+
+/** @adr ADR-0093.D1 */
+export function permissionRuleUpdateShellOperators(id: number, allowShellOperators: boolean): Promise<PermissionRule> {
+  return invoke("permission_rule_update_shell_operators", { id, allowShellOperators });
 }
 
 /** @adr ADR-0079.D4 */
