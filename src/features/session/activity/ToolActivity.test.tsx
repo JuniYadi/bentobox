@@ -119,6 +119,19 @@ test("[ADR-0057.D1] a Bash row shows its command, and a later update without a t
   expect(rows[0].status).toBe("error");
 });
 
+test("[ADR-0057.D1] summarizeTurn unwraps legacy omp JSON tool output strings", () => {
+  const at = "2026-12-19T08:50:10Z";
+  const raw = JSON.stringify({
+    content: [{ type: "text", text: "Background task Rules complete." }],
+    details: { progress: [{ id: "Rules", agent: "triage", status: "completed", recentTools: [{ tool: "bash" }] }] },
+  });
+  const events: DbEvent[] = [
+    { id: 1, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "t1", tool: "task", status: "completed", output: raw }, created_at: at },
+  ];
+  const { rows } = summarizeTurn(events);
+  expect(rows[0].output).toBe("Background task Rules complete.\n- [completed] Rules (triage) · 1 tool");
+});
+
 test("[ADR-0057.D1] finished expanded list previews latest 3 rows and toggles Show all / Show fewer", async () => {
   await mount(many(7, "completed"), { inProgress: false, defaultOpen: true });
   const list = container.querySelector("[data-activity-list]")!;
