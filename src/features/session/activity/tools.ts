@@ -54,6 +54,51 @@ export function firstLine(text: string): string {
   return text.split("\n").find((line) => line.trim())?.trim() ?? "";
 }
 
+/** Unwraps legacy JSON-serialized structured tool outputs (e.g. omp `{"content":[{"type":"text","text":"..."}],"details":{...}}`). @adr ADR-0057.D1 */
+export function unwrapStructuredOutput(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return text;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return text;
+  const obj = parsed as Record<string, unknown>;
+  const sections: string[] = [];
+  if (Array.isArray(obj.content)) {
+    const parts = obj.content
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object" && !Array.isArray(item)))
+      .filter((item) => item.type === "text" && typeof item.text === "string")
+      .map((item) => (item.text as string).trim())
+      .filter(Boolean);
+    if (parts.length > 0) sections.push(parts.join("\n"));
+  }
+  if (obj.details && typeof obj.details === "object" && !Array.isArray(obj.details)) {
+    const progress = (obj.details as Record<string, unknown>).progress;
+    if (Array.isArray(progress)) {
+      const lines: string[] = [];
+      for (const entry of progress) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+        const rec = entry as Record<string, unknown>;
+        if (typeof rec.id !== "string" || !rec.id) continue;
+        const status = typeof rec.status === "string" ? rec.status : "unknown";
+        const agent = typeof rec.agent === "string" && rec.agent ? ` (${rec.agent})` : "";
+        const count = typeof rec.toolCount === "number"
+          ? rec.toolCount
+          : Array.isArray(rec.recentTools)
+          ? rec.recentTools.length
+          : 0;
+        const tools = count > 0 ? ` · ${count} ${count === 1 ? "tool" : "tools"}` : "";
+        lines.push(`- [${status}] ${rec.id}${agent}${tools}`);
+      }
+      if (lines.length > 0) sections.push(lines.join("\n"));
+    }
+  }
+  return sections.length > 0 ? sections.join("\n") : text;
+}
+
 /** @adr ADR-0057.D1 */
 export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
   const tools = new Map<string, { id: number; name: string; target: string; status: string; output: string; parentToolCallId?: string }>();
@@ -68,7 +113,7 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
       name: typeof data.tool === "string" && data.tool ? data.tool : previous?.name ?? item.kind,
       target: typeof data.target === "string" ? data.target : previous?.target ?? "",
       status: typeof data.status === "string" ? data.status : previous?.status ?? "in_progress",
-      output: typeof data.output === "string" ? data.output : previous?.output ?? "",
+      output: typeof data.output === "string" ? unwrapStructuredOutput(data.output) : previous?.output ?? "",
       parentToolCallId,
     });
   }

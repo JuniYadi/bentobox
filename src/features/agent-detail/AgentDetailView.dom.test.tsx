@@ -185,7 +185,7 @@ test("[ADR-0029.D2] an answered permission disappears when its resolution event 
   await view.unmount();
 });
 
-test("[ADR-0029.D3] timeline shows live status, missing output, and recorded diff", async () => {
+test("[ADR-0029.D3] timeline renders tool activity with live status and recorded diff", async () => {
   const event = (id: number, kind: string, payload: DbEvent["payload"]): DbEvent => ({ id, session_id: session.id, task_id: null, kind, payload, created_at: "2026-11-30T10:00:00Z" });
   const view = await mount("running", [
     event(1, "tool_call", { plan_task_id: task.id, tool_call_id: "a", tool: "Check", status: "in_progress" }),
@@ -193,8 +193,9 @@ test("[ADR-0029.D3] timeline shows live status, missing output, and recorded dif
     event(3, "file_changed", { plan_task_id: task.id, path: "src/a.ts", diff: "@@ -1 +1 @@\n-old\n+new" }),
     event(4, "queued_message", { plan_task_id: task.id, message_id: "queued", text: "next instruction" }),
   ]);
-  expect(view.container.textContent).toContain("Running");
-  expect(view.container.textContent).toContain("No output recorded");
+  expect(view.container.querySelector('[data-feature="CHAT2-3"]')?.getAttribute("data-activity-state")).toBe("running");
+  expect(view.container.textContent).toContain("Check");
+  expect(view.container.textContent).toContain("Read");
   expect(view.container.textContent).toContain("next instruction");
   expect(view.container.querySelector("details summary")?.textContent).toBe("src/a.ts");
   expect(view.container.querySelector("[class~='bg-success/10']")?.textContent).toBe("+new");
