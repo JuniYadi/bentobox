@@ -3,6 +3,17 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.8.3] - 2026-12-19
+
+### Bug Fixes
+
+- **ADR-0093**: bump LATEST_SCHEMA_VERSION to 25 ([#184](https://github.com/JuniYadi/bentobox/pull/184))
+- **ADR-0070**: stop long chats from jumping to the first message ([#166](https://github.com/JuniYadi/bentobox/pull/166))
+
+### Tests
+
+- **ADR-0013**: run tests on PRs and gate releases on them ([#185](https://github.com/JuniYadi/bentobox/pull/185))
+
 ## [0.8.2] - 2026-12-19
 
 ### Features
