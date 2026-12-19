@@ -3,6 +3,17 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.8.2] - 2026-12-19
+
+### Features
+
+- **ADR-0094**: add one-shot terminal run and animated code copy feedback ([#180](https://github.com/JuniYadi/bentobox/pull/180))
+
+### Bug Fixes
+
+- **ADR-0057**: render agent detail tools with ToolActivity and unwrap legacy omp outputs ([#182](https://github.com/JuniYadi/bentobox/pull/182))
+- **ADR-0057**: dispatch tool parsing by harness for omp task and wait ([#181](https://github.com/JuniYadi/bentobox/pull/181))
+
 ## [0.8.1] - 2026-12-16
 
 ### Features
