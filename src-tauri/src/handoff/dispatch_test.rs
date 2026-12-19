@@ -259,6 +259,12 @@ fn handoff_chained_task_lists_only_own_changes() {
     let claim = fixture.store.worktree_claim(target, plan.revision, &dispatched.task_id, true).unwrap().unwrap();
     let target_wt = PathBuf::from(workspace::create_claimed(&fixture.repo, &dispatched.task_id, target_task.base_branch.as_deref().unwrap(), None, 10, &[], &claim).unwrap().unwrap().worktree.path);
     fixture.store.establish_worktree_claim(target, plan.revision, &dispatched.task_id, &claim).unwrap();
+    // The dispatched harness (codex) may not be installed (CI), which fails the task; the test needs it active.
+    fixture.store.mutate_plan(target, |raw| {
+        let mut plan: Plan = serde_json::from_str(&raw.unwrap()).unwrap();
+        plan.tasks.iter_mut().for_each(|task| task.status = "running".into());
+        Ok((serde_json::to_string(&plan).unwrap(), ()))
+    }).unwrap();
     session::record_start_commit(&fixture.store, target, &dispatched.task_id, plan.revision, &source_tip).unwrap();
 
     // Target task makes its own commit
