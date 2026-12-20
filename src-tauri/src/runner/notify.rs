@@ -58,6 +58,59 @@ fn focus_session(app: &tauri::AppHandle, session_id: i64) {
     }
 }
 
+pub(super) fn session_status_heading(status: &str) -> Option<&'static str> {
+    match status {
+        "review" | "completed" => Some("Session finished"),
+        "failed" => Some("Session failed"),
+        _ => None,
+    }
+}
+
+fn session_status_body(status: &str, reason: Option<&str>) -> String {
+    if let Some(text) = reason.map(str::trim).filter(|text| !text.is_empty()) {
+        return text.to_owned();
+    }
+    match status {
+        "review" | "completed" => "Ready for review".into(),
+        "failed" => "The session stopped with an error".into(),
+        _ => String::new(),
+    }
+}
+
+fn session_notification_title(title: Option<&str>, session_id: i64) -> String {
+    title
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("Session {session_id}"))
+}
+
+fn should_notify_session_status(focused: bool, is_sub_agent: bool, status: &str) -> Option<&'static str> {
+    if focused || is_sub_agent {
+        return None;
+    }
+    session_status_heading(status)
+}
+
+pub(super) fn dispatch_session_status(
+    app: tauri::AppHandle,
+    session_id: i64,
+    title: String,
+    status: String,
+    reason: Option<String>,
+) {
+    if session_status_heading(&status).is_none() { return; }
+    let focused = match app.get_webview_window("main").map(|window| window.is_focused()) {
+        Some(Ok(focused)) => focused,
+        Some(Err(error)) => { eprintln!("Could not determine window focus: {error}"); return; }
+        None => { eprintln!("Could not notify: main window not found"); return; }
+    };
+    let Some(heading) = should_notify_session_status(focused, false, &status) else { return; };
+    let subtitle = session_notification_title(Some(&title), session_id);
+    let body = session_status_body(&status, reason.as_deref());
+    tauri::async_runtime::spawn_blocking(move || send_notice(app, session_id, heading, &subtitle, &body, "session status"));
+}
+
 pub(super) fn dispatch_runnable_command(
     app: tauri::AppHandle,
     session_id: i64,
@@ -73,11 +126,11 @@ pub(super) fn dispatch_runnable_command(
         };
         if focused { return; }
     }
-    tauri::async_runtime::spawn_blocking(move || send_command_notice(app, session_id, &title, &command));
+    tauri::async_runtime::spawn_blocking(move || send_notice(app, session_id, "Command ready to run", &title, &command, "command"));
 }
 
 #[cfg(target_os = "macos")]
-fn send_command_notice(app: tauri::AppHandle, session_id: i64, title: &str, command: &str) {
+fn send_notice(app: tauri::AppHandle, session_id: i64, heading: &str, title: &str, body: &str, label: &str) {
     use mac_notification_sys::{Notification, NotificationResponse, send_notification};
     static APPLICATION: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     if let Err(error) = APPLICATION.get_or_init(|| mac_notification_sys::set_application(&app.config().identifier).map_err(|error| error.to_string())) {
@@ -86,28 +139,28 @@ fn send_command_notice(app: tauri::AppHandle, session_id: i64, title: &str, comm
     }
     let mut options = Notification::new();
     options.wait_for_click(true);
-    match send_notification("Command ready to run", Some(title), command, Some(&options)) {
+    match send_notification(heading, Some(title), body, Some(&options)) {
         Ok(NotificationResponse::Click) => focus_session(&app, session_id),
         Ok(_) => {},
-        Err(error) => eprintln!("Could not send command notification: {error}"),
+        Err(error) => eprintln!("Could not send {label} notification: {error}"),
     }
 }
 
 #[cfg(target_os = "linux")]
-fn send_command_notice(app: tauri::AppHandle, session_id: i64, title: &str, command: &str) {
+fn send_notice(app: tauri::AppHandle, session_id: i64, heading: &str, title: &str, body: &str, label: &str) {
     let mut notification = notify_rust::Notification::new();
-    notification.appname("BentoBox").summary("Command ready to run").body(&linux_body(title, command)).action("default", "Open");
+    notification.appname("BentoBox").summary(heading).body(&linux_body(title, body)).action("default", "Open");
     match notification.show() {
         Ok(handle) => handle.wait_for_action(|_| focus_session(&app, session_id)),
-        Err(error) => eprintln!("Could not send command notification: {error}"),
+        Err(error) => eprintln!("Could not send {label} notification: {error}"),
     }
 }
 
 #[cfg(target_os = "windows")]
-fn send_command_notice(app: tauri::AppHandle, session_id: i64, title: &str, command: &str) {
-    let mut toast = tauri_winrt_notification::Toast::new("com.juniyadi.bentobox").title("Command ready to run").text1(title).text2(command).add_button("Open", "open");
+fn send_notice(app: tauri::AppHandle, session_id: i64, heading: &str, title: &str, body: &str, label: &str) {
+    let mut toast = tauri_winrt_notification::Toast::new("com.juniyadi.bentobox").title(heading).text1(title).text2(body).add_button("Open", "open");
     toast = toast.on_activated(move |_| { focus_session(&app, session_id); Ok(()) });
-    if let Err(error) = toast.show() { eprintln!("Could not send command notification: {error}"); }
+    if let Err(error) = toast.show() { eprintln!("Could not send {label} notification: {error}"); }
 }
 
 #[cfg(target_os = "macos")]
@@ -186,5 +239,32 @@ mod tests {
         // [ADR-0037.D6] Agent-controlled content must remain literal in permission prompts.
         assert_eq!(linux_body("A&B", "<a href=\"x\">'open'</a>"), "A&amp;B: &lt;a href=&quot;x&quot;&gt;&apos;open&apos;&lt;/a&gt;");
         assert_eq!(linux_body("Claude", "Read café.txt"), "Claude: Read café.txt");
+    }
+
+    #[test]
+    fn session_status_notification_routing() {
+        assert_eq!(session_status_heading("review"), Some("Session finished"));
+        assert_eq!(session_status_heading("completed"), Some("Session finished"));
+        assert_eq!(session_status_heading("failed"), Some("Session failed"));
+        assert_eq!(session_status_heading("running"), None);
+        assert_eq!(session_status_heading("cancelled"), None);
+
+        assert_eq!(should_notify_session_status(true, false, "review"), None);
+        assert_eq!(should_notify_session_status(false, true, "completed"), None);
+        assert_eq!(should_notify_session_status(false, false, "cancelled"), None);
+        assert_eq!(should_notify_session_status(false, false, "review"), Some("Session finished"));
+        assert_eq!(should_notify_session_status(false, false, "failed"), Some("Session failed"));
+    }
+
+    #[test]
+    fn session_status_notification_formatting() {
+        assert_eq!(session_notification_title(Some("  Fix bug  "), 7), "Fix bug");
+        assert_eq!(session_notification_title(Some("   "), 7), "Session 7");
+        assert_eq!(session_notification_title(None, 7), "Session 7");
+
+        assert_eq!(session_status_body("review", None), "Ready for review");
+        assert_eq!(session_status_body("completed", Some("  ")), "Ready for review");
+        assert_eq!(session_status_body("failed", None), "The session stopped with an error");
+        assert_eq!(session_status_body("failed", Some("  process exited 1 ")), "process exited 1");
     }
 }
