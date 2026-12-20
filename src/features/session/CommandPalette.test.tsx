@@ -171,10 +171,10 @@ test("[ADR-0082.D2] New session multi-step flow, Find session Tab filters, and p
     expect(document.body.textContent).toContain("Old task");
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true })); });
 
-    // Jump into New session flow via Cmd+N, select Alpha, then select Claude Code
+    // Jump into New session flow via Cmd+N, use Shift+Enter to open optional harness picker, then select Claude Code
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "n", metaKey: true, bubbles: true })); });
     expect(document.body.textContent).toContain("Alpha");
-    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true })); });
     expect(document.body.textContent).toContain("Start with Claude Code");
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
@@ -222,5 +222,110 @@ test("[ADR-0082.D3] Windows/Linux uses Ctrl modifier labels and Ctrl+N / Ctrl+K 
     container.remove();
   } finally {
     if (originalPlatform) Object.defineProperty(navigator, "platform", originalPlatform); else Reflect.deleteProperty(navigator, "platform");
+  }
+});
+
+test("[ADR-0082.D2] New session project picker creates directly with defaults and supports 1-9 quick pick", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async () => [] } });
+  const { createRoot } = await import("react-dom/client");
+  const { CommandPalette } = await import("./CommandPalette");
+  const projects = [
+    { id: 1, name: "Alpha", rootPath: "/alpha", isGit: true },
+    { id: 2, name: "Beta", rootPath: "/beta", isGit: true },
+    { id: 3, name: "Gamma", rootPath: "/gamma", isGit: false },
+  ];
+  const harnesses = [{ id: "claude", name: "Claude Code", runnable: true }];
+
+  // 1. Direct Enter creates session with project defaults and closes palette
+  {
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    const created: { projectId: number; harnessId?: string }[] = [];
+    let open = true;
+    await act(async () => root.render(
+      <CommandPalette
+        open
+        initialView={{ kind: "new-session", step: "project" }}
+        onOpenChange={(value) => { open = value; }}
+        onSelect={() => {}}
+        projects={projects}
+        activeProjectId={2}
+        harnesses={harnesses}
+        onCreateSession={(project, harnessId) => { created.push({ projectId: project.id, harnessId }); }}
+      />
+    ));
+    const buttons = [...document.querySelectorAll("button")].filter((btn) => /Alpha|Beta|Gamma/.test(btn.textContent ?? ""));
+    expect(buttons.length).toBe(3);
+    // Active project (Beta) is sorted first and gets badge "1"
+    expect(buttons[0]?.textContent).toContain("Beta");
+    expect(buttons[0]?.querySelector("kbd")?.textContent).toBe("1");
+    expect(buttons[1]?.querySelector("kbd")?.textContent).toBe("2");
+    expect(buttons[2]?.querySelector("kbd")?.textContent).toBe("3");
+
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Search BentoBox"]')!;
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(created).toEqual([{ projectId: 2, harnessId: undefined }]);
+    expect(open).toBe(false);
+    await act(async () => root.unmount());
+    container.remove();
+  }
+
+  // 2. Digit 1-9 creates session directly when query is empty, ignored when query is non-empty
+  {
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    const created: { projectId: number; harnessId?: string }[] = [];
+    let open = true;
+    await act(async () => root.render(
+      <CommandPalette
+        open
+        initialView={{ kind: "new-session", step: "project" }}
+        onOpenChange={(value) => { open = value; }}
+        onSelect={() => {}}
+        projects={projects}
+        activeProjectId={2}
+        harnesses={harnesses}
+        onCreateSession={(project, harnessId) => { created.push({ projectId: project.id, harnessId }); }}
+      />
+    ));
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Search BentoBox"]')!;
+    // Typing a query hides badges and disables 1-9 quick pick
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "a"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true })); });
+    expect(created).toEqual([]);
+    expect(open).toBe(true);
+
+    // Clearing query restores badges and enables 1-9 quick pick
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, ""); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true })); });
+    expect(created).toEqual([{ projectId: 3, harnessId: undefined }]);
+    expect(open).toBe(false);
+    await act(async () => root.unmount());
+    container.remove();
+  }
+
+  // 3. Direct click creates session with project defaults and closes palette
+  {
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    const created: { projectId: number; harnessId?: string }[] = [];
+    let open = true;
+    await act(async () => root.render(
+      <CommandPalette
+        open
+        initialView={{ kind: "new-session", step: "project" }}
+        onOpenChange={(value) => { open = value; }}
+        onSelect={() => {}}
+        projects={projects}
+        harnesses={harnesses}
+        onCreateSession={(project, harnessId) => { created.push({ projectId: project.id, harnessId }); }}
+      />
+    ));
+    const betaButton = [...document.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Beta"))!;
+    await act(async () => { betaButton.click(); });
+    expect(created).toEqual([{ projectId: 2, harnessId: undefined }]);
+    expect(open).toBe(false);
+    await act(async () => root.unmount());
+    container.remove();
   }
 });

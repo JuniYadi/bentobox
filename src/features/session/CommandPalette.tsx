@@ -458,12 +458,8 @@ export function CommandPalette({
     }
     if (entry.kind === "project") {
       if (currentView.kind === "new-session") {
-        if (harnesses.some((h) => h.runnable)) {
-          pushView({ kind: "new-session", step: "harness", project: entry.project });
-        } else {
-          onOpenChange(false);
-          onCreateSession?.(entry.project);
-        }
+        onOpenChange(false);
+        onCreateSession?.(entry.project);
         return;
       }
       onOpenChange(false);
@@ -558,6 +554,33 @@ export function CommandPalette({
             } else if (event.key === "ArrowUp" && items.length) {
               event.preventDefault();
               setActive((index) => (index + items.length - 1) % items.length);
+            } else if (
+              event.key === "Enter" &&
+              event.shiftKey &&
+              !modEvent(event.nativeEvent, mac) &&
+              currentView.kind === "new-session" &&
+              currentView.step === "project" &&
+              activeItem?.kind === "project" &&
+              harnesses.some((h) => h.runnable)
+            ) {
+              event.preventDefault();
+              pushView({ kind: "new-session", step: "harness", project: activeItem.project });
+            } else if (
+              currentView.kind === "new-session" &&
+              currentView.step === "project" &&
+              !query &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.shiftKey &&
+              /^[1-9]$/.test(event.key)
+            ) {
+              const target = items[Number(event.key) - 1];
+              if (target?.kind === "project") {
+                event.preventDefault();
+                onOpenChange(false);
+                onCreateSession?.(target.project);
+              }
             } else if (event.key === "Enter" && activeItem) {
               event.preventDefault();
               executeEntry(activeItem);
@@ -650,6 +673,15 @@ export function CommandPalette({
                             ? item.project.name
                             : item.action.shortcut ?? "action";
 
+                const projectShortcutIndex =
+                  currentView.kind === "new-session" &&
+                  currentView.step === "project" &&
+                  !query &&
+                  item.kind === "project" &&
+                  index < 9
+                    ? index + 1
+                    : null;
+
                 return (
                   <button
                     type="button"
@@ -669,8 +701,13 @@ export function CommandPalette({
                         <Highlight text={label} query={query} />
                       </span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                    <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                       <span>{meta}</span>
+                      {projectShortcutIndex !== null && (
+                        <kbd className="rounded border bg-background px-1 font-mono text-[10px] leading-4 text-muted-foreground">
+                          {projectShortcutIndex}
+                        </kbd>
+                      )}
                       {item.kind === "flow" && <ChevronRight className="h-3 w-3" />}
                     </span>
                   </button>
@@ -691,9 +728,22 @@ export function CommandPalette({
             <div className="flex items-center gap-3">
               <span><kbd className="rounded border bg-background px-1">↑↓</kbd> Navigate</span>
               <span><kbd className="rounded border bg-background px-1">↵</kbd> Open</span>
-              <span><kbd className="rounded border bg-background px-1">{formatShortcut(`${mac ? "Meta" : "Ctrl"}+KeyK`, mac)}</kbd> Actions</span>
-              {projects.length > 0 && onCreateSession && (
-                <span><kbd className="rounded border bg-background px-1">{formatShortcut(`${mac ? "Meta" : "Ctrl"}+KeyN`, mac)}</kbd> New session</span>
+              {currentView.kind === "new-session" && currentView.step === "project" ? (
+                <>
+                  {!query && items.length > 0 && (
+                    <span><kbd className="rounded border bg-background px-1">1–{Math.min(items.length, 9)}</kbd> Quick select</span>
+                  )}
+                  {harnesses.some((h) => h.runnable) && (
+                    <span><kbd className="rounded border bg-background px-1">⇧↵</kbd> Pick agent</span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span><kbd className="rounded border bg-background px-1">{formatShortcut(`${mac ? "Meta" : "Ctrl"}+KeyK`, mac)}</kbd> Actions</span>
+                  {projects.length > 0 && onCreateSession && (
+                    <span><kbd className="rounded border bg-background px-1">{formatShortcut(`${mac ? "Meta" : "Ctrl"}+KeyN`, mac)}</kbd> New session</span>
+                  )}
+                </>
               )}
             </div>
             <span><kbd className="rounded border bg-background px-1">Esc</kbd> Close</span>
