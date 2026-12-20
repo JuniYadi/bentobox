@@ -925,6 +925,18 @@ impl Runner {
         Ok(())
     }
 
+    fn notify_session_status(&self, session_id: i64, task: &PlanTask, status: &str, reason: Option<&str>) {
+        if session::is_sub_agent(task) { return; }
+        if notify::session_status_heading(status).is_none() { return; }
+        let Some(app) = self.app.clone() else { return; };
+        let title = self.store.list_sessions()
+            .ok()
+            .and_then(|sessions| sessions.into_iter().find(|item| item.id == session_id).map(|item| item.title))
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| format!("Session {session_id}"));
+        notify::dispatch_session_status(app, session_id, title, status.to_owned(), reason.map(str::to_owned));
+    }
+
     /// @adr ADR-0012.D7
     fn report_subagent_result(&self, session_id: i64, task: &PlanTask, control: &TaskControl, outcome: &str, error: Option<&str>) -> Result<(), String> {
         if !session::is_sub_agent(task) { return Ok(()); }
@@ -1236,6 +1248,7 @@ impl Runner {
                 if let Some(reason) = &reason { payload["reason"] = json!(reason); }
                 let _ = events.append("task_state", payload);
             }
+            self.notify_session_status(session_id, &task, status, reason.as_deref());
         }
         if evicted { /* idle, not finished: no result to report */ } else if let Err(error) = self.report_subagent_result(session_id, &task, &control, status, reason.as_deref()) {
             if let Ok(events) = control.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to report sub-agent result: {error}")})); }
@@ -2170,6 +2183,7 @@ impl Runner {
                                 let _ = events.append("task_state", json!({"status": "review"}));
                             }
                             if reviewed {
+                                result_runner.notify_session_status(session_id, &result_task, "review", None);
                                 if let Err(error) = result_runner.report_subagent_result(session_id, &result_task, &foreground, "review", None) {
                                     if let Ok(events) = foreground.events.lock() { let _ = events.append("agent_log", json!({"level": "error", "text": format!("Failed to report sub-agent result: {error}")})); }
                                 }
