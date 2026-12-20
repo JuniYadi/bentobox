@@ -3,7 +3,18 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
-## [0.9.0] - 2026-12-19
+## [0.9.1] - 2026-12-20
+
+### Features
+
+- **ADR-0037**: send native OS notifications when a session finishes or fails ([#194](https://github.com/JuniYadi/bentobox/pull/194))
+- **ADR-0082**: streamline Cmd+N new-session flow with project defaults and 1-9 quick pick ([#193](https://github.com/JuniYadi/bentobox/pull/193))
+
+### Bug Fixes
+
+- **ADR-0018**: cancel running task when switching harness mid-session ([#192](https://github.com/JuniYadi/bentobox/pull/192))
+
+## [0.9.0] - 2026-12-20
 
 ### Features
 
