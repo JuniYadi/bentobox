@@ -126,3 +126,43 @@ test("[ADR-0018.D1] switching harness from a review task updates the picker mode
   expect((propose!.args?.tasks as { harness: string; model: string | null }[])[0]).toMatchObject({ harness: "codex", model: "gpt-5.3-codex" });
   expect(calls.some((call) => call.command === "runner_start")).toBe(true);
 });
+
+test("[ADR-0018.D1] switching harness from a running task cancels the old plan and starts a new run on send", async () => {
+  calls.length = 0;
+  currentPlan = { ...initialPlan, phase: "Build", tasks: [{ ...initialTask, status: "running" }] };
+  currentSession = { id: 1, title: "Session 1", workspacePath: "/repo", optInWorktree: false, conciseReplies: false, harness: "agy", model: "gemini-4-hydrogen", effort: "medium", team: null, subAgents: [] };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<App />));
+
+  const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+  expect(trigger().textContent).toContain("Gemini 4 Hydrogen");
+
+  await act(async () => trigger().click());
+  const codexNav = [...container.querySelectorAll<HTMLButtonElement>('nav[data-slot="model-selector-harnesses"] button')].find((button) => button.textContent?.includes("OpenAI Codex"))!;
+  await act(async () => codexNav.click());
+  const codexModel = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.includes("GPT-5.3 Codex"))!;
+  await act(async () => codexModel.click());
+
+  expect(trigger().textContent).toContain("OpenAI Codex");
+  expect(trigger().textContent).toContain("GPT-5.3 Codex");
+  expect(trigger().textContent).not.toContain("Gemini 4 Hydrogen");
+  expect(calls.some((call) => call.command === "runner_set_model")).toBe(false);
+
+  const editor = container.querySelector<HTMLElement>('[data-feature="PROMPT-EDITOR"] .cm-content')!;
+  await act(async () => {
+    editor.textContent = "continue on codex";
+    editor.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  });
+  await act(async () => {
+    container.querySelector<HTMLFormElement>("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+
+  expect(calls.some((call) => call.command === "runner_send")).toBe(false);
+  expect(calls.some((call) => call.command === "session_cancel_plan")).toBe(true);
+  const propose = calls.find((call) => call.command === "session_propose_plan");
+  expect(propose).toBeDefined();
+  expect((propose!.args?.tasks as { harness: string; model: string | null }[])[0]).toMatchObject({ harness: "codex", model: "gpt-5.3-codex" });
+  expect(calls.some((call) => call.command === "runner_start")).toBe(true);
+});

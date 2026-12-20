@@ -1405,7 +1405,7 @@ export default function App() {
         let updated: Plan | null = null;
         for (const [index, entry] of resolved.entries()) updated = await spawnSubAgent(activeSession.id, subAgentTask(entry, index));
         if (updated && activeSessionIdRef.current === activeSession.id && planGeneration.current === generation) setPlan(updated);
-      } else if (task && (task.status === "running" || (task.status === "review" && task.harness === resolved[0].decision.harness))) {
+      } else if (task && (task.status === "running" || task.status === "review") && task.harness === resolved[0].decision.harness) {
         await runnerSend(activeSession.id, task.id, messageText);
       } else {
         const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1415,7 +1415,7 @@ export default function App() {
         if (mainEntry.decision.error !== null) { setRouteError(mainEntry.decision.error); return; }
         const { route, decision } = mainEntry as { route: InlineRoute | null; decision: ResolvedSendRoute };
         if (worktree && activeProject && !(await confirmWorktreeBase(activeProject.id))) return;
-        if (task?.status === "review") await cancelPlan(activeSession.id);
+        if (task?.status === "review" || task?.status === "running") await cancelPlan(activeSession.id);
         if (routed) await runnerAllowSubagentTargets(activeSession.id, parsed.routes.map(routeTarget), messageText);
         const tasks = buildOneTaskPlan(routed ? `${messageText}${routingNote(parsed.routes)}` : messageText, decision.harness, worktree, suffix, decision.model, { team: decision.team, pinned: decision.pinned, ...(route?.kind === "harness" && decision.pinned ? { effort: route.effort } : {}) });
         await startDirectRun(activeSession.id, tasks);
