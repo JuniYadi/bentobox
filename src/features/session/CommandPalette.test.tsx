@@ -240,7 +240,7 @@ test("[ADR-0082.D2] New session project picker creates directly with defaults an
   {
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
-    let created: { projectId: number; harnessId?: string } | null = null;
+    const created: { projectId: number; harnessId?: string }[] = [];
     let open = true;
     await act(async () => root.render(
       <CommandPalette
@@ -251,7 +251,7 @@ test("[ADR-0082.D2] New session project picker creates directly with defaults an
         projects={projects}
         activeProjectId={2}
         harnesses={harnesses}
-        onCreateSession={(project, harnessId) => { created = { projectId: project.id, harnessId }; }}
+        onCreateSession={(project, harnessId) => { created.push({ projectId: project.id, harnessId }); }}
       />
     ));
     const buttons = [...document.querySelectorAll("button")].filter((btn) => /Alpha|Beta|Gamma/.test(btn.textContent ?? ""));
@@ -264,7 +264,7 @@ test("[ADR-0082.D2] New session project picker creates directly with defaults an
 
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Search BentoBox"]')!;
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    expect(created).toEqual({ projectId: 2, harnessId: undefined });
+    expect(created).toEqual([{ projectId: 2, harnessId: undefined }]);
     expect(open).toBe(false);
     await act(async () => root.unmount());
     container.remove();
@@ -274,7 +274,7 @@ test("[ADR-0082.D2] New session project picker creates directly with defaults an
   {
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
-    let created: { projectId: number; harnessId?: string } | null = null;
+    const created: { projectId: number; harnessId?: string }[] = [];
     let open = true;
     await act(async () => root.render(
       <CommandPalette
@@ -285,20 +285,20 @@ test("[ADR-0082.D2] New session project picker creates directly with defaults an
         projects={projects}
         activeProjectId={2}
         harnesses={harnesses}
-        onCreateSession={(project, harnessId) => { created = { projectId: project.id, harnessId }; }}
+        onCreateSession={(project, harnessId) => { created.push({ projectId: project.id, harnessId }); }}
       />
     ));
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Search BentoBox"]')!;
     // Typing a query hides badges and disables 1-9 quick pick
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "a"); input.dispatchEvent(new Event("input", { bubbles: true })); });
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true })); });
-    expect(created).toBeNull();
+    expect(created).toEqual([]);
     expect(open).toBe(true);
 
     // Clearing query restores badges and enables 1-9 quick pick
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, ""); input.dispatchEvent(new Event("input", { bubbles: true })); });
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true })); });
-    expect(created).toEqual({ projectId: 3, harnessId: undefined });
+    expect(created).toEqual([{ projectId: 3, harnessId: undefined }]);
     expect(open).toBe(false);
     await act(async () => root.unmount());
     container.remove();
@@ -308,7 +308,7 @@ test("[ADR-0082.D2] New session project picker creates directly with defaults an
   {
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
-    let created: { projectId: number; harnessId?: string } | null = null;
+    const created: { projectId: number; harnessId?: string }[] = [];
     let open = true;
     await act(async () => root.render(
       <CommandPalette
@@ -318,12 +318,12 @@ test("[ADR-0082.D2] New session project picker creates directly with defaults an
         onSelect={() => {}}
         projects={projects}
         harnesses={harnesses}
-        onCreateSession={(project, harnessId) => { created = { projectId: project.id, harnessId }; }}
+        onCreateSession={(project, harnessId) => { created.push({ projectId: project.id, harnessId }); }}
       />
     ));
     const betaButton = [...document.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Beta"))!;
     await act(async () => { betaButton.click(); });
-    expect(created).toEqual({ projectId: 2, harnessId: undefined });
+    expect(created).toEqual([{ projectId: 2, harnessId: undefined }]);
     expect(open).toBe(false);
     await act(async () => root.unmount());
     container.remove();
