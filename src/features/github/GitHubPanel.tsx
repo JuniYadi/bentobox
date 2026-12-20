@@ -20,7 +20,6 @@ import { loadMergeMethod, saveMergeMethod } from "./mergeMethod";
 import { Markdown } from "../../components/markdown/Markdown";
 import { DiffBlock } from "../../components/agents/diff-block";
 import { numberDiff } from "../agent-detail/diff";
-import { routeFileLink } from "../files/links";
 import { listWorktrees, removeWorktree, type Worktree } from "../workspace/api";
 import {
   checkGitHubStatus,
@@ -1152,13 +1151,9 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, select
                         return (
                           <details key={idx}>
                             <summary className="flex cursor-pointer items-center gap-1.5 text-meta">
-                              <button
-                                type="button"
-                                className="min-w-0 flex-1 truncate text-left font-mono underline-offset-2 hover:underline"
-                                onClick={(event) => { event.preventDefault(); event.stopPropagation(); routeFileLink(file.path); }}
-                              >
+                              <span className="min-w-0 flex-1 truncate text-left font-mono">
                                 {file.path}
-                              </button>
+                              </span>
                               {(file.additions !== undefined || file.deletions !== undefined) && (
                                 <span className="ml-auto font-mono text-muted-foreground">
                                   +{file.additions ?? 0} −{file.deletions ?? 0}
@@ -1249,7 +1244,14 @@ export function GitHubItemTab({ projectPath, active, tab, selectedNumber, select
           {/* @adr ADR-0072.D3 The split button shares this row with the merge controls; merge itself stays a separate control. */}
           <div className="flex items-center justify-between gap-1.5">
             {detail.isDraft ? (
-              <p className="text-muted-foreground">This is a draft. Mark it ready for review to merge.</p>
+              <Button
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => void handleExecuteAction("ready")}
+                disabled={!projectPath || !!actionLoading}
+              >
+                {actionLoading === "ready" ? "Marking ready…" : "Ready for review"}
+              </Button>
             ) : mergeOpen ? (
               <div role="group" aria-label="Merge pull request" className="flex gap-1.5" data-feature="GH-18">
                 <Button size="sm" className="h-7 text-xs" onClick={() => void handleMerge()} disabled={mergeBlocked || actionLoading === "merge"}>

@@ -26,6 +26,7 @@ let removalArgs: unknown;
 let mergeCalls: Array<Record<string, unknown> | undefined> = [];
 let mergeRequest: () => Promise<unknown> = async () => undefined;
 let mergeMethodsRequest: () => unknown = () => ({ mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true });
+let actionCalls: Array<Record<string, unknown> | undefined> = [];
 let actionRequest: () => Promise<unknown> = async () => undefined;
 let dirty = false;
 let statusProbes = 0;
@@ -50,7 +51,7 @@ function installIpc() {
     if (command === "gh_workspace_status") return ["main", dirty];
     if (command === "list_worktrees") return worktrees;
     if (command === "remove_worktree") { removalArgs = args; throw new Error("worktree contains modified files"); }
-    if (command === "gh_item_action") return actionRequest();
+    if (command === "gh_item_action") { actionCalls.push(args); return actionRequest(); }
     if (command === "gh_merge_pr") { mergeCalls.push(args); return mergeRequest(); }
     if (command === "gh_repo_merge_methods") return mergeMethodsRequest();
     if (command === "plugin:opener|open_url" && args && "url" in args && typeof args.url === "string") opened.push(args.url);
@@ -397,16 +398,20 @@ describe("GitHub panel behavior", () => {
     await click(fileB);
     expect(container.textContent).toContain("Diff unavailable");
   });
-  test("[ADR-0072.D2] clicking a changed file's name opens it in the Files tab instead of toggling its diff", async () => {
+  test("[ADR-0072.D2] clicking a changed file's name toggles its diff instead of opening the local file", async () => {
     list = async () => [{ ...issue, title: "Example PR" }];
     detailRequest = async () => ({ ...detail, files: [{ path: "src/a.ts" }] });
+    diffRequest = async () => [{ path: "src/a.ts", diff: "+added line" }];
     let routed: string[] = [];
     const unsubscribe = registerFileLinkHandler((path) => { routed.push(path); return true; });
     try {
       await render(); await click(button("PRs")); await click(button("Example PR"));
-      const fileLink = Array.from(container.querySelectorAll("button")).find((entry) => entry.textContent === "src/a.ts")!;
-      await click(fileLink);
-      expect(routed).toEqual(["src/a.ts"]);
+      const outerSummary = Array.from(container.querySelectorAll("summary")).find((entry) => entry.textContent?.includes("Changed files"))!;
+      await click(outerSummary);
+      const fileName = Array.from(container.querySelectorAll("summary span")).find((entry) => entry.textContent === "src/a.ts")!;
+      await click(fileName);
+      expect(routed).toEqual([]);
+      expect(container.textContent).toContain("added line");
     } finally { unsubscribe(); }
   });
   test("[ADR-0036.D2] pull request mergeability distinguishes unknown, mergeable and conflicting", async () => {
@@ -725,9 +730,12 @@ describe("GitHub panel behavior", () => {
       expect(container.querySelector('[aria-label="Merge pull request"]')).toBeNull();
       expect(mergeCalls).toEqual([]);
     });
-    test("[GH-18] a draft pull request has no merge button", async () => {
+    test("[GH-18] a draft pull request shows Ready for review instead of merge", async () => {
+      actionCalls = [];
       await openPr({ isDraft: true });
       expect(container.querySelector('[aria-label="Choose merge method"]')).toBeNull();
+      await click(button("Ready for review"));
+      expect(actionCalls).toEqual([{ projectPath: "/repo", kind: "pr", number: 42, action: "ready" }]);
     });
     test("[GH-18] a merged pull request has no merge button", async () => {
       await openPr({ state: "MERGED" });
