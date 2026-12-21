@@ -12,9 +12,10 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CHUNK_LIMIT: usize = 4096;
+const STREAM_THROTTLE: Duration = Duration::from_millis(33);
 const STDERR_LIMIT: usize = 500;
 const PREVIEW_BYTES: usize = 256 * 1024;
 const PREVIEW_FILES: usize = 32;
@@ -36,6 +37,23 @@ pub(crate) fn scoped_tool_id(session: &str, tool: &str) -> String {
 /// @adr ADR-0017.D3
 pub(crate) type Emit = Arc<dyn Fn(i64, i64) + Send + Sync>;
 
+/// Ephemeral streaming preview emitted before a chunk buffer is flushed to SQLite.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StreamChunkNotice {
+    pub session_id: i64,
+    pub task_id: String,
+    pub kind: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_tool_call_id: Option<String>,
+    pub flushed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<i64>,
+}
+
+pub(crate) type StreamEmit = Arc<dyn Fn(StreamChunkNotice) + Send + Sync>;
+
 /// @adr ADR-0017.D3
 pub(crate) struct EventWriter {
     store: Store,
@@ -44,6 +62,8 @@ pub(crate) struct EventWriter {
     harness: Option<String>,
     branch: Option<String>,
     emit: Emit,
+    stream_emit: Option<StreamEmit>,
+    last_stream_emit: Option<Instant>,
     chunk_kind: Option<&'static str>,
     chunk_parent: Option<String>,
     chunk: String,
@@ -195,7 +215,29 @@ fn tool_target(fields: &Value) -> Option<String> {
 impl EventWriter {
     /// @adr ADR-0017.D3
     pub(crate) fn new(store: Store, session_id: i64, task_id: String, emit: Emit) -> Self {
-        Self { store, session_id, task_id, harness: None, branch: None, emit, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), diff_hashes: std::collections::HashSet::new(), pending_diffs: Vec::new(), output_count: std::cell::Cell::new(0), saw_pr_create: std::cell::Cell::new(false) }
+        Self { store, session_id, task_id, harness: None, branch: None, emit, stream_emit: None, last_stream_emit: None, chunk_kind: None, chunk_parent: None, chunk: String::new(), stderr_lines: 0, tools: HashMap::new(), recent_tools: VecDeque::new(), diff_hashes: std::collections::HashSet::new(), pending_diffs: Vec::new(), output_count: std::cell::Cell::new(0), saw_pr_create: std::cell::Cell::new(false) }
+    }
+
+    pub(crate) fn with_stream_emit(mut self, stream_emit: StreamEmit) -> Self {
+        self.stream_emit = Some(stream_emit);
+        self
+    }
+
+    fn emit_stream_preview(&mut self, flushed: bool, event_id: Option<i64>) {
+        let Some(stream_emit) = &self.stream_emit else { return };
+        let Some(kind) = self.chunk_kind else { return };
+        (stream_emit)(StreamChunkNotice {
+            session_id: self.session_id,
+            task_id: self.task_id.clone(),
+            kind: kind.into(),
+            text: if flushed { String::new() } else { self.chunk.clone() },
+            parent_tool_call_id: self.chunk_parent.clone(),
+            flushed,
+            event_id,
+        });
+        if !flushed {
+            self.last_stream_emit = Some(Instant::now());
+        }
     }
 
     fn remember_tool(&mut self, id: String, fields: &Value) {
@@ -271,10 +313,15 @@ impl EventWriter {
     /// @adr ADR-0018.D4
     pub(crate) fn push_chunk(&mut self, kind: &'static str, text: &str, parent: Option<String>) -> Result<(), String> {
         if self.chunk_kind.is_some_and(|previous| previous != kind) || self.chunk_parent != parent { self.flush()?; }
+        let is_first = self.chunk.is_empty();
         self.chunk_kind = Some(kind);
         self.chunk_parent = parent;
         self.chunk.push_str(text);
-        if self.chunk.len() > CHUNK_LIMIT { self.flush()?; }
+        if self.chunk.len() > CHUNK_LIMIT {
+            self.flush()?;
+        } else if !self.chunk.is_empty() && (is_first || self.last_stream_emit.is_none_or(|t| t.elapsed() >= STREAM_THROTTLE)) {
+            self.emit_stream_preview(false, None);
+        }
         Ok(())
     }
 
@@ -286,9 +333,11 @@ impl EventWriter {
             if let Some(parent) = &self.chunk_parent {
                 payload["parent_tool_call_id"] = json!(parent);
             }
-            self.append(kind, payload)?;
+            let event_id = self.append(kind, payload)?;
+            self.emit_stream_preview(true, Some(event_id));
             self.chunk.clear();
         }
+        self.last_stream_emit = None;
         self.chunk_kind = None;
         self.chunk_parent = None;
         Ok(())

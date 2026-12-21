@@ -199,7 +199,7 @@ impl Runner {
     /// Runs one read-only orchestrator prompt and returns its reply text. At most one call runs per session.
     /// @adr ADR-0028.D3
     pub(crate) async fn orchestrate(&self, session_id: i64, prompt: String) -> Result<String, String> {
-        let events = Arc::new(Mutex::new(EventWriter::new(self.store.clone(), session_id, ORCHESTRATOR_TASK.into(), self.emit.clone())));
+        let events = Arc::new(Mutex::new(EventWriter::new(self.store.clone(), session_id, ORCHESTRATOR_TASK.into(), self.emit.clone()).with_stream_emit(self.stream_emit.clone())));
         let _flight = {
             let mut registry = self.registry.lock().map_err(|_| "runner lock poisoned")?;
             if registry.shutting_down { return Err("runner is shutting down".into()); }

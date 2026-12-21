@@ -34,7 +34,7 @@ import { formatInlineRoute, parseInlineRoute, removeInlineRoute, type InlineRout
 import { ComposerPicker } from "../picker/ComposerPicker";
 import type { ModelTarget } from "../picker/selection";
 import { Markdown } from "../../components/markdown/Markdown";
-import { runnerSend } from "../runner/api";
+import { onRunnerStream, runnerSend } from "../runner/api";
 import { runInSidebarTerminal, sendToSidebarTerminal } from "../terminal/runner";
 import { Message, MessageContent } from "../../components/ui/message";
 import { Bubble, BubbleContent } from "../../components/ui/bubble";
@@ -319,6 +319,39 @@ export function Chat({
   useEffect(() => { setDraggingFiles(false); }, [session?.id, isDraft, projectId]);
   const [forkState, setForkState] = useState<{ busy: string | null; error: string | null }>({ busy: null, error: null });
   const [copyResult, setCopyResult] = useState<{ id: number; ok: boolean } | null>(null);
+  const [liveStream, setLiveStream] = useState<{ taskId: string; kind: "agent_message" | "agent_thought"; text: string; flushedEventId: number | null } | null>(null);
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
+  useEffect(() => {
+    setLiveStream(null);
+    const sessionId = session?.id;
+    if (!sessionId || !isTauri()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void onRunnerStream((notice) => {
+      if (!active || notice.sessionId !== sessionId || notice.parentToolCallId) return;
+      if (notice.kind !== "agent_message" && notice.kind !== "agent_thought") return;
+      if (notice.flushed) {
+        const persisted = notice.eventId !== undefined && (eventsRef.current ?? []).some((e) => e.id >= notice.eventId!);
+        setLiveStream((current) => {
+          if (!current || current.taskId !== notice.taskId || current.kind !== notice.kind) return current;
+          return persisted ? null : { ...current, flushedEventId: notice.eventId ?? null };
+        });
+        return;
+      }
+      setLiveStream({ taskId: notice.taskId, kind: notice.kind, text: notice.text, flushedEventId: null });
+    }).then((cleanup) => {
+      if (active) unlisten = cleanup;
+      else cleanup();
+    }).catch(() => {});
+    return () => { active = false; unlisten?.(); };
+  }, [session?.id]);
+  useEffect(() => {
+    if (!liveStream || liveStream.flushedEventId === null) return;
+    if ((events ?? []).some((e) => e.id >= liveStream.flushedEventId!)) {
+      setLiveStream(null);
+    }
+  }, [events, liveStream]);
   const [imagePreview, setImagePreview] = useState<ImagePreviewTarget | null>(null);
   useEffect(() => {
     const wrapper = chatWrapperRef.current;
@@ -816,10 +849,10 @@ export function Chat({
               const text = typeof payload.text === "string" ? payload.text : "";
               return (
                 <Fragment key={event.id}>
-                  <Message data-chat-role="assistant" className="group text-foreground"><MessageContent>
+                  <Message data-chat-role="assistant" className="group text-foreground"><MessageContent className="relative">
                     <CollapsibleContent id={`reply-${event.id}`} streaming={turnTask.status === "running" && event.id === Math.max(...chatItems.filter((item) => item.task.id === turnTask.id && (item.event.kind === "agent_message" || item.event.kind === "user_message")).map((item) => item.event.id))}><Markdown source={text} onRunCommand={session ? (cmd) => runAndSendCommand(turnTask.id, cmd) : undefined} onRunInTerminal={runInTerminalOnly} /></CollapsibleContent>
-                    {text.trim() && <div className={`mt-1 flex items-center gap-1 text-meta text-muted-foreground transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${copyResult?.id === event.id && !copyResult.ok ? "opacity-100" : "opacity-0"}`}>
-                      <button type="button" aria-label={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} title={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} className="inline-flex items-center gap-1 rounded border px-1.5 hover:bg-surface-elevated" onClick={async () => { const ok = await copyText(text); setCopyResult({ id: event.id, ok }); }}>{copyResult?.id === event.id && copyResult.ok ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}{copyResult?.id === event.id ? (copyResult.ok ? "Copied" : "Copy unavailable") : "Copy"}</button>
+                    {text.trim() && <div className={`absolute top-full left-0 z-10 mt-1 flex items-center gap-1 text-meta text-muted-foreground transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 ${copyResult?.id === event.id && !copyResult.ok ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}>
+                      <button type="button" aria-label={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} title={copyResult?.id === event.id && !copyResult.ok ? "Copy unavailable" : "Copy reply"} className="inline-flex items-center gap-1 rounded border bg-background/90 px-1.5 hover:bg-surface-elevated" onClick={async () => { const ok = await copyText(text); setCopyResult({ id: event.id, ok }); }}>{copyResult?.id === event.id && copyResult.ok ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}{copyResult?.id === event.id ? (copyResult.ok ? "Copied" : "Copy unavailable") : "Copy"}</button>
                     </div>}
                   </MessageContent></Message>
                   {activityAnchors.has(event.id) && renderActivity(activityAnchors.get(event.id)!, turnTask)}
@@ -837,6 +870,11 @@ export function Chat({
           })}
           {tasks.length > 1 && tasks.some((item) => item.status === "running") && (
             <p role="status" className="text-sm text-muted-foreground">Agent working…</p>
+          )}
+          {liveStream && liveStream.kind === "agent_message" && liveStream.text.trim() && tasks.some((item) => item.id === liveStream.taskId && item.status === "running") && (
+            <Message data-chat-role="assistant" data-streaming="true" className="text-foreground"><MessageContent>
+              <CollapsibleContent id="reply-live" streaming><Markdown source={liveStream.text} onRunCommand={session ? (cmd) => runAndSendCommand(liveStream.taskId, cmd) : undefined} onRunInTerminal={runInTerminalOnly} /></CollapsibleContent>
+            </MessageContent></Message>
           )}
           {task && plan?.tasks_started && (task.status === "running" || task.status === "queued") && !hasLiveActivity && (() => {
             // ADR-0083.D2: a task waiting for a slot shows its message and why it waits, never a silent "Thinking…".
@@ -866,7 +904,8 @@ export function Chat({
             }
             const lastUser = Math.max(0, ...(events ?? []).filter((item) => item.kind === "user_message").map((item) => item.id));
             const turnThoughts = (events ?? []).filter((item) => item.id > lastUser && item.kind === "agent_thought");
-            const thoughts = thoughtText(turnThoughts);
+            const liveThought = liveStream?.kind === "agent_thought" && liveStream.taskId === task.id ? liveStream.text : "";
+            const thoughts = [thoughtText(turnThoughts), liveThought].filter(Boolean).join("");
             return <div role="status" className="flex w-fit max-w-full items-center gap-2.5 text-sm">
               <Reasoning streaming seconds={null} title={activeTool ? `Running ${activeTool}...` : "Thinking..."} className="min-w-0">{thoughts || null}</Reasoning>
               <Button
