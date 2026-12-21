@@ -42,7 +42,7 @@ use agent_client_protocol::v1::{
         TextContent,
     },
 };
-use events::{Emit, EventWriter};
+use events::{Emit, EventWriter, StreamEmit};
 use serde::Serialize;
 use serde_json::json;
 use std::{collections::{HashMap, HashSet, VecDeque}, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::Duration};
@@ -286,6 +286,7 @@ enum Incoming {
 pub struct Runner {
     store: Store,
     emit: Emit,
+    stream_emit: StreamEmit,
     title_emit: Arc<dyn Fn(i64, &str) + Send + Sync>,
     registry: Arc<Mutex<Registry>>,
     worktree_gate: Arc<Mutex<()>>,
@@ -352,6 +353,7 @@ impl Runner {
     pub fn new(store: Store, app: tauri::AppHandle) -> Self {
         let app_title = app.clone();
         let app_events = app.clone();
+        let app_stream = app.clone();
         let mut runner = Self::with_emitters(
             store,
             Arc::new(move |session_id, event_id| {
@@ -361,6 +363,9 @@ impl Runner {
                 let _ = app_title.emit("session:title", serde_json::json!({ "sessionId": session_id, "title": title }));
             }),
         );
+        runner.stream_emit = Arc::new(move |notice| {
+            let _ = app_stream.emit("runner:stream", notice);
+        });
         runner.app = Some(app);
         runner
     }
@@ -374,6 +379,7 @@ impl Runner {
         Self {
             store: store.clone(),
             emit,
+            stream_emit: Arc::new(|_| {}),
             title_emit,
             app: None,
             registry: Arc::new(Mutex::new(Registry { running: HashMap::new(), team_status: HashMap::new(), sessions: HashSet::new(), orchestrating: HashMap::new(), evicted: HashSet::new(), shutting_down: false })),
@@ -547,7 +553,7 @@ impl Runner {
             if registry.running.keys().any(|(id, running_task)| *id == session_id && *running_task == task.id) { continue; }
             if task.dependencies.iter().any(|id| !plan.tasks.iter().any(|item| item.id == *id && item.status == "completed")) { continue; }
             session::transition_at_revision(&self.store, session_id, &task.id, "running", plan.revision)?;
-            let events = Arc::new(Mutex::new(EventWriter::new(self.store.clone(), session_id, task.id.clone(), self.emit.clone())));
+            let events = Arc::new(Mutex::new(EventWriter::new(self.store.clone(), session_id, task.id.clone(), self.emit.clone()).with_stream_emit(self.stream_emit.clone())));
             let event_id = self.store.append_event(session_id, None, "task_state", json!({"plan_task_id": task.id, "status": "running"}))?;
             let (stop, receiver) = watch::channel(false);
             let control = Arc::new(TaskControl {

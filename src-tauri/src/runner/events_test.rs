@@ -655,3 +655,38 @@ fn omp_harness_parses_task_and_wait_outputs_while_generic_keeps_fallback() { // 
     assert!(event("custom-task").payload.get("target").is_none());
     assert!(event("custom-task").payload["output"].as_str().unwrap().starts_with('{'));
 }
+
+#[test]
+fn emits_live_stream_preview_before_flush_and_marks_flushed_event_id() {
+    // [ADR-0017.D3] [ADR-0018.D4] Live previews stream over Tauri while SQLite events stay coalesced.
+    let store = Store::open(":memory:").unwrap();
+    let session_id = store.create_session("active").unwrap();
+    let streamed = Arc::new(Mutex::new(Vec::new()));
+    let capture = streamed.clone();
+    let mut writer = EventWriter::new(store.clone(), session_id, "task-stream".into(), Arc::new(|_, _| {}))
+        .with_stream_emit(Arc::new(move |notice| capture.lock().unwrap().push(notice)));
+
+    writer.push_chunk("agent_message", "Hel", None).unwrap();
+    writer.push_chunk("agent_message", "lo", None).unwrap();
+
+    // Not persisted to SQLite yet, but preview already emitted.
+    assert!(store.events(session_id, 0, 100).unwrap().is_empty());
+    {
+        let notices = streamed.lock().unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].kind, "agent_message");
+        assert_eq!(notices[0].text, "Hel");
+        assert!(!notices[0].flushed);
+        assert_eq!(notices[0].event_id, None);
+    }
+
+    writer.flush().unwrap();
+    let events = store.events(session_id, 0, 100).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].payload["text"], "Hello");
+
+    let notices = streamed.lock().unwrap();
+    assert_eq!(notices.len(), 2);
+    assert!(notices[1].flushed);
+    assert_eq!(notices[1].event_id, Some(events[0].id));
+}

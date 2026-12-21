@@ -104,3 +104,19 @@ export function onSessionTitle(handler: (event: { sessionId: number; title: stri
 export function onRunnerEvent(handler: (event: { sessionId: number; eventId: number }) => void): Promise<() => void> {
   return listen<{ sessionId: number; eventId: number }>("runner:event", (event) => handler(event.payload));
 }
+
+/** @adr ADR-0017.D3 */
+export interface StreamChunkNotice {
+  sessionId: number;
+  taskId: string;
+  kind: string;
+  text: string;
+  parentToolCallId?: string;
+  flushed: boolean;
+  eventId?: number;
+}
+
+/** @adr ADR-0017.D3 */
+export function onRunnerStream(handler: (event: StreamChunkNotice) => void): Promise<() => void> {
+  return listen<StreamChunkNotice>("runner:stream", (event) => handler(event.payload));
+}
