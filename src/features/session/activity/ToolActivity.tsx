@@ -23,6 +23,20 @@ function groupDotClass(status: ActivityRow["status"]): string {
 }
 
 /** @adr ADR-0057.D1 */
+function compactLabel(row: ActivityRow): string {
+  if (row.kind !== "tool" || !row.tool) return row.label;
+  const prefix = `${row.tool} `;
+  if (!row.label.startsWith(prefix)) return row.label;
+  const rest = row.label.slice(prefix.length).trim();
+  // Shorten bare absolute file paths to their basename; full path stays in expandable detail.
+  if (rest.startsWith("/") && !rest.includes(" ")) {
+    const base = rest.split("/").filter(Boolean).pop();
+    if (base && base !== rest) return `${row.tool} ${base}`;
+  }
+  return row.label;
+}
+
+/** @adr ADR-0057.D1 */
 function RowHead({ row }: { row: ActivityRow }) {
   const childCount = row.children?.length ?? 0;
   if (childCount > 0) {
@@ -32,7 +46,7 @@ function RowHead({ row }: { row: ActivityRow }) {
         <TraceIcon>
           <span className={`size-2 rounded-full ${groupDotClass(row.status)}`} />
         </TraceIcon>
-        <TraceTitle className="font-medium text-foreground">{row.label}</TraceTitle>
+        <TraceTitle className="font-medium text-foreground">{compactLabel(row)}</TraceTitle>
         <TraceDescription>{` · ${childCount} ${childCount === 1 ? "tool" : "tools"}`}</TraceDescription>
         {childFailed > 0 && <TraceDescription className="text-destructive">{` · ${childFailed} failed`}</TraceDescription>}
         {row.status === "running" && <TraceDescription> · running</TraceDescription>}
@@ -42,9 +56,9 @@ function RowHead({ row }: { row: ActivityRow }) {
   return (
     <TraceLine status={row.status === "done" ? undefined : row.status} data-activity-row={row.status}>
       <TraceIcon>
-        {row.status === "running" ? <Loader2Icon className="animate-spin motion-reduce:animate-none" /> : row.status === "error" ? <AlertCircleIcon /> : <CheckIcon className="opacity-50" />}
+        {row.status === "running" ? <Loader2Icon className="animate-spin motion-reduce:animate-none" /> : row.status === "error" ? <AlertCircleIcon /> : <CheckIcon className="text-success" />}
       </TraceIcon>
-      <TraceTitle>{row.label}</TraceTitle>
+      <TraceTitle>{compactLabel(row)}</TraceTitle>
       {row.detail && row.kind === "tool" && row.status !== "done" && <TraceDescription>{` · ${row.detail}`}</TraceDescription>}
     </TraceLine>
   );
@@ -83,12 +97,12 @@ export function ActivityRowLine({ row, expandable = false }: { row: ActivityRow;
   const children = row.children;
   if (children?.length) {
     return (
-      <TraceCollapsible open={open} onOpenChange={setOpen} data-activity-group data-activity-expandable className="rounded-md border border-border bg-card/60 px-2.5 py-1.5">
+      <TraceCollapsible open={open} onOpenChange={setOpen} data-activity-group data-activity-expandable className="py-0.5">
         <TraceCollapsibleTrigger><RowHead row={row} /></TraceCollapsibleTrigger>
         {open && (
           <TraceCollapsibleContent className="space-y-1.5">
             {hasRowDetail(row) && <RowDetail row={row} />}
-            <Trace data-activity-children className="mt-1 gap-1 border-l border-border pl-3">
+            <Trace data-activity-children className="ml-1.5 mt-1 gap-1.5 border-l border-border pl-3.5">
               {children.map((child) => <ActivityRowLine key={child.key} row={child} expandable={expandable} />)}
             </Trace>
           </TraceCollapsibleContent>
@@ -116,12 +130,12 @@ export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, 
     const { visible, earlier } = windowRows(rows);
     return (
       <div data-feature="CHAT2-3" data-activity-state="running" className="space-y-1.5 text-xs">
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <span data-activity-summary className="tabular-nums">Working{elapsed}{toolCount > 0 ? ` · ${toolCount} ${toolCount === 1 ? "tool" : "tools"}` : ""}</span>
+        <div className="flex w-fit max-w-full items-center gap-2 text-muted-foreground">
+          <span data-activity-summary className="tabular-nums shimmer">Working{elapsed}{toolCount > 0 ? ` · ${toolCount} ${toolCount === 1 ? "tool" : "tools"}` : ""}</span>
           {failed > 0 && <span className="text-destructive">· {failed} failed</span>}
           {onStop && <button type="button" aria-label="Stop" disabled={stopping} className="rounded border border-border px-1.5 text-meta uppercase hover:bg-destructive hover:text-white disabled:opacity-60" onClick={onStop}>{stopping ? "Stopping…" : "Stop"}</button>}
         </div>
-        <Trace data-activity-list className="gap-1">
+        <Trace data-activity-list className="ml-1.5 gap-1.5 border-l border-border pl-3.5">
           {earlier > 0 && <span data-activity-earlier className="text-muted-foreground/70">{earlier} earlier {earlier === 1 ? "action" : "actions"}</span>}
           {visible.map((row) => <ActivityRowLine key={row.key} row={row} expandable />)}
         </Trace>
@@ -141,12 +155,12 @@ export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, 
         </TraceLine>
       </TraceCollapsibleTrigger>
       {!open && failedRows.length > 0 && (
-        <Trace data-activity-failed className="mt-1 gap-1">
+        <Trace data-activity-failed className="ml-1.5 mt-1.5 gap-1.5 border-l border-border pl-3.5">
           {failedRows.map((row) => <ActivityRowLine key={row.key} row={row} expandable />)}
         </Trace>
       )}
       <TraceCollapsibleContent forceMount>
-        <Trace data-activity-list className="max-h-[60vh] gap-1 overflow-auto">
+        <Trace data-activity-list className="ml-1.5 mt-1.5 max-h-[60vh] gap-1.5 overflow-auto border-l border-border pl-3.5">
           {displayed.map((row) => <ActivityRowLine key={row.key} row={row} expandable />)}
           {hasMore && (
             <button type="button" data-activity-show-all className="w-fit text-left text-muted-foreground underline hover:text-foreground" onClick={() => setShowAll((current) => !current)}>

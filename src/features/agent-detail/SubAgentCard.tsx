@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AlertCircleIcon, CheckIcon, Loader2Icon } from "lucide-react";
 import type { DbEvent } from "../../../src-tauri/src/db/api";
 import type { PlanTask } from "../session/types";
 import { Subagent, SubagentActions, SubagentHeader, SubagentContent } from "../../components/agents/subagent";
@@ -69,7 +70,10 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
       seenTools.add(id);
       if (p.status === "in_progress") {
         const tool = (p.tool as string) || (p.name as string) || "Tool";
-        const target = (p.target as string) || "";
+        const rawTarget = (p.target as string) || "";
+        const target = rawTarget.startsWith("/") && !rawTarget.includes(" ")
+          ? rawTarget.split("/").filter(Boolean).pop() ?? rawTarget
+          : rawTarget;
         nowWork = target ? `${tool} ${target}` : tool;
       }
     }
@@ -93,12 +97,32 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
         </div>
       )}
 
-      <SubagentContent>
+      <SubagentContent className="ml-1.5 space-y-1 border-l border-border pl-3.5">
       {prompt && <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">Prompt</summary><pre className="mt-1 whitespace-pre-wrap font-sans">{prompt}</pre></details>}
       {relevant.filter((event) => event.kind === "tool_call" || event.kind === "agent_message").map((event) => {
         const data = event.payload as Record<string, unknown> | null;
-        const text = event.kind === "tool_call" ? String(data?.tool ?? data?.name ?? "Tool") : typeof data?.text === "string" ? data.text : "";
-        return text ? <div key={event.id} className={event.kind === "tool_call" ? "text-xs text-muted-foreground" : "whitespace-pre-wrap text-xs"}>{text}</div> : null;
+        if (event.kind === "tool_call") {
+          const tool = String(data?.tool ?? data?.name ?? "Tool");
+          const rawTarget = typeof data?.target === "string" ? data.target : "";
+          const target = rawTarget.startsWith("/") && !rawTarget.includes(" ")
+            ? rawTarget.split("/").filter(Boolean).pop() ?? rawTarget
+            : rawTarget;
+          const status = typeof data?.status === "string" ? data.status : "completed";
+          return (
+            <div key={event.id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {status === "in_progress" ? (
+                <Loader2Icon className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />
+              ) : status === "failed" ? (
+                <AlertCircleIcon className="size-3 shrink-0 text-destructive" />
+              ) : (
+                <CheckIcon className="size-3 shrink-0 text-success" />
+              )}
+              <span className="truncate">{target ? `${tool} ${target}` : tool}</span>
+            </div>
+          );
+        }
+        const text = typeof data?.text === "string" ? data.text : "";
+        return text ? <div key={event.id} className="whitespace-pre-wrap text-xs">{text}</div> : null;
       })}
       {allEvents.filter((event) => event.kind === "subagent_result" && event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.plan_task_id === task.id).map((event) => {
         const data = event.payload as Record<string, unknown>;
