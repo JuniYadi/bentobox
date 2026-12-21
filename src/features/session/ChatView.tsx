@@ -694,8 +694,8 @@ export function Chat({
     return (
       <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm">
         {inProgress ? (
-          <div role="status" className="rounded-lg border border-border bg-card px-3 py-2 text-sm">
-            <Reasoning streaming seconds={null} title={activeTool ? `Running ${activeTool}...` : "Thinking..."} className="min-w-0 flex-1">
+          <div role="status" className="w-fit max-w-full text-sm">
+            <Reasoning streaming seconds={null} title={activeTool ? `Running ${activeTool}...` : "Thinking..."} className="min-w-0">
               {thoughts || null}
             </Reasoning>
           </div>
@@ -867,13 +867,13 @@ export function Chat({
             const lastUser = Math.max(0, ...(events ?? []).filter((item) => item.kind === "user_message").map((item) => item.id));
             const turnThoughts = (events ?? []).filter((item) => item.id > lastUser && item.kind === "agent_thought");
             const thoughts = thoughtText(turnThoughts);
-            return <div role="status" className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-sm">
-              <Reasoning streaming seconds={null} title={activeTool ? `Running ${activeTool}...` : "Thinking..."} className="min-w-0 flex-1">{thoughts || null}</Reasoning>
+            return <div role="status" className="flex w-fit max-w-full items-center gap-2.5 text-sm">
+              <Reasoning streaming seconds={null} title={activeTool ? `Running ${activeTool}...` : "Thinking..."} className="min-w-0">{thoughts || null}</Reasoning>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-7 px-2 text-xs"
+                className="h-6 shrink-0 px-2 text-xs"
                 disabled={stoppingTaskId === task.id}
                 onClick={() => onStop?.(task.id)}
               >
