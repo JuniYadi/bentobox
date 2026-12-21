@@ -23,38 +23,53 @@ struct SessionState {
     targets: HashMap<String, u32>,
     /// The user's request for a routed message that started the main run; used only if the agent cannot take MCP servers.
     pending: Option<String>,
-    /// Project root for resolving `<project>/.bentobox/skills/` (ADR-0085.D5).
+    /// Project root for resolving `<project>/.bentobox/skills/` on the main agent (ADR-0085.D5).
     project_root: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+struct TokenState {
+    session_id: i64,
     /// Sub-agents get skills tools (`list_skills`, `read_skill`) but never orchestration tools (ADR-0012.D9).
     is_sub: bool,
+    /// Project root for resolving `<project>/.bentobox/skills/` for this agent connection (ADR-0085.D5).
+    project_root: Option<PathBuf>,
 }
 
 #[derive(Default)]
 pub(crate) struct Orchestration {
     port: Mutex<Option<u16>>,
     sessions: Mutex<HashMap<i64, SessionState>>,
+    tokens: Mutex<HashMap<String, TokenState>>,
 }
 
 impl Orchestration {
-    /// The URL the agent of `session_id` connects to; starts the server on first use.
+    /// The URL the main agent of `session_id` connects to; starts the server on first use.
     /// @adr ADR-0012.D9
     /// @adr ADR-0085.D5
+    #[cfg(test)]
     pub(crate) async fn url_for(self: &Arc<Self>, runner: &Runner, session_id: i64) -> Result<String, String> {
-        let port = self.ensure_started(runner).await?;
-        let mut sessions = self.sessions.lock().map_err(|_| "orchestration state unavailable")?;
-        let state = sessions.entry(session_id).or_default();
-        if state.token.is_empty() { state.token = uuid::Uuid::new_v4().simple().to_string(); }
-        Ok(format!("http://127.0.0.1:{port}/mcp/{}", state.token))
+        self.url_for_agent(runner, session_id, false, None).await
     }
 
-    /// Configures per-session skills project root and whether this session is a sub-agent.
+    /// The URL a specific agent run (main or sub-agent) connects to. Each sub-agent gets its own token
+    /// so starting a sub-agent never overwrites the main agent's role or project root (ADR-0012.D9, ADR-0085.D5).
+    /// @adr ADR-0012.D9
     /// @adr ADR-0085.D5
-    pub(crate) fn configure_session(&self, session_id: i64, project_root: Option<PathBuf>, is_sub: bool) {
-        if let Ok(mut sessions) = self.sessions.lock() {
+    pub(crate) async fn url_for_agent(self: &Arc<Self>, runner: &Runner, session_id: i64, is_sub: bool, project_root: Option<PathBuf>) -> Result<String, String> {
+        let port = self.ensure_started(runner).await?;
+        let token = if is_sub {
+            uuid::Uuid::new_v4().simple().to_string()
+        } else {
+            let mut sessions = self.sessions.lock().map_err(|_| "orchestration state unavailable")?;
             let state = sessions.entry(session_id).or_default();
-            state.project_root = project_root;
-            state.is_sub = is_sub;
-        }
+            if state.token.is_empty() { state.token = uuid::Uuid::new_v4().simple().to_string(); }
+            if project_root.is_some() { state.project_root = project_root.clone(); }
+            state.token.clone()
+        };
+        let mut tokens = self.tokens.lock().map_err(|_| "orchestration state unavailable")?;
+        tokens.insert(token.clone(), TokenState { session_id, is_sub, project_root });
+        Ok(format!("http://127.0.0.1:{port}/mcp/{token}"))
     }
 
     /// Records the targets the user named in a message; the main agent may spawn only those.
@@ -95,8 +110,8 @@ impl Orchestration {
         Ok(())
     }
 
-    fn session_for_token(&self, token: &str) -> Option<i64> {
-        self.sessions.lock().ok()?.iter().find(|(_, state)| !state.token.is_empty() && state.token == token).map(|(id, _)| *id)
+    fn token_state(&self, token: &str) -> Option<TokenState> {
+        self.tokens.lock().ok()?.get(token).cloned()
     }
 
     async fn ensure_started(self: &Arc<Self>, runner: &Runner) -> Result<u16, String> {
@@ -140,10 +155,10 @@ impl Orchestration {
         }
         let mut parts = request_line.split_whitespace();
         let (method, path) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
-        let Some(session_id) = path.strip_prefix("/mcp/").and_then(|token| self.session_for_token(token)) else { return Self::respond(&mut stream, 404, "").await; };
+        let Some(token_state) = path.strip_prefix("/mcp/").and_then(|token| self.token_state(token)) else { return Self::respond(&mut stream, 404, "").await; };
         if method != "POST" { return Self::respond(&mut stream, 405, "").await; }
         let body: Value = match serde_json::from_slice(&buffer[header_end..buffer.len().min(header_end + length)]) { Ok(value) => value, Err(_) => return Self::respond(&mut stream, 400, "").await };
-        match self.handle(&runner, session_id, &body).await {
+        match self.handle_for(&runner, token_state.session_id, token_state.is_sub, token_state.project_root.as_ref(), &body).await {
             Some(reply) => Self::respond(&mut stream, 200, &reply.to_string()).await,
             None => Self::respond(&mut stream, 202, "").await,
         }
@@ -157,18 +172,25 @@ impl Orchestration {
         Ok(())
     }
 
-    /// One JSON-RPC message; notifications (no id) get no reply.
+    /// One JSON-RPC message for the main agent; notifications (no id) get no reply.
+    #[cfg(test)]
     pub(crate) async fn handle(&self, runner: &Runner, session_id: i64, message: &Value) -> Option<Value> {
+        let project_root = self.sessions.lock().ok().and_then(|s| s.get(&session_id).and_then(|st| st.project_root.clone()));
+        self.handle_for(runner, session_id, false, project_root.as_ref(), message).await
+    }
+
+    /// One JSON-RPC message for a specific agent role and project root; notifications (no id) get no reply.
+    pub(crate) async fn handle_for(&self, runner: &Runner, session_id: i64, is_sub: bool, project_root: Option<&PathBuf>, message: &Value) -> Option<Value> {
         let id = message.get("id")?.clone();
         let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
         let result = match method {
             "initialize" => Ok(json!({"protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or("2025-03-26"), "capabilities": {"tools": {}}, "serverInfo": {"name": "bentobox", "version": "1"}})),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": self.tool_list(session_id)})),
+            "tools/list" => Ok(json!({"tools": self.tool_list(session_id, is_sub)})),
             "tools/call" => {
                 let name = message["params"]["name"].as_str().unwrap_or_default().to_owned();
                 let arguments = message["params"]["arguments"].clone();
-                let outcome = self.call(runner, session_id, &name, &arguments);
+                let outcome = self.call(runner, session_id, is_sub, project_root, &name, &arguments);
                 let (text, is_error) = match outcome { Ok(text) => (text, false), Err(error) => (error, true) };
                 Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
             }
@@ -177,17 +199,9 @@ impl Orchestration {
         Some(match result { Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}), Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}) })
     }
 
-    fn is_sub_session(&self, session_id: i64) -> bool {
-        self.sessions.lock().ok().and_then(|s| s.get(&session_id).map(|st| st.is_sub)).unwrap_or(false)
-    }
-
-    fn project_root_for(&self, session_id: i64) -> Option<PathBuf> {
-        self.sessions.lock().ok().and_then(|s| s.get(&session_id).and_then(|st| st.project_root.clone()))
-    }
-
-    fn tool_list(&self, session_id: i64) -> Value {
+    fn tool_list(&self, session_id: i64, is_sub: bool) -> Value {
         let mut tools = Vec::new();
-        if !self.is_sub_session(session_id) {
+        if !is_sub {
             let targets = self.targets(session_id).join(", ");
             tools.extend([
                 json!({"name": "spawn_subagent", "description": format!("Start a sub-agent that does `request` on one of the targets the user named. Allowed targets: {targets}. Pass a short `title` (3–6 words) for the display label. Returns the sub-agent id."),
@@ -206,23 +220,20 @@ impl Orchestration {
         Value::Array(tools)
     }
 
-    fn call(&self, runner: &Runner, session_id: i64, name: &str, arguments: &Value) -> Result<String, String> {
+    fn call(&self, runner: &Runner, session_id: i64, is_sub: bool, project_root: Option<&PathBuf>, name: &str, arguments: &Value) -> Result<String, String> {
         let text_arg = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned).ok_or_else(|| format!("'{key}' is required"));
         let optional_text_arg = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
-        let is_sub = self.is_sub_session(session_id);
         match name {
             "list_skills" => {
                 let data_dir = runner.resolved_data_dir()?;
-                let proj = self.project_root_for(session_id);
-                let skills = crate::skills::list_skills(&data_dir, proj.as_deref());
+                let skills = crate::skills::list_skills(&data_dir, project_root.map(PathBuf::as_path));
                 Ok(serde_json::to_string(&skills).unwrap_or_else(|_| "[]".into()))
             }
             "read_skill" => {
                 let data_dir = runner.resolved_data_dir()?;
-                let proj = self.project_root_for(session_id);
                 let skill_name = text_arg("name")?;
                 let file = arguments.get("file").and_then(Value::as_str);
-                crate::skills::read_skill_file(&data_dir, proj.as_deref(), &skill_name, file)
+                crate::skills::read_skill_file(&data_dir, project_root.map(PathBuf::as_path), &skill_name, file)
             }
             "spawn_subagent" if !is_sub => self.spawn(runner, session_id, &text_arg("target")?, &text_arg("request")?, optional_text_arg("title")),
             "list_subagents" if !is_sub => {

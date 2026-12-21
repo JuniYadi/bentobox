@@ -4889,3 +4889,46 @@ fn spawn_subagent_uses_explicit_title_or_concise_fallback() {
         runner.shutdown();
     });
 }
+
+// [ADR-0012.D9] [ADR-0085.D5] Starting a sub-agent gives it its own MCP token and must not strip orchestration tools from the main agent.
+#[test]
+fn subagent_mcp_token_does_not_disable_main_agent_orchestration_tools() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    tauri::async_runtime::block_on(async {
+        let (runner, session_id, _, _, template) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        let mut main = template.clone();
+        main.id = "main".into();
+        session::propose(&runner.store, session_id, vec![main]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        runner.orchestration.allow_targets(session_id, &["fake/m".to_string()], None).unwrap();
+
+        let main_url = runner.orchestration.url_for_agent(&runner, session_id, false, None).await.unwrap();
+        let sub_url = runner.orchestration.url_for_agent(&runner, session_id, true, None).await.unwrap();
+        assert_ne!(main_url, sub_url);
+
+        let post = |url: String, body: String| async move {
+            let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+            let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
+            let request = format!("POST /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).await.unwrap();
+            response
+        };
+
+        let sub_list = post(sub_url.clone(), r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.into()).await;
+        assert!(!sub_list.contains("spawn_subagent"), "{sub_list}");
+        assert!(sub_list.contains("list_skills"), "{sub_list}");
+
+        let sub_spawn = post(sub_url, r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spawn_subagent","arguments":{"target":"fake/m","request":"nope"}}}"#.into()).await;
+        assert!(sub_spawn.contains("unknown tool: spawn_subagent"), "{sub_spawn}");
+
+        let main_list = post(main_url.clone(), r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#.into()).await;
+        assert!(main_list.contains("spawn_subagent"), "{main_list}");
+
+        let main_spawn = post(main_url, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"spawn_subagent","arguments":{"target":"fake/m","request":"audit it"}}}"#.into()).await;
+        assert!(main_spawn.contains(r#""isError":false"#), "{main_spawn}");
+        runner.shutdown();
+    });
+}
