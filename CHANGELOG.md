@@ -3,6 +3,13 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.9.3] - 2026-12-22
+
+### Bug Fixes
+
+- **ADR-0017, ADR-0018**: overlay reply copy button and stream ACP chunks live ([#200](https://github.com/JuniYadi/bentobox/pull/200))
+- **ADR-0012, ADR-0085**: isolate MCP token role per agent ([#199](https://github.com/JuniYadi/bentobox/pull/199))
+
 ## [0.9.2] - 2026-12-21
 
 ### Features
