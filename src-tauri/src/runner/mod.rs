@@ -1712,8 +1712,7 @@ impl Runner {
         let capability_store = self.store.clone();
         // ADR-0012.D9: the main agent gets the orchestration tools; sub-agents never do.
         // ADR-0085.D5: the bentobox MCP server also serves skills to every harness.
-        self.orchestration.configure_session(session_id, Some(cwd.clone()), is_sub);
-        let orchestration_url = self.orchestration.url_for(self, session_id).await.ok();
+        let orchestration_url = self.orchestration.url_for_agent(self, session_id, is_sub, Some(cwd.clone())).await.ok();
         let orchestration_runner = self.clone();
         let orchestration_events = control.events.clone();
         let mcp_store = self.store.clone();
