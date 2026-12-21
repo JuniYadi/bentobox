@@ -3,6 +3,16 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.9.2] - 2026-12-21
+
+### Features
+
+- **ADR-0073**: compact thinking, tool activity, and sub-agent UI ([#197](https://github.com/JuniYadi/bentobox/pull/197))
+
+### Bug Fixes
+
+- **ADR-0072**: show Ready for review button on draft PRs and toggle diff on filename click ([#196](https://github.com/JuniYadi/bentobox/pull/196))
+
 ## [0.9.1] - 2026-12-20
 
 ### Features
