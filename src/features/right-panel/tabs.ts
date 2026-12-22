@@ -2,8 +2,9 @@ import { parseGitHubItemUrl } from "../github/tabs";
 
 /** @adr ADR-0068.D1 @adr ADR-0068.D2 */
 export type RightPanelTab =
-  | { id: string; type: "github-list" | "files" | "git"; params: Record<string, never> }
+  | { id: string; type: "github-list" | "jira-list" | "files" | "git"; params: Record<string, never> }
   | { id: string; type: "issue" | "pr"; params: { number: number; url?: string } }
+  | { id: string; type: "jira-issue"; params: { key: string } }
   | { id: string; type: "terminal"; params: { ssh: boolean } }
   | { id: string; type: "file"; params: { path: string }; preview?: boolean }
   | { id: string; type: "preview"; params: { url: string } };
@@ -91,6 +92,8 @@ export function loadRightPanelTabs(project: string, sessionIds: readonly number[
         const type = entry.type ?? entry.kind;
         const params = entry.params && typeof entry.params === "object" ? entry.params as Record<string, unknown> : entry;
         if (type === "list" || type === "github-list") tab = { id: "list", type: "github-list", params: {} };
+        else if (type === "jira-list") tab = { id: "jira-list", type: "jira-list", params: {} };
+        else if (type === "jira-issue" && typeof params.key === "string" && params.key.trim()) tab = { id: `jira:${params.key.toUpperCase()}`, type: "jira-issue", params: { key: params.key.toUpperCase() } };
         else if (type === "files") tab = { id: "files", type: "files", params: {} };
         else if (type === "git") tab = { id: "git", type: "git", params: {} };
         else if ((type === "issue" || type === "pr") && typeof params.number === "number" && Number.isInteger(params.number) && params.number > 0) {

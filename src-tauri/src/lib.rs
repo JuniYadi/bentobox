@@ -5,6 +5,7 @@ pub mod db;
 pub mod favorites;
 pub mod harness_paths;
 pub mod harness_update;
+pub mod atlassian;
 pub mod github;
 pub mod auth;
 pub mod workspace;
@@ -192,6 +193,14 @@ pub fn run() {
             workspace::adoption::adopt_worktree,
             workspace::remove_worktree,
             handoff::render_handoff,
+            atlassian::atlassian_get_status,
+            atlassian::atlassian_test_connection,
+            atlassian::atlassian_save_credentials,
+            atlassian::atlassian_disconnect,
+            atlassian::atlassian_fetch_project_statuses,
+            atlassian::atlassian_search_issues,
+            atlassian::atlassian_get_issue_detail,
+            atlassian::atlassian_open_url,
             github::gh_check_status,
             github::gh_list_issues,
             github::gh_list_prs,

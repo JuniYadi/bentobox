@@ -418,3 +418,41 @@ Decision record: [ADR-0040](adr/0040-simplified-ui.md). Visual reference: the 12
 | SIMP-8 | Agent detail shows only working controls | ADR-0040.D5 | runner stop (src/features/runner/api.ts) |
 | SIMP-9 | Multi-step work appears as an inline plan card with Run plan, Edit and Dismiss, then per-step progress and Stop | ADR-0040.D2 | session_get_plan, session_revise_plan, session_approve_plan (src/features/session/api.ts) |
 | SIMP-10 | Type sizes come from DESIGN.md tokens (`text-meta`, `text-label`) | ADR-0040.D6 | scripts/design-tokens.ts |
+
+### Atlassian (Jira) Integration (`atlassian-settings`, `atlassian-sidebar`, `atlassian-error`)
+
+Specs: [`docs/design/atlassian-settings.md`](design/atlassian-settings.md), [`docs/design/atlassian-sidebar.md`](design/atlassian-sidebar.md), [`docs/design/atlassian-error.md`](design/atlassian-error.md). Decision record: [ADR-0095](adr/0095-atlassian-jira-rest-integration.md).
+
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| ATL-1 | Close Atlassian settings and return to session | ADR-0095.D1 | navigation |
+| ATL-2 | View Jira connection status, account email, and site URL | ADR-0095.D1 | `GET /rest/api/3/myself` |
+| ATL-3 | Test saved Atlassian credentials and view latency/result | ADR-0095.D1 | `GET /rest/api/3/myself` |
+| ATL-4 | Disconnect Atlassian account and remove token from OS keychain | ADR-0095.D1 | OS keychain delete |
+| ATL-5 | Hide credential form when connected; reveal via Edit connection, verify on save, and re-collapse | ADR-0095.D1 | `GET /rest/api/3/myself` + OS keychain |
+| ATL-6 | Switch deployment type between Jira Cloud (API token) and Data Center (PAT) | ADR-0095.D1 | local setting |
+| ATL-7 | Open Atlassian API token creation page in browser | ADR-0095.D1 | `https://id.atlassian.com/manage-profile/security/api-tokens` |
+| ATL-8 | Toggle visibility of masked API token / PAT input | ADR-0095.D1 | UI state |
+| ATL-9 | Configure default project key, dynamically fetched workflow statuses (with `statusCategory` fallback), optional custom JQL, and toggle switches | ADR-0095.D2 | `GET /rest/api/3/project/{key}/statuses` + settings store |
+| ATL-10 | Navigate to Settings → Atlassian from sidebar | ADR-0095.D3 | navigation |
+| ATL-11 | Toggle Jira right sidebar visibility | ADR-0095.D3 | UI state |
+| ATL-12 | Open inline Jira issue key link from chat in a sidebar tab | ADR-0095.D3 | `GET /rest/api/3/issue/{key}` |
+| ATL-13 | Manage multi-tab Jira list and issue detail tabs per session | ADR-0095.D3 | session UI state |
+| ATL-14 | Switch between Jira list and opened issue detail tabs | ADR-0095.D3 | UI state |
+| ATL-15 | Bypass cache and refresh Jira list or issue detail | ADR-0095.D2 | Jira REST API |
+| ATL-16 | Search issues by keyword or raw JQL query | ADR-0095.D2 | `POST /rest/api/3/search/jql` |
+| ATL-17 | Filter issues by universal `statusCategory`, fetched project status dropdown, and Assigned-to-me toggle | ADR-0095.D2 | `GET /rest/api/3/project/{key}/statuses` + `POST /rest/api/3/search/jql` |
+| ATL-18 | Dismiss generated prompt preview card | ADR-0095.D3 | UI state |
+| ATL-19 | Browse compact issue list rows (status dot, key, title, updated time) | ADR-0095.D2 | `POST /rest/api/3/search/jql` |
+| ATL-20 | Expand or collapse older issue comments | ADR-0095.D3 | `GET /rest/api/3/issue/{key}` |
+| ATL-21 | Start a new session seeded with Jira issue context | ADR-0095.D3 | session create + prompt builder |
+| ATL-22 | Preview generated prompt from selected Jira issue | ADR-0095.D3 | local formatter |
+| ATL-23 | Insert formatted Jira issue prompt into composer | ADR-0095.D3 | composer state |
+| ATL-24 | Open Jira issue in default external browser | ADR-0095.D3 | `{siteUrl}/browse/{key}` |
+| ATL-30 | Open Atlassian settings from error state shell | ADR-0095.D4 | navigation |
+| ATL-31 | Render 401 authentication failed error state | ADR-0095.D4 | API error payload (`401`) |
+| ATL-32 | Render 429 rate-limit / network degraded banner preserving cached rows | ADR-0095.D4 | API error payload (`429` / timeout) |
+| ATL-33 | Render unconfigured setup prompt when no credentials exist | ADR-0095.D4 | credentials check |
+| ATL-34 | Navigate to Atlassian Settings from error card | ADR-0095.D4 | navigation |
+| ATL-35 | Retry failed Jira API request | ADR-0095.D4 | Jira REST API |
+| ATL-36 | Expand technical HTTP error details for troubleshooting | ADR-0095.D4 | API error payload |

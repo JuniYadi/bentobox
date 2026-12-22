@@ -3243,6 +3243,356 @@
       },
       "status": "draft",
       "notes": "Routed prompt stays a bubble with a route chip; the spawn is a compact anchor card; one collapsed handback row; replies clamp at 168px; the running chip straddles the composer top edge so the harness picker bar is untouched; absolute agent rail."
+    },
+    {
+      "id": "atlassian-settings",
+      "title": "ATL-01 · Settings · Atlassian",
+      "file": "frames/atlassian-settings.html",
+      "group": "atlassian-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 80,
+        "y": 7300
+      },
+      "status": "approved",
+      "links": [
+        {
+          "to": "atlassian-sidebar",
+          "label": "Done / Open Jira"
+        },
+        {
+          "to": "atlassian-error",
+          "label": "Preview error states"
+        }
+      ],
+      "notes": "Atlassian (Jira Cloud & Data Center) settings page: connection status, API token / PAT form saved in OS keychain, and workspace defaults.",
+      "features": [
+        {
+          "id": "ATL-1",
+          "title": "Close settings",
+          "behavior": "Return to the active session view.",
+          "data": "none (navigation)",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-2",
+          "title": "Connection status card",
+          "behavior": "Show current Jira connection state, authenticated email, and site URL.",
+          "data": "GET /rest/api/3/myself",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-3",
+          "title": "Test connection",
+          "behavior": "Validate saved credentials against Jira myself endpoint and report latency or error inline.",
+          "data": "GET /rest/api/3/myself",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-4",
+          "title": "Disconnect account",
+          "behavior": "Clear stored token from OS keychain and reset status to not connected.",
+          "data": "OS keychain delete",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-5",
+          "title": "Edit, save and verify credentials",
+          "behavior": "Hidden when already connected; revealed via Edit connection or Disconnect. Verifies site URL, email (Cloud), and token against /myself before saving token to OS keychain and collapsing the form again.",
+          "data": "GET /rest/api/3/myself + OS keychain",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-6",
+          "title": "Deployment type switch",
+          "behavior": "Toggle between Jira Cloud (email + API token Basic Auth) and Server/Data Center (PAT Bearer Auth).",
+          "data": "local setting",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-7",
+          "title": "Create token link",
+          "behavior": "Open Atlassian API token management page in the system browser.",
+          "data": "https://id.atlassian.com/manage-profile/security/api-tokens",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-8",
+          "title": "Reveal token toggle",
+          "behavior": "Toggle masked password input visibility for API token / PAT.",
+          "data": "UI state",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-9",
+          "title": "Workspace Jira defaults",
+          "behavior": "Configure default project key, dynamically fetched workflow status filter (with universal statusCategory fallback), optional custom JQL, and pill toggle switches for assigned-to-me, include-comments, and ADF warning.",
+          "data": "GET /rest/api/3/project/{key}/statuses + settings store",
+          "adr": "ADR-0095.D2"
+        },
+        {
+          "id": "ATL-101",
+          "title": "Search sessions",
+          "behavior": "Open command palette.",
+          "data": "sessions",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-102",
+          "title": "Add project",
+          "behavior": "Open add project dialog.",
+          "data": "projects",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-103",
+          "title": "Select session",
+          "behavior": "Switch active session.",
+          "data": "sessions",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-104",
+          "title": "New session",
+          "behavior": "Create new session.",
+          "data": "sessions",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-105",
+          "title": "Open Settings",
+          "behavior": "Navigate to Settings.",
+          "data": "navigation",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-106",
+          "title": "Settings navigation",
+          "behavior": "Switch between Settings sections including Atlassian.",
+          "data": "navigation",
+          "adr": "ADR-0095.D1"
+        },
+        {
+          "id": "ATL-107",
+          "title": "Status bar agents",
+          "behavior": "Show agent readiness popover.",
+          "data": "agent status",
+          "adr": "ADR-0095.D1"
+        }
+      ]
+    },
+    {
+      "id": "atlassian-sidebar",
+      "title": "ATL-02 · Right Sidebar · Jira",
+      "file": "frames/atlassian-sidebar.html",
+      "group": "atlassian-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 1620,
+        "y": 7300
+      },
+      "status": "approved",
+      "links": [
+        {
+          "to": "atlassian-settings",
+          "label": "Settings"
+        },
+        {
+          "to": "atlassian-error",
+          "label": "Preview error"
+        }
+      ],
+      "notes": "Jira right sidebar with multi-tab browsing (Jira list + issue detail tabs), JQL search, status filters, ADF description, comments, and prompt actions.",
+      "features": [
+        {
+          "id": "ATL-10",
+          "title": "Open Atlassian settings",
+          "behavior": "Navigate to Settings > Atlassian.",
+          "data": "navigation",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-11",
+          "title": "Toggle Jira panel",
+          "behavior": "Show or hide the Jira inspector sidebar.",
+          "data": "UI state",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-12",
+          "title": "Inline issue key link",
+          "behavior": "Clicking a Jira key in chat opens that issue tab in the right sidebar.",
+          "data": "GET /rest/api/3/issue/{key}",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-13",
+          "title": "Jira tab bar",
+          "behavior": "Manage open Jira list and issue detail tabs per session.",
+          "data": "session UI state",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-14",
+          "title": "Switch or open Jira tab",
+          "behavior": "Switch between Jira list and opened issue detail tabs.",
+          "data": "UI state",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-15",
+          "title": "Refresh Jira data",
+          "behavior": "Bypass cache and re-fetch current list or issue detail.",
+          "data": "Jira REST API",
+          "adr": "ADR-0095.D2"
+        },
+        {
+          "id": "ATL-16",
+          "title": "Search or JQL input",
+          "behavior": "Filter issues by keyword or raw JQL query.",
+          "data": "POST /rest/api/3/search/jql",
+          "adr": "ADR-0095.D2"
+        },
+        {
+          "id": "ATL-17",
+          "title": "Status category and workflow filters",
+          "behavior": "Filter issue list by universal statusCategory (All, To Do, In Progress, Done), dynamically fetched project workflow status dropdown, and Assigned to me.",
+          "data": "GET /rest/api/3/project/{key}/statuses + POST /rest/api/3/search/jql",
+          "adr": "ADR-0095.D2"
+        },
+        {
+          "id": "ATL-18",
+          "title": "Close prompt preview",
+          "behavior": "Dismiss the generated prompt preview card.",
+          "data": "UI state",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-19",
+          "title": "Issue list rows",
+          "behavior": "Compact single-line rows showing status dot, key, title, and updated time.",
+          "data": "POST /rest/api/3/search/jql",
+          "adr": "ADR-0095.D2"
+        },
+        {
+          "id": "ATL-20",
+          "title": "Collapsible older comments",
+          "behavior": "Expand or collapse older issue comments.",
+          "data": "GET /rest/api/3/issue/{key}",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-21",
+          "title": "Start session from issue",
+          "behavior": "Create a new session seeded with the selected Jira issue context.",
+          "data": "session create + prompt builder",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-22",
+          "title": "Preview generated prompt",
+          "behavior": "Preview the formatted prompt built from the issue before sending.",
+          "data": "local formatter",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-23",
+          "title": "Use as prompt",
+          "behavior": "Insert formatted issue prompt into the current composer.",
+          "data": "composer state",
+          "adr": "ADR-0095.D3"
+        },
+        {
+          "id": "ATL-24",
+          "title": "Open in Jira browser",
+          "behavior": "Open the issue URL in the default browser.",
+          "data": "siteUrl/browse/{key}",
+          "adr": "ADR-0095.D3"
+        }
+      ]
+    },
+    {
+      "id": "atlassian-error",
+      "title": "ATL-03 · Error States · Atlassian",
+      "file": "frames/atlassian-error.html",
+      "group": "atlassian-v1",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "position": {
+        "x": 3160,
+        "y": 7300
+      },
+      "status": "approved",
+      "links": [
+        {
+          "to": "atlassian-settings",
+          "label": "Update token / Configure"
+        },
+        {
+          "to": "atlassian-sidebar",
+          "label": "Normal sidebar"
+        }
+      ],
+      "notes": "Interactive preview of Jira error states: 401 authentication failure, 429/network degraded mode with cached rows, unconfigured empty state, and Settings inline error.",
+      "features": [
+        {
+          "id": "ATL-30",
+          "title": "Open Settings",
+          "behavior": "Navigate to Settings > Atlassian.",
+          "data": "navigation",
+          "adr": "ADR-0095.D4"
+        },
+        {
+          "id": "ATL-31",
+          "title": "Preview 401 auth error",
+          "behavior": "Display authentication failed state in right sidebar.",
+          "data": "none (preview state)",
+          "adr": "ADR-0095.D4"
+        },
+        {
+          "id": "ATL-32",
+          "title": "Preview 429/network error",
+          "behavior": "Display degraded banner while keeping cached rows visible.",
+          "data": "none (preview state)",
+          "adr": "ADR-0095.D4"
+        },
+        {
+          "id": "ATL-33",
+          "title": "Preview unconfigured state",
+          "behavior": "Display setup prompt when no Jira credentials exist.",
+          "data": "none (preview state)",
+          "adr": "ADR-0095.D4"
+        },
+        {
+          "id": "ATL-34",
+          "title": "Go to Atlassian Settings",
+          "behavior": "Navigate to Settings > Atlassian to configure or update token.",
+          "data": "navigation",
+          "adr": "ADR-0095.D4"
+        },
+        {
+          "id": "ATL-35",
+          "title": "Retry request",
+          "behavior": "Re-run the failed Jira API call.",
+          "data": "Jira REST API",
+          "adr": "ADR-0095.D4"
+        },
+        {
+          "id": "ATL-36",
+          "title": "Technical error details",
+          "behavior": "Expandable HTTP status and message for troubleshooting.",
+          "data": "API error payload",
+          "adr": "ADR-0095.D4"
+        }
+      ]
     }
   ]
 }

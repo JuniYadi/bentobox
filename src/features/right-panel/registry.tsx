@@ -1,4 +1,4 @@
-import { CircleDot, File, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, SquareTerminal } from "lucide-react";
+import { CircleDot, File, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, ListTodo, SquareTerminal, Ticket } from "lucide-react";
 import type { TabType } from "./TabStrip";
 import type { RightPanelTab } from "./tabs";
 
@@ -6,6 +6,8 @@ import type { RightPanelTab } from "./tabs";
 export function createTabRegistry(render: (tab: RightPanelTab) => React.ReactNode): Record<RightPanelTab["type"], TabType> {
   return {
     "github-list": { type: "github-list", icon: <GitBranch className="size-3" />, title: () => "GitHub", render, singleton: true },
+    "jira-list": { type: "jira-list", icon: <ListTodo className="size-3" />, title: () => "Jira", render, singleton: true },
+    "jira-issue": { type: "jira-issue", icon: <Ticket className="size-3" />, title: (tab) => tab.type === "jira-issue" ? tab.params.key : "Jira issue", render },
     issue: { type: "issue", icon: <CircleDot className="size-3" />, title: (tab) => tab.type === "issue" ? `#${tab.params.number}` : "Issue", render },
     pr: { type: "pr", icon: <GitPullRequest className="size-3" />, title: (tab) => tab.type === "pr" ? `PR #${tab.params.number}` : "Pull request", render },
     files: { type: "files", icon: <FolderTree className="size-3" />, title: () => "Files", render, singleton: true },
