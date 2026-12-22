@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { parseAtlassianError } from "./api";
+import { parseJiraIssueUrl, registerJiraLinkHandler, routeJiraLink } from "./links";
 import { buildJiraIssuePrompt } from "./prompt";
 
 describe("Atlassian helpers", () => {
@@ -60,5 +61,43 @@ describe("Atlassian helpers", () => {
 
     const withoutComments = buildJiraIssuePrompt(issue, false);
     expect(withoutComments).not.toContain("Recent comments:");
+  });
+
+  it("[ADR-0095.D3] parses Jira issue URLs on the same parent URL regardless of project key", () => {
+    const site = "https://acme.atlassian.net";
+    expect(parseJiraIssueUrl("https://acme.atlassian.net/browse/DEF-99", site)).toEqual({
+      key: "DEF-99",
+      url: "https://acme.atlassian.net/browse/DEF-99",
+    });
+    expect(parseJiraIssueUrl("https://acme.atlassian.net/jira/software/projects/ABC/boards/1?selectedIssue=def-42", site)).toEqual({
+      key: "DEF-42",
+      url: "https://acme.atlassian.net/jira/software/projects/ABC/boards/1?selectedIssue=def-42",
+    });
+    expect(parseJiraIssueUrl("https://other.atlassian.net/browse/DEF-99", site)).toBeNull();
+    expect(parseJiraIssueUrl("https://acme.atlassian.net/browse/NOT_A_KEY", site)).toBeNull();
+    expect(parseJiraIssueUrl("https://jira.company.com/jira/browse/OPS-7", "https://jira.company.com/jira/")).toEqual({
+      key: "OPS-7",
+      url: "https://jira.company.com/jira/browse/OPS-7",
+    });
+    expect(parseJiraIssueUrl("https://jira.company.com/other/browse/OPS-7", "https://jira.company.com/jira")).toBeNull();
+  });
+
+  it("[ADR-0095.D3] routes Jira links only when a handler accepts them", async () => {
+    const seen: string[] = [];
+    const unregister = registerJiraLinkHandler(async (href) => {
+      seen.push(href);
+      return href.includes("acme.atlassian.net");
+    });
+    try {
+      expect(await routeJiraLink("https://acme.atlassian.net/browse/DEF-12")).toBe(true);
+      expect(await routeJiraLink("https://other.atlassian.net/browse/DEF-12")).toBe(false);
+      expect(await routeJiraLink("https://example.com/about")).toBe(false);
+      expect(seen).toEqual([
+        "https://acme.atlassian.net/browse/DEF-12",
+        "https://other.atlassian.net/browse/DEF-12",
+      ]);
+    } finally {
+      unregister();
+    }
   });
 });

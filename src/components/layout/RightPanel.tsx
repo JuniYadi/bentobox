@@ -6,6 +6,8 @@ import { GitPanel } from "../../features/git/GitPanel";
 import { registerFileLinkHandler } from "../../features/files/links";
 import { GitHubItemTab, GitHubListTab } from "../../features/github/GitHubPanel";
 import { JiraIssueTab, JiraListTab } from "../../features/atlassian/AtlassianPanel";
+import { atlassianGetStatus } from "../../features/atlassian/api";
+import { parseJiraIssueUrl, registerJiraLinkHandler } from "../../features/atlassian/links";
 import { checkGitHubStatus, openGitHubUrl } from "../../features/github/api";
 import { githubCache } from "../../features/github/cache";
 import { registerGitHubLinkHandler } from "../../features/github/links";
@@ -156,6 +158,15 @@ function ProjectRightPanel({ projectPath, workspacePath, projectId, projectSessi
       return true;
     });
   }, [projectPath]);
+  React.useEffect(() => registerJiraLinkHandler(async (href) => {
+    const status = await atlassianGetStatus().catch(() => null);
+    if (!status?.configured || !status.site_url) return false;
+    const link = parseJiraIssueUrl(href, status.site_url);
+    if (!link) return false;
+    dispatch({ type: "open", tab: { id: `jira:${link.key}`, type: "jira-issue", params: { key: link.key } } });
+    reveal.current?.();
+    return true;
+  }), []);
   React.useEffect(() => registerWebPreviewLinkHandler((url) => {
     if (!isPreviewableUrl(url)) return false;
     dispatch({ type: "open", tab: { id: `preview:${url}`, type: "preview", params: { url } } });
