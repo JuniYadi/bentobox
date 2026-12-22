@@ -3,6 +3,16 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.10.1] - 2026-12-22
+
+### Features
+
+- **ADR-0095**: route Jira issue links in chat to right panel ([#205](https://github.com/JuniYadi/bentobox/pull/205))
+
+### Bug Fixes
+
+- **ADR-0016, ADR-0022**: resolve failing Rust and frontend CI tests ([#206](https://github.com/JuniYadi/bentobox/pull/206))
+
 ## [0.10.0] - 2026-12-22
 
 ### Features
