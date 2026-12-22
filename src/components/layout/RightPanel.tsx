@@ -5,6 +5,7 @@ import { searchFiles } from "../../features/files/api";
 import { GitPanel } from "../../features/git/GitPanel";
 import { registerFileLinkHandler } from "../../features/files/links";
 import { GitHubItemTab, GitHubListTab } from "../../features/github/GitHubPanel";
+import { JiraIssueTab, JiraListTab } from "../../features/atlassian/AtlassianPanel";
 import { checkGitHubStatus, openGitHubUrl } from "../../features/github/api";
 import { githubCache } from "../../features/github/cache";
 import { registerGitHubLinkHandler } from "../../features/github/links";
@@ -198,6 +199,8 @@ function ProjectRightPanel({ projectPath, workspacePath, projectId, projectSessi
   const registry = createTabRegistry((tab: RightPanelTab) => {
     const active = visible && state.activeId === tab.id;
     if (tab.type === "github-list") return <GitHubListTab projectPath={projectPath} active={active} activeItemId={state.activeId} checkStatus={checkGitHubStatus} getSettings={settingsGetAll} onOpenItem={(kind, number, background) => dispatch({ type: "open", tab: { id: `${kind}:${number}`, type: kind, params: { number } }, background })} />;
+    if (tab.type === "jira-list") return <JiraListTab active={active} onOpenIssue={(key, background) => dispatch({ type: "open", tab: { id: `jira:${key}`, type: "jira-issue", params: { key } }, background })} />;
+    if (tab.type === "jira-issue") return <JiraIssueTab issueKey={tab.params.key} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} />;
     if (tab.type === "git") return <GitPanel projectPath={projectPath} active={active} initialView={gitInitialView} onBranchChanged={onBranchCheckout} />;
     if (tab.type === "issue" || tab.type === "pr") return <GitHubItemTab projectPath={projectPath} active={active} tab={tab.type} selectedNumber={tab.params.number} selectedUrl={tab.params.url} onStatus={(status) => { pendingLinkFallbacks.current.delete(tab.id); setStatus(tab.id, status); }} onLoadError={(error) => { const fallback = pendingLinkFallbacks.current.get(tab.id); if (!fallback) return; pendingLinkFallbacks.current.delete(tab.id); dispatch({ type: "close", id: tab.id }); setBrowserFallback({ ...fallback, error }); }} onUseAsPrompt={onUseAsPrompt} promptDisabled={promptDisabled} onStartSession={onStartSession} onBranchCheckout={onBranchCheckout} onPrMerged={onPrMerged} />;
     if (tab.type === "terminal") return <TerminalTab id={tab.id} projectPath={projectPath} ssh={tab.params.ssh} active={active} />;
@@ -224,6 +227,8 @@ function ProjectRightPanel({ projectPath, workspacePath, projectId, projectSessi
       else if (type === "git") dispatch({ type: "open", tab: { id: "git", type: "git", params: {} } });
       else if (type === "terminal" || type === "ssh") dispatch({ type: "open", tab: { id: `term:${crypto.randomUUID()}`, type: "terminal", params: { ssh: type === "ssh" } } });
       else if (type === "github-list") dispatch({ type: "open", tab: { id: "list", type: "github-list", params: {} } });
+      else if (type === "jira-list") dispatch({ type: "open", tab: { id: "jira-list", type: "jira-list", params: {} } });
+      else if (type === "jira-issue") { const key = window.prompt("Jira issue key (e.g. BENTO-142)")?.trim().toUpperCase(); if (key) dispatch({ type: "open", tab: { id: `jira:${key}`, type: "jira-issue", params: { key } } }); }
       else if (type === "file") { const path = window.prompt("Project-relative file path"); if (path && !path.startsWith("/") && !path.split("/").includes("..")) openFile(path, true); }
       else if (type === "preview") dispatch({ type: "open", tab: { id: `preview:${crypto.randomUUID()}`, type: "preview", params: { url: "" } } });
       else { const input = window.prompt(type === "pr" ? "Pull request number" : "Issue number"); const number = Number(input); if (input && Number.isInteger(number) && number > 0) dispatch({ type: "open", tab: { id: `${type}:${number}`, type, params: { number } } }); }
