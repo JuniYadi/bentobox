@@ -16,7 +16,9 @@ import { markdown } from "@codemirror/lang-markdown";
 import { MergeView } from "@codemirror/merge";
 import { tags } from "@lezer/highlight";
 import { readFileEditable, readFileHead, writeFile } from "../files/api";
+import { routeFileLink } from "../files/links";
 import { useFileWrap } from "../files/useFileWrap";
+import { Markdown } from "../../components/markdown/Markdown";
 
 const highlight = HighlightStyle.define([
   { tag: [tags.keyword, tags.operatorKeyword, tags.definitionKeyword, tags.controlKeyword, tags.moduleKeyword, tags.modifier, tags.self], color: "var(--code-keyword)" },
@@ -67,8 +69,13 @@ export function languageFor(path: string): Extension[] {
   }
 }
 
+/** True for Markdown files that support rendered preview in the editor tab. @adr ADR-0076.D3 */
+export function isMarkdownPath(path: string): boolean {
+  return /\.(md|markdown|mdx)$/i.test(path);
+}
+
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "binary" } | { status: "large" } | { status: "ready" };
-type Mode = "edit" | "diff";
+type Mode = "preview" | "edit" | "diff";
 
 export interface FileEditorTabProps {
   root: string;
@@ -90,8 +97,9 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
   const merge = React.useRef<MergeView | null>(null);
   const text = React.useRef("");
   const saved = React.useRef({ content: "", modifiedMs: 0 });
+  const isMarkdown = isMarkdownPath(path);
   const [load, setLoad] = React.useState<Load>({ status: "loading" });
-  const [mode, setMode] = React.useState<Mode>("edit");
+  const [mode, setMode] = React.useState<Mode>(() => (isMarkdown ? "preview" : "edit"));
   const [head, setHead] = React.useState<{ status: "loading" } | { status: "ready"; text: string | null } | { status: "error"; message: string }>({ status: "loading" });
   const [dirty, setDirty] = React.useState(false);
   const [conflict, setConflict] = React.useState(false);
@@ -157,7 +165,7 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
 
   React.useEffect(() => {
     const parent = host.current;
-    if (!parent || load.status !== "ready") return;
+    if (!parent || load.status !== "ready" || mode === "preview") return;
     const wrapExtensions: Extension[] = fileWrap ? [EditorView.lineWrapping, wrap80Theme] : [];
     const shared: Extension[] = [
       lineNumbers(), history(), syntaxHighlighting(highlight), theme, ...wrapExtensions, ...languageFor(path),
@@ -183,7 +191,23 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
     setMode(next);
   };
 
+  const resolveRelativeLink = React.useCallback((href: string) => {
+    if (/^(?:[a-z]+:|\/|#)/i.test(href)) return false;
+    const parts = path.split("/").slice(0, -1);
+    for (const part of href.split(/[?#]/)[0].split("/")) {
+      if (!part || part === ".") continue;
+      if (part === "..") {
+        if (!parts.length) return true;
+        parts.pop();
+      } else {
+        parts.push(part);
+      }
+    }
+    return routeFileLink(parts.join("/"));
+  }, [path]);
+
   const name = path.split("/").pop() ?? path;
+  const showPreview = load.status === "ready" && mode === "preview";
   const body = load.status === "loading" ? <p role="status" className="p-4 text-sm text-muted-foreground">Loading {name}…</p>
     : load.status === "error" ? <p role="alert" className="p-4 text-sm text-destructive">Could not open {path}: {load.message}</p>
     : load.status === "binary" ? <p className="p-4 text-sm text-muted-foreground">{name} is a binary or non-UTF-8 file and cannot be edited here.</p>
@@ -197,6 +221,7 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
       <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={path}>{path}{dirty && <span role="status" className="ml-2 rounded bg-warning/20 px-1.5 py-0.5 font-sans text-foreground">Unsaved changes</span>}</span>
       {load.status === "ready" && <>
         <div role="group" aria-label="File view" className="flex overflow-hidden rounded border">
+          {isMarkdown && <button type="button" aria-pressed={mode === "preview"} className={`px-2 py-0.5 ${mode === "preview" ? "bg-accent text-accent-foreground" : "text-muted-foreground"}`} onClick={() => toggle("preview")}>Preview</button>}
           <button type="button" aria-pressed={mode === "edit"} className={`px-2 py-0.5 ${mode === "edit" ? "bg-accent text-accent-foreground" : "text-muted-foreground"}`} onClick={() => toggle("edit")}>Edit</button>
           <button type="button" aria-pressed={mode === "diff"} className={`px-2 py-0.5 ${mode === "diff" ? "bg-accent text-accent-foreground" : "text-muted-foreground"}`} onClick={() => toggle("diff")}>Diff</button>
         </div>
@@ -210,6 +235,11 @@ export function FileEditorTab({ root, path, onDirtyChange, diffRequest = 0 }: Fi
     </div>}
     {notice && <p role="alert" className="border-b px-3 py-1.5 text-xs text-destructive">{notice}</p>}
     {body}
-    <div ref={host} data-testid="file-editor-host" className={`min-h-0 flex-1 overflow-hidden ${load.status === "ready" && !body ? "" : "hidden"}`} />
+    {showPreview && (
+      <div data-testid="file-markdown-preview" className="min-h-0 flex-1 overflow-auto px-6 py-4">
+        <Markdown source={text.current} onOpenLink={resolveRelativeLink} />
+      </div>
+    )}
+    <div ref={host} data-testid="file-editor-host" className={`min-h-0 flex-1 overflow-hidden ${load.status === "ready" && !body && !showPreview ? "" : "hidden"}`} />
   </section>;
 }

@@ -7,7 +7,7 @@ GlobalRegistrator.register();
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
 const { EditorView } = await import("@codemirror/view");
-const { FileEditorTab, languageFor } = await import("./FileEditorTab");
+const { FileEditorTab, isMarkdownPath, languageFor } = await import("./FileEditorTab");
 
 type Args = Record<string, unknown> | undefined;
 let handler: (command: string, args?: Args) => unknown;
@@ -151,5 +151,43 @@ describe("[ADR-0076.D7] syntax highlighting", () => {
   test("known extensions get a language and unknown ones stay plain", () => {
     for (const path of ["a.ts", "a.tsx", "a.js", "a.json", "a.css", "a.html", "a.md", "a.rs", "a.py", "a.yml", "a.yaml", "Cargo.toml", "Cargo.lock", "bun.lock", "run.sh", ".zshrc"]) expect(languageFor(path).length, path).toBeGreaterThan(0);
     for (const path of ["a.txt", "LICENSE", "a.unknown"]) expect(languageFor(path), path).toEqual([]);
+  });
+});
+
+describe("markdown preview", () => {
+  test("detects markdown extensions", () => {
+    for (const path of ["README.md", "docs/guide.markdown", "page.mdx", "NOTES.MD"]) expect(isMarkdownPath(path), path).toBe(true);
+    for (const path of ["src/a.ts", "notes.txt", "README.md.bak"]) expect(isMarkdownPath(path), path).toBe(false);
+  });
+
+  test("opens markdown files in preview mode by default and toggles with Edit preserving unsaved changes", async () => {
+    handler = (command) => {
+      if (command === "read_file_editable") return { content: "# Hello\n\nSome **bold** text.\n", modifiedMs: 10, binary: false, tooLarge: false };
+      if (command === "read_file_head") return "# Old\n";
+      throw new Error(`unexpected ${command}`);
+    };
+    await mount({ path: "README.md" });
+    expect(button("Preview").getAttribute("aria-pressed")).toBe("true");
+    const preview = container.querySelector('[data-testid="file-markdown-preview"]');
+    expect(preview).not.toBeNull();
+    expect(preview?.querySelector("h1")?.textContent).toBe("Hello");
+    expect(preview?.querySelector("strong")?.textContent).toBe("bold");
+    expect(container.querySelector(".cm-editor")).toBeNull();
+
+    await click(button("Edit"));
+    expect(button("Edit").getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector('[data-testid="file-markdown-preview"]')).toBeNull();
+    expect(view().state.doc.toString()).toBe("# Hello\n\nSome **bold** text.\n");
+
+    await type("## Sub\n");
+    await click(button("Preview"));
+    expect(container.querySelector('[data-testid="file-markdown-preview"] h2')?.textContent).toBe("Sub");
+    expect(dirtyStates[dirtyStates.length - 1]).toBe(true);
+  });
+
+  test("does not show Preview button for non-markdown files", async () => {
+    await mount({ path: "src/a.ts" });
+    expect(button("Preview")).toBeUndefined();
+    expect(button("Edit").getAttribute("aria-pressed")).toBe("true");
   });
 });
