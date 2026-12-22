@@ -16,13 +16,22 @@ export interface GitTreeViewProps {
 }
 
 const LANE_COLORS = [
-  "#3b82f6", // blue
-  "#10b981", // emerald
-  "#f59e0b", // amber
-  "#ec4899", // pink
-  "#8b5cf6", // violet
-  "#06b6d4", // cyan
+  "var(--lane-0)", // blue
+  "var(--lane-1)", // emerald
+  "var(--lane-2)", // amber
+  "var(--lane-3)", // pink
+  "var(--lane-4)", // violet
+  "var(--lane-5)", // cyan
 ];
+
+const GRAPH_WIDTH_CLASSES: Record<number, string> = {
+  20: "w-[20px]",
+  34: "w-[34px]",
+  48: "w-[48px]",
+  62: "w-[62px]",
+  76: "w-[76px]",
+  84: "w-[84px]",
+};
 
 interface GraphRow {
   commit: GitGraphCommit;
@@ -212,7 +221,7 @@ export function GitTreeView({ repoPath, active, refreshSignal }: GitTreeViewProp
                   selected ? "bg-accent" : ""
                 }`}
               >
-                <div className="relative shrink-0" style={{ width: graphWidth }}>
+                <div className={`relative shrink-0 ${GRAPH_WIDTH_CLASSES[graphWidth] ?? "w-[84px]"}`}>
                   <svg
                     className="absolute inset-0 h-full w-full overflow-visible"
                     aria-hidden="true"

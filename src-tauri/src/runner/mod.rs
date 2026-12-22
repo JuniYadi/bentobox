@@ -1784,6 +1784,20 @@ impl Runner {
                         }
                     }
                 }
+                if matches!(&notification.update, agent_client_protocol::v1::schema::SessionUpdate::CurrentModeUpdate(_)) {
+                    if let Ok(mut active) = notification_control.active_session.lock() {
+                        if let Some(active) = active.as_mut().filter(|active| active.native_modes) {
+                            active.mode_revision = active.mode_revision.wrapping_add(1);
+                        }
+                    }
+                }
+                if matches!(&notification.update, agent_client_protocol::v1::schema::SessionUpdate::ConfigOptionUpdate(_)) {
+                    if let Ok(mut active) = notification_control.active_session.lock() {
+                        if let Some(active) = active.as_mut().filter(|active| !active.native_modes) {
+                            active.mode_revision = active.mode_revision.wrapping_add(1);
+                        }
+                    }
+                }
                 let _ = notifications.send(Incoming::Update(notification));
                 Ok(())
             }, agent_client_protocol::on_receive_notification!())
@@ -1897,6 +1911,7 @@ impl Runner {
                         _ => (None, None),
                     },
                 };
+                let mut initial_modes_payload = None;
                 let (available_modes, initial_mode) = if let Some((mut available, initial)) = modes {
                     let target = if available.iter().any(|m| m.id.0.as_ref() == "auto") {
                         Some("auto")
@@ -1937,13 +1952,12 @@ impl Runner {
                     }
                     let current = if available.is_empty() { None } else { Some(current_id) };
                     let mode_list: Vec<_> = available.iter().map(|m| json!({ "id": m.id.0.as_ref(), "name": m.name })).collect();
-                    if let Ok(events) = foreground.events.lock() {
-                        let _ = events.append("session_modes", json!({ "available": mode_list, "current": current }));
-                    }
+                    initial_modes_payload = Some(json!({ "available": mode_list, "current": current }));
                     (available, current)
                 } else {
                     (Vec::new(), None)
                 };
+                let mut initial_models_payload = None;
                 let (model_config_id, available_models, initial_model) = if let Some(configs) = session_configs.as_deref() {
                     if let Some((cfg_id, models, current)) = find_model_config(configs) {
                         if !models.is_empty() {
@@ -1967,9 +1981,7 @@ impl Runner {
                         }
 
                         let model_list: Vec<_> = models.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect();
-                        if let Ok(events) = foreground.events.lock() {
-                            let _ = events.append("session_models", json!({ "available": model_list, "current": current }));
-                        }
+                        initial_models_payload = Some(json!({ "available": model_list, "current": current }));
 
                         (Some(cfg_id), models, current)
                     } else {
@@ -1987,11 +1999,7 @@ impl Runner {
                     (None, Vec::new(), None)
                 };
                 let initial_effort = agent::parse_effort_catalog(session_configs.as_deref());
-                if let Some(effort) = &initial_effort {
-                    if let Ok(events) = foreground.events.lock() {
-                        let _ = events.append("session_efforts", json!({"configId": effort.config_id, "kind": effort.kind, "available": effort.options, "current": effort.current}));
-                    }
-                }
+                let initial_effort_payload = initial_effort.as_ref().map(|effort| json!({"configId": effort.config_id, "kind": effort.kind, "available": effort.options, "current": effort.current}));
 
                 *foreground.active_session.lock().unwrap() = Some(ActiveSession {
                     session_id: session.session_id.clone(),
@@ -2011,6 +2019,17 @@ impl Runner {
                     effort_applied: false,
                     effort_pending: false,
                 });
+                if let Ok(events) = foreground.events.lock() {
+                    if let Some(payload) = initial_modes_payload {
+                        let _ = events.append("session_modes", payload);
+                    }
+                    if let Some(payload) = initial_models_payload {
+                        let _ = events.append("session_models", payload);
+                    }
+                    if let Some(payload) = initial_effort_payload {
+                        let _ = events.append("session_efforts", payload);
+                    }
+                }
 
                 if let Some(cfg_id) = model_config_id {
                     let desired = if team_route { task.model.clone() } else { task.model.clone().or_else(|| capability_store.session_model(session_id).ok().flatten()) };

@@ -1423,7 +1423,7 @@ test("[ADR-0012.D3] routing during a running main task spawns a sub-agent withou
   await enterPrompt("@codex/model-a Investigate");
   await click(sendButton());
   const request = requests.find(({ command }) => command === "session_spawn_subagent");
-  expect(request?.args).toEqual({ sessionId: 1, task: expect.objectContaining({ id: expect.stringMatching(/^sub-/), title: " Investigate", prompt: " Investigate", harness: "codex", model: "model-a", pinned: true }) });
+  expect(request?.args).toEqual({ sessionId: 1, task: expect.objectContaining({ id: expect.stringMatching(/^sub-/), title: "Investigate", prompt: " Investigate", harness: "codex", model: "model-a", pinned: true }) });
   expect(picker.textContent).toBe(pickerLabel);
   expect(requests.some(({ command }) => command === "session_set_harness" || command === "session_set_model")).toBe(false);
   expect(calls).not.toContain("runner_send");
@@ -1458,7 +1458,7 @@ test("[ADR-0012.D4] several routes in one message spawn one sub-agent each and v
   const spawned = requests.filter(({ command }) => command === "session_spawn_subagent").map(({ args }) => args?.task as Plan["tasks"][number]);
   expect(spawned).toHaveLength(2);
   expect(new Set(spawned.map((item) => item.id)).size).toBe(2);
-  expect(spawned.every((item) => item.id.startsWith("sub-") && item.title === "  hi")).toBe(true);
+  expect(spawned.every((item) => item.id.startsWith("sub-") && item.title === "hi")).toBe(true);
   expect(spawned.map((item) => item.harness)).toEqual(["omp", "codex"]);
   expect(calls).not.toContain("runner_send");
   expect(calls).not.toContain("session_propose_plan");
