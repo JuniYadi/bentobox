@@ -52,11 +52,28 @@ describe("[ADR-0016.D1] design token generation", () => {
     const violations: string[] = [];
     for (const base of COMPONENT_SCAN_ROOTS) {
       for await (const relative of files.scan({ cwd: join(root, base), onlyFiles: true })) {
+        if (/\.test\.[jt]sx?$/.test(relative)) continue;
         const source = await readFile(join(root, base, relative), "utf8");
         if (/#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/i.test(source)) violations.push(`${base}/${relative}: hex color`);
         if (/style\s*=\s*\{\s*\{[^}]*\b(?:color|background(?:Color)?|width|height|padding|margin)\s*:/s.test(source)) violations.push(`${base}/${relative}: inline styling`);
       }
     }
     expect(violations).toEqual([]);
+  });
+
+  test("[ADR-0016.D1] design token scan skips test files containing non-color hashes like PR #101", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bentobox-token-scan-"));
+    try {
+      await writeFile(join(dir, "sample.test.tsx"), 'const label = "PR #101";\n');
+      const files = new Bun.Glob("**/*.{ts,tsx,js,jsx}");
+      const scanned: string[] = [];
+      for await (const relative of files.scan({ cwd: dir, onlyFiles: true })) {
+        if (/\.test\.[jt]sx?$/.test(relative)) continue;
+        scanned.push(relative);
+      }
+      expect(scanned).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

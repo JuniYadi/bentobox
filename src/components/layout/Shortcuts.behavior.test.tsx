@@ -78,6 +78,9 @@ test("[ADR-0037.D4] modifier shortcuts work from editable controls, respect moda
   input.remove();
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')!.click());
   await act(async () => promptElement(container)!.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyN", key: "n", ctrlKey: true, bubbles: true })));
+  expect(document.querySelector('input[placeholder="Select project for new session…"]')).not.toBeNull();
+  const projectBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes("Repo"))!;
+  await act(async () => { projectBtn.click(); });
   expect(created).toBe(0);
   await act(async () => { setPrompt(container, "a"); });
   expect(created).toBe(1);

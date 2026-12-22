@@ -263,3 +263,55 @@
   animation: shimmer-sweep 2s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) { .shimmer { animation: none; background: none; -webkit-text-fill-color: currentColor; color: inherit; } }
+
+/* Git graph lane colors */
+:root {
+  --lane-0: #3b82f6;
+  --lane-1: #10b981;
+  --lane-2: #f59e0b;
+  --lane-3: #ec4899;
+  --lane-4: #8b5cf6;
+  --lane-5: #06b6d4;
+}
+
+/* Theme preset swatch dots */
+.theme-swatch[data-theme-swatch="light-0"] { background-color: #f4f4f5; }
+.theme-swatch[data-theme-swatch="light-1"] { background-color: #ffffff; }
+.theme-swatch[data-theme-swatch="light-2"] { background-color: #e4e4e7; }
+.theme-swatch[data-theme-swatch="light-3"] { background-color: #18181b; }
+.theme-swatch[data-theme-swatch="catppuccin-latte-0"] { background-color: #e6e9ef; }
+.theme-swatch[data-theme-swatch="catppuccin-latte-1"] { background-color: #eff1f5; }
+.theme-swatch[data-theme-swatch="catppuccin-latte-2"] { background-color: #8839ef; }
+.theme-swatch[data-theme-swatch="catppuccin-latte-3"] { background-color: #40a02b; }
+.theme-swatch[data-theme-swatch="rose-pine-dawn-0"] { background-color: #fffaf3; }
+.theme-swatch[data-theme-swatch="rose-pine-dawn-1"] { background-color: #faf4ed; }
+.theme-swatch[data-theme-swatch="rose-pine-dawn-2"] { background-color: #d7827e; }
+.theme-swatch[data-theme-swatch="rose-pine-dawn-3"] { background-color: #907aa9; }
+.theme-swatch[data-theme-swatch="tokyo-day-0"] { background-color: #d5d6db; }
+.theme-swatch[data-theme-swatch="tokyo-day-1"] { background-color: #e1e2e7; }
+.theme-swatch[data-theme-swatch="tokyo-day-2"] { background-color: #2e7de9; }
+.theme-swatch[data-theme-swatch="tokyo-day-3"] { background-color: #9854f1; }
+.theme-swatch[data-theme-swatch="gruvbox-light-0"] { background-color: #f2e5bc; }
+.theme-swatch[data-theme-swatch="gruvbox-light-1"] { background-color: #fbf1c7; }
+.theme-swatch[data-theme-swatch="gruvbox-light-2"] { background-color: #b57614; }
+.theme-swatch[data-theme-swatch="gruvbox-light-3"] { background-color: #79740e; }
+.theme-swatch[data-theme-swatch="dark-0"] { background-color: #111113; }
+.theme-swatch[data-theme-swatch="dark-1"] { background-color: #09090b; }
+.theme-swatch[data-theme-swatch="dark-2"] { background-color: #27272a; }
+.theme-swatch[data-theme-swatch="dark-3"] { background-color: #fafafa; }
+.theme-swatch[data-theme-swatch="tokyo-night-0"] { background-color: #16161e; }
+.theme-swatch[data-theme-swatch="tokyo-night-1"] { background-color: #1a1b26; }
+.theme-swatch[data-theme-swatch="tokyo-night-2"] { background-color: #7aa2f7; }
+.theme-swatch[data-theme-swatch="tokyo-night-3"] { background-color: #bb9af7; }
+.theme-swatch[data-theme-swatch="catppuccin-mocha-0"] { background-color: #181825; }
+.theme-swatch[data-theme-swatch="catppuccin-mocha-1"] { background-color: #1e1e2e; }
+.theme-swatch[data-theme-swatch="catppuccin-mocha-2"] { background-color: #cba6f7; }
+.theme-swatch[data-theme-swatch="catppuccin-mocha-3"] { background-color: #a6e3a1; }
+.theme-swatch[data-theme-swatch="nord-0"] { background-color: #272c36; }
+.theme-swatch[data-theme-swatch="nord-1"] { background-color: #2e3440; }
+.theme-swatch[data-theme-swatch="nord-2"] { background-color: #88c0d0; }
+.theme-swatch[data-theme-swatch="nord-3"] { background-color: #a3be8c; }
+.theme-swatch[data-theme-swatch="gruvbox-0"] { background-color: #1d2021; }
+.theme-swatch[data-theme-swatch="gruvbox-1"] { background-color: #282828; }
+.theme-swatch[data-theme-swatch="gruvbox-2"] { background-color: #fabd2f; }
+.theme-swatch[data-theme-swatch="gruvbox-3"] { background-color: #b8bb26; }

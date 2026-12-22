@@ -221,6 +221,9 @@ test("[ADR-0031.D2] resolved permissions appear in quiet turn activity with the 
   const activity = container.querySelector<HTMLElement>('[data-feature="CHAT2-3"]');
   expect(activity).not.toBeNull();
   expect(activity!.getAttribute("data-state")).toBe("closed");
+  const showAll = [...activity!.querySelectorAll("button")].find((button) => button.textContent === "Show all 4");
+  expect(showAll).toBeDefined();
+  await act(async () => { showAll!.click(); });
   expect(activity!.textContent).toContain("Permission denied (request r1)");
   expect(activity!.textContent).toContain("Permission cancelled (request r2)");
   expect(activity!.textContent).toContain("Permission always allowed (request r3)");

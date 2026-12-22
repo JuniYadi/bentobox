@@ -111,8 +111,8 @@ export function GeneralSection() {
           className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${theme === "system" ? "border-ring bg-muted text-foreground" : "bg-background text-muted-foreground hover:text-foreground"}`}
         >
           <span className="inline-flex items-center">
-            <span className="h-2.5 w-2.5 rounded-full border border-border bg-[#ffffff]" />
-            <span className="-ml-1 h-2.5 w-2.5 rounded-full border border-border bg-[#09090b]" />
+            <span className="h-2.5 w-2.5 rounded-full border border-border bg-white" />
+            <span className="-ml-1 h-2.5 w-2.5 rounded-full border border-border bg-zinc-950" />
           </span>
           System
         </button>
@@ -138,11 +138,11 @@ export function GeneralSection() {
                     <div className="mt-0.5 text-[11px] capitalize leading-tight text-muted-foreground">{option.scheme}</div>
                   </div>
                   <div className="flex shrink-0 items-center" aria-hidden="true">
-                    {option.swatches.map((color, idx) => (
+                    {[0, 1, 2, 3].map((idx) => (
                       <span
                         key={idx}
-                        className={`h-3 w-3 rounded-full border border-black/20 dark:border-white/20 ${idx > 0 ? "-ml-1" : ""}`}
-                        style={{ backgroundColor: color }}
+                        data-theme-swatch={`${option.id}-${idx}`}
+                        className={`theme-swatch h-3 w-3 rounded-full border border-black/20 dark:border-white/20 ${idx > 0 ? "-ml-1" : ""}`}
                       />
                     ))}
                   </div>

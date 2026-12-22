@@ -113,9 +113,9 @@ export function SubAgentCard({ task, events, onOpen, onStop, stopping, onHandoff
               {status === "in_progress" ? (
                 <Loader2Icon className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />
               ) : status === "failed" ? (
-                <AlertCircleIcon className="size-3 shrink-0 text-destructive" />
+                <AlertCircleIcon className="size-3 shrink-0 stroke-destructive" />
               ) : (
-                <CheckIcon className="size-3 shrink-0 text-success" />
+                <CheckIcon className="size-3 shrink-0 stroke-success" />
               )}
               <span className="truncate">{target ? `${tool} ${target}` : tool}</span>
             </div>
