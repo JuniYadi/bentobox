@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import hljs from "highlight.js";
 import { routeGitHubLink } from "../../features/github/links";
+import { routeJiraLink } from "../../features/atlassian/links";
 import { routeFileLink } from "../../features/files/links";
 import { isPreviewableUrl } from "../../features/preview/api";
 import { routeWebPreviewLink } from "../../features/preview/links";
@@ -131,8 +132,9 @@ function openLink(href?: string) {
   if (!href) return;
   if (!(href.startsWith("http://") || href.startsWith("https://") || href.startsWith("mailto:"))) { routeFileLink(href); return; }
   void routeGitHubLink(href)
-    .then((handled) => {
+    .then(async (handled) => {
       if (handled) return undefined;
+      if (await routeJiraLink(href)) return undefined;
       if (isPreviewableUrl(href) && routeWebPreviewLink(href)) return undefined;
       return openUrl(href);
     })
