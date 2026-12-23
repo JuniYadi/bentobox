@@ -387,3 +387,46 @@ fn reorder_projects_persists_custom_order() {
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+// [ADR-0016.D2] Sessions inside each project and unassigned list sort by latest activity without changing project order.
+#[test]
+fn sessions_sort_by_last_activity_without_reordering_projects() {
+    let root = temp();
+    let p1_dir = root.join("first");
+    let p2_dir = root.join("second");
+    std::fs::create_dir_all(&p1_dir).unwrap();
+    std::fs::create_dir_all(&p2_dir).unwrap();
+    let store = Store::open(root.join("db.sqlite")).unwrap();
+    let p1 = store.add_project("first", p1_dir.to_str().unwrap()).unwrap();
+    let p2 = store.add_project("second", p2_dir.to_str().unwrap()).unwrap();
+
+    let s1_old = store.create_named_session("s1-old", p1.id, p1_dir.to_str().unwrap(), false).unwrap();
+    let s1_new = store.create_named_session("s1-new", p1.id, p1_dir.to_str().unwrap(), false).unwrap();
+    let s2_old = store.create_named_session("s2-old", p2.id, p2_dir.to_str().unwrap(), false).unwrap();
+    let s2_new = store.create_named_session("s2-new", p2.id, p2_dir.to_str().unwrap(), false).unwrap();
+
+    let (u_old, u_new) = {
+        let conn = store.connection().unwrap();
+        conn.execute("UPDATE sessions SET created_at = '2026-01-01T00:00:00.000Z' WHERE id IN (?1, ?2)", params![s1_old.id, s2_old.id]).unwrap();
+        conn.execute("UPDATE sessions SET created_at = '2026-01-02T00:00:00.000Z' WHERE id IN (?1, ?2)", params![s1_new.id, s2_new.id]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload, created_at) VALUES (?1, 'user_message', '{\"text\":\"ping\"}', '2026-01-03T00:00:00.000Z')", [s1_old.id]).unwrap();
+        conn.execute("INSERT INTO events (session_id, kind, payload, created_at) VALUES (?1, 'user_message', '{\"text\":\"newer\"}', '2026-01-05T00:00:00.000Z')", [s2_old.id]).unwrap();
+
+        conn.execute("INSERT INTO sessions (state, title, project_id, workspace_path, opt_in_worktree, created_at) VALUES ('active', 'u-old', NULL, ?1, 0, '2026-01-01T00:00:00.000Z')", [p1_dir.to_str().unwrap()]).unwrap();
+        let u_old = conn.last_insert_rowid();
+        conn.execute("INSERT INTO sessions (state, title, project_id, workspace_path, opt_in_worktree, created_at) VALUES ('active', 'u-new', NULL, ?1, 0, '2026-01-02T00:00:00.000Z')", [p1_dir.to_str().unwrap()]).unwrap();
+        let u_new = conn.last_insert_rowid();
+        conn.execute("INSERT INTO events (session_id, kind, payload, created_at) VALUES (?1, 'user_message', '{\"text\":\"bump\"}', '2026-01-04T00:00:00.000Z')", [u_old]).unwrap();
+        (u_old, u_new)
+    };
+
+    let tree = store.project_tree().unwrap();
+    assert_eq!(tree.iter().map(|e| e.project.id).collect::<Vec<_>>(), vec![p1.id, p2.id]);
+    assert_eq!(tree[0].sessions.iter().map(|s| s.id).collect::<Vec<_>>(), vec![s1_old.id, s1_new.id]);
+    assert_eq!(tree[1].sessions.iter().map(|s| s.id).collect::<Vec<_>>(), vec![s2_old.id, s2_new.id]);
+    assert_eq!(store.project_sessions(p1.id).unwrap().iter().map(|s| s.id).collect::<Vec<_>>(), vec![s1_old.id, s1_new.id]);
+    assert_eq!(store.unassigned_sessions().unwrap().iter().map(|s| s.id).collect::<Vec<_>>(), vec![u_old, u_new]);
+
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
