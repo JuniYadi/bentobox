@@ -88,6 +88,8 @@ export interface PromptEditorProps {
   onCaret: (caret: number) => void;
   /** Return true when the key was handled (Enter/Tab/Escape/arrows). Not called while composing. */
   onKey: (key: "Enter" | "Tab" | "Escape" | "ArrowUp" | "ArrowDown") => boolean;
+  /** Return true when the paste event was handled (e.g. files/images) to skip default text paste. */
+  onPaste?: (event: ClipboardEvent) => boolean;
   placeholder?: string;
   ariaLabel?: string;
 }
@@ -113,6 +115,11 @@ export const PromptEditor = forwardRef<PromptEditorHandle, PromptEditorProps>(fu
         if (!name || event.isComposing || event.keyCode === 229 || editor.composing) return false;
         if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
         if (!latest.current.onKey(name)) return false;
+        event.preventDefault();
+        return true;
+      },
+      paste(event) {
+        if (!latest.current.onPaste?.(event)) return false;
         event.preventDefault();
         return true;
       },

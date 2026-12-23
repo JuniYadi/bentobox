@@ -5,7 +5,7 @@ import { ArrowUp, ChevronDown, Copy, Check, GitFork, MoreHorizontal, Paperclip }
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isTauri } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { appendAttachments, attachmentFilters, attachmentLabel, extractAttachedImages, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
+import { appendAttachments, attachmentFilters, attachmentLabel, attachmentReadClipboard, extractAttachedImages, hasClipboardAttachment, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
 import { ChatImageAttachments, ImagePreviewModal, type ImagePreviewTarget } from "./ChatImageAttachments";
 import { copyText, forkOrigin } from "./replies";
 import { escapeDiffControls, escapePathControls, formatPermissionPrefixLabel, permissionDiffUnavailableMessage, sanitizeOperationText } from "./permission";
@@ -115,7 +115,7 @@ export interface ChatProps {
   shortcutHint?: string;
 }
 
-function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan, root }: { prompt: string; onPromptChange: (value: string) => void; onSend?: () => void; harnesses: DetectedHarness[]; plan: Plan | null; root?: string }) {
+function RouteInput({ prompt, onPromptChange, onSend, onPaste, harnesses, plan, root }: { prompt: string; onPromptChange: (value: string) => void; onSend?: () => void; onPaste?: (event: ClipboardEvent) => boolean; harnesses: DetectedHarness[]; plan: Plan | null; root?: string }) {
   const routing = useContext(RoutingContext);
   const editorRef = useRef<PromptEditorHandle>(null);
   const [caret, setCaret] = useState<number | null>(null);
@@ -191,6 +191,7 @@ function RouteInput({ prompt, onPromptChange, onSend, harnesses, plan, root }: {
           placeholder={showsPlanCard(plan) ? PLAN_COMPOSER_PLACEHOLDER : "Describe the goal…"}
           onChange={(value, nextCaret) => { onPromptChange(value); setCaret(nextCaret); setSuggestionIndex(0); }}
           onCaret={(nextCaret) => { setCaret(nextCaret); setSuggestionIndex(0); }}
+          onPaste={onPaste}
           onKey={(key) => {
             if (key === "Enter") {
               if (suggestions.length > 0) { selectSuggestion(suggestions[suggestionIndex % suggestions.length].value, suggestions[suggestionIndex % suggestions.length].file); return true; }
@@ -601,6 +602,20 @@ export function Chat({
       if (picked !== null) await attachPaths(Array.isArray(picked) ? picked : [picked], operation);
       else operation.finish();
     } catch (reason) { operation.finish(); setAttachError({ message: `Could not attach files: ${String(reason)}`, isCurrent: operation.isCurrent }); }
+  }
+  function handlePaste(event: ClipboardEvent): boolean {
+    if (!isTauri() || (!session && !isDraft) || !hasClipboardAttachment(event.clipboardData)) return false;
+    const operation = beginAttach();
+    void attachmentReadClipboard()
+      .then((paths) => {
+        if (paths.length > 0) return attachPaths(paths, operation);
+        operation.finish();
+      })
+      .catch((reason) => {
+        operation.finish();
+        setAttachError({ message: `Could not paste files: ${String(reason)}`, isCurrent: operation.isCurrent });
+      });
+    return true;
   }
   const dropHandler = useRef({ enabled: !!session || isDraft, attachPaths });
   dropHandler.current = { enabled: !!session || isDraft, attachPaths };
@@ -1017,7 +1032,7 @@ export function Chat({
         </div>}
         {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-background/90 text-sm">Drop files to attach</div>}
         <PromptShell className={draggingFiles ? "ring-2 ring-ring" : undefined}
-          editor={<RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} harnesses={harnesses} plan={plan} root={projectPath} />}
+          editor={<RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} onPaste={handlePaste} harnesses={harnesses} plan={plan} root={projectPath} />}
           attachments={attachments.length > 0 ? <AttachmentChips paths={attachments} onRemove={onDetachAttachment} /> : undefined}
           notices={<>
         {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">

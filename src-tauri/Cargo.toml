@@ -43,6 +43,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 flate2 = "1"
 sha2 = "0.10"
+clipboard-rs = "0.3.6"
 
 # @adr ADR-0030.D4
 [target.'cfg(unix)'.dependencies]
