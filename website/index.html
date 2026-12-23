@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BentoBox — Coding agents, worktrees, and PRs in one window</title>
+    <meta
+      name="description"
+      content="A native desktop app for running coding agents over ACP, with projects, sessions, git worktrees, GitHub issues/PRs, and Jira in one window."
+    />
+    <meta property="og:title" content="BentoBox" />
+    <meta
+      property="og:description"
+      content="Run coding agents over ACP with projects, sessions, git worktrees, and GitHub PRs in one window."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="./assets/bentobox-dev.png" />
+    <link rel="icon" type="image/svg+xml" href="./assets/bentobox.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="brand" href="#top" aria-label="BentoBox home">
+          <img src="./assets/bentobox.svg" alt="" width="24" height="24" />
+          <span>BentoBox</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#screenshots">Screenshots</a>
+          <a href="#download">Download</a>
+          <a
+            href="https://github.com/JuniYadi/bentobox/blob/main/CHANGELOG.md"
+            target="_blank"
+            rel="noreferrer"
+            >Changelog</a
+          >
+        </nav>
+
+        <div class="nav-actions">
+          <a
+            class="btn btn-ghost"
+            href="https://github.com/JuniYadi/bentobox"
+            target="_blank"
+            rel="noreferrer"
+          >
+            GitHub
+          </a>
+          <a
+            class="btn btn-primary"
+            data-release-link
+            href="https://github.com/JuniYadi/bentobox/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Download
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="container">
+          <a
+            class="badge"
+            data-release-link
+            href="https://github.com/JuniYadi/bentobox/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <span class="dot" aria-hidden="true"></span>
+            <span data-release-version>v0.10.2</span>
+            <span class="badge-sep" aria-hidden="true">/</span>
+            <span>Latest release</span>
+          </a>
+
+          <h1>Coding agents, worktrees, and PRs in one window.</h1>
+          <p class="hero-copy">
+            BentoBox is a fast desktop app built with Tauri, React, and
+            TypeScript for running coding agents over ACP — with projects,
+            sessions, git worktrees, GitHub issues/PRs, and Jira side by side.
+          </p>
+
+          <div class="hero-actions">
+            <a
+              class="btn btn-primary btn-lg"
+              data-release-link
+              href="https://github.com/JuniYadi/bentobox/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Download latest
+            </a>
+            <a
+              class="btn btn-outline btn-lg"
+              href="https://github.com/JuniYadi/bentobox"
+              target="_blank"
+              rel="noreferrer"
+            >
+              View on GitHub
+            </a>
+          </div>
+
+          <div class="harnesses" aria-label="Supported harnesses">
+            <span class="harnesses-label">Works with</span>
+            <ul class="harnesses-list">
+              <li>Claude Code</li>
+              <li>OpenAI Codex</li>
+              <li>Oh My Pi</li>
+              <li>OpenCode</li>
+              <li>Antigravity</li>
+            </ul>
+          </div>
+
+          <figure class="hero-frame">
+            <img
+              src="./assets/bentobox-dev.png"
+              alt="BentoBox showing the harness and model picker inside the composer"
+              width="1280"
+              height="800"
+            />
+          </figure>
+        </div>
+      </section>
+
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Everything for multi-agent workflows</h2>
+            <p>
+              Keep agent sessions, diffs, and issue context together instead of
+              juggling terminals and browser tabs.
+            </p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="m7 9 3 3-3 3" />
+                  <path d="M13 15h4" />
+                </svg>
+              </div>
+              <h3>Multi-harness ACP</h3>
+              <p>
+                Switch between Claude Code, OpenAI Codex, Oh My Pi, OpenCode,
+                and Antigravity with per-model effort levels and favorites.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="6" cy="6" r="2.5" />
+                  <circle cx="6" cy="18" r="2.5" />
+                  <circle cx="18" cy="8" r="2.5" />
+                  <path d="M6 8.5v7" />
+                  <path d="M8.5 17c4 0 5-6 7-8" />
+                </svg>
+              </div>
+              <h3>Git worktrees &amp; sessions</h3>
+              <p>
+                Run parallel sessions per project and worktree, sorted by recent
+                activity, with quick <span class="mono">Cmd+N</span> creation.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="6" cy="6" r="2.5" />
+                  <circle cx="18" cy="18" r="2.5" />
+                  <path d="M6 8.5v9" />
+                  <path d="M18 15.5V9a3 3 0 0 0-3-3h-2" />
+                  <path d="m14 3.5-2.5 2.5L14 8.5" />
+                </svg>
+              </div>
+              <h3>GitHub issues &amp; PRs</h3>
+              <p>
+                Filter open, closed, or assigned items directly in the right
+                panel, inspect PR details, and start an agent session from any
+                issue or PR.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 7h16" />
+                  <path d="M4 12h10" />
+                  <path d="M4 17h7" />
+                  <rect x="15" y="12" width="5" height="6" rx="1" />
+                </svg>
+              </div>
+              <h3>Jira integration</h3>
+              <p>
+                Browse Atlassian Jira issues natively and open issue links from
+                chat right inside the workspace panel.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+                  <path d="M14 3v5h5" />
+                  <path d="m9 14 2 2 4-4" />
+                </svg>
+              </div>
+              <h3>Editor, diffs &amp; markdown</h3>
+              <p>
+                Built-in CodeMirror editor with syntax highlighting, inline
+                diffs, and markdown preview without leaving the window.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3v12" />
+                  <path d="m7 10 5 5 5-5" />
+                  <path d="M5 20h14" />
+                </svg>
+              </div>
+              <h3>Native &amp; auto-updating</h3>
+              <p>
+                Lightweight Tauri shell with OS notifications when sessions
+                finish or fail, plus signed updater bundles via GitHub Releases.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="screenshots" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Inside BentoBox</h2>
+            <p>
+              Designed to stay quiet and dense: zinc surfaces, 1px borders, and
+              status dots only where they matter.
+            </p>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="BentoBox screenshots">
+            <button
+              class="tab is-active"
+              role="tab"
+              aria-selected="true"
+              aria-controls="panel-picker"
+              id="tab-picker"
+              data-tab="picker"
+            >
+              Harness &amp; model picker
+            </button>
+            <button
+              class="tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-prs"
+              id="tab-prs"
+              data-tab="prs"
+            >
+              GitHub pull requests
+            </button>
+            <button
+              class="tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-detail"
+              id="tab-detail"
+              data-tab="detail"
+            >
+              PR detail tab
+            </button>
+          </div>
+
+          <div class="showcase">
+            <figure
+              class="showcase-panel is-active"
+              id="panel-picker"
+              role="tabpanel"
+              aria-labelledby="tab-picker"
+              data-panel="picker"
+            >
+              <img
+                src="./assets/bentobox-dev.png"
+                alt="Harness and model picker in BentoBox"
+                loading="lazy"
+              />
+              <figcaption>
+                Pick a harness and model from the composer, with per-model
+                effort levels (Default, Low, Medium, High, Extra) and favorites.
+              </figcaption>
+            </figure>
+
+            <figure
+              class="showcase-panel"
+              id="panel-prs"
+              role="tabpanel"
+              aria-labelledby="tab-prs"
+              data-panel="prs"
+              hidden
+            >
+              <img
+                src="./assets/bentobox-prs.png"
+                alt="GitHub pull requests list in BentoBox"
+                loading="lazy"
+              />
+              <figcaption>
+                The right-hand GitHub tab lists issues and pull requests with
+                Open/Closed/All filters, an Assigned to me toggle, and search.
+              </figcaption>
+            </figure>
+
+            <figure
+              class="showcase-panel"
+              id="panel-detail"
+              role="tabpanel"
+              aria-labelledby="tab-detail"
+              data-panel="detail"
+              hidden
+            >
+              <img
+                src="./assets/bentobox-pr-detail.png"
+                alt="Pull request detail tab in BentoBox"
+                loading="lazy"
+              />
+              <figcaption>
+                Opening a pull request opens its own tab with description and a
+                one-click action to start an agent session from it.
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="download" class="section">
+        <div class="container">
+          <div class="download-box">
+            <div class="download-copy">
+              <h2>Download BentoBox</h2>
+              <p>
+                Prebuilt installers are published on GitHub Releases for macOS,
+                Windows, and Linux. Current release:
+                <span class="mono" data-release-version>v0.10.2</span>.
+              </p>
+            </div>
+            <div class="download-actions">
+              <a
+                class="btn btn-primary btn-lg"
+                data-release-link
+                href="https://github.com/JuniYadi/bentobox/releases/latest"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Go to Releases
+              </a>
+              <a
+                class="btn btn-outline btn-lg"
+                href="https://github.com/JuniYadi/bentobox/blob/main/SECURITY.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Security policy
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="./assets/bentobox.svg" alt="" width="18" height="18" />
+          <span>BentoBox</span>
+          <span class="meta mono" data-release-version>v0.10.2</span>
+        </div>
+
+        <div class="footer-links">
+          <a
+            href="https://github.com/JuniYadi/bentobox"
+            target="_blank"
+            rel="noreferrer"
+            >Repository</a
+          >
+          <a
+            href="https://github.com/JuniYadi/bentobox/releases"
+            target="_blank"
+            rel="noreferrer"
+            >Releases</a
+          >
+          <a
+            href="https://github.com/JuniYadi/bentobox/blob/main/CHANGELOG.md"
+            target="_blank"
+            rel="noreferrer"
+            >Changelog</a
+          >
+          <a
+            href="https://github.com/JuniYadi/bentobox/issues"
+            target="_blank"
+            rel="noreferrer"
+            >Issues</a
+          >
+        </div>
+      </div>
+    </footer>
+
+    <script src="./script.js" defer></script>
+  </body>
+</html>
