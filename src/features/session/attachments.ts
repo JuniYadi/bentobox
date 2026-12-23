@@ -116,3 +116,17 @@ export function attachmentReadImage(path: string): Promise<string> {
   imageDataUrlCache.set(path, request);
   return request;
 }
+
+/** Reads file paths or screenshot images from the OS clipboard (saving images to a temp PNG). @adr ADR-0048.D1 */
+export function attachmentReadClipboard(): Promise<string[]> {
+  return invoke<string[]>("attachment_read_clipboard");
+}
+
+/** True when a paste event carries copied files or image data rather than plain text. @adr ADR-0048.D1 */
+export function hasClipboardAttachment(data: DataTransfer | null): boolean {
+  if (!data) return false;
+  if (data.files && data.files.length > 0) return true;
+  const types = Array.from(data.types ?? []);
+  if (types.includes("Files") || types.some((type) => type.startsWith("image/"))) return true;
+  return Array.from(data.items ?? []).some((item) => item.kind === "file");
+}

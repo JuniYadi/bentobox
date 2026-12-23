@@ -46,3 +46,15 @@ fn read_image_data_url_encodes_png_and_rejects_non_images() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn save_clipboard_image_writes_png_and_enforces_size_limit() {
+    let bytes = b"\x89PNG\r\n\x1a\n";
+    let path = save_clipboard_image(bytes).unwrap();
+    assert!(path.ends_with(".png"));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let _ = fs::remove_file(path);
+
+    let oversized = vec![0u8; (MAX_IMAGE_BYTES as usize) + 1];
+    assert!(save_clipboard_image(&oversized).is_err());
+}

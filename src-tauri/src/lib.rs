@@ -171,6 +171,7 @@ pub fn run() {
             agent::list_detected_harnesses,
             attachments::attachment_stats,
             attachments::attachment_read_image,
+            attachments::attachment_read_clipboard,
             agent::agent_list_models,
             agent::agent_cached_models,
             favorites::favorites_list,

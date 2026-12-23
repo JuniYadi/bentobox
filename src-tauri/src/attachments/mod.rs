@@ -89,5 +89,39 @@ pub async fn attachment_read_image(path: String) -> Result<String, String> {
         .map_err(|err| format!("Could not read image: {err}"))?
 }
 
+fn save_clipboard_image(png_bytes: &[u8]) -> Result<String, String> {
+    if png_bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err("Image is larger than 10 MB".to_string());
+    }
+    let path = std::env::temp_dir().join(format!("bentobox-clipboard-{}.png", uuid::Uuid::new_v4()));
+    std::fs::write(&path, png_bytes).map_err(|err| format!("Could not save clipboard image: {err}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+pub fn read_clipboard_paths() -> Result<Vec<String>, String> {
+    use clipboard_rs::{common::RustImage, Clipboard, ClipboardContext};
+    let ctx = ClipboardContext::new().map_err(|err| format!("Could not access clipboard: {err}"))?;
+    if let Ok(files) = ctx.get_files() {
+        let paths: Vec<String> = files.into_iter().filter(|path| !path.trim().is_empty()).collect();
+        if !paths.is_empty() {
+            return Ok(paths);
+        }
+    }
+    if let Ok(image) = ctx.get_image()
+        && !image.is_empty()
+    {
+        let png = image.to_png().map_err(|err| format!("Could not encode clipboard image: {err}"))?;
+        return Ok(vec![save_clipboard_image(png.get_bytes())?]);
+    }
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub async fn attachment_read_clipboard() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(read_clipboard_paths)
+        .await
+        .map_err(|err| format!("Could not read clipboard: {err}"))?
+}
+
 #[cfg(test)]
 mod attachments_test;

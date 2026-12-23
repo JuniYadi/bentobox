@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appendAttachments, attachmentExtension, attachmentFilters, attachmentLabel, CODE_EXTENSIONS, DOCUMENT_EXTENSIONS, extractAttachedImages, IMAGE_EXTENSIONS, isAcceptedAttachment, isImageAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, reviewAttachments } from "./attachments";
+import { appendAttachments, attachmentExtension, attachmentFilters, attachmentLabel, CODE_EXTENSIONS, DOCUMENT_EXTENSIONS, extractAttachedImages, hasClipboardAttachment, IMAGE_EXTENSIONS, isAcceptedAttachment, isImageAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, reviewAttachments } from "./attachments";
 
 /** [ADR-0048.D1] */
 test("[ADR-0048.D1] the picker accepts images, documents and code in one filter", () => {
@@ -80,4 +80,14 @@ test("extractAttachedImages separates image attachment lines from prompt text", 
     text: "Line 1\nLine 2\n[attached: /repo/spec.pdf]",
     images: ["/repo/shot.png"],
   });
+});
+
+test("hasClipboardAttachment detects files and images but ignores plain text", () => {
+  expect(hasClipboardAttachment(null)).toBe(false);
+  expect(hasClipboardAttachment({ files: [], types: ["text/plain"], items: [] } as unknown as DataTransfer)).toBe(false);
+  expect(hasClipboardAttachment({ files: [], types: ["text/plain", "text/html"], items: [] } as unknown as DataTransfer)).toBe(false);
+  expect(hasClipboardAttachment({ files: [{}], types: ["Files"], items: [] } as unknown as DataTransfer)).toBe(true);
+  expect(hasClipboardAttachment({ files: [], types: ["Files", "text/plain"], items: [] } as unknown as DataTransfer)).toBe(true);
+  expect(hasClipboardAttachment({ files: [], types: ["image/png"], items: [] } as unknown as DataTransfer)).toBe(true);
+  expect(hasClipboardAttachment({ files: [], types: [], items: [{ kind: "file" }] } as unknown as DataTransfer)).toBe(true);
 });
