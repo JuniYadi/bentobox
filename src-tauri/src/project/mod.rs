@@ -129,21 +129,21 @@ impl Store {
 
     pub(crate) fn project_sessions(&self, project_id: i64) -> Result<Vec<ProjectSession>, String> {
         let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan, s.archived, s.sticky FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id = ?1 ORDER BY s.id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id = ?1 ORDER BY last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([project_id], |row| session_row(row, 0)).map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     pub(crate) fn unassigned_sessions(&self) -> Result<Vec<ProjectSession>, String> {
         let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan, s.archived, s.sticky FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id IS NULL ORDER BY s.id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id IS NULL ORDER BY last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
         stmt.query_map([], |row| session_row(row, 0)).map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     pub(crate) fn project_tree(&self) -> Result<Vec<ProjectTreeEntry>, String> {
         let projects = {
             let conn = self.connection()?;
-            let mut stmt = conn.prepare("SELECT project.id, project.name, project.root_path, project.created_at, s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at), p.plan, s.archived, s.sticky FROM projects project LEFT JOIN sessions s ON s.project_id = project.id LEFT JOIN session_plans p ON p.session_id = s.id ORDER BY project.position ASC, project.name COLLATE NOCASE, project.id, s.id DESC").map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare("SELECT project.id, project.name, project.root_path, project.created_at, s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky FROM projects project LEFT JOIN sessions s ON s.project_id = project.id LEFT JOIN session_plans p ON p.session_id = s.id ORDER BY project.position ASC, project.name COLLATE NOCASE, project.id, last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
             let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
             let mut projects: Vec<(ProjectRow, Vec<ProjectSession>)> = Vec::new();
             while let Some(row) = rows.next().map_err(|e| e.to_string())? {

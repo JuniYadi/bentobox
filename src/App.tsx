@@ -58,7 +58,7 @@ import { loadProjectPanelWidth, rightPanelTabShortcutLabel, saveProjectPanelWidt
 
 const version = packageJson.version;
 const storage = { left: "bentobox.leftWidth", right: "bentobox.rightWidth", leftCollapsed: "bentobox.leftCollapsed", rightCollapsed: "bentobox.rightCollapsed", hiddenProjects: "bentobox.hiddenProjects", focusedProjects: "bentobox.focusedProjects", focusMode: "bentobox.focusMode" };
-const treeStatusKinds: Record<string, true> = { task_state: true, permission_request: true, permission_resolved: true, plan_update: true };
+const treeStatusKinds: Record<string, true> = { task_state: true, permission_request: true, permission_resolved: true, plan_update: true, user_message: true };
 
 function readFraction(key: string) {
   try { return storedFraction(localStorage.getItem(key)); } catch { return null; }
