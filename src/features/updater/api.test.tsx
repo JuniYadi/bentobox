@@ -21,12 +21,6 @@ mock.module("@tauri-apps/plugin-updater", () => ({
     return Promise.resolve(nextCheck);
   },
 }));
-mock.module("@tauri-apps/plugin-process", () => ({
-  relaunch: () => {
-    calls.push("relaunch");
-    return Promise.resolve();
-  },
-}));
 
 // Exception: dynamic import is required after mock.module to bind the mocked plugin modules.
 const { applyDownloadEvent, checkForUpdate, installUpdate } = await import("./api");
@@ -90,7 +84,7 @@ describe("[ADR-0013.D4] updater", () => {
     ]);
     await installUpdate(update as never, (progress) => seen.push(progress));
     expect(seen[seen.length - 1]).toEqual({ downloaded: 100, total: 100 });
-    expect(calls).toEqual(["runner_running_count", "download", "installed", "relaunch"]);
+    expect(calls).toEqual(["runner_running_count", "download", "installed", "updater_relaunch"]);
   });
 
   test("a failed install never restarts the app", async () => {

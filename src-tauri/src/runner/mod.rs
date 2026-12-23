@@ -2323,6 +2323,69 @@ pub async fn updater_check_beta(webview: tauri::Webview) -> Result<Option<serde_
     metadata["rid"] = json!(webview.resources_table().add(update));
     Ok(Some(metadata))
 }
+
+#[cfg(target_os = "macos")]
+const MACOS_RELAUNCH_SCRIPT: &str = r#"
+pid="$1"
+bundle="$2"
+shift 2
+while kill -0 "$pid" 2>/dev/null; do
+  sleep 0.1
+done
+if [ "$#" -gt 0 ]; then
+  exec /usr/bin/open "$bundle" --args "$@"
+else
+  exec /usr/bin/open "$bundle"
+fi
+"#;
+
+/// Returns the `.app` bundle root when `current_binary` resides at `<bundle>.app/Contents/MacOS/<exe>`.
+#[cfg(any(target_os = "macos", test))]
+fn macos_bundle_root(current_binary: &std::path::Path) -> Option<PathBuf> {
+    let macos_dir = current_binary.parent()?;
+    if macos_dir.file_name() != Some(std::ffi::OsStr::new("MacOS")) {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if contents_dir.file_name() != Some(std::ffi::OsStr::new("Contents")) {
+        return None;
+    }
+    contents_dir.parent().map(std::path::Path::to_path_buf)
+}
+
+/// Restarts the app after an update. On macOS, `tauri::process::restart` calls
+/// `/usr/bin/open -n -g` while the current process is still alive, which makes the Dock
+/// create a second unpinned icon; wait for this PID to exit first before calling `open`
+/// without `-n`.
+/// @adr ADR-0013.D4
+#[tauri::command]
+pub fn updater_relaunch(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::process::CommandExt;
+        let current_exe = tauri::process::current_binary(&app.env()).map_err(|e| e.to_string())?;
+        if let Some(bundle_root) = macos_bundle_root(&current_exe) {
+            let pid = std::process::id().to_string();
+            let args: Vec<std::ffi::OsString> = app.env().args_os.iter().skip(1).cloned().collect();
+            std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(MACOS_RELAUNCH_SCRIPT)
+                .arg("--")
+                .arg(pid)
+                .arg(bundle_root)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .process_group(0)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            app.exit(0);
+            return Ok(());
+        }
+    }
+    app.restart();
+}
 /// @adr ADR-0017.D2
 /// @adr ADR-0018.D3
 #[tauri::command]
