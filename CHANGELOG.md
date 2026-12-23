@@ -3,6 +3,13 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.10.2] - 2026-12-23
+
+### Bug Fixes
+
+- **ADR-0016**: sort project sessions by last activity without reordering projects ([#208](https://github.com/JuniYadi/bentobox/pull/208))
+- **ADR-0013**: relaunch macOS app after exit to avoid duplicate Dock icon ([#209](https://github.com/JuniYadi/bentobox/pull/209))
+
 ## [0.10.1] - 2026-12-22
 
 ### Features
