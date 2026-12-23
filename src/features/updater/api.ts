@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { check, Update, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { settingsGet } from "../settings/api";
 
@@ -43,5 +42,5 @@ export async function installUpdate(update: Update, onProgress: (progress: Downl
     progress = applyDownloadEvent(progress, event);
     onProgress(progress);
   });
-  await relaunch();
+  await invoke("updater_relaunch");
 }

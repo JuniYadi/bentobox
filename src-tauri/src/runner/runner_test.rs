@@ -3680,6 +3680,26 @@ fn running_count_ignores_agents_idle_in_review() {
     assert_eq!(runner.running_count().unwrap(), 0);
 }
 
+// [ADR-0013.D4] macOS relaunch resolves the `.app` bundle root so LaunchServices reuses the pinned Dock tile.
+#[test]
+fn macos_bundle_root_resolves_only_app_bundles() {
+    assert_eq!(
+        macos_bundle_root(std::path::Path::new("/Applications/bentobox.app/Contents/MacOS/bentobox")),
+        Some(PathBuf::from("/Applications/bentobox.app"))
+    );
+    assert_eq!(macos_bundle_root(std::path::Path::new("/tmp/target/debug/bentobox")), None);
+    assert_eq!(macos_bundle_root(std::path::Path::new("/Applications/bentobox.app/bentobox")), None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_relaunch_script_opens_without_new_instance_flag() {
+    assert!(MACOS_RELAUNCH_SCRIPT.contains("kill -0 \"$pid\""));
+    assert!(MACOS_RELAUNCH_SCRIPT.contains("/usr/bin/open \"$bundle\""));
+    assert!(!MACOS_RELAUNCH_SCRIPT.contains("open -n"));
+    assert!(!MACOS_RELAUNCH_SCRIPT.contains(" -n "));
+}
+
 // [ADR-0022.D3] A non-select mode config must not hide a later advertised mode selector.
 #[test]
 fn adr0022_mode_selector_follows_unusable_mode_config() {

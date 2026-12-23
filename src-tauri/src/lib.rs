@@ -280,6 +280,7 @@ pub fn run() {
             github::gh_pr_diff,
             runner::workspace_prune_worktrees,
             runner::updater_check_beta,
+            runner::updater_relaunch,
             runner::workspace_prune_candidates,
             workspace::open_worktree_in_editor,
             workspace::worktree_editor_available,
