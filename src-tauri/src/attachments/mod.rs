@@ -123,5 +123,49 @@ pub async fn attachment_read_clipboard() -> Result<Vec<String>, String> {
         .map_err(|err| format!("Could not read clipboard: {err}"))?
 }
 
+/// Writes a long paste to `<dir>/paste-<uuid>.txt` (ADR-0096.D2).
+pub fn save_paste(dir: &std::path::Path, text: &str) -> Result<String, String> {
+    if text.len() as u64 > MAX_PASTE_BYTES {
+        return Err("Pasted text is larger than 10 MB".to_string());
+    }
+    std::fs::create_dir_all(dir).map_err(|err| format!("Could not save pasted text: {err}"))?;
+    let path = dir.join(format!("paste-{}.txt", uuid::Uuid::new_v4()));
+    std::fs::write(&path, text).map_err(|err| format!("Could not save pasted text: {err}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Reads a saved paste for preview; only files inside `dir` are readable (ADR-0096.D3).
+pub fn read_paste(dir: &std::path::Path, path: &str) -> Result<String, String> {
+    let failed = |err: std::io::Error| format!("Could not read pasted text: {err}");
+    let file = std::fs::canonicalize(path).map_err(failed)?;
+    if !file.starts_with(std::fs::canonicalize(dir).map_err(failed)?) {
+        return Err("Not a saved paste".to_string());
+    }
+    std::fs::read_to_string(file).map_err(failed)
+}
+
+const MAX_PASTE_BYTES: u64 = 10 * 1024 * 1024;
+
+fn paste_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    Ok(app.path().app_data_dir().map_err(|err| err.to_string())?.join("pastes"))
+}
+
+#[tauri::command]
+pub async fn attachment_save_paste(app: tauri::AppHandle, text: String) -> Result<String, String> {
+    let dir = paste_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || save_paste(&dir, &text))
+        .await
+        .map_err(|err| format!("Could not save pasted text: {err}"))?
+}
+
+#[tauri::command]
+pub async fn attachment_read_paste(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    let dir = paste_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || read_paste(&dir, &path))
+        .await
+        .map_err(|err| format!("Could not read pasted text: {err}"))?
+}
+
 #[cfg(test)]
 mod attachments_test;

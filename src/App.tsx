@@ -28,6 +28,7 @@ import { approvePlan, cancelPlan, createSession, getPlan, listSessions, planGoal
 import { buildOneTaskPlan, buildSubAgentTask, getComposerHarnessOptions, parsePlanCommand, orchestrationReady, primaryTasks, queuedOnlyPlan, resolveSendRoute, routeTarget, routingNote, sendState, settledDirectRun, toggleSessionConcise, validateHarnessRoute, type ResolvedSendRoute } from "./features/session/composer";
 import { AgentDetailView, AgentRightPanel } from "./features/agent-detail";
 import { appendAttachments, reviewAttachments, type AttachmentStat } from "./features/session/attachments";
+import { parsePaste } from "./features/session/pastes";
 import { fetchIncrementalEvents, loadSessionEvents, mergeEvents } from "./features/agent-detail/timeline";
 import { agentCachedModels, agentListModels, harnessesNeedingCatalogRefresh, listDetectedHarnesses, type DetectedHarness, type ModelCatalog } from "./features/agent/api";
 import { notifyRunnableCommand, onRunnerEvent, onSessionTitle, runnerRespondPermission, runnerAllowSubagentTargets, runnerSend, runnerSetMode, runnerSetModel, runnerResetModel, runnerSetEffort, runnerStart, runnerStop } from "./features/runner/api";
@@ -1339,7 +1340,8 @@ export default function App() {
     }
   }
   async function handleSend() {
-    if (!prompt.trim()) return;
+    const pasted = attachments.some((entry) => parsePaste(entry));
+    if (!prompt.trim() && !pasted) return;
     let activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
     if (!activeSession) {
       try { activeSession = await ensureDraftSession(); } catch { return; }
@@ -1349,7 +1351,7 @@ export default function App() {
     if (planGoalText !== null) { await handlePlanGoal(planGoalText, activeSession); return; }
     const parsed = parseInlineRoute(prompt, detectedHarnesses.map((h) => h.capabilities.harness_id), teams.map((team) => team.name));
     if (parsed.error) { setRouteError(parsed.error); return; }
-    if (!parsed.promptText.trim()) { setRouteError("Describe a goal for the agent."); return; }
+    if (!parsed.promptText.trim() && !pasted) { setRouteError("Describe a goal for the agent."); return; }
     const messageText = appendAttachments(parsed.promptText, attachments);
     let sendPlan = activePlan;
     const generation = planGeneration.current;

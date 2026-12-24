@@ -69,6 +69,7 @@ Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, writa
     calls.push(command); requests.push({ command, args });
     switch (command) {
       case "plugin:dialog|open": return pickerGate ? pickerGate.promise : pickedPaths;
+      case "attachment_save_paste": return "/data/pastes/p.txt";
       case "attachment_stats": {
         const paths = args!.paths as string[];
         const gate = statGates.get(paths[0]);
@@ -364,6 +365,29 @@ test("[ADR-0052.D6] dropped files attach to an unsaved draft without creating a 
     expect(calls).not.toContain("session_create");
   } finally { Reflect.deleteProperty(globalThis, "isTauri"); }
 });
+
+async function pasteText(text: string) {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { files: [], items: [], types: ["text/plain"], getData: () => text } });
+  await act(async () => { promptElement(container)!.dispatchEvent(event); await flush(); });
+}
+
+for (const [name, text, expected] of [
+  ["[ADR-0096.D1] [UC-CHAT-11.S1] a paste-only message shows a chip and sends the whole text", "log line\n".repeat(40), "log line\n".repeat(40)],
+  ["[ADR-0096.D2] [UC-CHAT-11.S2] a huge paste is sent as a saved file reference", "x".repeat(30_000), "[attached: /data/pastes/p.txt]"],
+]) {
+  test(name, async () => {
+    await mount();
+    await startSession();
+    await pasteText(text);
+    expect(promptValue(container)).toBe("");
+    expect(container.querySelector('button[aria-label="Remove pasted text"]')).not.toBeNull();
+    await click(sendButton());
+    const tasks = requests.find(({ command }) => command === "session_propose_plan")?.args?.tasks as Plan["tasks"];
+    expect(tasks[0].title).toContain(expected.trimEnd());
+    expect(container.querySelector('button[aria-label="Remove pasted text"]')).toBeNull();
+  });
+}
 
 test("[ADR-0034.D1] a completed send clears only its originating session after navigation", async () => {
   const gate = Promise.withResolvers<Plan>();

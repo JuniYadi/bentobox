@@ -42,3 +42,16 @@ test("[ADR-0058.D2] AttachmentChips remove button is named and reports the path"
   expect(onRemove).toHaveBeenCalledTimes(1);
   await view.unmount();
 });
+
+test("[ADR-0096.D3] [UC-CHAT-11.S3] a paste chip opens its text and can return it to the editor", async () => {
+  const { inlineEntry } = await import("../../features/session/pastes");
+  const entry = inlineEntry("first\nsecond");
+  const onEdit = mock((_entry: string, _text: string) => {});
+  const view = await render(<AttachmentChips paths={[entry]} onEditPaste={onEdit} />);
+  await act(async () => view.container.querySelector<HTMLButtonElement>("button")!.click());
+  const dialog = document.querySelector('[aria-label="Pasted text preview"]')!;
+  expect(dialog.querySelector("pre")?.textContent).toBe("first\nsecond");
+  await act(async () => Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Edit as text")!.click());
+  expect(onEdit).toHaveBeenCalledWith(entry, "first\nsecond");
+  await view.unmount();
+});

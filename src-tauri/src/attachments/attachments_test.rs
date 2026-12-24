@@ -58,3 +58,15 @@ fn save_clipboard_image_writes_png_and_enforces_size_limit() {
     let oversized = vec![0u8; (MAX_IMAGE_BYTES as usize) + 1];
     assert!(save_clipboard_image(&oversized).is_err());
 }
+
+#[test]
+fn adr_0096_d2_saved_paste_reads_back_and_nothing_outside_does() {
+    let root = std::env::temp_dir().join(format!("bentobox-paste-{}", uuid::Uuid::new_v4()));
+    let dir = root.join("pastes");
+    let path = super::save_paste(&dir, "hello").unwrap();
+    assert_eq!(super::read_paste(&dir, &path).unwrap(), "hello");
+    let outside = root.join("secret.txt");
+    std::fs::write(&outside, "no").unwrap();
+    assert!(super::read_paste(&dir, &outside.to_string_lossy()).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

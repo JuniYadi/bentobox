@@ -247,6 +247,12 @@ Spec: [`docs/design/chat.md`](design/chat.md)
 | CHAT-8 | Concise replies toggle | ADR-0031.D3 | session_set_concise (src/features/session/api.ts) |
 | CHAT-9 | Worktree isolation toggle | ADR-0031.D3 | session_set_worktree (src/features/session/api.ts) |
 | CHAT-10 | Global keyboard shortcuts and composer focus | ADR-0031.D1 | none (example data) |
+| CHAT-11 | Paste long text as a chip, send it inline or as a file, and preview it | ADR-0096.D1, ADR-0096.D2, ADR-0096.D3 | attachments (src/features/session/attachments.ts) |
+
+- **CHAT-11.S1** Given the composer, when a paste exceeds 30 lines or 2,000 characters, then it appears as a chip and its full text is sent inline.
+- **CHAT-11.S2** Given the composer, when a paste exceeds 20,000 characters, then it is saved as a file and sent as a path with a head and tail excerpt.
+- **CHAT-11.S3** Given a paste chip in the composer or a sent message, when it is clicked, then the text opens in a preview.
+- **CHAT-11.S4** Given a long paste, when its file cannot be written, then it stays an inline chip and the failure is shown.
 
 ### Composer picker (harness · model · effort) (`composer-picker`)
 

@@ -5,7 +5,9 @@ import { ArrowUp, ChevronDown, Copy, Check, GitFork, MoreHorizontal, Paperclip }
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isTauri } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { appendAttachments, attachmentFilters, attachmentLabel, attachmentReadClipboard, extractAttachedImages, hasClipboardAttachment, reviewAttachments, type AttachmentReview, type AttachmentStat } from "./attachments";
+import { appendAttachments, attachmentFilters, attachmentLabel, attachmentReadClipboard, extractAttachedImages, hasClipboardAttachment, reviewAttachments, type AttachmentReview, type AttachmentStat, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from "./attachments";
+import { extractPastes, fileEntry, inlineEntry, parsePaste, pasteKind, savePaste } from "./pastes";
+import { PasteChip } from "../../components/composer/PasteChip";
 import { ChatImageAttachments, ImagePreviewModal, type ImagePreviewTarget } from "./ChatImageAttachments";
 import { copyText, forkOrigin } from "./replies";
 import { escapeDiffControls, escapePathControls, formatPermissionPrefixLabel, permissionDiffUnavailableMessage, sanitizeOperationText } from "./permission";
@@ -381,8 +383,11 @@ export function Chat({
       if (draftRef.current.attachments.get(path) === version) onDetachAttachment?.(path);
     }
   };
+  const [savingPastes, setSavingPastes] = useState<Array<() => boolean>>([]);
+  const savingPaste = savingPastes.some((isCurrent) => isCurrent());
+  const hasPaste = attachments.some((entry) => parsePaste(entry));
   const reviseFromComposer = async () => {
-    if (!plan || !prompt.trim() || revisionLock.current || revisionBusy || busy) return;
+    if (!plan || (!prompt.trim() && !hasPaste) || revisionLock.current || revisionBusy || busy) return;
     revisionLock.current = true;
     setRevisionBusy(true);
     setRevisionError(null);
@@ -480,10 +485,12 @@ export function Chat({
   }, []);
   const showingPlan = showsPlanCard(plan);
   const approvedRoute = showingPlan && plan?.phase === "Approve" && plan.approved && primaryTasks(plan).length === 1 && parseInlineRoute(prompt, harnesses.map((item) => item.capabilities.harness_id), teams.map((item) => item.name)).routes.length > 0;
+  // ADR-0096.D1: a message that is only a paste is still a message.
+  const sendText = !prompt.trim() && hasPaste ? "pasted text" : prompt;
   const currentSendState = showingPlan && !approvedRoute
-    ? { enabled: !!prompt.trim() && !busy && !revisionBusy, reason: null }
-    : sendState({ text: prompt, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) || parsePlanCommand(prompt) !== null ? "route" : null), plan });
-  const sendDisabled = busy || planLoading || !currentSendState.enabled || (!session && !isDraft);
+    ? { enabled: !!sendText.trim() && !busy && !revisionBusy, reason: null }
+    : sendState({ text: sendText, harness: selectedHarness ?? (session?.team || /(?:^|\s)@\S+/.test(prompt) || parsePlanCommand(prompt) !== null ? "route" : null), plan });
+  const sendDisabled = savingPaste || busy || planLoading || !currentSendState.enabled || (!session && !isDraft);
   const send = showingPlan && !approvedRoute && parsePlanCommand(prompt) === null ? () => void reviseFromComposer() : onSend;
   const tasks = primaryTasks(plan);
   const runAndSendCommand = async (taskId: string | undefined, command: string) => {
@@ -603,8 +610,40 @@ export function Chat({
       else operation.finish();
     } catch (reason) { operation.finish(); setAttachError({ message: `Could not attach files: ${String(reason)}`, isCurrent: operation.isCurrent }); }
   }
+  function addPaste(entry: string, operation: ReturnType<typeof beginAttach>) {
+    const review = operation.review([entry], []);
+    if (review.rejected.length) setAttachError({ message: `Skipped pasted text: ${review.rejected[0].reason}`, isCurrent: operation.isCurrent });
+  }
+  function pasteLongText(text: string): boolean {
+    const kind = pasteKind(text);
+    // At the attachment cap the text goes into the editor as usual, so nothing is lost.
+    if (!kind || attachments.length >= MAX_ATTACHMENTS) return false;
+    if (new TextEncoder().encode(text).length > MAX_ATTACHMENT_BYTES) {
+      setAttachError({ message: "Skipped pasted text: larger than 10 MB", isCurrent: () => true });
+      return true;
+    }
+    const operation = beginAttach();
+    if (kind === "inline") {
+      addPaste(inlineEntry(text), operation);
+      operation.finish();
+      return true;
+    }
+    setSavingPastes((current) => [...current, operation.isCurrent]);
+    void savePaste(text)
+      .then((path) => addPaste(fileEntry(path, text), operation))
+      .catch((reason) => {
+        addPaste(inlineEntry(text), operation);
+        setAttachError({ message: `Could not save the paste as a file, sending it inline: ${String(reason)}`, isCurrent: operation.isCurrent });
+      })
+      .finally(() => {
+        operation.finish();
+        setSavingPastes((current) => current.filter((item) => item !== operation.isCurrent));
+      });
+    return true;
+  }
   function handlePaste(event: ClipboardEvent): boolean {
-    if (!isTauri() || (!session && !isDraft) || !hasClipboardAttachment(event.clipboardData)) return false;
+    if (!session && !isDraft) return false;
+    if (!isTauri() || !hasClipboardAttachment(event.clipboardData)) return pasteLongText(event.clipboardData?.getData("text/plain") ?? "");
     const operation = beginAttach();
     void attachmentReadClipboard()
       .then((paths) => {
@@ -800,8 +839,9 @@ export function Chat({
             {earlierMessages.map((event) => {
               const rawText = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && typeof event.payload.text === "string" ? event.payload.text : "";
               if (event.kind === "user_message") {
-                const { text, images } = extractAttachedImages(rawText);
-                return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor><Message align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent>{(text || images.length === 0) && <CollapsibleContent id={`earlier-${event.id}`} lines={25}><Markdown source={text} breaks /></CollapsibleContent>}<ChatImageAttachments paths={images} onPreview={setImagePreview} /></BubbleContent></Bubble></MessageContent></Message></MessageScrollerItem>;
+                const unpasted = extractPastes(rawText);
+                const { text, images } = extractAttachedImages(unpasted.text);
+                return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor><Message align="end"><MessageContent><Bubble variant="secondary" align="end" data-chat-role="user" className="*:data-[slot=bubble-content]:bg-surface-elevated"><BubbleContent>{(text || images.length + unpasted.pastes.length === 0) && <CollapsibleContent id={`earlier-${event.id}`} lines={25}><Markdown source={text} breaks /></CollapsibleContent>}<ChatImageAttachments paths={images} onPreview={setImagePreview} />{unpasted.pastes.map((entry) => <PasteChip key={entry} entry={entry} />)}</BubbleContent></Bubble></MessageContent></Message></MessageScrollerItem>;
               }
               return <MessageScrollerItem key={`earlier-${event.id}`} messageId={`earlier-${event.id}`} scrollAnchor={false}><Message data-chat-role="assistant" className="text-foreground"><MessageContent><CollapsibleContent id={`earlier-${event.id}`}><Markdown source={rawText} onRunCommand={session ? (cmd) => runAndSendCommand(tasks[0]?.id, cmd) : undefined} onRunInTerminal={runInTerminalOnly} /></CollapsibleContent></MessageContent></Message></MessageScrollerItem>;
             })}
@@ -843,15 +883,17 @@ export function Chat({
             }
             if (event.kind === "user_message" || event.kind === "queued_message") {
               const isPending = event.kind === "queued_message";
-              const routed = splitRoutingNote(typeof payload.text === "string" ? payload.text : "");
+              const unpasted = extractPastes(typeof payload.text === "string" ? payload.text : "");
+              const routed = splitRoutingNote(unpasted.text);
               const { text, images } = extractAttachedImages(routed.text);
               return (
                 <Fragment key={event.id}>
                   <Message align="end"><MessageContent>
                     <Bubble variant="secondary" align="end" data-chat-role="user" data-pending={isPending ? "true" : undefined} className={isPending ? "*:data-[slot=bubble-content]:bg-surface-elevated/70 opacity-80" : "*:data-[slot=bubble-content]:bg-surface-elevated"}>
                       <BubbleContent>
-                        {(text || images.length === 0) && <CollapsibleContent id={`user-${event.id}`} lines={25}><Markdown source={text} breaks /></CollapsibleContent>}
+                        {(text || images.length + unpasted.pastes.length === 0) && <CollapsibleContent id={`user-${event.id}`} lines={25}><Markdown source={text} breaks /></CollapsibleContent>}
                         <ChatImageAttachments paths={images} onPreview={setImagePreview} />
+                        {unpasted.pastes.map((entry) => <PasteChip key={entry} entry={entry} />)}
                         {routed.targets.length > 0 && <div className="mt-1 text-meta text-muted-foreground">Routed to {routed.targets.join(", ")}</div>}
                       </BubbleContent>
                     </Bubble>
@@ -896,13 +938,15 @@ export function Chat({
             const wait = slotWait(events ?? [], task);
             const reason = waitReason(wait, task);
             if (reason) {
-              const pending = wait?.pendingText ? extractAttachedImages(splitRoutingNote(wait.pendingText).text) : null;
+              const queued = wait?.pendingText ? extractPastes(wait.pendingText) : null;
+            const pending = queued ? { ...extractAttachedImages(splitRoutingNote(queued.text).text), pastes: queued.pastes } : null;
               return <>
               {pending && <Message align="end"><MessageContent>
                 <Bubble variant="secondary" align="end" data-chat-role="user" data-pending="true" className="*:data-[slot=bubble-content]:bg-surface-elevated/70 opacity-80">
                   <BubbleContent>
-                    {(pending.text || pending.images.length === 0) && <Markdown source={pending.text} breaks />}
+                    {(pending.text || pending.images.length + pending.pastes.length === 0) && <Markdown source={pending.text} breaks />}
                     <ChatImageAttachments paths={pending.images} onPreview={setImagePreview} />
+                    {pending.pastes.map((entry) => <PasteChip key={entry} entry={entry} />)}
                   </BubbleContent>
                 </Bubble>
               </MessageContent></Message>}
@@ -1033,8 +1077,9 @@ export function Chat({
         {draggingFiles && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-background/90 text-sm">Drop files to attach</div>}
         <PromptShell className={draggingFiles ? "ring-2 ring-ring" : undefined}
           editor={<RouteInput prompt={prompt} onPromptChange={onPromptChange} onSend={!sendDisabled ? send : undefined} onPaste={handlePaste} harnesses={harnesses} plan={plan} root={projectPath} />}
-          attachments={attachments.length > 0 ? <AttachmentChips paths={attachments} onRemove={onDetachAttachment} /> : undefined}
+          attachments={attachments.length > 0 ? <AttachmentChips paths={attachments} onRemove={onDetachAttachment} onEditPaste={(entry, text) => { onDetachAttachment?.(entry); onPromptChange(prompt ? `${prompt}\n${text}` : text); }} /> : undefined}
           notices={<>
+        {savingPaste && <p role="status" className="px-3 pb-1 text-xs text-muted-foreground">Saving pasted text…</p>}
         {forkSource && <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" data-feature="CHAT-FORK">
           <GitFork className="size-3 text-muted-foreground" aria-hidden="true" />
           <span className="text-muted-foreground">Based on</span>
@@ -1105,7 +1150,7 @@ export function Chat({
           {attachError?.isCurrent() && <span role="alert" className="text-xs text-destructive">{attachError.message}</span>}
           {activityError && <span role="alert" className="text-xs text-destructive">{activityError}</span>}
           </>}
-          submit={task?.status === "running" && !prompt.trim() ? <Button type="button" size="sm" aria-label="Stop" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined}><ArrowUp className="size-4" /></Button>}
+          submit={task?.status === "running" && !sendText.trim() ? <Button type="button" size="sm" aria-label="Stop" disabled={stoppingTaskId === task.id} onClick={() => onStop?.(task.id)}>{stoppingTaskId === task.id ? "Stopping…" : "Stop"}</Button> : <Button type="submit" size="icon-sm" disabled={sendDisabled} aria-label="Send" aria-describedby={currentSendState.reason ? "send-disabled-reason" : undefined}><ArrowUp className="size-4" /></Button>}
         />
       </form>
       <div className="flex items-center justify-between gap-3 pt-1 text-meta text-muted-foreground text-xs">
