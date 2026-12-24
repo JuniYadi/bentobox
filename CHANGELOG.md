@@ -3,6 +3,16 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.10.3] - 2026-12-24
+
+### Features
+
+- **ADR-0048**: support pasting files and images from clipboard into composer ([#212](https://github.com/JuniYadi/bentobox/pull/212))
+
+### Chores
+
+- add static landing page and GitHub Pages workflow ([#211](https://github.com/JuniYadi/bentobox/pull/211))
+
 ## [0.10.2] - 2026-12-23
 
 ### Bug Fixes
