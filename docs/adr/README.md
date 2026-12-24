@@ -76,3 +76,4 @@ This directory documents foundational architectural decisions for BentoBox.
 | [0086](./0086-database-durability-and-storage.md) | Database Durability and Storage | Proposed |
 | [0087](./0087-open-log-folder.md) | Open Log Folder | Proposed |
 | [0088](./0088-mcp-tool-permission-rules.md) | Extend ACP Permission Rules to MCP Tool Calls | Accepted |
+| [0096](./0096-long-paste-chips-and-files.md) | Long pastes as chips and files | Accepted |

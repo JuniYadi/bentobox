@@ -172,6 +172,8 @@ pub fn run() {
             attachments::attachment_stats,
             attachments::attachment_read_image,
             attachments::attachment_read_clipboard,
+            attachments::attachment_save_paste,
+            attachments::attachment_read_paste,
             agent::agent_list_models,
             agent::agent_cached_models,
             favorites::favorites_list,

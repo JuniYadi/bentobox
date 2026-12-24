@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { parsePaste } from "./pastes";
 
 /** Image extensions the composer accepts. @adr ADR-0048.D1 */
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "heic", "heif", "avif"];
@@ -59,6 +60,7 @@ export function reviewAttachments(paths: string[], stats: AttachmentStat[], atta
     seen.add(path);
     const stat = byPath.get(path);
     if (attached.length + accepted.length >= MAX_ATTACHMENTS) rejected.push({ path, reason: `over the ${MAX_ATTACHMENTS}-file limit` });
+    else if (parsePaste(path)) accepted.push(path);
     else if (!stat) rejected.push({ path, reason: "could not be read" });
     else if (!stat.file) rejected.push({ path, reason: "not a file" });
     else if (!isAcceptedAttachment(path)) rejected.push({ path, reason: "not an image, document or code file" });
@@ -76,7 +78,7 @@ export function attachmentLine(path: string): string {
 
 /** Append one marker line per attached path to the message text, skipping lines already present. @adr ADR-0048.D2 */
 export function appendAttachments(prompt: string, paths: string[]): string {
-  const lines = [...new Set(paths.filter((path) => path.trim()).map(attachmentLine))].filter((line) => !prompt.includes(line));
+  const lines = [...new Set(paths.filter((path) => path.trim()).map((path) => parsePaste(path) ? path : attachmentLine(path)))].filter((line) => !prompt.includes(line));
   if (lines.length === 0) return prompt;
   const separator = prompt === "" || prompt.endsWith("\n") ? "" : "\n";
   return `${prompt}${separator}${lines.join("\n")}\n`;
