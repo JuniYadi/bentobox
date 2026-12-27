@@ -510,9 +510,14 @@ impl EventWriter {
         if let Some(started) = fields.get("started_at_ms") { payload["started_at_ms"] = started.clone(); }
         if let Some(finished) = fields.get("finished_at_ms") { payload["finished_at_ms"] = finished.clone(); }
         if let Some(target) = parse_tool_target(self.harness.as_deref(), fields) { payload["target"] = json!(target); }
+        // @adr ADR-0057.D3: the harness's own sentence for the call names the step in the chat.
+        let description = fields.get("rawInput")
+            .and_then(|input| input.get("description").or_else(|| input.get("command_description")))
+            .and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty());
+        if let Some(description) = description { payload["description"] = json!(truncate_target(description.to_owned())); }
         let output = fields.get("rawOutput")
             .and_then(|raw| parse_raw_output(self.harness.as_deref(), raw))
-            .or_else(|| fields.get("content").and_then(Value::as_array).and_then(|items| items.iter().find_map(|item| item.get("content").and_then(|content| content.get("text")).and_then(Value::as_str).map(str::to_owned))));
+            .or_else(|| fields.get("content").and_then(Value::as_array).and_then(|items| items.iter().find_map(|item| item.get("content").and_then(|content| content.get("text")).and_then(Value::as_str).filter(|text| Some(text.trim()) != description).map(str::to_owned))));
         if let Some(output) = output { payload["output"] = json!(output); }
         if let Some(parent) = fields.get("parent_tool_call_id").and_then(Value::as_str) {
             payload["parent_tool_call_id"] = json!(parent);

@@ -196,8 +196,8 @@ test("[ADR-0034.D3] raw event kinds are not exposed in quiet activity", async ()
     const text = container.textContent ?? "";
     expect(text).not.toContain("tool_call");
     expect(text).not.toContain("agent_thought");
-    expect(text).toContain("Working · 0s · 1 tool");
-    expect(text).toContain("read src/App.tsx");
+    expect(text).toContain("Running read... · 0s");
+    expect(text).not.toContain("read src/App.tsx");
   } finally {
     Date.now = originalNow;
   }
@@ -221,9 +221,7 @@ test("[ADR-0031.D2] resolved permissions appear in quiet turn activity with the 
   const activity = container.querySelector<HTMLElement>('[data-feature="CHAT2-3"]');
   expect(activity).not.toBeNull();
   expect(activity!.getAttribute("data-state")).toBe("closed");
-  const showAll = [...activity!.querySelectorAll("button")].find((button) => button.textContent === "Show all 4");
-  expect(showAll).toBeDefined();
-  await act(async () => { showAll!.click(); });
+  await act(async () => { activity!.querySelector<HTMLButtonElement>("button")!.click(); });
   expect(activity!.textContent).toContain("Permission denied (request r1)");
   expect(activity!.textContent).toContain("Permission cancelled (request r2)");
   expect(activity!.textContent).toContain("Permission always allowed (request r3)");

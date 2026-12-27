@@ -37,14 +37,10 @@ async function mount(events: DbEvent[], props: { inProgress: boolean; onStop?: (
 
 const many = (count: number, last = "in_progress") => Array.from({ length: count }, (_, i) => tool(i + 1, i === count - 1 ? last : "completed"));
 
-test("[ADR-0057.D1] while running at most 4 rows render with an earlier-actions count and a status line", async () => {
+test("[ADR-0057.D3] [CHAT-12.S1] a running turn is one closed status line naming the current step", async () => {
   await mount(many(10), { inProgress: true });
-  expect(container.querySelectorAll("[data-activity-row]")).toHaveLength(4);
-  expect(container.querySelector("[data-activity-earlier]")!.textContent).toBe("6 earlier actions");
-  expect(container.querySelector("[data-activity-summary]")!.textContent).toBe("Working · 83s · 10 tools");
-  expect(container.querySelector('[data-activity-row="running"]')).not.toBeNull();
-  expect(container.textContent).toContain("bash cmd 10");
-  expect(container.textContent).not.toContain("second line");
+  expect(container.querySelectorAll("[data-activity-row]")).toHaveLength(0);
+  expect(container.querySelector("[data-activity-summary]")!.textContent).toBe("Running bash... · 1m 23s");
 });
 
 test("[ADR-0057.D1] Stop calls onStop and is disabled with Stopping label while stopping", async () => {
@@ -60,29 +56,31 @@ test("[ADR-0057.D1] Stop calls onStop and is disabled with Stopping label while 
   expect(button.textContent).toBe("Stopping…");
 });
 
-test("[ADR-0057.D1] finished turn collapses to a summary with the failure count and a visible failed row", async () => {
+test("[ADR-0057.D3] [CHAT-12.S3] a closed finished turn keeps the failed step visible", async () => {
   const events = [tool(1, "completed"), tool(2, "failed", "rm nope"), tool(3, "completed")];
   await mount(events, { inProgress: false });
-  const summary = container.querySelector("[data-activity-summary]")!;
-  expect(summary.textContent).toContain("Ran 3 tools: bash x3");
-  expect(summary.textContent).toContain("1 failed");
+  expect(container.querySelector("[data-activity-summary]")!.textContent).toBe("Ran 3 tools · 1 failed · 1m 23s");
   expect(container.querySelector('[data-feature="CHAT2-3"]')!.getAttribute("data-state")).toBe("closed");
   const failed = container.querySelector("[data-activity-failed]")!;
   expect(failed.textContent).toContain("bash rm nope");
   expect(failed.querySelector('[data-activity-row="error"]')).not.toBeNull();
 });
 
-test("[ADR-0057.D1] expanded list is height-capped, scrolls and lists failures first", async () => {
-  const events = [tool(1, "completed"), tool(2, "completed"), tool(3, "failed", "boom")];
-  await mount(events, { inProgress: false, defaultOpen: true });
-  expect(container.querySelector('[data-feature="CHAT2-3"]')!.getAttribute("data-state")).toBe("open");
+test("[ADR-0057.D3] [CHAT-12.S2] the opened list shows every step in order, height-capped, with durations", async () => {
+  const timed = (id: number): DbEvent => ({ ...tool(id, "completed"), payload: { tool_call_id: `c${id}`, tool: "bash", target: `cmd ${id}`, status: "completed", description: `Step ${id}`, started_at_ms: 1000, finished_at_ms: 75000 } });
+  await mount(Array.from({ length: 7 }, (_, i) => timed(i + 1)), { inProgress: false, defaultOpen: true });
   const list = container.querySelector("[data-activity-list]")!;
   expect(list.className).toContain("max-h-[60vh]");
   expect(list.className).toContain("overflow-auto");
   const rows = [...list.querySelectorAll("[data-activity-row]")];
-  expect(rows).toHaveLength(3);
-  expect(rows[0].getAttribute("data-activity-row")).toBe("error");
+  expect(rows).toHaveLength(7);
+  expect(rows[0].textContent).toBe("Step 11m 14s");
   expect(container.querySelector("[data-activity-failed]")).toBeNull();
+});
+
+test("[ADR-0057.D3] a shell step that opened a pull request links it", () => {
+  const event: DbEvent = { ...tool(1, "completed"), payload: { tool_call_id: "c1", tool: "Bash", target: "gh pr create --fill", status: "completed", output: "https://github.com/o/r/pull/215" } };
+  expect(summarizeTurn([event]).rows[0].pullRequest).toEqual({ url: "https://github.com/o/r/pull/215", number: "215" });
 });
 
 test("[ADR-0057.D2] plan task status maps to pending, running, done and failed with only running emphasized", async () => {
@@ -132,37 +130,9 @@ test("[ADR-0057.D1] summarizeTurn unwraps legacy omp JSON tool output strings", 
   expect(rows[0].output).toBe("Background task Rules complete.\n- [completed] Rules (triage) · 1 tool");
 });
 
-test("[ADR-0057.D1] finished expanded list previews latest 3 rows and toggles Show all / Show fewer", async () => {
-  await mount(many(7, "completed"), { inProgress: false, defaultOpen: true });
-  const list = container.querySelector("[data-activity-list]")!;
-  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(3);
-  expect(list.textContent).not.toContain("bash cmd 1");
-  expect(list.textContent).toContain("bash cmd 5");
-  expect(list.textContent).toContain("bash cmd 7");
-  const toggle = container.querySelector<HTMLButtonElement>("[data-activity-show-all]")!;
-  expect(toggle.textContent).toBe("Show all 7");
-  await act(async () => { toggle.click(); });
-  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(7);
-  expect(toggle.textContent).toBe("Show fewer");
-  await act(async () => { toggle.click(); });
-  expect(list.querySelectorAll("[data-activity-row]")).toHaveLength(3);
-});
-
-test("[ADR-0057.D1] finished preview keeps failed rows alongside latest rows", async () => {
-  const events = [tool(1, "completed"), tool(2, "failed", "bad cmd"), tool(3, "completed"), tool(4, "completed"), tool(5, "completed")];
-  await mount(events, { inProgress: false, defaultOpen: true });
-  const list = container.querySelector("[data-activity-list]")!;
-  const rows = [...list.querySelectorAll("[data-activity-row]")];
-  expect(rows).toHaveLength(3);
-  expect(rows[0].getAttribute("data-activity-row")).toBe("error");
-  expect(list.textContent).toContain("bash bad cmd");
-  expect(list.textContent).toContain("bash cmd 4");
-  expect(list.textContent).toContain("bash cmd 5");
-});
-
 test("[ADR-0057.D1] running tool rows are expandable to inspect command and live output", async () => {
   const events: DbEvent[] = [{ ...tool(1, "in_progress", "bun test\n--isolate"), payload: { tool_call_id: "c1", tool: "bash", target: "bun test\n--isolate", status: "in_progress", output: "running..." } }];
-  await mount(events, { inProgress: true });
+  await mount(events, { inProgress: true, defaultOpen: true });
   const expandable = container.querySelector("[data-activity-expandable]");
   expect(expandable).not.toBeNull();
   await act(async () => { expandable!.querySelector<HTMLButtonElement>("button")!.click(); });
@@ -191,10 +161,10 @@ test("[ADR-0057.D1] tool calls with parent_tool_call_id group under their parent
     { id: 4, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "p2", tool: "Agent", target: "Check tests", status: "in_progress" }, created_at: "2026-12-14" },
     { id: 5, session_id: 1, task_id: null, kind: "tool_call", payload: { tool_call_id: "c3", parent_tool_call_id: "p2", tool: "Bash", target: "bun test", status: "in_progress" }, created_at: "2026-12-14" },
   ];
-  await mount(events, { inProgress: true });
+  await mount(events, { inProgress: true, defaultOpen: true });
   const groups = container.querySelectorAll("[data-activity-group]");
   expect(groups).toHaveLength(2);
-  expect(container.querySelector("[data-activity-summary]")!.textContent).toBe("Working · 83s · 5 tools");
+  expect(container.querySelector("[data-activity-summary]")!.textContent).toBe("Running Bash... · 1 failed · 1m 23s");
   expect(groups[0].textContent).toContain("Agent Explore auth");
   expect(groups[0].textContent).toContain("2 tools");
   expect(groups[0].textContent).toContain("1 failed");

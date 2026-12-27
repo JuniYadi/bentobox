@@ -15,6 +15,19 @@ decisions:
     protected: false
     use_cases: []
     supersedes: []
+  D3:
+    title: Turn activity is one content-width status line that opens into a timeline of described steps
+    state: accepted
+    paths: ["src-tauri/src/runner/events.rs", "src/features/session/ChatView.tsx", "src/features/session/activity/**"]
+    protected: false
+    use_cases: [CHAT-12]
+    amends: [ADR-0057.D1, ADR-0073.D1]
+  D4:
+    title: The agent's plan shows in the chat turn as a step timeline
+    state: accepted
+    paths: ["src/features/session/ChatView.tsx", "src/features/session/activity/**"]
+    protected: false
+    use_cases: [CHAT-12]
 ---
 
 # ADR-0057: AI Elements, phase 1: activity
@@ -40,6 +53,14 @@ D2: Replace the live loading line and `PlanCard`'s checklist markup with shadcn 
 - Under `prefers-reduced-motion`, shimmer and spinners are replaced by a static ellipsis.
 
 Registry finding (2026-12-06): only the shadcn base components (Trace, Message, Bubble, Marker, Message Scroller, Attachment, Code Block, Questionnaire) are installable, from the `radix-nova` registry (`https://ui.shadcn.com/r/styles/radix-nova/<name>.json`); our `new-york` style does not publish them, so they were copied in with imports rewritten to `@/lib/utils`, `@/components/ui/*` and lucide icons. The AI Elements named here (Tool, Plan, Task, Shimmer, Reasoning and the rest) are documented recipes composed from Trace, Collapsible and Code Block, not registry items. Build them as small local components on top of Trace (`src/features/session/activity/`), following the recipes at `ui.shadcn.com/docs/ai-elements`. Edit copied components to match `DESIGN.md`.
+
+D3: Turn activity takes the width of its content, without boxes (PRD CHAT-12).
+- While running there is one line: what is happening now, the elapsed time (`1m 14s`), any failure count and Stop. It is closed by default unless "Show tool activity" is on. It replaces the separate Reasoning block and the 4-row window; thoughts move inside the opened list.
+- Finished: `Ran 8 tools · 1 failed · 2m 05s`, without the per-tool breakdown. The finished "Thought for Ns" block stays.
+- Opened, every step shows on a timeline with a status dot and its duration, in an area capped at 60vh. This replaces the 3-row preview and "Show all". Failed steps stay visible while closed, also during the run.
+- A step is named by the harness's tool description, stored as `description` next to the command. Without one it falls back to the tool name and target. A shell step that ran `gh pr create` links the pull request it printed.
+
+D4: The latest ACP plan of a turn (`plan_update`) shows above its status line as `Steps n/total`: a green check for done, a spinner for running and a dashed circle for not started. No plan, no block.
 
 ## Consequences
 
