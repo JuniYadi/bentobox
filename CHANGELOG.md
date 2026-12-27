@@ -3,6 +3,13 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.10.4] - 2026-12-28
+
+### Features
+
+- **ADR-0057**: show turn activity as a status line, step timeline and plan ([#220](https://github.com/JuniYadi/bentobox/pull/220))
+- **ADR-0096**: show long pastes as chips, send huge ones as files ([#214](https://github.com/JuniYadi/bentobox/pull/214))
+
 ## [0.10.3] - 2026-12-24
 
 ### Features
