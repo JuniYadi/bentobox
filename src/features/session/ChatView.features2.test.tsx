@@ -453,11 +453,11 @@ test("[ADR-0012.D6] activity follows the agent reply and updates live", async ()
   const activity = container.querySelector('[data-chat-role="activity"]')!;
   expect(user.querySelector('[data-feature="CHAT2-3"]')).toBeNull();
   expect(user.closest('[data-slot="message"]')!.nextElementSibling).toBe(activity);
-  expect(activity.textContent).toContain("Ran 1 tool: read x1");
+  expect(activity.textContent).toContain("Ran 1 tool");
   await act(async () => { root!.render(<TooltipProvider><Chat session={retrySession} plan={{ ...retryPlan, tasks: [timelineMain] }} events={[message, toolEvent(2), toolEvent(3), agentReply(4, "All done")]} busy={false} onApprove={() => {}} onOpenAgent={() => {}} onToggleWorktree={() => {}} onCreateSession={() => {}} prompt="" onPromptChange={() => {}} error={null} loading={false} /></TooltipProvider>); });
   const reply = container.querySelector('[data-chat-role="assistant"]')!;
   expect(reply.nextElementSibling?.getAttribute("data-chat-role")).toBe("activity");
-  expect(reply.nextElementSibling?.textContent).toContain("Ran 2 tools: read x2");
+  expect(reply.nextElementSibling?.textContent).toContain("Ran 2 tools");
   expect(container.querySelectorAll('[data-chat-role="activity"]')).toHaveLength(1);
 });
 
@@ -478,17 +478,20 @@ test("[ADR-0012.D6] a running main task names its unfinished tool call", async (
   expect(container.querySelector('#chat [role="status"]')!.textContent).toContain("Thinking...");
 });
 
-test("[ADR-0073.D1] running activity renders Reasoning above ToolActivity with a single Stop button", async () => {
+test("[ADR-0057.D3] running activity is a single status line with a single Stop button", async () => {
   await renderMain("running", [timelineMessage(1, "Go"), toolEvent(2, { tool_call_id: "a", tool: "Read", status: "in_progress" })]);
   const chat = container.querySelector("#chat")!;
-  const stopButtons = [...chat.querySelectorAll("button")].filter((b) => /^stop$/i.test(b.textContent?.trim() ?? ""));
-  expect(stopButtons).toHaveLength(1);
-  const activity = chat.querySelector('[data-chat-role="activity"]')!;
-  const children = [...activity.children];
-  const reasoningIdx = children.findIndex((el) => el.querySelector('[data-slot="reasoning"]'));
-  const toolIdx = children.findIndex((el) => el.textContent?.includes("Working"));
-  expect(reasoningIdx).toBeGreaterThanOrEqual(0);
-  expect(toolIdx).toBeGreaterThan(reasoningIdx);
+  expect([...chat.querySelectorAll("button")].filter((b) => /^stop$/i.test(b.textContent?.trim() ?? ""))).toHaveLength(1);
+  expect(chat.querySelector('[data-slot="reasoning"]')).toBeNull();
+  expect(chat.querySelector('[role="status"]')!.textContent).toBe("Running Read...");
+});
+
+test("[ADR-0057.D4] [CHAT-12.S4] the turn's latest plan shows as steps", async () => {
+  const plan = (id: number, status: string): DbEvent => ({ id, session_id: 1, task_id: null, kind: "plan_update", payload: { plan_task_id: "t1", entries: [{ content: "Map forms", status: "completed" }, { content: "Add dialog", status }, { content: "Open PR", status: "pending" }] }, created_at: "2026-11-28" });
+  await renderMain("running", [timelineMessage(1, "Go"), plan(2, "pending"), plan(3, "in_progress")]);
+  const steps = [...container.querySelectorAll("[data-plan-step]")].map((step) => step.getAttribute("data-plan-step"));
+  expect(steps).toEqual(["completed", "in_progress", "pending"]);
+  expect(container.querySelector("[data-plan-steps]")!.textContent).toContain("Steps 1/3");
 });
 
 test("[ADR-0012.D6] review and completed main tasks render no status row or raw status text", async () => {
@@ -892,8 +895,7 @@ test("[ADR-0012.D8][ADR-0057.D1] tool summary counts by tool, highlights failure
     { id: 8, session_id: 1, task_id: null, kind: "tool_call", payload: { plan_task_id: "t1", status: "completed" }, created_at: "2026-11-28" }, agentReply(9, "ok")]);
   const activity = container.querySelector('[data-chat-role="activity"]')!;
   const summary = activity.querySelector("[data-activity-summary]")!;
-  expect(summary.textContent).toContain("Ran 6 tools: bash x2, ");
-  expect(summary.textContent).toContain("more");
+  expect(summary.textContent).toContain("Ran 6 tools");
   expect(summary.textContent).toContain("1 failed");
   expect(summary.querySelector(".text-destructive")!.textContent).toContain("1 failed");
   expect(activity.querySelector("[data-activity-failed]")!.textContent).toContain("bash ls · failed");

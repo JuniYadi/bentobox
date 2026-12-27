@@ -18,6 +18,7 @@ import { PLAN_COMPOSER_PLACEHOLDER, PlanCard, showsPlanCard } from "./PlanCard";
 import { isSubAgent, modelPickerState, parsePlanCommand, primaryTasks, runningSubAgents, sendState, splitRoutingNote } from "./composer";
 import { AgentRail, activeAgents, agentElapsed, recentAgents } from "./AgentRail";
 import { ChangedFiles } from "./ChangedFiles";
+import { PlanSteps, planEntries } from "./activity/PlanSteps";
 import { ToolActivity } from "./activity/ToolActivity";
 import { summarizeTurn, thoughtText } from "./activity/tools";
 import { changedFiles } from "./changes";
@@ -551,7 +552,7 @@ export function Chat({
     }) : []),
     ...compactions.map((compaction) => ({ kind: "compaction" as const, id: compaction.id, compaction })),
   ].sort((a, b) => a.id - b.id || (a.kind === b.kind ? 0 : a.kind === "chat" ? -1 : 1));
-  const activityItems = parts.flatMap(({ activityItems: items }) => items).filter((event) => event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought" || event.kind === "permission_resolved").sort((a, b) => a.id - b.id);
+  const activityItems = parts.flatMap(({ activityItems: items }) => items).filter((event) => event.kind === "tool_call" || event.kind === "tool_call_update" || event.kind === "agent_thought" || event.kind === "permission_resolved" || event.kind === "plan_update").sort((a, b) => a.id - b.id);
   const [activityNow, setActivityNow] = useState(Date.now);
   const hasActiveActivity = activityItems.length > 0 && tasks.some((item) => item.status === "running");
   const ticking = hasActiveActivity || runningAgents.length > 0;
@@ -780,16 +781,9 @@ export function Chat({
     const thoughts = thoughtText(turnEvents);
     return (
       <div key={`activity-${userId}`} data-chat-role="activity" className="space-y-1.5 text-sm">
-        {inProgress ? (
-          <div role="status" className="w-fit max-w-full text-sm">
-            <Reasoning streaming seconds={null} title={activeTool ? `Running ${activeTool}...` : "Thinking..."} className="min-w-0">
-              {thoughts || null}
-            </Reasoning>
-          </div>
-        ) : (
-          thoughts && <Reasoning streaming={false} seconds={elapsedSeconds}>{thoughts}</Reasoning>
-        )}
-        <ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} />
+        {!inProgress && thoughts && <Reasoning streaming={false} seconds={elapsedSeconds}>{thoughts}</Reasoning>}
+        <PlanSteps entries={planEntries(turnEvents)} running={inProgress} />
+        <ToolActivity {...activity} inProgress={inProgress} elapsedSeconds={elapsedSeconds} now={activityNow} thoughts={thoughts} defaultOpen={showActivity} stopping={stoppingTaskId === turnTask.id} onStop={() => onStop?.(turnTask.id)} />
         <ChangedFiles files={turnChangedFiles} />
       </div>
     );

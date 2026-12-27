@@ -254,6 +254,15 @@ Spec: [`docs/design/chat.md`](design/chat.md)
 - **CHAT-11.S3** Given a paste chip in the composer or a sent message, when it is clicked, then the text opens in a preview.
 - **CHAT-11.S4** Given a long paste, when its file cannot be written, then it stays an inline chip and the failure is shown.
 
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| CHAT-12 | Follow what the agent is doing in a turn | ADR-0057.D3, ADR-0057.D4 | onRunnerEvent (src/features/runner/api.ts) |
+
+- **CHAT-12.S1** Given a running turn, when tools run, then one status line names the current step with its elapsed time and Stop.
+- **CHAT-12.S2** Given a turn's status or summary line, when it is opened, then every step shows on a timeline with its status and duration.
+- **CHAT-12.S3** Given a failed step, when the list is closed, then the failed step is still visible.
+- **CHAT-12.S4** Given an agent that publishes a plan, when the turn renders, then its steps show as done, running or not started.
+
 ### Composer picker (harness · model · effort) (`composer-picker`)
 
 Spec: [`docs/design/composer-picker.md`](design/composer-picker.md)

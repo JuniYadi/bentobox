@@ -562,6 +562,9 @@ fn tool_events_carry_a_target_from_raw_input_title_or_location() { // [ADR-0057.
     let long_target = target("long").unwrap();
     assert!(long_target.as_str().unwrap().len() <= 2048);
     assert!(long_target.as_str().unwrap().starts_with("éé"));
+    // [ADR-0057.D3] [CHAT-12.S2] The description is kept beside the command.
+    let bash_event = events.iter().filter(|event| event.payload["tool_call_id"] == "bash").last().unwrap();
+    assert_eq!(bash_event.payload["description"], json!("Run tests"));
 }
 
 #[test]

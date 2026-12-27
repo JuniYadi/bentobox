@@ -1,12 +1,6 @@
 import type { DbEvent, JsonValue } from "../../../../src-tauri/src/db/api";
 
 /** @adr ADR-0057.D1 */
-export const VISIBLE_RUNNING_ROWS = 4;
-
-/** @adr ADR-0057.D1 */
-export const VISIBLE_PREVIEW_ROWS = 3;
-
-/** @adr ADR-0057.D1 */
 export const LABEL_PREVIEW_CHARS = 50;
 
 /** @adr ADR-0057.D1 */
@@ -23,6 +17,12 @@ export interface ActivityRow {
   output?: string;
   /** Tool name (tool rows only). */
   tool?: string;
+  /** The harness's own sentence for the call. */
+  description?: string;
+  startedAt?: number;
+  finishedAt?: number;
+  /** Pull request opened by this shell command. */
+  pullRequest?: { url: string; number: string };
   /** Nested child activity rows grouped by `parent_tool_call_id`. */
   children?: ActivityRow[];
 }
@@ -101,7 +101,7 @@ export function unwrapStructuredOutput(text: string): string {
 
 /** @adr ADR-0057.D1 */
 export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
-  const tools = new Map<string, { id: number; name: string; target: string; status: string; output: string; parentToolCallId?: string }>();
+  const tools = new Map<string, { id: number; name: string; target: string; status: string; output: string; parentToolCallId?: string; description?: string; startedAt?: number; finishedAt?: number }>();
   for (const item of turnEvents) {
     if (item.kind !== "tool_call" && item.kind !== "tool_call_update") continue;
     const data = record(item.payload);
@@ -115,6 +115,9 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
       status: typeof data.status === "string" ? data.status : previous?.status ?? "in_progress",
       output: typeof data.output === "string" ? unwrapStructuredOutput(data.output) : previous?.output ?? "",
       parentToolCallId,
+      description: typeof data.description === "string" ? data.description : previous?.description,
+      startedAt: previous?.startedAt ?? (typeof data.started_at_ms === "number" ? data.started_at_ms : undefined),
+      finishedAt: typeof data.finished_at_ms === "number" ? data.finished_at_ms : previous?.finishedAt,
     });
   }
   const rows: ActivityRow[] = [];
@@ -127,7 +130,7 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
     const status = tool.status === "failed" ? "error" : tool.status === "completed" ? "done" : "running";
     if (status === "error") failed += 1;
     const target = firstLine(tool.target);
-    const row: ActivityRow = { key: `tool-${key}`, id: tool.id, kind: "tool", status, label: target ? `${tool.name} ${target}` : tool.name, detail: status === "error" ? "failed" : status === "running" ? "running" : "ok", target: tool.target, output: tool.output, tool: tool.name };
+    const row: ActivityRow = { key: `tool-${key}`, id: tool.id, kind: "tool", status, label: target ? `${tool.name} ${target}` : tool.name, detail: status === "error" ? "failed" : status === "running" ? "running" : "ok", target: tool.target, output: tool.output, tool: tool.name, description: tool.description, startedAt: tool.startedAt, finishedAt: tool.finishedAt, pullRequest: openedPullRequest(tool.name, tool.target, tool.output) };
     toolRowsById.set(key, row);
     if (tool.parentToolCallId && tools.has(tool.parentToolCallId)) {
       childEntries.push({ parentId: tool.parentToolCallId, row });
@@ -153,7 +156,7 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
     }
   }
   for (const item of turnEvents) {
-    if (item.kind === "tool_call" || item.kind === "tool_call_update") continue;
+    if (item.kind === "tool_call" || item.kind === "tool_call_update" || item.kind === "plan_update") continue;
     const data = record(item.payload);
     if (item.kind === "permission_resolved") {
       const decision = data.decision === "allow" ? "allowed" : data.decision === "deny" ? "denied" : data.decision === "allow_always" ? "always allowed" : data.decision === "cancelled" ? "cancelled" : "resolved";
@@ -163,32 +166,38 @@ export function summarizeTurn(turnEvents: DbEvent[]): TurnActivity {
     }
   }
   rows.sort((a, b) => a.id - b.id);
-  const ranked = [...counts].sort((a, b) => b[1] - a[1]);
   const toolCount = tools.size;
   const countLabel = toolCount > 0
-    ? `Ran ${toolCount} ${toolCount === 1 ? "tool" : "tools"}: ${ranked.slice(0, 3).map(([name, count]) => `${name} x${count}`).join(", ")}${ranked.length > 3 ? `, +${ranked.length - 3} more` : ""}`
+    ? `Ran ${toolCount} ${toolCount === 1 ? "tool" : "tools"}`
     : `${turnEvents.length} ${turnEvents.length === 1 ? "step" : "steps"}`;
   return { rows, toolCount, failed, countLabel };
 }
 
-/** @adr ADR-0057.D1 */
-export function windowRows(rows: ActivityRow[], limit = VISIBLE_RUNNING_ROWS): { visible: ActivityRow[]; earlier: number } {
-  const earlier = Math.max(0, rows.length - limit);
-  return { visible: rows.slice(earlier), earlier };
+/** @adr ADR-0057.D3 */
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return seconds < 3600 ? `${Math.floor(seconds / 60)}m ${pad(seconds % 60)}s` : `${Math.floor(seconds / 3600)}h ${pad(Math.floor(seconds / 60) % 60)}m`;
 }
 
-/** @adr ADR-0057.D1 */
-export function failuresFirst(rows: ActivityRow[]): ActivityRow[] {
-  return [...rows.filter((row) => row.status === "error"), ...rows.filter((row) => row.status !== "error")];
+function openedPullRequest(tool: string, command: string, output: string): { url: string; number: string } | undefined {
+  if (!isShellTool(tool) || !/\bgh\s+pr\s+create\b/.test(command)) return undefined;
+  const match = output.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/);
+  return match ? { url: match[0], number: match[1] } : undefined;
 }
 
-/** @adr ADR-0057.D1 */
-export function previewRows(rows: ActivityRow[], limit = VISIBLE_PREVIEW_ROWS): ActivityRow[] {
-  const failed = rows.filter((row) => row.status === "error");
-  if (failed.length >= limit) return failed.slice(-limit);
-  const rest = rows.filter((row) => row.status !== "error");
-  const tailCount = limit - failed.length;
-  return [...failed, ...rest.slice(-tailCount)];
+const VERBS: Record<string, string> = { Edit: "Edited", edit_file: "Edited", Write: "Wrote", write_file: "Wrote" };
+
+/** What a step is called: the harness's description, else a verb and its object, else tool and target. @adr ADR-0057.D3 */
+export function stepText(row: ActivityRow): { title: string; strong?: string } {
+  if (row.description) return { title: row.description };
+  const target = firstLine(row.target ?? "");
+  const baseName = target.split("/").filter(Boolean).pop() ?? "";
+  if (row.tool === "ToolSearch" && target.startsWith("select:")) return { title: "Loaded tools", strong: target.slice(7).split(",").join(", ") };
+  if (row.tool && VERBS[row.tool] && baseName) return { title: VERBS[row.tool], strong: baseName };
+  // A bare absolute path shortens to its file name; the full path stays in the detail.
+  if (row.tool && target.startsWith("/") && !target.includes(" ") && row.label === `${row.tool} ${target}`) return { title: `${row.tool} ${baseName}` };
+  return { title: row.label };
 }
 
 /** @adr ADR-0057.D1 */
