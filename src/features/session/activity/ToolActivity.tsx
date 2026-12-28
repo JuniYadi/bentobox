@@ -3,7 +3,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Terminal } from "@/components/chat/terminal";
 import { openGitHubUrl } from "../../github/api";
-import { formatDuration, isShellTool, LABEL_PREVIEW_CHARS, stepText, truncateOutput, type ActivityRow } from "./tools";
+import { formatDuration, isShellTool, LABEL_PREVIEW_CHARS, previewRows, stepText, truncateOutput, VISIBLE_PREVIEW_ROWS, VISIBLE_RUNNING_ROWS, type ActivityRow } from "./tools";
 
 /** @adr ADR-0057.D3 */
 export interface ToolActivityProps {
@@ -116,6 +116,10 @@ function runningRow(rows: ActivityRow[]): ActivityRow | undefined {
 export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, elapsedSeconds, now, thoughts, defaultOpen = false, stopping = false, onStop }: ToolActivityProps) {
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const open = userOpen ?? defaultOpen;
+  const [showAll, setShowAll] = useState(false);
+  const hasMore = !inProgress && rows.length > VISIBLE_PREVIEW_ROWS;
+  const earlier = inProgress ? Math.max(0, rows.length - VISIBLE_RUNNING_ROWS) : 0;
+  const displayed = inProgress ? rows.slice(earlier) : showAll ? rows : previewRows(rows);
   const clock = inProgress ? now : undefined;
   const list = useRef<HTMLDivElement>(null);
   // While running, the newest step stays in view inside the capped list.
@@ -147,7 +151,10 @@ export function ToolActivity({ rows, toolCount, failed, countLabel, inProgress, 
       <CollapsibleContent>
         <div ref={list} data-activity-list={toolCount} className="mt-1 max-h-[60vh] overflow-auto pl-px">
           {inProgress && thoughts && <p data-activity-thoughts className="mb-1 max-h-48 max-w-xl overflow-auto whitespace-pre-wrap text-xs leading-relaxed">{thoughts}</p>}
-          {rows.map((row) => <ActivityRowLine key={row.key} row={row} expandable now={clock} />)}
+          {earlier > 0 && <p data-activity-earlier className="opacity-70">{earlier} earlier {earlier === 1 ? "action" : "actions"}</p>}
+          {/* Wrapped so the timeline line starts and ends at the first and last step. */}
+          <div>{displayed.map((row) => <ActivityRowLine key={row.key} row={row} expandable now={clock} />)}</div>
+          {hasMore && <button type="button" data-activity-show-all className="underline hover:text-foreground" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${rows.length}`}</button>}
         </div>
       </CollapsibleContent>
     </Collapsible>

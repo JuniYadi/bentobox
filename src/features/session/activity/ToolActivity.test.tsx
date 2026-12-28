@@ -66,9 +66,29 @@ test("[ADR-0057.D3] [CHAT-12.S3] a closed finished turn keeps the failed step vi
   expect(failed.querySelector('[data-activity-row="error"]')).not.toBeNull();
 });
 
-test("[ADR-0057.D3] [CHAT-12.S2] the opened list shows every step in order, height-capped, with durations", async () => {
+test("[ADR-0057.D5] [CHAT-12.S2] a finished turn shows 3 steps, failures first, until asked for all", async () => {
+  const events = Array.from({ length: 7 }, (_, i) => tool(i + 1, i === 1 ? "failed" : "completed", `cmd ${i + 1}`));
+  await mount(events, { inProgress: false, defaultOpen: true });
+  const titles = () => [...container.querySelectorAll("[data-activity-list] [data-activity-row]")].map((row) => row.textContent!.match(/cmd \d+/)![0]);
+  expect(titles()).toEqual(["cmd 2", "cmd 6", "cmd 7"]);
+  const toggle = container.querySelector<HTMLButtonElement>("[data-activity-show-all]")!;
+  expect(toggle.textContent).toBe("Show all 7");
+  await act(async () => { toggle.click(); });
+  expect(titles()).toEqual(events.map((_, i) => `cmd ${i + 1}`));
+  expect(toggle.textContent).toBe("Show fewer");
+});
+
+test("[ADR-0057.D5] a running turn's opened list shows the last 4 steps", async () => {
+  await mount(many(10), { inProgress: true, defaultOpen: true });
+  expect(container.querySelectorAll("[data-activity-row]")).toHaveLength(4);
+  expect(container.querySelector("[data-activity-earlier]")!.textContent).toBe("6 earlier actions");
+  expect(container.querySelector("[data-activity-show-all]")).toBeNull();
+});
+
+test("[ADR-0057.D3] [CHAT-12.S2] the full list is in order, height-capped, with durations", async () => {
   const timed = (id: number): DbEvent => ({ ...tool(id, "completed"), payload: { tool_call_id: `c${id}`, tool: "bash", target: `cmd ${id}`, status: "completed", description: `Step ${id}`, started_at_ms: 1000, finished_at_ms: 75000 } });
   await mount(Array.from({ length: 7 }, (_, i) => timed(i + 1)), { inProgress: false, defaultOpen: true });
+  await act(async () => { container.querySelector<HTMLButtonElement>("[data-activity-show-all]")!.click(); });
   const list = container.querySelector("[data-activity-list]")!;
   expect(list.className).toContain("max-h-[60vh]");
   expect(list.className).toContain("overflow-auto");
