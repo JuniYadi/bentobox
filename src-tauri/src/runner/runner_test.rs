@@ -157,6 +157,8 @@ for line in sys.stdin:
             elif scenario == 'config_modes_empty':
                 res['modes'] = {'currentModeId':'unused','availableModes':[]}
         reply(msg['id'], res)
+        if scenario == 'commands_inspect':
+            update(sess_id, {'sessionUpdate':'available_commands_update','availableCommands':[{'name':'goal','description':'Set a goal'}]})
     elif method == 'session/set_mode':
         if scenario in ('config_modes', 'config_modes_empty', 'config_modes_update', 'config_modes_response', 'config_modes_initial_response', 'config_modes_removed'):
             send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32601,'message':'Use config option'}})
@@ -314,7 +316,7 @@ for line in sys.stdin:
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':prompt_text}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
-        if scenario in ('inspect', 'multi_turn_inspect'):
+        if scenario in ('inspect', 'multi_turn_inspect', 'commands_inspect'):
             update(prompt_session, {'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':json.dumps({'cwd':cwd,'prompt':prompt_text,'turn':turn})}})
             reply(prompt_id, {'stopReason':'end_turn'})
             continue
@@ -4951,4 +4953,62 @@ fn subagent_mcp_token_does_not_disable_main_agent_orchestration_tools() {
         assert!(main_spawn.contains(r#""isError":false"#), "{main_spawn}");
         runner.shutdown();
     });
+}
+
+fn command_prompts(first: &str, follow_ups: &[&str], history: &[(&str, &str)]) -> (Vec<String>, Vec<crate::db::Event>) {
+    tauri::async_runtime::block_on(async {
+        let (mut runner, session_id, _, _, mut task) = setup();
+        runner.registry.lock().unwrap().running.clear();
+        runner.store.connection().unwrap().execute("UPDATE sessions SET workspace_path = ?1 WHERE id = ?2", rusqlite::params![std::env::temp_dir().to_string_lossy().to_string(), session_id]).unwrap();
+        for (kind, text) in history {
+            runner.store.append_event(session_id, None, kind, json!({"plan_task_id": "earlier", "text": text})).unwrap();
+        }
+        runner.launch = Arc::new(|_| Some(launch("commands_inspect")));
+        task.title = first.into();
+        session::propose(&runner.store, session_id, vec![task]).unwrap();
+        session::approve(&runner.store, session_id, 1).unwrap();
+        runner.start(session_id).unwrap();
+        let mut prompts = Vec::new();
+        for turn in 0..=follow_ups.len() {
+            if turn > 0 { runner.send(session_id, "task", follow_ups[turn - 1].into()).unwrap(); }
+            tokio::time::timeout(Duration::from_secs(10), async { loop {
+                let replies = runner.store.events(session_id, 0, 1000).unwrap().into_iter().filter(|e| e.kind == "agent_message" && e.payload["plan_task_id"] == "task").count();
+                if replies > turn && runner.plan(session_id).unwrap().unwrap().tasks[0].status == "review" { break; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }}).await.unwrap();
+        }
+        let events = runner.store.events(session_id, 0, 1000).unwrap();
+        for event in events.iter().filter(|e| e.kind == "agent_message" && e.payload["plan_task_id"] == "task") {
+            let parsed: serde_json::Value = serde_json::from_str(event.payload["text"].as_str().unwrap()).unwrap();
+            prompts.push(parsed["prompt"].as_str().unwrap().to_owned());
+        }
+        runner.shutdown();
+        (prompts, events)
+    })
+}
+
+#[test]
+fn adr0020_advertised_command_is_sent_unchanged() {
+    // [ADR-0020.D4] [CHAT-13.S1] first turn and follow-up reach the agent byte for byte
+    let (prompts, events) = command_prompts("/goal ship it", &["/goal clear"], &[]);
+    assert_eq!(prompts, ["/goal ship it", "/goal clear"]);
+    assert!(events.iter().all(|e| e.kind != "command_not_run"));
+}
+
+#[test]
+fn adr0020_unadvertised_command_is_ordinary_text_with_a_notice() {
+    // [ADR-0020.D4] [CHAT-13.S2] a path is ordinary text without a notice
+    let (prompts, events) = command_prompts("/nope now", &["/Users/x/file"], &[]);
+    assert_eq!(prompts, [format!("{LANGUAGE_INSTRUCTION}\n\n/nope now"), format!("{LANGUAGE_INSTRUCTION}\n\n/Users/x/file")]);
+    let notices: Vec<_> = events.iter().filter(|e| e.kind == "command_not_run").map(|e| e.payload["name"].clone()).collect();
+    assert_eq!(notices, [json!("nope")]);
+}
+
+#[test]
+fn adr0020_history_follows_a_first_turn_command() {
+    // [ADR-0020.D4] [CHAT-13.S3] the transcript goes with the next ordinary message
+    let (prompts, _) = command_prompts("/goal ship it", &["and then?", "more"], &[("user_message", "we use bun"), ("agent_message", "noted")]);
+    assert_eq!(prompts[0], "/goal ship it");
+    assert!(prompts[1].contains("we use bun") && prompts[1].contains("and then?"), "{}", prompts[1]);
+    assert!(!prompts[2].contains("we use bun"), "{}", prompts[2]);
 }

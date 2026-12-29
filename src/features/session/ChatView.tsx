@@ -542,7 +542,7 @@ export function Chat({
   // @adr ADR-0070.D1: sub-agent prompts belong on their cards.
   const chatItems = [
     ...parts.flatMap(({ task: t, chatItems: items }) => items.map((event) => ({ task: t, event }))),
-    ...(tasks[0] ? (events ?? []).filter((event) => (event.kind === "subagent_result" || event.kind === "subagent_event") && !(event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true)).map((event) => ({ task: tasks[0], event })) : []),
+    ...(tasks[0] ? (events ?? []).filter((event) => (event.kind === "subagent_result" || event.kind === "subagent_event" || event.kind === "command_not_run") && !(event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) && event.payload.synthetic === true)).map((event) => ({ task: tasks[0], event })) : []),
   ].sort((a, b) => a.event.id - b.event.id);
   const timeline = [
     ...chatItems.filter(({ event }) => event.kind !== "permission_request").map((item) => ({ kind: "chat" as const, id: item.event.id, ...item })),
@@ -857,6 +857,10 @@ export function Chat({
             }
             const { task: turnTask, event } = entry;
             const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload as Record<string, JsonValue> : {};
+            if (event.kind === "command_not_run") {
+              // ADR-0020.D4: a `/name` the agent does not advertise went as ordinary text.
+              return <Marker key={event.id} data-chat-role="command-not-run" className="text-meta"><MarkerContent>/{String(payload.name)} was sent as text: this agent does not offer that command.</MarkerContent></Marker>;
+            }
             if (event.kind === "subagent_event") {
               // ADR-0012.D9: lifecycle notices the main agent also received (queued too long, silent).
               return <Marker key={event.id} data-chat-role="subagent-event" className="text-meta"><MarkerContent>{typeof payload.text === "string" ? payload.text : "Sub-agent update"}</MarkerContent></Marker>;

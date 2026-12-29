@@ -263,6 +263,14 @@ Spec: [`docs/design/chat.md`](design/chat.md)
 - **CHAT-12.S3** Given a failed step, when the list is closed, then the failed step is still visible.
 - **CHAT-12.S4** Given an agent that publishes a plan, when the turn renders, then its steps show as done, running or not started.
 
+| ID | Use case | Decision | Data source |
+|---|---|---|---|
+| CHAT-13 | Run an agent's slash command from the chat | ADR-0020.D4 | runner_send (src/features/runner/api.ts) |
+
+- **CHAT-13.S1** Given an agent that advertises a command, when the message starts with it, then the agent receives the message unchanged and runs the command.
+- **CHAT-13.S2** Given a message starting with `/` that names no advertised command, when it is sent, then it goes as ordinary text and the chat says it was not run as a command.
+- **CHAT-13.S3** Given a fresh agent session on a chat with history, when the first message is a command, then the history still reaches the agent with the next ordinary message.
+
 ### Composer picker (harness · model · effort) (`composer-picker`)
 
 Spec: [`docs/design/composer-picker.md`](design/composer-picker.md)
