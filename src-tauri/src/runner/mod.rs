@@ -1451,8 +1451,12 @@ impl Runner {
         let generate_title = !is_sub && first_attempt && retry.is_none() && transcript.is_empty();
         // ADR-0049.D2: a sub-agent never receives the transcript, only a brief written from it.
         let brief_job = (is_sub && fresh_turn && !transcript.is_empty()).then(|| (transcript.clone(), prompt.clone()));
-        if !is_sub && fresh_turn && !transcript.is_empty() {
-            prompt = session::transcript::continuation_prompt(&transcript.render(), &prompt);
+        // ADR-0020.D4: a first-turn command goes without the transcript, so keep it for the next ordinary message.
+        let history = (!is_sub && fresh_turn && !transcript.is_empty()).then(|| transcript.render());
+        // ADR-0020.D4: the text as typed; a sub-agent's first turn is always a brief, never a command.
+        let raw_prompt = (!is_sub).then(|| prompt.clone());
+        if let Some(history) = &history {
+            prompt = session::transcript::continuation_prompt(history, &prompt);
         }
         let concise = self.store.session_concise(session_id).unwrap_or(false);
         let has_skills = self.resolved_data_dir().ok().is_some_and(|dir| !crate::skills::list_skills(&dir, Some(&cwd)).is_empty());
@@ -1732,6 +1736,7 @@ impl Runner {
         let task_title_clone = task.title.clone();
         let outcome = Arc::new(Mutex::new(("failed", Some("protocol_error".to_string()))));
         let final_outcome = outcome.clone();
+        let (commands_tx, mut commands_rx) = watch::channel(None::<Vec<String>>);
         let title_sessions = Arc::new(Mutex::new(HashMap::<SessionId, Arc<Mutex<String>>>::new()));
         let title_notifs = title_sessions.clone();
         let title_perms = title_sessions.clone();
@@ -1797,6 +1802,9 @@ impl Runner {
                             active.mode_revision = active.mode_revision.wrapping_add(1);
                         }
                     }
+                }
+                if let agent_client_protocol::v1::schema::SessionUpdate::AvailableCommandsUpdate(update) = &notification.update {
+                    commands_tx.send_replace(Some(update.available_commands.iter().map(|command| command.name.trim_start_matches('/').to_owned()).collect()));
                 }
                 let _ = notifications.send(Incoming::Update(notification));
                 Ok(())
@@ -2150,17 +2158,45 @@ impl Runner {
                 let mut next_prompt = prompt;
                 let mut pending_item: Option<QueuedItem> = None;
                 let mut is_first_prompt = true;
+                let mut deferred_history = None;
                 loop {
+                    // ADR-0020.D4: an advertised command is sent exactly as typed.
+                    let typed = match &pending_item {
+                        Some(item) => (!item.subagent_result).then(|| item.text.clone()),
+                        None => raw_prompt.clone(),
+                    };
+                    let mut command = None;
+                    let mut not_run = None;
+                    if let Some(name) = typed.as_deref().and_then(command_name) {
+                        if is_first_prompt && commands_rx.borrow().is_none() {
+                            let mut stopped = stop.clone();
+                            tokio::select! {
+                                _ = tokio::time::timeout(COMMAND_LIST_WAIT, commands_rx.wait_for(Option::is_some)) => {}
+                                _ = stopped.changed() => {}
+                            }
+                        }
+                        if commands_rx.borrow().as_ref().is_some_and(|names| names.iter().any(|known| known == name)) {
+                            command = typed.clone();
+                        } else {
+                            not_run = Some(name.to_owned());
+                        }
+                    }
                     let dispatch = {
                         let mut queue = foreground.send_queue.lock().map_err(|_| agent_client_protocol::Error::internal_error())?;
                         if queue.closed || *stop.borrow() {
                             if let Some(item) = pending_item.take() { queue.messages.push_front(item); }
                             None
                         } else {
-                            let outgoing = if is_first_prompt {
-                                is_first_prompt = false;
+                            let first = std::mem::replace(&mut is_first_prompt, false);
+                            let outgoing = if let Some(command) = command {
+                                if first { deferred_history = history.clone(); }
+                                command
+                            } else if first {
                                 next_prompt.clone()
                             } else {
+                                if let Some(history) = deferred_history.take() {
+                                    next_prompt = session::transcript::continuation_prompt(&history, &next_prompt);
+                                }
                                 apply_instructions(&next_prompt, capability_store.session_concise(session_id).unwrap_or(false))
                             };
                             let request = connection.send_request(PromptRequest::new(session.session_id.clone(), vec![ContentBlock::Text(TextContent::new(outgoing))])).block_task();
@@ -2170,6 +2206,9 @@ impl Runner {
                                     let _ = events.append("user_message", json!({"text": item.text, "message_id": item.id, "synthetic": item.subagent_result}));
                                     let _ = events.append("task_state", json!({"status": "running"}));
                                 }
+                            }
+                            if let Some(name) = not_run {
+                                if let Ok(events) = foreground.events.lock() { let _ = events.append("command_not_run", json!({"name": name})); }
                             }
                             Some(request)
                         }
@@ -2445,6 +2484,8 @@ const CONCISE_INSTRUCTION: &str = "Keep replies short and direct. Do not describ
 /// Some harness models default to another language (for example Chinese) when nothing says otherwise.
 /// @adr ADR-0020.D3
 const LANGUAGE_INSTRUCTION: &str = "Reply in the same language as the user's latest message unless asked otherwise.";
+/// How long a first turn waits for the agent's command list (ADR-0020.D4).
+const COMMAND_LIST_WAIT: Duration = Duration::from_secs(2);
 const SKILLS_INSTRUCTION: &str = "Skills are available via list_skills and read_skill on the bentobox MCP server.";
 
 /// The language line always comes first; the concise line follows it when the session asks for short replies.
@@ -2463,6 +2504,13 @@ fn apply_instructions_with_skills(prompt: &str, concise: bool, has_skills: bool)
         lines.push(SKILLS_INSTRUCTION);
     }
     format!("{}\n\n{prompt}", lines.join("\n"))
+}
+
+/// The command name of a message such as `/goal ship it`; a path such as `/Users/x` is not one.
+/// @adr ADR-0020.D4
+fn command_name(text: &str) -> Option<&str> {
+    let name = text.strip_prefix('/')?.split(char::is_whitespace).next()?;
+    (!name.is_empty() && !name.contains('/')).then_some(name)
 }
 
 fn find_mode_config(configs: &[SessionConfigOption]) -> Option<(SessionConfigId, Vec<SessionMode>, String)> {

@@ -1090,3 +1090,8 @@ test("[ADR-0052.D1] without a session or draft there is no composer, only the Ne
   expect(container.textContent).toContain("Belum ada session aktif");
   expect([...container.querySelectorAll("button")].some((b) => b.textContent === "New session")).toBe(true);
 });
+
+test("[ADR-0020.D4] [CHAT-13.S2] a command the agent does not offer is named in the chat", async () => {
+  await renderTurn([timelineMain], [timelineMessage(1, "/nope"), sessionEvent(2, "command_not_run", { plan_task_id: "t1", name: "nope" })], true);
+  expect(container.textContent).toContain("/nope was sent as text");
+});
