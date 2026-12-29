@@ -1,5 +1,18 @@
 import type { DbEvent, JsonValue } from "../../../../src-tauri/src/db/api";
 
+/** @adr ADR-0057.D5 */
+export const VISIBLE_RUNNING_ROWS = 4;
+
+/** @adr ADR-0057.D5 */
+export const VISIBLE_PREVIEW_ROWS = 3;
+
+/** The steps a finished turn shows before "Show all": failures first, then the latest. @adr ADR-0057.D5 */
+export function previewRows(rows: ActivityRow[], limit = VISIBLE_PREVIEW_ROWS): ActivityRow[] {
+  const failed = rows.filter((row) => row.status === "error");
+  if (failed.length >= limit) return failed.slice(-limit);
+  return [...failed, ...rows.filter((row) => row.status !== "error").slice(failed.length - limit)];
+}
+
 /** @adr ADR-0057.D1 */
 export const LABEL_PREVIEW_CHARS = 50;
 

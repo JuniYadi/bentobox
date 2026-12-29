@@ -259,7 +259,7 @@ Spec: [`docs/design/chat.md`](design/chat.md)
 | CHAT-12 | Follow what the agent is doing in a turn | ADR-0057.D3, ADR-0057.D4 | onRunnerEvent (src/features/runner/api.ts) |
 
 - **CHAT-12.S1** Given a running turn, when tools run, then one status line names the current step with its elapsed time and Stop.
-- **CHAT-12.S2** Given a turn's status or summary line, when it is opened, then every step shows on a timeline with its status and duration.
+- **CHAT-12.S2** Given a turn's status or summary line, when it is opened, then the latest steps show on a timeline with their status and duration, and a finished turn offers to show all of them.
 - **CHAT-12.S3** Given a failed step, when the list is closed, then the failed step is still visible.
 - **CHAT-12.S4** Given an agent that publishes a plan, when the turn renders, then its steps show as done, running or not started.
 

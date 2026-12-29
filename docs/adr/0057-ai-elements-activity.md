@@ -28,6 +28,13 @@ decisions:
     paths: ["src/features/session/ChatView.tsx", "src/features/session/activity/**"]
     protected: false
     use_cases: [CHAT-12]
+  D5:
+    title: The opened step list shows only a few steps until asked for all
+    state: accepted
+    paths: ["src/features/session/activity/ToolActivity.tsx", "src/features/session/activity/tools.ts"]
+    protected: false
+    use_cases: [CHAT-12]
+    amends: [ADR-0057.D3]
 ---
 
 # ADR-0057: AI Elements, phase 1: activity
@@ -61,6 +68,11 @@ D3: Turn activity takes the width of its content, without boxes (PRD CHAT-12).
 - A step is named by the harness's tool description, stored as `description` next to the command. Without one it falls back to the tool name and target. A shell step that ran `gh pr create` links the pull request it printed.
 
 D4: The latest ACP plan of a turn (`plan_update`) shows above its status line as `Steps n/total`: a green check for done, a spinner for running and a dashed circle for not started. No plan, no block.
+
+D5: The opened step list is windowed again, because a turn with many tools fills the screen (seen with 29 tools).
+- Running: the last 4 steps, under "N earlier actions".
+- Finished: 3 steps, failed ones first, with "Show all N" / "Show fewer". All steps show in order.
+- This replaces D3's "every step shows". The status line, dots, durations, height cap and plan block stay.
 
 ## Consequences
 
