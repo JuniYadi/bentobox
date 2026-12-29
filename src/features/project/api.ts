@@ -26,6 +26,13 @@ export interface ProjectSession {
   taskStatuses: string[];
   archived?: boolean;
   sticky?: boolean;
+  pullRequests?: SessionPullRequest[];
+}
+
+/** @adr ADR-0052.D9 */
+export interface SessionPullRequest {
+  number: number;
+  state: string;
 }
 
 /** @adr ADR-0016.D2 */

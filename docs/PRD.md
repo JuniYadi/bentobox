@@ -180,6 +180,9 @@ Spec: [`docs/design/project-tree-shadcn.md`](design/project-tree-shadcn.md)
 | TREE-16 | Act on GitHub inspector item | ADR-0027.D4 | none yet: needs GitHub mutation, issue-to-prompt, agent review and worktree removal actions |
 | TREE-17 | Display harness and account status | ADR-0027.D5 | src/features/agent/api.ts; getSessionUsage and getAccountQuota (src/features/usage/api.ts); checkGitHubStatus (src/features/github/api.ts) |
 | TREE-18 | See which sessions are running, planning, awaiting review, failed or done | ADR-0052.D5 | sessionGlyph (src/features/project/api.ts) |
+| TREE-19 | Scan projects and sessions in a plain native list with the status at the right | ADR-0052.D7 | project_tree (src/features/project/api.ts) |
+| TREE-20 | Keep long session lists short and return to recent sessions | ADR-0052.D8 | project_tree and project_unassigned_sessions (src/features/project/api.ts) |
+| TREE-21 | See a session's open and merged pull requests in the sidebar | ADR-0052.D9 | project_tree pullRequests, from session_prs |
 
 ### Plan & Approve (variant) (`project-tree-plan-approve`)
 

@@ -43,6 +43,28 @@ decisions:
     protected: false
     use_cases: ["TREE-1", "TREE-2", "TREE-3", "TREE-4", "TREE-5"]
     supersedes: []
+  D7:
+    title: The project tree looks like a native list, with folder icons, no tree lines, roomier rounded rows and the session status at the right
+    state: accepted
+    paths: ["src/components/layout/ProjectTree.tsx"]
+    protected: false
+    use_cases: ["TREE-19"]
+    supersedes: []
+    amends: [ADR-0052.D5]
+  D8:
+    title: A project lists its 5 most recent sessions behind Show more, and a collapsible Recents group lists the latest sessions across projects
+    state: accepted
+    paths: ["src/components/layout/ProjectTree.tsx"]
+    protected: false
+    use_cases: ["TREE-20"]
+    supersedes: []
+  D9:
+    title: A session row shows badges for the pull requests tracked for that session
+    state: accepted
+    paths: ["src/components/layout/ProjectTree.tsx", "src-tauri/src/project/mod.rs", "src/features/project/api.ts"]
+    protected: false
+    use_cases: ["TREE-21"]
+    supersedes: []
 ---
 
 # ADR-0052: Sidebar
@@ -112,6 +134,23 @@ D5: Each session row's status mark is distinct, so a user can see which chats ha
 This narrows ADR-0016.D2's glyph colors. Main chat live activity and Stop live in ADR-0053.
 
 D3: The sidebar covers the project tree, project and session rows with their status glyphs, "New session", add project, search entry, team and settings links in the footer, and the collapsed icon rail. A request that changes any of these amends this ADR with a new decision, or a change to an existing one, and adds its use case to `TREE-*`. It does not create another ADR, unless it changes something outside this list. Window geometry and panel resizing stay with ADR-0027.D2, and the status bar with ADR-0051.
+
+D7: The expanded project tree is drawn as a plain native list.
+
+- A project row has a folder icon (open or closed) instead of a chevron.
+- Session titles are indented to line up with the project name. There is no vertical tree line.
+- Rows are 32px high with rounded corners. Hover and the active session use the same soft background.
+- The D5 status mark moves to the right end of the row. Idle sessions show no mark. This amends D5, which gave idle a hollow dot; the other states keep their color, tooltip and accessible name. The collapsed rail is unchanged.
+- The session's age is shown only while the row is hovered or has keyboard focus.
+
+D8: Long lists stay short.
+
+- A project, and the Unassigned group, lists its 5 most recently active sessions, plus the active session if it is older. "Show more" lists the rest and becomes "Show less".
+- While sessions are hidden, "Show more" carries a status mark for the most urgent hidden state: failed, then needs-approval, running, planning.
+- A search lists every match.
+- "Recents" is a group under the projects, closed by default. Open, it lists the 5 most recently active sessions that are not archived, from the projects currently shown and from Unassigned.
+
+D9: A session row shows the pull requests tracked for it under ADR-0081.D1: the number of open ones in green and of merged ones in purple. Each badge has a tooltip and accessible name listing the pull request numbers. A session with none shows nothing. The data is what BentoBox has already stored; the sidebar makes no GitHub call.
 
 ## Open Questions
 
