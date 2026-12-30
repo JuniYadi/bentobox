@@ -430,3 +430,15 @@ fn sessions_sort_by_last_activity_without_reordering_projects() {
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn project_tree_lists_tracked_pull_requests() { // [ADR-0052.D9]
+    let store = Store::open(std::env::temp_dir().join(format!("bentobox-sidebar-prs-{}-{}.sqlite", std::process::id(), uuid::Uuid::new_v4()))).unwrap();
+    let id = store.create_session("idle").unwrap();
+    for number in [9, 3] {
+        store.record_session_pr(id, &crate::github::pr_tracking::ParsedPrUrl { url: format!("https://github.com/o/r/pull/{number}"), repo: "o/r".into(), number }, None).unwrap();
+    }
+    let sessions = store.unassigned_sessions().unwrap();
+    let numbers: Vec<u64> = sessions[0].pull_requests.iter().map(|pr| pr.number).collect();
+    assert_eq!(numbers, vec![3, 9]);
+}

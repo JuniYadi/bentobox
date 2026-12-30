@@ -31,11 +31,11 @@ describe("[ADR-0016.D2] project session tree", () => {
   test("renders status tokens on frame-sized glyphs", () => {
     const items = [session, { ...session, id: 8, phase: null, taskStatuses: ["failed"] }, { ...session, id: 9, phase: null, taskStatuses: ["running"] }, { ...session, id: 10, phase: null }, { ...session, id: 11, state: "closed" as const }];
     const html = renderToStaticMarkup(<TooltipProvider><SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: items }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} /></SidebarProvider></TooltipProvider>);
-    for (const label of ["needs-approval", "failed", "running", "idle"]) expect(html).toContain(`aria-label="${label}"`);
+    for (const label of ["needs-approval", "failed", "running"]) expect(html).toContain(`aria-label="${label}"`);
     expect(html).toContain('class="size-2 rounded-full bg-current text-warning"');
     expect(html).toContain('class="size-2 rounded-full bg-current text-danger"');
     expect(html).toContain('class="size-2 rounded-full bg-current text-success animate-pulse');
-    expect(html).toContain('class="size-2 rounded-full border border-current text-muted-foreground"');
+    expect(html).not.toContain('aria-label="idle"'); // [ADR-0052.D7]
     expect(html).toContain('aria-label="done"');
     expect(html).toContain("text-success");
   });

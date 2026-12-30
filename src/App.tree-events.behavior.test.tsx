@@ -74,12 +74,14 @@ test("[ADR-0027.D1] background task, permission and plan notices refresh authori
     ["task_state", "Build", ["running"], "running"],
     ["permission_request", "Review", [], "needs-approval"],
     ["permission_resolved", "Build", [], "planning"],
-    ["plan_update", "Rejected", [], "idle"],
+    ["plan_update", "Rejected", [], null], // idle has no mark [ADR-0052.D7]
   ] as const) {
     summaries[1] = { ...summaries[1], phase, taskStatuses: [...statuses] };
     await act(async () => { await notify(2, kind); });
     await settle();
-    expect(container.querySelector('button[title="Session 2"]')?.closest('li')?.querySelector(`[aria-label="${glyph}"]`)).not.toBeNull();
+    const row = container.querySelector('button[title="Session 2"]')!.closest('li')!;
+    if (glyph) expect(row.querySelector(`[aria-label="${glyph}"]`)).not.toBeNull();
+    else expect(row.querySelector('[role="img"]')).toBeNull();
   }
 });
 

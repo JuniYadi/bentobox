@@ -21,12 +21,12 @@ describe("long pastes", () => {
   });
 
   test("[ADR-0096.D2] [UC-CHAT-11.S2] sends a huge single line as a path plus a cut excerpt", () => {
-    const text = "h".repeat(500) + "m".repeat(19_001) + "t".repeat(500);
+    const text = "h".repeat(500) + "M".repeat(19_001) + "t".repeat(500);
     expect(pasteKind("a".repeat(20_000))).toBe("inline");
     expect(pasteKind(text)).toBe("file");
     const entry = fileEntry("/data/pastes/p.txt", text);
     expect(entry).toContain("[attached: /data/pastes/p.txt]");
-    expect(entry).not.toContain("m");
+    expect(entry).not.toContain("M"); // uppercase: the random id is lowercase
     expect(entry.length).toBeLessThan(1300);
     expect(parsePaste(entry)).toMatchObject({ kind: "file", path: "/data/pastes/p.txt", chars: 20_001, lines: 1 });
   });

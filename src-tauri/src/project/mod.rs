@@ -2,6 +2,7 @@
 // @adr ADR-0019.D1
 // @adr ADR-0019.D2
 // @adr ADR-0027.D1
+// @adr ADR-0052.D9
 use crate::db::Store;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,15 @@ pub struct ProjectSession {
     pub task_statuses: Vec<String>,
     pub archived: bool,
     pub sticky: bool,
+    pub pull_requests: Vec<SessionPullRequest>,
+}
+
+/// @adr ADR-0052.D9
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPullRequest {
+    pub number: u64,
+    pub state: String,
 }
 
 /// @adr ADR-0016.D2
@@ -129,21 +139,21 @@ impl Store {
 
     pub(crate) fn project_sessions(&self, project_id: i64) -> Result<Vec<ProjectSession>, String> {
         let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id = ?1 ORDER BY last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky, (SELECT json_group_array(json_object('number', pr.pr_number, 'state', pr.state)) FROM session_prs pr WHERE pr.session_id = s.id) FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id = ?1 ORDER BY last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([project_id], |row| session_row(row, 0)).map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     pub(crate) fn unassigned_sessions(&self) -> Result<Vec<ProjectSession>, String> {
         let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id IS NULL ORDER BY last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky, (SELECT json_group_array(json_object('number', pr.pr_number, 'state', pr.state)) FROM session_prs pr WHERE pr.session_id = s.id) FROM sessions s LEFT JOIN session_plans p ON p.session_id = s.id WHERE s.project_id IS NULL ORDER BY last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
         stmt.query_map([], |row| session_row(row, 0)).map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     pub(crate) fn project_tree(&self) -> Result<Vec<ProjectTreeEntry>, String> {
         let projects = {
             let conn = self.connection()?;
-            let mut stmt = conn.prepare("SELECT project.id, project.name, project.root_path, project.created_at, s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky FROM projects project LEFT JOIN sessions s ON s.project_id = project.id LEFT JOIN session_plans p ON p.session_id = s.id ORDER BY project.position ASC, project.name COLLATE NOCASE, project.id, last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare("SELECT project.id, project.name, project.root_path, project.created_at, s.id, s.title, s.state, COALESCE((SELECT MAX(e.created_at) FROM events e WHERE e.session_id = s.id), s.created_at) AS last_activity_at, p.plan, s.archived, s.sticky, (SELECT json_group_array(json_object('number', pr.pr_number, 'state', pr.state)) FROM session_prs pr WHERE pr.session_id = s.id) FROM projects project LEFT JOIN sessions s ON s.project_id = project.id LEFT JOIN session_plans p ON p.session_id = s.id ORDER BY project.position ASC, project.name COLLATE NOCASE, project.id, last_activity_at DESC, s.id DESC").map_err(|e| e.to_string())?;
             let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
             let mut projects: Vec<(ProjectRow, Vec<ProjectSession>)> = Vec::new();
             while let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -188,7 +198,9 @@ fn session_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Proje
     let parsed = plan.and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
     let phase = parsed.as_ref().and_then(|v| v.get("phase").and_then(|p| p.as_str()).map(str::to_owned));
     let task_statuses = parsed.as_ref().and_then(|v| v.get("tasks").and_then(|t| t.as_array())).map(|tasks| tasks.iter().filter_map(|t| t.get("status").and_then(|s| s.as_str()).map(str::to_owned)).collect()).unwrap_or_default();
-    Ok(ProjectSession { id: row.get(offset)?, title: row.get(offset + 1)?, state: row.get(offset + 2)?, last_activity_at: row.get(offset + 3)?, phase, task_statuses, archived: row.get(offset + 5)?, sticky: row.get(offset + 6)? })
+    let mut pull_requests: Vec<SessionPullRequest> = row.get::<_, Option<String>>(offset + 7)?.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+    pull_requests.sort_by_key(|pr| pr.number);
+    Ok(ProjectSession { pull_requests, id: row.get(offset)?, title: row.get(offset + 1)?, state: row.get(offset + 2)?, last_activity_at: row.get(offset + 3)?, phase, task_statuses, archived: row.get(offset + 5)?, sticky: row.get(offset + 6)? })
 }
 
 /// @adr ADR-0016.D2

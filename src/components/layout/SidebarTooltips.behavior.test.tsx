@@ -38,11 +38,13 @@ test("[ADR-0052.D2] expanded project warning and session statuses have hover and
   wrapper.style.setProperty("--sidebar-width-icon", "3rem");
   await exerciseMark(container.querySelector<HTMLElement>(`[aria-label="${warning}"]`)!, warning);
   await exerciseMark(container.querySelector<HTMLElement>('[aria-label="running"]')!, "running");
-  for (const [label, color] of [["running", "text-success"], ["failed", "text-danger"], ["needs-approval", "text-warning"], ["planning", "text-primary"], ["idle", "text-muted-foreground"], ["done", "text-success"]]) {
+  await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Show more")!.click()); // [ADR-0052.D8]
+  for (const [label, color] of [["running", "text-success"], ["failed", "text-danger"], ["needs-approval", "text-warning"], ["planning", "text-primary"], ["done", "text-success"]]) {
     const mark = container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
     expect(mark.querySelector(`.${color}`)).not.toBeNull();
     expect(mark.tabIndex).toBe(0);
   }
+  expect(container.querySelector('[aria-label="idle"]')).toBeNull(); // [ADR-0052.D7]
   const running = container.querySelector<HTMLElement>('[aria-label="running"]')!;
   expect(running.parentElement?.className).toContain("bg-sidebar-accent");
   await act(async () => running.click());

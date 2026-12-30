@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Eye, Pin, Plus, SlidersHorizontal, Star, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Eye, Folder, FolderOpen, GitMerge, GitPullRequest, History, Pin, Plus, SlidersHorizontal, Star, TriangleAlert } from "lucide-react";
 import { SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { sessionGlyph, type Project, type ProjectSession } from "../../features/project/api";
 import { Skeleton } from "../ui/skeleton";
@@ -43,12 +43,25 @@ export interface ProjectTreeProps {
   onToggleFocusMode?: (enabled: boolean) => void;
 }
 
+const sessionLimit = 5;
+
 /** @adr ADR-0052.D5 */
+/** @adr ADR-0052.D7 */
 function Glyph({ item }: { item: ProjectSession }) {
   const glyph = sessionGlyph(item);
   if (glyph === "done") return <SidebarStatusMark label={glyph} className="grid size-3.5 shrink-0 place-items-center"><Check aria-hidden="true" className="size-3.5 text-success" /></SidebarStatusMark>;
-  const color = glyph === "needs-approval" ? "text-warning" : glyph === "failed" ? "text-danger" : glyph === "running" ? "text-success" : glyph === "planning" ? "text-primary" : "text-muted-foreground";
-  return <SidebarStatusMark label={glyph} className="grid size-4 shrink-0 place-items-center"><span aria-hidden="true" className={glyph === "idle" ? `size-2 rounded-full border border-current ${color}` : `size-2 rounded-full bg-current ${color}${glyph === "running" ? " animate-pulse shadow-[0_0_0_3px_color-mix(in_srgb,currentColor_30%,transparent)]" : ""}`} /></SidebarStatusMark>;
+  if (glyph === "idle") return null;
+  const color = glyph === "needs-approval" ? "text-warning" : glyph === "failed" ? "text-danger" : glyph === "running" ? "text-success" : "text-primary";
+  return <SidebarStatusMark label={glyph} className="grid size-4 shrink-0 place-items-center"><span aria-hidden="true" className={`size-2 rounded-full bg-current ${color}${glyph === "running" ? " animate-pulse shadow-[0_0_0_3px_color-mix(in_srgb,currentColor_30%,transparent)]" : ""}`} /></SidebarStatusMark>;
+}
+
+/** @adr ADR-0052.D9 */
+function PullRequestBadges({ item }: { item: ProjectSession }) {
+  return <>{([["OPEN", "open", GitPullRequest, "text-success"], ["MERGED", "merged", GitMerge, "text-merged"]] as const).map(([state, word, Icon, color]) => {
+    const numbers = (item.pullRequests ?? []).filter((pr) => pr.state === state).map((pr) => `#${pr.number}`);
+    if (!numbers.length) return null;
+    return <SidebarStatusMark key={state} label={`${numbers.length} ${word} pull request${numbers.length === 1 ? "" : "s"}: ${numbers.join(", ")}`} className={`flex shrink-0 items-center gap-0.5 text-xs ${color}`}><Icon aria-hidden="true" className="size-3.5" />{numbers.length}</SidebarStatusMark>;
+  })}</>;
 }
 
 function sessionMeta(activity: string) {
@@ -65,7 +78,29 @@ function SessionRow({ item, active, onSelect, onRename, onArchive, onToggleStick
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState(item.title);
   if (renaming) return <Input autoFocus aria-label={`Rename ${item.title}`} value={title} onChange={(event) => setTitle(event.target.value)} onBlur={() => setRenaming(false)} onKeyDown={(event) => { if (event.key === "Escape") setRenaming(false); if (event.key === "Enter" && title.trim()) { onRename?.(item.id, title.trim()); setRenaming(false); } }} />;
-  return <ContextMenu.Root><ContextMenu.Trigger asChild><div className={`flex h-7 items-center rounded-md pl-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : ""}`} onClick={() => onSelect(item.id)}><Glyph item={item} /><SidebarMenuButton className="h-7 min-w-0 flex-1" isActive={active} title={item.title}><span className="min-w-0 flex-1 truncate">{item.title}</span>{item.sticky && <span title="Sticky (skip auto-archive on PR merge)" aria-label="Sticky session" className="shrink-0 text-muted-foreground"><Pin aria-hidden="true" className="size-3" /></span>}{item.archived && <span className="shrink-0">Archived</span>}<span className="ml-auto shrink-0 !overflow-visible text-xs text-muted-foreground">{sessionMeta(item.lastActivityAt)}</span></SidebarMenuButton></div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-40 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => { setTitle(item.title); setRenaming(true); }}>Rename</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onToggleSticky?.(item.id, !item.sticky)}>{item.sticky ? "Allow auto-archive" : "Keep open (Sticky)"}</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onArchive?.(item.id, !item.archived)}>{item.archived ? "Unarchive" : "Archive"}</ContextMenu.Item><ContextMenu.Item disabled={item.taskStatuses.some((status) => status === "running" || status === "review")} className="cursor-pointer rounded px-2 py-1 text-sm text-destructive outline-none focus:bg-accent data-[disabled]:opacity-50" onSelect={() => onDelete?.(item)}>Delete…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>;
+  return <ContextMenu.Root><ContextMenu.Trigger asChild><div className={`group/row flex h-8 items-center gap-1.5 rounded-lg pr-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : ""}`} onClick={() => onSelect(item.id)}><SidebarMenuButton className="h-8 min-w-0 flex-1 rounded-lg pr-0 pl-[33px]" isActive={active} title={item.title}><span className="min-w-0 flex-1 truncate">{item.title}</span>{item.sticky && <span title="Sticky (skip auto-archive on PR merge)" aria-label="Sticky session" className="shrink-0 text-muted-foreground"><Pin aria-hidden="true" className="size-3" /></span>}{item.archived && <span className="shrink-0 text-xs text-muted-foreground">Archived</span>}<span className="hidden shrink-0 !overflow-visible text-xs text-muted-foreground group-focus-within/row:inline group-hover/row:inline">{sessionMeta(item.lastActivityAt)}</span></SidebarMenuButton><PullRequestBadges item={item} /><Glyph item={item} /></div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-40 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => { setTitle(item.title); setRenaming(true); }}>Rename</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onToggleSticky?.(item.id, !item.sticky)}>{item.sticky ? "Allow auto-archive" : "Keep open (Sticky)"}</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onArchive?.(item.id, !item.archived)}>{item.archived ? "Unarchive" : "Archive"}</ContextMenu.Item><ContextMenu.Item disabled={item.taskStatuses.some((status) => status === "running" || status === "review")} className="cursor-pointer rounded px-2 py-1 text-sm text-destructive outline-none focus:bg-accent data-[disabled]:opacity-50" onSelect={() => onDelete?.(item)}>Delete…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>;
+}
+
+const urgency = ["failed", "needs-approval", "running", "planning"] as const;
+
+type RowActions = Omit<Parameters<typeof SessionRow>[0], "item" | "active" | "onSelect"> & { onSelect: (id: number) => void };
+
+/** @adr ADR-0052.D8 */
+function SessionList({ sessions, activeSessionId, showAll, actions }: { sessions: ProjectSession[]; activeSessionId: number | null; showAll: boolean; actions: RowActions }) {
+  const [more, setMore] = useState(false);
+  const short = sessions.filter((item, index) => index < sessionLimit || item.id === activeSessionId);
+  const expandable = !showAll && short.length < sessions.length;
+  const shown = showAll || more ? sessions : short;
+  const hidden = new Set(sessions.filter((item) => !shown.includes(item)).map(sessionGlyph));
+  const status = urgency.find((glyph) => hidden.has(glyph));
+  const statusColor = status === "failed" ? "bg-danger" : status === "needs-approval" ? "bg-warning" : status === "running" ? "bg-success" : "bg-primary";
+  return <ul className="mb-1.5 flex flex-col gap-0.5">
+    {shown.map((item) => <SidebarMenuItem key={item.id}><SessionRow item={item} active={item.id === activeSessionId} {...actions} /></SidebarMenuItem>)}
+    {expandable && <li className="flex h-8 items-center gap-1.5 pr-2">
+      <button type="button" aria-expanded={more} className="h-8 min-w-0 flex-1 rounded-lg pl-[33px] text-left text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" onClick={() => setMore((value) => !value)}>{more ? "Show less" : "Show more"}</button>
+      {status && <SidebarStatusMark label={`Hidden sessions: ${status}`} className="grid size-4 shrink-0 place-items-center"><span aria-hidden="true" className={`size-2 rounded-full ${statusColor}`} /></SidebarStatusMark>}
+    </li>}
+  </ul>;
 }
 
 /** @adr ADR-0016.D2 */
@@ -178,6 +213,7 @@ function reorderProjectIds(ids: number[], fromId: number, toId: number): number[
 function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = [], activeSessionId, filter, loading, expanded, hiddenProjectIds = [], focusedProjectIds = [], focusMode = false, onToggleProject, onSelectSession, onRenameSession, onArchiveSession, onToggleStickySession, onDeleteSession, onRemoveProject, onReorderProjects, onToggleHideProject, onToggleFocusProject, onToggleFocusMode }: ProjectTreeProps) {
   const [showArchived, setShowArchived] = useState(false);
   const [showHiddenDrawer, setShowHiddenDrawer] = useState(false);
+  const [showRecents, setShowRecents] = useState(false);
   const [dropTargetId, setDropTargetId] = useState<number | null>(null);
   const draggedId = useRef<number | null>(null);
   const search = filter.toLowerCase();
@@ -189,6 +225,12 @@ function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = 
   const focusedVisibleCount = visibleProjects.filter((project) => focusedSet.has(project.id)).length;
   const pool = focusMode && !search ? visibleProjects.filter((project) => focusedSet.has(project.id)) : visibleProjects;
   const matches = pool.filter((project) => (project.name + " " + (sessionsByProject[project.id] ?? []).map((session) => session.title).join(" ")).toLowerCase().includes(search));
+  const actions: RowActions = { onSelect: onSelectSession, onRename: onRenameSession, onArchive: onArchiveSession, onToggleSticky: onToggleStickySession, onDelete: onDeleteSession };
+  const unassigned = unassignedSessions.filter((item) => (showArchived || !item.archived) && (item.title.toLowerCase().includes(search) || "unassigned".includes(search)));
+  const recents = [...pool.flatMap((project) => sessionsByProject[project.id] ?? []), ...unassignedSessions]
+    .filter((item) => !item.archived)
+    .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
+    .slice(0, sessionLimit);
   return <SidebarGroupContent>
       <ProjectTreeHeaderControls
         focusedVisibleCount={focusedVisibleCount}
@@ -204,14 +246,19 @@ function ProjectTreeContent({ projects, sessionsByProject, unassignedSessions = 
         const isFocused = focusedSet.has(project.id);
         return <SidebarMenu key={project.id}>
           <SidebarMenuItem>
-            <ContextMenu.Root><ContextMenu.Trigger asChild><div draggable={canReorder} onDragStart={(event) => { if (!canReorder) return; draggedId.current = project.id; event.dataTransfer?.setData?.("text/plain", String(project.id)); if (event.dataTransfer) event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (!canReorder || draggedId.current === null || draggedId.current === project.id) return; event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "move"; setDropTargetId(project.id); }} onDragLeave={() => { if (dropTargetId === project.id) setDropTargetId(null); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const fromId = draggedId.current; draggedId.current = null; setDropTargetId(null); if (!canReorder || fromId === null || fromId === project.id) return; const next = reorderProjectIds(projects.map((item) => item.id), fromId, project.id); if (next) onReorderProjects?.(next); }} onDragEnd={() => { draggedId.current = null; setDropTargetId(null); }} className={`flex items-center rounded-md border hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${dropTargetId === project.id ? "border-primary bg-sidebar-accent/50" : "border-transparent"}`} onClick={() => onToggleProject(project.id, !isOpen)}><SidebarMenuButton data-project-id={project.id} className="min-w-0 flex-1" aria-expanded={isOpen}><span>{isOpen ? <ChevronDown /> : <ChevronRight />}</span><span className="truncate">{project.name}</span>{isFocused && <Star aria-label="Focused" className="size-3 shrink-0 fill-primary text-primary" />}{project.branch && <span className="ml-auto truncate text-xs text-muted-foreground">{project.branch}</span>}{!isOpen && sessions.length > 0 && <span className="text-xs text-muted-foreground" aria-label={`${sessions.length} sessions`}>{sessions.length}</span>}</SidebarMenuButton>{!project.isGit && <SidebarStatusMark label={nonGitWarning} className="grid size-7 shrink-0 place-items-center"><TriangleAlert aria-hidden="true" className="size-4 text-warning" /></SidebarStatusMark>}</div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onToggleFocusProject?.(project.id, !isFocused)}>{isFocused ? "Unfocus project" : "Focus project"}</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onToggleHideProject?.(project.id, true)}>Hide project</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
-            {isOpen && <ul className="my-0.5 mb-1.5 ml-[17px] border-l border-border pl-2">
-              {sessions.map((item) => <SidebarMenuItem key={item.id}><SessionRow item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onToggleSticky={onToggleStickySession} onDelete={onDeleteSession} /></SidebarMenuItem>)}
-            </ul>}
+            <ContextMenu.Root><ContextMenu.Trigger asChild><div draggable={canReorder} onDragStart={(event) => { if (!canReorder) return; draggedId.current = project.id; event.dataTransfer?.setData?.("text/plain", String(project.id)); if (event.dataTransfer) event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (!canReorder || draggedId.current === null || draggedId.current === project.id) return; event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "move"; setDropTargetId(project.id); }} onDragLeave={() => { if (dropTargetId === project.id) setDropTargetId(null); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const fromId = draggedId.current; draggedId.current = null; setDropTargetId(null); if (!canReorder || fromId === null || fromId === project.id) return; const next = reorderProjectIds(projects.map((item) => item.id), fromId, project.id); if (next) onReorderProjects?.(next); }} onDragEnd={() => { draggedId.current = null; setDropTargetId(null); }} className={`flex items-center rounded-lg border hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${dropTargetId === project.id ? "border-primary bg-sidebar-accent/50" : "border-transparent"}`} onClick={() => onToggleProject(project.id, !isOpen)}><SidebarMenuButton data-project-id={project.id} className="min-w-0 flex-1" aria-expanded={isOpen}>{isOpen ? <FolderOpen aria-hidden="true" /> : <Folder aria-hidden="true" />}<span className="truncate">{project.name}</span>{isFocused && <Star aria-label="Focused" className="size-3 shrink-0 fill-primary text-primary" />}{project.branch && <span className="ml-auto truncate text-xs text-muted-foreground">{project.branch}</span>}{!isOpen && sessions.length > 0 && <span className="text-xs text-muted-foreground" aria-label={`${sessions.length} sessions`}>{sessions.length}</span>}</SidebarMenuButton>{!project.isGit && <SidebarStatusMark label={nonGitWarning} className="grid size-7 shrink-0 place-items-center"><TriangleAlert aria-hidden="true" className="size-4 text-warning" /></SidebarStatusMark>}</div></ContextMenu.Trigger><ContextMenu.Portal><ContextMenu.Content className="z-50 min-w-44 rounded border bg-popover p-1 text-popover-foreground shadow-md"><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onToggleFocusProject?.(project.id, !isFocused)}>{isFocused ? "Unfocus project" : "Focus project"}</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onToggleHideProject?.(project.id, true)}>Hide project</ContextMenu.Item><ContextMenu.Item className="cursor-pointer rounded px-2 py-1 text-sm outline-none focus:bg-accent" onSelect={() => onRemoveProject?.(project)}>Remove from BentoBox…</ContextMenu.Item></ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
+            {isOpen && <SessionList sessions={sessions} activeSessionId={activeSessionId} showAll={Boolean(search)} actions={actions} />}
           </SidebarMenuItem>
         </SidebarMenu>;
       })}
-      {unassignedSessions.length > 0 && <SidebarMenu><SidebarMenuItem><div className="px-2 py-1 text-sm text-muted-foreground">Unassigned</div>{unassignedSessions.filter((item) => (showArchived || !item.archived) && (item.title.toLowerCase().includes(search) || "unassigned".includes(search))).map((item) => <SessionRow key={item.id} item={item} active={item.id === activeSessionId} onSelect={onSelectSession} onRename={onRenameSession} onArchive={onArchiveSession} onToggleSticky={onToggleStickySession} onDelete={onDeleteSession} />)}</SidebarMenuItem></SidebarMenu>}
+      {unassignedSessions.length > 0 && <SidebarMenu><SidebarMenuItem>
+        <div className="flex h-8 items-center gap-2 px-[9px] text-sm"><Folder aria-hidden="true" className="size-4 shrink-0" /><span>Unassigned</span></div>
+        <SessionList sessions={unassigned} activeSessionId={activeSessionId} showAll={Boolean(search)} actions={actions} />
+      </SidebarMenuItem></SidebarMenu>}
+      {!search && recents.length > 0 && <SidebarMenu><SidebarMenuItem>
+        <button type="button" aria-expanded={showRecents} className="flex h-8 w-full items-center gap-2 rounded-lg px-[9px] text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" onClick={() => setShowRecents((value) => !value)}><History aria-hidden="true" className="size-4 shrink-0" /><span>Recents</span></button>
+        {showRecents && <ul aria-label="Recent sessions" className="flex flex-col gap-0.5">{recents.map((item) => <SidebarMenuItem key={item.id}><SessionRow item={item} active={item.id === activeSessionId} {...actions} /></SidebarMenuItem>)}</ul>}
+      </SidebarMenuItem></SidebarMenu>}
       {!loading && !projects.length && <p className="px-2 py-3 text-sm text-muted-foreground">No projects registered.</p>}
       {!loading && projects.length > 0 && focusMode && !search && matches.length === 0 && (
         <div className="flex items-center justify-between px-2 py-3 text-xs text-muted-foreground">

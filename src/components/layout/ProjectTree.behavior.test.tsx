@@ -56,6 +56,46 @@ test("[ADR-0027.D1] selecting a project session opens that session", async () =>
   container.remove();
 });
 
+const rows = (count: number) => Array.from({ length: count }, (_, index) => ({ id: index + 1, title: `Session ${index + 1}`, phase: null, lastActivityAt: `2026-01-${String(20 - index).padStart(2, "0")}`, state: "active" as const, taskStatuses: index === 6 ? ["failed"] : [] }));
+
+async function renderTree(sessions: React.ComponentProps<typeof ProjectTree>["sessionsByProject"][number]) {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  const project = { id: 1, name: "Project", rootPath: "/project", isGit: true, createdAt: "" };
+  await act(async () => root.render(<SidebarProvider><ProjectTree projects={[project]} sessionsByProject={{ 1: sessions }} activeSessionId={null} filter="" loading={false} expanded={{}} onAddProject={() => {}} onToggleProject={() => {}} onSelectSession={() => {}} /></SidebarProvider>));
+  const click = (text: string) => act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === text)!.click());
+  return { container, click, done: async () => { await act(async () => root.unmount()); container.remove(); } };
+}
+
+test("[ADR-0052.D8] [TREE-20] a long project lists 5 sessions until Show more, and flags a hidden failure", async () => {
+  const { container, click, done } = await renderTree(rows(8));
+  expect(container.textContent).toContain("Session 5");
+  expect(container.textContent).not.toContain("Session 6");
+  expect(container.querySelector('[aria-label="Hidden sessions: failed"]')).not.toBeNull();
+  await click("Show more");
+  expect(container.textContent).toContain("Session 8");
+  await click("Show less");
+  expect(container.textContent).not.toContain("Session 8");
+  await done();
+});
+
+test("[ADR-0052.D8] [TREE-20] Recents is closed by default and lists the latest sessions", async () => {
+  const { container, click, done } = await renderTree(rows(8));
+  expect(container.querySelector('[aria-label="Recent sessions"]')).toBeNull();
+  await click("Recents");
+  const recents = container.querySelector('[aria-label="Recent sessions"]')!;
+  expect(recents.querySelectorAll("li")).toHaveLength(5);
+  expect(recents.textContent).toContain("Session 1");
+  await done();
+});
+
+test("[ADR-0052.D9] [TREE-21] a session row counts its open and merged pull requests", async () => {
+  const { container, done } = await renderTree([{ ...rows(1)[0], pullRequests: [{ number: 4, state: "OPEN" }, { number: 5, state: "OPEN" }, { number: 3, state: "MERGED" }] }]);
+  expect(container.querySelector('[aria-label="2 open pull requests: #4, #5"]')?.textContent).toBe("2");
+  expect(container.querySelector('[aria-label="1 merged pull request: #3"]')?.textContent).toBe("1");
+  await done();
+});
+
 test("dragging a project onto another project invokes onReorderProjects with the new order", async () => {
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
