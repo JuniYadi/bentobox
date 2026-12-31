@@ -3,6 +3,15 @@
 All notable changes to BentoBox are documented here. This file is generated from
 Conventional Commits by `scripts/changelog.ts` (run automatically by `bun run bump`); do not edit by hand.
 
+## [0.11.0] - 2026-12-30
+
+### Features
+
+- **ADR-0052**: native-looking sidebar with Show more, Recents and PR badges ([#225](https://github.com/JuniYadi/bentobox/pull/225))
+- **ADR-0020**: send advertised slash commands unchanged ([#224](https://github.com/JuniYadi/bentobox/pull/224))
+- **ADR-0057**: hide older tool steps until asked for ([#223](https://github.com/JuniYadi/bentobox/pull/223))
+- **ADR-0013**: bump GitHub Actions versions ([#222](https://github.com/JuniYadi/bentobox/pull/222))
+
 ## [0.10.4] - 2026-12-28
 
 ### Features
